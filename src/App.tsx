@@ -61,7 +61,7 @@ export default function App() {
   return (
     <ToastProvider>
       <MobileBlocker />
-      <div className="print-shell hidden h-dvh flex-col md:flex print:flex">
+      <div className="print-shell app-shell-guarded h-dvh flex-col print:flex">
         <header className="no-print flex items-center justify-between gap-4 border-b border-line bg-surface px-5 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] lg:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">

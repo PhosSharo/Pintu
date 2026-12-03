@@ -148,6 +148,16 @@
   .btn:active { transform: none; }
 }
 
+/* Blokir layar HP (baik posisi tegak <= 767px maupun mendatar pendek <= 959px x <= 520px),
+   tanpa mengganggu tablet (>= 1024px saat papan ketik muncul) atau mode Situs Desktop tegak di HP. */
+.mobile-blocker { display: none; }
+.app-shell-guarded { display: flex; }
+
+@media screen and (max-width: 767px), screen and (max-width: 959px) and (max-height: 520px) {
+  .mobile-blocker { display: flex; }
+  .app-shell-guarded { display: none !important; }
+}
+
 /* Hanya tampil saat cetak */
 .print-only { display: none; }
 
