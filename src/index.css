@@ -210,8 +210,19 @@
     page-break-inside: avoid;
   }
 
-  .seat-dot, .pill {
+  .seat-dot, .pill, .floor-node {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+  }
+
+  .floor-viewport {
+    overflow: visible !important;
+    border: 1px solid #C8BFB5 !important;
+    box-shadow: none !important;
+    background: #FFFFFF !important;
+  }
+
+  .floor-stage {
+    background-image: none !important;
   }
 }

@@ -1,13 +1,20 @@
-/** Data contoh: 25 tamu resepsi pernikahan Indonesia dan 5 meja. */
+/** Data contoh: 25 tamu resepsi pernikahan Indonesia, 5 meja tertata, dan blok denah ruangan. */
+import type { FloorBlockKind, TableShape } from './types'
 
 export const DEMO_WEDDING_NAME = 'Pernikahan Shefa & Adel'
 
-export const DEMO_TABLES = [
-  { name: 'VIP A', capacity: 8 },
-  { name: 'Meja 1', capacity: 10 },
-  { name: 'Meja 2', capacity: 10 },
-  { name: 'Keluarga 1', capacity: 12 },
-  { name: 'Keluarga 2', capacity: 12 },
+export const DEMO_TABLES: { name: string; capacity: number; x: number; y: number; shape: TableShape }[] = [
+  { name: 'VIP A', capacity: 8, x: 160, y: 176, shape: 'round' },
+  { name: 'Meja 1', capacity: 10, x: 416, y: 176, shape: 'round' },
+  { name: 'Keluarga 1', capacity: 12, x: 672, y: 192, shape: 'rect' },
+  { name: 'Keluarga 2', capacity: 12, x: 144, y: 416, shape: 'rect' },
+  { name: 'Meja 2', capacity: 10, x: 416, y: 400, shape: 'round' },
+]
+
+export const DEMO_FLOOR_BLOCKS: { label: string; kind: FloorBlockKind; x: number; y: number; width: number; height: number }[] = [
+  { label: 'Pelaminan', kind: 'stage', x: 272, y: 32, width: 416, height: 96 },
+  { label: 'Prasmanan', kind: 'catering', x: 928, y: 176, width: 144, height: 384 },
+  { label: 'Pintu Masuk', kind: 'entrance', x: 352, y: 624, width: 256, height: 64 },
 ]
 
 interface DemoGuest {

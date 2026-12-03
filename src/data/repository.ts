@@ -16,11 +16,45 @@ import {
   DEFAULT_CATEGORIES,
   DEFAULT_WEDDING_NAME,
 } from './db'
-import { DEMO_GUESTS, DEMO_TABLES, DEMO_WEDDING_NAME } from './demo'
-import type { Arrival, Guest, GuestInput, SeatTable, Wedding } from './types'
+import { DEMO_FLOOR_BLOCKS, DEMO_GUESTS, DEMO_TABLES, DEMO_WEDDING_NAME } from './demo'
+import type { Arrival, FloorBlock, FloorBlockKind, Guest, GuestInput, SeatTable, TableShape, Wedding } from './types'
 
-export type { Arrival, Guest, GuestInput, SeatTable, Wedding } from './types'
+export type { Arrival, FloorBlock, FloorBlockKind, Guest, GuestInput, SeatTable, TableShape, Wedding } from './types'
 export { initDatabase, DEFAULT_CATEGORIES, DEFAULT_WEDDING_NAME }
+
+export const FLOOR_SNAP = 16
+export const snapToGrid = (v: number) => Math.max(16, Math.round(v / FLOOR_SNAP) * FLOOR_SNAP)
+
+/** Hitung slot grid rapi bebas tumpang tindih untuk indeks meja ke-i (4 kolom). */
+export function gridPositionForIndex(index: number): { x: number; y: number } {
+  const cols = 4
+  const startX = 64
+  const startY = 176
+  const gapX = 240
+  const gapY = 224
+  return {
+    x: startX + (index % cols) * gapX,
+    y: startY + Math.floor(index / cols) * gapY,
+  }
+}
+
+/** Cari slot grid kosong terdekat agar meja baru tidak menumpuk di atas meja/blok yang sudah ada. */
+function findFreeTableSlot(existingTables: SeatTable[], existingBlocks: FloorBlock[] = []): { x: number; y: number } {
+  const boxes = [
+    ...existingTables
+      .filter((t) => typeof t.x === 'number' && typeof t.y === 'number')
+      .map((t) => ({ x: t.x!, y: t.y!, w: t.shape === 'rect' ? 208 : 176, h: t.shape === 'rect' ? 160 : 176 })),
+    ...existingBlocks.map((b) => ({ x: b.x, y: b.y, w: b.width, h: b.height })),
+  ]
+  for (let i = 0; i < 200; i++) {
+    const pos = gridPositionForIndex(i)
+    const overlaps = boxes.some(
+      (b) => pos.x < b.x + b.w + 16 && pos.x + 176 + 16 > b.x && pos.y < b.y + b.h + 16 && pos.y + 176 + 16 > b.y,
+    )
+    if (!overlaps) return pos
+  }
+  return gridPositionForIndex(existingTables.length)
+}
 
 /* ------------------------------ Hook baca ------------------------------ */
 
@@ -43,6 +77,10 @@ export function useTables(): SeatTable[] {
 /** Terbaru lebih dulu. */
 export function useArrivals(): Arrival[] {
   return useLiveQuery(async () => (await db.arrivals.toArray()).sort((a, b) => b.arrivedAt.localeCompare(a.arrivedAt)), [], [])
+}
+
+export function useFloorBlocks(): FloorBlock[] {
+  return useLiveQuery(async () => (await db.floorBlocks.toArray()).sort((a, b) => a.createdAt.localeCompare(b.createdAt)), [], [])
 }
 
 /* ----------------------------- Pernikahan ------------------------------ */
@@ -125,8 +163,9 @@ export interface ImportRow extends GuestInput {
 export async function importGuests(rows: ImportRow[]): Promise<{ added: number; tablesCreated: number }> {
   let tablesCreated = 0
   const t = nowIso()
-  await db.transaction('rw', [db.wedding, db.guests, db.seatTables], async () => {
+  await db.transaction('rw', [db.wedding, db.guests, db.seatTables, db.floorBlocks], async () => {
     const tables = await db.seatTables.toArray()
+    const blocks = await db.floorBlocks.toArray()
     const byName = new Map(tables.map((x) => [x.name.toLowerCase(), x.id]))
     const cats = new Set<string>()
     const out: Guest[] = []
@@ -137,7 +176,10 @@ export async function importGuests(rows: ImportRow[]): Promise<{ added: number; 
         let tid = byName.get(tn.toLowerCase())
         if (!tid) {
           tid = newId()
-          await db.seatTables.add({ id: tid, name: tn, capacity: 10, createdAt: t, updatedAt: t })
+          const pos = findFreeTableSlot(tables, blocks)
+          const created: SeatTable = { id: tid, name: tn, capacity: 10, x: pos.x, y: pos.y, shape: 'round', createdAt: t, updatedAt: t }
+          await db.seatTables.add(created)
+          tables.push(created)
           byName.set(tn.toLowerCase(), tid)
           tablesCreated++
         }
@@ -159,13 +201,29 @@ export async function assignGuest(guestId: string, tableId: string | null): Prom
 
 /* -------------------------------- Meja --------------------------------- */
 
-export async function saveTable(input: { name: string; capacity: number }, id?: string): Promise<string> {
+export async function saveTable(input: { name: string; capacity: number; shape?: TableShape }, id?: string): Promise<string> {
   const name = clean(input.name)
   const capacity = Math.max(1, Math.round(input.capacity) || 1)
   const t = nowIso()
   const tid = id ?? newId()
-  if (id) await db.seatTables.update(id, { name, capacity, updatedAt: t })
-  else await db.seatTables.add({ id: tid, name, capacity, createdAt: t, updatedAt: t })
+  if (id) {
+    await db.seatTables.update(id, { name, capacity, ...(input.shape ? { shape: input.shape } : {}), updatedAt: t })
+  } else {
+    await db.transaction('rw', [db.seatTables, db.floorBlocks], async () => {
+      const [tables, blocks] = await Promise.all([db.seatTables.toArray(), db.floorBlocks.toArray()])
+      const pos = findFreeTableSlot(tables, blocks)
+      await db.seatTables.add({
+        id: tid,
+        name,
+        capacity,
+        x: pos.x,
+        y: pos.y,
+        shape: input.shape ?? 'round',
+        createdAt: t,
+        updatedAt: t,
+      })
+    })
+  }
   return tid
 }
 
@@ -175,6 +233,95 @@ export async function deleteTable(id: string): Promise<void> {
     await db.guests.where('tableId').equals(id).modify({ tableId: null, updatedAt: nowIso() })
     await db.seatTables.delete(id)
   })
+}
+
+/* ---------------------------- Denah Ruangan ---------------------------- */
+
+export async function updateTablePosition(id: string, x: number, y: number): Promise<void> {
+  await db.seatTables.update(id, { x: snapToGrid(x), y: snapToGrid(y), updatedAt: nowIso() })
+}
+
+export async function updateTableShape(id: string, shape: TableShape): Promise<void> {
+  await db.seatTables.update(id, { shape, updatedAt: nowIso() })
+}
+
+/** Isi koordinat otomatis untuk meja lama yang belum punya x/y tanpa menyentuh meja yang sudah diatur. */
+export async function ensureTablePositions(): Promise<void> {
+  await db.transaction('rw', [db.seatTables, db.floorBlocks], async () => {
+    const [tables, blocks] = await Promise.all([db.seatTables.toArray(), db.floorBlocks.toArray()])
+    const unpositioned = tables
+      .filter((t) => typeof t.x !== 'number' || typeof t.y !== 'number')
+      .sort((a, b) => a.name.localeCompare(b.name, 'id', { numeric: true }))
+    if (!unpositioned.length) return
+    const placed = tables.filter((t) => typeof t.x === 'number' && typeof t.y === 'number')
+    const now = nowIso()
+    for (const tb of unpositioned) {
+      const pos = findFreeTableSlot(placed, blocks)
+      const updated = { ...tb, x: pos.x, y: pos.y, shape: tb.shape ?? ('round' as const), updatedAt: now }
+      await db.seatTables.update(tb.id, { x: updated.x, y: updated.y, shape: updated.shape, updatedAt: now })
+      placed.push(updated)
+    }
+  })
+}
+
+/** Susun ulang seluruh meja ke dalam baris-baris grid yang rapi. */
+export async function autoArrangeTables(): Promise<void> {
+  await db.transaction('rw', db.seatTables, async () => {
+    const tables = (await db.seatTables.toArray()).sort((a, b) => a.name.localeCompare(b.name, 'id', { numeric: true }))
+    const now = nowIso()
+    await Promise.all(
+      tables.map((tb, idx) => {
+        const pos = gridPositionForIndex(idx)
+        return db.seatTables.update(tb.id, { x: pos.x, y: pos.y, updatedAt: now })
+      }),
+    )
+  })
+}
+
+export async function addFloorBlock(input: {
+  label: string
+  kind: FloorBlockKind
+  x?: number
+  y?: number
+  width: number
+  height: number
+}): Promise<string> {
+  const id = newId()
+  const t = nowIso()
+  const width = Math.max(64, snapToGrid(input.width))
+  const height = Math.max(48, snapToGrid(input.height))
+  const x = snapToGrid(input.x ?? 80)
+  const y = snapToGrid(input.y ?? 48)
+  await db.floorBlocks.add({
+    id,
+    label: clean(input.label) || 'Area',
+    kind: input.kind,
+    x,
+    y,
+    width,
+    height,
+    createdAt: t,
+    updatedAt: t,
+  })
+  return id
+}
+
+export async function updateFloorBlock(
+  id: string,
+  patch: Partial<Pick<FloorBlock, 'label' | 'kind' | 'x' | 'y' | 'width' | 'height'>>,
+): Promise<void> {
+  const next: Partial<FloorBlock> = { updatedAt: nowIso() }
+  if (patch.label !== undefined) next.label = patch.label.replace(/\s+/g, ' ').trim() || 'Area'
+  if (patch.kind !== undefined) next.kind = patch.kind
+  if (patch.x !== undefined) next.x = snapToGrid(patch.x)
+  if (patch.y !== undefined) next.y = snapToGrid(patch.y)
+  if (patch.width !== undefined) next.width = Math.max(64, snapToGrid(patch.width))
+  if (patch.height !== undefined) next.height = Math.max(48, snapToGrid(patch.height))
+  await db.floorBlocks.update(id, next)
+}
+
+export async function deleteFloorBlock(id: string): Promise<void> {
+  await db.floorBlocks.delete(id)
 }
 
 /* ------------------------------ Kehadiran ------------------------------ */
@@ -304,12 +451,20 @@ export async function loadDemoData(): Promise<void> {
   await clearAll()
   const t = nowIso()
   const tableIds = new Map<string, string>()
-  await db.transaction('rw', [db.wedding, db.guests, db.seatTables], async () => {
+  await db.transaction('rw', [db.wedding, db.guests, db.seatTables, db.floorBlocks], async () => {
     for (const tb of DEMO_TABLES) {
       const id = newId()
       tableIds.set(tb.name, id)
       await db.seatTables.add({ id, ...tb, createdAt: t, updatedAt: t })
     }
+    await db.floorBlocks.bulkAdd(
+      DEMO_FLOOR_BLOCKS.map((b) => ({
+        id: newId(),
+        ...b,
+        createdAt: t,
+        updatedAt: t,
+      })),
+    )
     await db.guests.bulkAdd(
       DEMO_GUESTS.map((g) => ({
         id: newId(),
