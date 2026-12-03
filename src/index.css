@@ -44,10 +44,14 @@
   html {
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
+    color-scheme: light;
   }
   body {
     @apply bg-canvas font-sans text-ink antialiased;
     overscroll-behavior: none;
+    /* Aman untuk PWA layar penuh dengan poni/tepi bulat */
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
   }
   button, [role='button'], select, input {
     touch-action: manipulation;
@@ -59,8 +63,18 @@
   input, select, textarea {
     font: inherit;
   }
-  h1, h2, h3 {
+  select {
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+  }
+  /* Judul: tracking rapat untuk ukuran besar, badan teks tetap normal */
+  h1, h2, h3, .font-display {
+    letter-spacing: -0.015em;
     text-wrap: balance;
+  }
+  /* Angka sejajar agar tidak "bergoyang" saat berubah */
+  .tabular-nums, input[inputmode='numeric'] {
+    font-variant-numeric: tabular-nums;
   }
 }
 
@@ -69,13 +83,13 @@
     @apply rounded-2xl border border-line bg-surface shadow-soft;
   }
   .field {
-    @apply min-h-[52px] w-full rounded-xl border border-line bg-surface px-4 text-base text-ink placeholder:text-mute/70;
+    @apply min-h-[52px] w-full rounded-xl border border-line bg-surface px-4 text-base text-ink placeholder:text-mute/80;
   }
   textarea.field {
     @apply py-3;
   }
   .btn {
-    @apply inline-flex min-h-[48px] select-none items-center justify-center gap-2 rounded-xl px-5 text-base font-semibold transition-[transform,background-color,opacity] duration-150 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40;
+    @apply inline-flex min-h-[48px] select-none items-center justify-center gap-2 rounded-xl px-5 text-base font-semibold transition-[transform,background-color,filter,opacity] duration-150 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40;
   }
   .btn-primary {
     @apply btn bg-primary-solid text-white hover:brightness-95;
@@ -89,25 +103,40 @@
   .btn-danger {
     @apply btn bg-vip-bg text-vip-text hover:brightness-95;
   }
+  /* Pill tidak boleh terpecah dua baris atau menyusut */
   .pill {
-    @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-semibold;
+    @apply inline-flex max-w-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-sm font-semibold;
   }
   .label {
     @apply mb-1.5 block text-sm font-semibold text-ink;
   }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
+  /* Daftar panjang: browser melewati render baris di luar layar */
+  .cv-row {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 80px;
   }
 }
 
+/* Modal: muncul sesekali, jadi boleh beranimasi. Origin tengah karena tidak menempel pada pemicu. */
 @keyframes pop-in {
-  from { opacity: 0; transform: scale(0.96) translateY(6px); }
+  from { opacity: 0; transform: scale(0.96); }
   to { opacity: 1; transform: none; }
 }
-.animate-pop { animation: pop-in 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.animate-pop { animation: pop-in 180ms cubic-bezier(0.23, 1, 0.32, 1); }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
-.animate-fade { animation: fade-in 140ms ease-out; }
+.animate-fade { animation: fade-in 140ms cubic-bezier(0.23, 1, 0.32, 1); }
+
+/* Toast: transisi (bukan keyframe) agar bisa diinterupsi, masuk dan keluar dari tepi bawah */
+.toast {
+  transform: translateY(calc(100% + 1.5rem));
+  opacity: 0;
+  transition: transform 260ms cubic-bezier(0.23, 1, 0.32, 1), opacity 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.toast[data-open='true'] { transform: none; opacity: 1; }
+
+/* Gerak dikurangi: tetap ada kejelasan lewat pudar, tanpa pergeseran atau skala */
+@media (prefers-reduced-motion: reduce) {
+  .animate-pop { animation-name: fade-in; }
+  .toast { transform: none; }
+  .btn:active { transform: none; }
+}

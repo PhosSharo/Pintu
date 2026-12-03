@@ -5,6 +5,8 @@ const v = (name) => `color-mix(in srgb, var(--${name}) calc(<alpha-value> * 100%
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
+  // Efek hover hanya aktif di perangkat dengan kursor, bukan sentuh (hindari hover "lengket" di tablet).
+  future: { hoverOnlyWhenSupported: true },
   theme: {
     extend: {
       colors: {
@@ -21,6 +23,11 @@ export default {
       fontFamily: {
         display: ['"Fraunces Variable"', 'Georgia', 'serif'],
         sans: ['"Plus Jakarta Sans Variable"', 'system-ui', 'sans-serif'],
+      },
+      // Kurva ease-out kuat untuk semua transisi UI (bawaan CSS terlalu lemah).
+      transitionTimingFunction: {
+        DEFAULT: 'cubic-bezier(0.23, 1, 0.32, 1)',
+        out: 'cubic-bezier(0.23, 1, 0.32, 1)',
       },
       boxShadow: { soft: '0 1px 2px rgb(60 40 30 / 0.05), 0 4px 14px rgb(60 40 30 / 0.05)' },
     },

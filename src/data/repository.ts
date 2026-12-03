@@ -3,7 +3,6 @@
  * Untuk migrasi ke cloud, cukup ganti isi file ini dan db.ts.
  */
 import { useLiveQuery } from 'dexie-react-hooks'
-import Papa from 'papaparse'
 import {
   clearAll,
   db,
@@ -222,8 +221,24 @@ export async function addWalkIn(input: { title?: string; name: string; people: n
 
 /* ------------------------ Cadangan, ekspor, demo ----------------------- */
 
+const BACKUP_KEY = 'pintu:lastBackupAt'
+
+/** Waktu cadangan terakhir diunduh (ISO), atau null bila belum pernah. */
+export function getLastBackupAt(): string | null {
+  try {
+    return localStorage.getItem(BACKUP_KEY)
+  } catch {
+    return null
+  }
+}
+
 export async function downloadBackupJson(): Promise<void> {
   const backup = await exportBackup()
+  try {
+    localStorage.setItem(BACKUP_KEY, nowIso())
+  } catch {
+    /* abaikan */
+  }
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
   saveBlob(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }), `cadangan-pintu-${stamp}.json`)
 }
@@ -233,6 +248,8 @@ export async function restoreFromJsonText(text: string): Promise<void> {
 }
 
 export async function downloadAttendanceCsv(): Promise<void> {
+  // papaparse dimuat hanya saat diperlukan (tetap tersedia offline lewat cache PWA)
+  const { default: Papa } = await import('papaparse')
   const [w, guests, tables, arrivals] = await Promise.all([
     db.wedding.get(WEDDING_ID),
     db.guests.toArray(),
