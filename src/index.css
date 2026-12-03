@@ -1,0 +1,113 @@
+/* =====================================================================
+   TEMA PERNIKAHAN - ubah warna di sini saja.
+   Seluruh aplikasi memakai variabel ini (dipetakan di tailwind.config.js).
+   Contoh palet lain ada di bagian bawah blok :root (tinggal salin ke atas).
+   Aturan: latar pastel harus selalu dipasangkan dengan teks gelap yang kontras.
+   ===================================================================== */
+:root {
+  /* Latar */
+  --bg-canvas: #FAF7F4;   /* latar halaman: gading hangat */
+  --bg-surface: #FFFFFF;  /* kartu */
+  --bg-subtle: #F4EDE8;   /* panel sekunder & meja terpilih: pasir/blush */
+  --border-soft: #EAE2DA; /* garis tepi kartu */
+
+  /* Aksi utama & status "Sudah Hadir": hijau sage */
+  --accent-primary-bg: #DCECE3;    /* tint */
+  --accent-primary-text: #23533E;  /* teks gelap terbaca di atas tint */
+  --accent-primary-solid: #4E8A6E; /* tombol utama (teks putih di atasnya) */
+
+  /* VIP & sorotan: dusty rose */
+  --accent-vip-bg: #F8E3E8;
+  --accent-vip-text: #8C2D46;
+
+  /* Peringatan (kelebihan kursi, duplikat): peach */
+  --accent-warning-bg: #FDF0DC;
+  --accent-warning-text: #8F4F10;
+
+  /* Teks */
+  --text-primary: #2A2725;
+  --text-secondary: #68615B;
+}
+
+/* --- Contoh palet lain (salin nilainya ke :root di atas) ---------------
+   Dusty Rose & Cream: canvas #FBF5F2, subtle #F6E9E6, primary-bg #F4DDE0,
+     primary-text #7A2A3E, primary-solid #B0526A
+   Lavender & Sand:    canvas #F9F7F3, subtle #EFEAF4, primary-bg #E6E0F2,
+     primary-text #3F3270, primary-solid #7261B0
+   ------------------------------------------------------------------- */
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-canvas font-sans text-ink antialiased;
+    overscroll-behavior: none;
+  }
+  button, [role='button'], select, input {
+    touch-action: manipulation;
+  }
+  :focus-visible {
+    outline: 3px solid var(--accent-primary-solid);
+    outline-offset: 2px;
+  }
+  input, select, textarea {
+    font: inherit;
+  }
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-line bg-surface shadow-soft;
+  }
+  .field {
+    @apply min-h-[52px] w-full rounded-xl border border-line bg-surface px-4 text-base text-ink placeholder:text-mute/70;
+  }
+  textarea.field {
+    @apply py-3;
+  }
+  .btn {
+    @apply inline-flex min-h-[48px] select-none items-center justify-center gap-2 rounded-xl px-5 text-base font-semibold transition-[transform,background-color,opacity] duration-150 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40;
+  }
+  .btn-primary {
+    @apply btn bg-primary-solid text-white hover:brightness-95;
+  }
+  .btn-soft {
+    @apply btn border border-line bg-surface text-ink hover:bg-subtle;
+  }
+  .btn-tint {
+    @apply btn bg-primary-bg text-primary-text hover:brightness-95;
+  }
+  .btn-danger {
+    @apply btn bg-vip-bg text-vip-text hover:brightness-95;
+  }
+  .pill {
+    @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-semibold;
+  }
+  .label {
+    @apply mb-1.5 block text-sm font-semibold text-ink;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@keyframes pop-in {
+  from { opacity: 0; transform: scale(0.96) translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.animate-pop { animation: pop-in 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.animate-fade { animation: fade-in 140ms ease-out; }
