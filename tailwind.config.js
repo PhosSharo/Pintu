@@ -1,5 +1,6 @@
 /** Semua warna dipetakan ke variabel CSS di src/index.css — ubah palet di sana. */
-const v = (name) => `var(--${name})`
+// color-mix mendukung modifier opasitas (mis. bg-ink/40) walau variabel berupa hex.
+const v = (name) => `color-mix(in srgb, var(--${name}) calc(<alpha-value> * 100%), transparent)`
 
 /** @type {import('tailwindcss').Config} */
 export default {
