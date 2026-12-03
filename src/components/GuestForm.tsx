@@ -37,7 +37,7 @@ export default function GuestForm({ guest, onClose }: { guest?: Guest; onClose: 
   }
 
   return (
-    <Modal title={guest ? 'Ubah Data Tamu' : 'Tambah Tamu'} onClose={onClose} wide>
+    <Modal title={guest ? 'Ubah Data Tamu' : 'Tambah Tamu'} onClose={onClose} wide dismissOnBackdrop={false}>
       <form
         className="space-y-5"
         onSubmit={(e) => {
@@ -60,12 +60,12 @@ export default function GuestForm({ guest, onClose }: { guest?: Guest; onClose: 
               </button>
             ))}
           </div>
-          <input id="g-title" className="field" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Atau ketik sendiri, contoh: Prof., Drs. H." />
+          <input id="g-title" name="gelar" autoComplete="off" className="field" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Atau ketik sendiri, contoh: Prof., Drs. H." />
         </div>
 
         <div>
           <label className="label" htmlFor="g-name">Nama Tamu</label>
-          <input id="g-name" className="field text-lg" value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Hendra Wijaya" autoFocus={!guest} required />
+          <input id="g-name" name="nama" autoComplete="off" className="field text-lg" value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Hendra Wijaya…" autoFocus={!guest} required />
           {similar.length > 0 && (
             <div className="mt-2 flex gap-3 rounded-xl bg-warn-bg p-3 text-warn-text" role="alert">
               <AlertTriangle size={22} className="mt-0.5 shrink-0" />
@@ -118,7 +118,7 @@ export default function GuestForm({ guest, onClose }: { guest?: Guest; onClose: 
               </button>
             ))}
           </div>
-          <input id="g-cat" className="field" value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Atau ketik kategori baru (otomatis tersimpan)" />
+          <input id="g-cat" name="kategori" autoComplete="off" className="field" value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Atau ketik kategori baru (otomatis tersimpan)" />
         </div>
 
         <div className="grid grid-cols-[auto_1fr] items-end gap-5">
@@ -133,7 +133,7 @@ export default function GuestForm({ guest, onClose }: { guest?: Guest; onClose: 
           </button>
           <div>
             <label className="label" htmlFor="g-note">Catatan</label>
-            <input id="g-note" className="field" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Contoh: butuh kursi dekat pintu" />
+            <input id="g-note" name="catatan" autoComplete="off" className="field" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Contoh: butuh kursi dekat pintu" />
           </div>
         </div>
 

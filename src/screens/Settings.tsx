@@ -5,6 +5,7 @@ import {
   deleteCategory,
   downloadAttendanceCsv,
   downloadBackupJson,
+  getLastBackupAt,
   loadDemoData,
   renameCategory,
   resetAllData,
@@ -38,6 +39,7 @@ export default function Settings() {
   const [pendingRestore, setPendingRestore] = useState<string | null>(null)
   const [confirmDemo, setConfirmDemo] = useState(false)
   const [confirmReset, setConfirmReset] = useState(false)
+  const [lastBackup, setLastBackup] = useState(getLastBackupAt)
 
   useEffect(() => {
     if (wedding) {
@@ -69,7 +71,7 @@ export default function Settings() {
           >
             <div>
               <label className="label" htmlFor="s-name">Nama Pernikahan</label>
-              <input id="s-name" className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Pernikahan Ayu & Bagas" />
+              <input id="s-name" name="nama-pernikahan" autoComplete="off" className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Pernikahan Ayu & Bagas" />
             </div>
             <div>
               <label className="label" htmlFor="s-date">Tanggal Acara</label>
@@ -147,13 +149,18 @@ export default function Settings() {
         <Section title="Cadangan & Pulihkan (JSON)" hint="Simpan salinan seluruh data ke berkas, atau pulihkan dari salinan sebelumnya. Disarankan sebelum hari acara.">
           <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => onRestoreFile(e.target.files?.[0])} />
           <div className="flex flex-wrap gap-3">
-            <button className="btn-tint" onClick={() => downloadBackupJson().then(() => toast('Cadangan diunduh'))}>
+            <button className="btn-tint" onClick={() => downloadBackupJson().then(() => { setLastBackup(getLastBackupAt()); toast('Cadangan diunduh') })}>
               <Download size={20} /> Unduh Cadangan
             </button>
             <button className="btn-soft" onClick={() => fileRef.current?.click()}>
               <Upload size={20} /> Pulihkan dari Berkas
             </button>
           </div>
+          <p className={`mt-4 rounded-xl px-4 py-2.5 text-base font-semibold ${lastBackup ? 'bg-primary-bg text-primary-text' : 'bg-warn-bg text-warn-text'}`}>
+            {lastBackup
+              ? `Cadangan terakhir: ${new Date(lastBackup).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}`
+              : 'Belum pernah mencadangkan data di tablet ini.'}
+          </p>
         </Section>
 
         <Section title="Ekspor Kehadiran (CSV)" hint="Daftar semua tamu, meja, jumlah undangan, total hadir, waktu hadir pertama, status walk-in, dan catatan. Dapat dibuka di Excel.">

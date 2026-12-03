@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useDeferredValue, useMemo, useState } from 'react'
 import { ArrowRightLeft, CheckCircle2, Pencil, Plus, Trash2, UserMinus, X } from 'lucide-react'
 import { assignGuest, deleteTable, saveTable, useGuests, useTables, useWedding, type Guest, type SeatTable } from '../data/repository'
 import { computeTableLoads, fullName, matchesQuery } from '../lib/guests'
@@ -12,6 +12,7 @@ export default function Tables() {
   const toast = useToast()
 
   const [query, setQuery] = useState('')
+  const deferredQuery = useDeferredValue(query)
   const [category, setCategory] = useState('')
   const [activeId, setActiveId] = useState<string | null>(null)
   const [editing, setEditing] = useState<SeatTable | 'new' | null>(null)
@@ -22,15 +23,19 @@ export default function Tables() {
   const active = loads.find((l) => l.table.id === activeId)
 
   const unassigned = useMemo(() => guests.filter((g) => !g.tableId), [guests])
-  const filtered = useMemo(() => unassigned.filter((g) => matchesQuery(g, query) && (!category || g.category === category)), [unassigned, query, category])
+  const filtered = useMemo(() => unassigned.filter((g) => matchesQuery(g, deferredQuery) && (!category || g.category === category)), [unassigned, deferredQuery, category])
   const unassignedPeople = unassigned.reduce((s, g) => s + g.peopleInvited, 0)
 
   const seat = async (g: Guest, tableId: string) => {
     const l = loads.find((x) => x.table.id === tableId)
     if (!l) return
+    const prev = g.tableId
     await assignGuest(g.id, tableId)
     const over = l.people + g.peopleInvited - l.table.capacity
-    toast(over > 0 ? `${fullName(g)} masuk ${l.table.name}. Kelebihan +${over} kursi` : `${fullName(g)} masuk ${l.table.name}`)
+    toast(over > 0 ? `${fullName(g)} masuk ${l.table.name}. Kelebihan +${over} kursi` : `${fullName(g)} masuk ${l.table.name}`, {
+      label: 'Batalkan',
+      run: () => assignGuest(g.id, prev),
+    })
   }
 
   return (
@@ -43,19 +48,19 @@ export default function Tables() {
             {unassigned.length} tamu, {unassignedPeople} orang
           </p>
         </div>
-        <SearchBar value={query} onChange={setQuery} placeholder="Cari tamu" />
+        <SearchBar value={query} onChange={setQuery} placeholder="Cari tamu…" />
         <select className="field" value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Filter kategori">
           <option value="">Semua Kategori</option>
           {(wedding?.customCategories ?? []).map((c) => (
             <option key={c}>{c}</option>
           ))}
         </select>
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pb-1">
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pb-1 [overscroll-behavior:contain]">
           {filtered.map((g) => (
             <button
               key={g.id}
               onClick={() => (active ? seat(g, active.table.id) : toast('Pilih meja di kanan dulu, lalu ketuk tamu'))}
-              className="flex min-h-[68px] w-full items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-left hover:bg-subtle active:scale-[0.99]"
+              className="cv-row flex min-h-[68px] w-full items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-left hover:bg-subtle active:scale-[0.99]"
             >
               <div className="min-w-0 flex-1">
                 <p className="truncate text-lg font-semibold">{fullName(g)}</p>
@@ -100,7 +105,7 @@ export default function Tables() {
           tables.length > 0 && <p className="rounded-2xl bg-subtle px-5 py-3 text-base text-mute">Ketuk sebuah meja untuk mulai memasukkan tamu dengan satu ketukan.</p>
         )}
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pb-2">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pb-2 [overscroll-behavior:contain]">
           {loads.map((l) => {
             const isActive = l.table.id === activeId
             return (
@@ -123,7 +128,7 @@ export default function Tables() {
                   )}
                 </button>
                 <div className="mx-5 h-2 overflow-hidden rounded-full bg-subtle" aria-hidden>
-                  <div className={`h-full rounded-full ${l.remaining < 0 ? 'bg-warn-text' : 'bg-primary-solid'}`} style={{ width: `${Math.min(100, (l.people / l.table.capacity) * 100)}%` }} />
+                  <div className={`h-full origin-left rounded-full transition-transform duration-200 ${l.remaining < 0 ? 'bg-warn-text' : 'bg-primary-solid'}`} style={{ transform: `scaleX(${Math.min(1, l.people / l.table.capacity)})` }} />
                 </div>
 
                 <ul className="space-y-2 px-5 pt-3">
@@ -136,7 +141,13 @@ export default function Tables() {
                       <button className="btn-soft !min-h-[44px] !px-4" onClick={() => setMoving(g)}>
                         <ArrowRightLeft size={18} /> Pindah
                       </button>
-                      <button className="btn-soft !min-h-[44px] !px-4" onClick={() => assignGuest(g.id, null)}>
+                      <button
+                        className="btn-soft !min-h-[44px] !px-4"
+                        onClick={async () => {
+                          await assignGuest(g.id, null)
+                          toast(`${fullName(g)} dilepas dari ${l.table.name}`, { label: 'Batalkan', run: () => assignGuest(g.id, l.table.id) })
+                        }}
+                      >
                         <UserMinus size={18} /> Lepas
                       </button>
                     </li>
@@ -208,7 +219,7 @@ function TableForm({ table, onClose }: { table?: SeatTable; onClose: () => void 
   const [name, setName] = useState(table?.name ?? '')
   const [capacity, setCapacity] = useState(table?.capacity ?? 10)
   return (
-    <Modal title={table ? 'Ubah Meja' : 'Tambah Meja'} onClose={onClose}>
+    <Modal title={table ? 'Ubah Meja' : 'Tambah Meja'} onClose={onClose} dismissOnBackdrop={false}>
       <form
         className="space-y-5"
         onSubmit={async (e) => {
@@ -221,7 +232,7 @@ function TableForm({ table, onClose }: { table?: SeatTable; onClose: () => void 
       >
         <div>
           <label className="label" htmlFor="t-name">Nama Meja</label>
-          <input id="t-name" className="field text-lg" value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Meja 1, VIP A, Keluarga 2" autoFocus required />
+          <input id="t-name" name="nama-meja" autoComplete="off" className="field text-lg" value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Meja 1, VIP A, Keluarga 2" autoFocus required />
         </div>
         <div>
           <span className="label">Kapasitas (kursi)</span>

@@ -46,7 +46,7 @@ export default function CsvImportModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Modal title="Impor Tamu dari CSV" onClose={onClose} wide>
+    <Modal title="Impor Tamu dari CSV" onClose={onClose} wide dismissOnBackdrop={false}>
       <div className="space-y-5">
         <p className="text-base text-mute">
           Pilih berkas CSV dari Excel atau Google Sheets. Pemisah koma atau titik koma dikenali otomatis. Kolom yang didukung: nama, gelar/sapaan, jumlah/pax/orang, kategori/grup, vip, catatan, meja.
