@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { AlertTriangle, Eye, EyeOff, LogIn } from 'lucide-react'
+import { DEFAULT_WEDDING_NAME, useWedding } from '../data/repository'
 import { login, useAuthed } from '../lib/auth'
 import { RingsIcon } from '../icons'
 
@@ -10,6 +11,7 @@ export default function LoginGate({ children }: { children: ReactNode }) {
 }
 
 function LoginScreen() {
+  const wedding = useWedding()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [show, setShow] = useState(false)
@@ -27,8 +29,10 @@ function LoginScreen() {
           <span className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-3xl bg-primary-bg text-primary-text">
             <RingsIcon size={36} />
           </span>
-          <h1 className="font-display text-4xl font-semibold">Pintu</h1>
-          <p className="mt-1 text-base text-mute">Penataan tamu dan check-in resepsi pernikahan</p>
+          <h1 className="font-display text-4xl font-semibold" translate="no">
+            {wedding?.name ?? DEFAULT_WEDDING_NAME}
+          </h1>
+          <p className="mt-1 text-base text-mute">Pintu · Penataan tamu dan check-in resepsi pernikahan</p>
         </div>
 
         <form onSubmit={submit} className="card space-y-5 p-7" noValidate>

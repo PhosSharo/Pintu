@@ -1,6 +1,6 @@
 import { useCallback, useState, useSyncExternalStore } from 'react'
 import { HardDrive, LayoutGrid, Settings as SettingsIcon, Users, WifiOff } from 'lucide-react'
-import { useWedding } from './data/repository'
+import { DEFAULT_WEDDING_NAME, useWedding } from './data/repository'
 import { formatDate } from './lib/guests'
 import { GateIcon, RingsIcon, RoundTableIcon } from './icons'
 import { ToastProvider } from './components/ui'
@@ -67,7 +67,7 @@ export default function App() {
             </span>
             <div className="min-w-0">
               <h1 className="truncate font-display text-2xl font-semibold leading-tight" translate="no">
-                {wedding?.name ?? 'Memuat…'}
+                {wedding?.name ?? DEFAULT_WEDDING_NAME}
               </h1>
               <p className="flex items-center gap-2 truncate text-sm text-mute">
                 {wedding ? formatDate(wedding.date) : ''}

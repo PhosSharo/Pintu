@@ -1,6 +1,6 @@
 import { useDeferredValue, useMemo, useState } from 'react'
 import { Crown, LayoutGrid, List, Printer } from 'lucide-react'
-import { useArrivals, useGuests, useTables, useWedding } from '../../data/repository'
+import { DEFAULT_WEDDING_NAME, useArrivals, useGuests, useTables, useWedding } from '../../data/repository'
 import { computeStats, formatDate, matchesQuery } from '../../lib/guests'
 import { SearchBar } from '../../components/ui'
 import TableBoardView from './TableBoardView'
@@ -57,7 +57,7 @@ export default function OverviewScreen({ onManageTable }: { onManageTable: (tabl
       <div className="print-only border-b-2 border-ink pb-3">
         <div className="flex items-baseline justify-between gap-4">
           <div>
-            <h1 className="font-display text-2xl font-bold text-ink">{wedding?.name ?? 'Ringkasan Pernikahan'}</h1>
+            <h1 className="font-display text-2xl font-bold text-ink">{wedding?.name ?? DEFAULT_WEDDING_NAME}</h1>
             <p className="text-sm text-mute">{wedding ? formatDate(wedding.date) : ''}</p>
           </div>
           <p className="text-right text-xs font-semibold tabular-nums text-ink">

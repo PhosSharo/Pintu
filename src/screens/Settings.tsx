@@ -72,7 +72,7 @@ export default function Settings() {
           >
             <div>
               <label className="label" htmlFor="s-name">Nama Pernikahan</label>
-              <input id="s-name" name="nama-pernikahan" autoComplete="off" className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Pernikahan Ayu & Bagas" />
+              <input id="s-name" name="nama-pernikahan" autoComplete="off" className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Pernikahan Shefa & Adel" />
             </div>
             <div>
               <label className="label" htmlFor="s-date">Tanggal Acara</label>

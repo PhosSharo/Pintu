@@ -14,12 +14,13 @@ import {
   restoreBackup,
   WEDDING_ID,
   DEFAULT_CATEGORIES,
+  DEFAULT_WEDDING_NAME,
 } from './db'
 import { DEMO_GUESTS, DEMO_TABLES, DEMO_WEDDING_NAME } from './demo'
 import type { Arrival, Guest, GuestInput, SeatTable, Wedding } from './types'
 
 export type { Arrival, Guest, GuestInput, SeatTable, Wedding } from './types'
-export { initDatabase, DEFAULT_CATEGORIES }
+export { initDatabase, DEFAULT_CATEGORIES, DEFAULT_WEDDING_NAME }
 
 /* ------------------------------ Hook baca ------------------------------ */
 
@@ -278,7 +279,7 @@ export async function downloadAttendanceCsv(): Promise<void> {
       }
     })
   const csv = '\uFEFF' + Papa.unparse(rows)
-  const slug = (w?.name ?? 'pernikahan').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+  const slug = (w?.name ?? DEFAULT_WEDDING_NAME).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
   saveBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `kehadiran-${slug}.csv`)
 }
 

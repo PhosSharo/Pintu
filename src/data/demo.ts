@@ -1,6 +1,6 @@
 /** Data contoh: 25 tamu resepsi pernikahan Indonesia dan 5 meja. */
 
-export const DEMO_WEDDING_NAME = 'Pernikahan Ayu & Bagas'
+export const DEMO_WEDDING_NAME = 'Pernikahan Shefa & Adel'
 
 export const DEMO_TABLES = [
   { name: 'VIP A', capacity: 8 },

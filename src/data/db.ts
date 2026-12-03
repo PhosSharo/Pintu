@@ -30,6 +30,7 @@ export const WEDDING_ID = 'wedding'
 export const nowIso = () => new Date().toISOString()
 export const newId = () => crypto.randomUUID()
 
+export const DEFAULT_WEDDING_NAME = 'Pernikahan Shefa & Adel'
 export const DEFAULT_CATEGORIES = ['Keluarga Pria', 'Keluarga Wanita', 'Rekan Kerja', 'Teman', 'Tetangga']
 
 function todayDate() {
@@ -50,12 +51,14 @@ export async function initDatabase(): Promise<void> {
     const t = nowIso()
     await db.wedding.put({
       id: WEDDING_ID,
-      name: 'Pernikahan Kita',
+      name: DEFAULT_WEDDING_NAME,
       date: todayDate(),
       customCategories: [...DEFAULT_CATEGORIES],
       createdAt: t,
       updatedAt: t,
     })
+  } else if (existing.name === 'Pernikahan Kita' || existing.name === 'Pernikahan Ayu & Bagas') {
+    await db.wedding.update(WEDDING_ID, { name: DEFAULT_WEDDING_NAME, updatedAt: nowIso() })
   }
 }
 
