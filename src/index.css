@@ -217,12 +217,21 @@
 
   .floor-viewport {
     overflow: visible !important;
+    min-height: 640px !important;
     border: 1px solid #C8BFB5 !important;
     box-shadow: none !important;
     background: #FFFFFF !important;
   }
 
+  .floor-camera {
+    transform: translate(var(--print-tx, 0px), var(--print-ty, 0px)) scale(var(--print-scale, 1)) !important;
+    transform-origin: 0 0 !important;
+  }
+
   .floor-stage {
     background-image: none !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
   }
 }

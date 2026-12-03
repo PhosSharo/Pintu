@@ -1,20 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowLeftRight,
-  Circle,
   Crown,
   DoorOpen,
+  Hand,
   LayoutGrid,
-  Lock,
-  Minus,
-  Move,
+  Maximize2,
+  MousePointer2,
   Plus,
   Printer,
-  RectangleHorizontal,
-  RotateCcw,
+  Search,
+  Shapes,
   Sparkles,
   Tag,
-  Trash2,
+  Users,
   Utensils,
   X,
   ZoomIn,
@@ -23,14 +21,16 @@ import {
 import {
   DEFAULT_WEDDING_NAME,
   addFloorBlock,
+  assignGuest,
   autoArrangeTables,
   deleteFloorBlock,
+  deleteTable,
   ensureTablePositions,
   gridPositionForIndex,
+  saveTable,
   snapToGrid,
   updateFloorBlock,
   updateTablePosition,
-  updateTableShape,
   useArrivals,
   useFloorBlocks,
   useGuests,
@@ -38,17 +38,40 @@ import {
   useWedding,
   type FloorBlock,
   type FloorBlockKind,
+  type Guest,
+  type SeatTable,
 } from '../../data/repository'
-import { computeStats, formatDate } from '../../lib/guests'
-import { ConfirmDialog, EmptyState, useToast } from '../../components/ui'
+import { computeStats, formatDate, fullName, matchesQuery } from '../../lib/guests'
+import { ConfirmDialog, useToast } from '../../components/ui'
 import { SeatLegend, type BoardMode } from '../overview/SeatDots'
 import TableInspectModal, { type InspectTarget } from '../overview/TableInspectModal'
 import FloorTableNode, { getTableNodeSize } from './FloorTableNode'
-import FloorBlockNode from './FloorBlockNode'
+import FloorBlockNode, { type ResizeHandleDir } from './FloorBlockNode'
+import SelectionToolbar from './SelectionToolbar'
+import UnassignedGuestDrawer, { type DraggingGuestState } from './UnassignedGuestDrawer'
 
+type ToolMode = 'select' | 'hand'
 type SelectedItem = { type: 'table'; id: string } | { type: 'block'; id: string } | null
 
-const ZOOM_STEPS = [0.6, 0.75, 0.9, 1, 1.15, 1.3, 1.5]
+interface SnapGuide {
+  axis: 'x' | 'y'
+  pos: number
+  from: number
+  to: number
+}
+
+interface BoxRect {
+  key: string
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+const MIN_ZOOM = 0.4
+const MAX_ZOOM = 1.75
+const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(z * 100) / 100))
+const snap8 = (v: number) => Math.round(v / 8) * 8
 
 const BLOCK_PRESETS: {
   label: string
@@ -57,31 +80,81 @@ const BLOCK_PRESETS: {
   height: number
   Icon: React.ComponentType<{ size?: number }>
 }[] = [
-  { label: 'Pelaminan', kind: 'stage', width: 384, height: 96, Icon: Crown },
+  { label: 'Pelaminan', kind: 'stage', width: 400, height: 96, Icon: Crown },
   { label: 'Pintu Masuk', kind: 'entrance', width: 240, height: 64, Icon: DoorOpen },
   { label: 'Panggung', kind: 'stage', width: 320, height: 96, Icon: Sparkles },
   { label: 'Prasmanan', kind: 'catering', width: 160, height: 320, Icon: Utensils },
-  { label: 'Label Teks', kind: 'label', width: 224, height: 56, Icon: Tag },
+  { label: 'Label Area', kind: 'label', width: 224, height: 56, Icon: Tag },
 ]
 
-const BLOCK_SIZE_PRESETS: { id: string; label: string; width: number; height: number }[] = [
-  { id: 's', label: 'Kecil', width: 176, height: 56 },
-  { id: 'm', label: 'Sedang', width: 272, height: 80 },
-  { id: 'l', label: 'Besar', width: 400, height: 112 },
-]
+/** Hitung tempelan magnet (smart alignment guides ala Figma) terhadap tepi & titik tengah objek lain. */
+function computeSmartSnap(
+  movingX: number,
+  movingY: number,
+  w: number,
+  h: number,
+  others: BoxRect[],
+  threshold = 7,
+): { x: number; y: number; guides: SnapGuide[] } {
+  let snappedX = snap8(movingX)
+  let snappedY = snap8(movingY)
+  const guides: SnapGuide[] = []
 
-interface DragSession {
-  pointerId: number
-  type: 'table' | 'block'
-  id: string
-  startClientX: number
-  startClientY: number
-  origX: number
-  origY: number
-  currentX: number
-  currentY: number
-  moved: boolean
-  el: HTMLDivElement
+  let bestDx = threshold + 1
+  let matchXGuide: SnapGuide | null = null
+  const myXPoints = [
+    { offset: 0, val: movingX },
+    { offset: w / 2, val: movingX + w / 2 },
+    { offset: w, val: movingX + w },
+  ]
+
+  let bestDy = threshold + 1
+  let matchYGuide: SnapGuide | null = null
+  const myYPoints = [
+    { offset: 0, val: movingY },
+    { offset: h / 2, val: movingY + h / 2 },
+    { offset: h, val: movingY + h },
+  ]
+
+  for (const ob of others) {
+    const obXPoints = [ob.x, ob.x + ob.w / 2, ob.x + ob.w]
+    for (const mp of myXPoints) {
+      for (const tx of obXPoints) {
+        const diff = Math.abs(mp.val - tx)
+        if (diff < bestDx) {
+          bestDx = diff
+          snappedX = Math.round(tx - mp.offset)
+          matchXGuide = {
+            axis: 'x',
+            pos: tx,
+            from: Math.min(movingY, ob.y) - 24,
+            to: Math.max(movingY + h, ob.y + ob.h) + 24,
+          }
+        }
+      }
+    }
+
+    const obYPoints = [ob.y, ob.y + ob.h / 2, ob.y + ob.h]
+    for (const mp of myYPoints) {
+      for (const ty of obYPoints) {
+        const diff = Math.abs(mp.val - ty)
+        if (diff < bestDy) {
+          bestDy = diff
+          snappedY = Math.round(ty - mp.offset)
+          matchYGuide = {
+            axis: 'y',
+            pos: ty,
+            from: Math.min(snappedX, ob.x) - 24,
+            to: Math.max(snappedX + w, ob.x + ob.w) + 24,
+          }
+        }
+      }
+    }
+  }
+
+  if (matchXGuide) guides.push(matchXGuide)
+  if (matchYGuide) guides.push(matchYGuide)
+  return { x: snappedX, y: snappedY, guides }
 }
 
 export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tableId: string | null) => void }) {
@@ -92,41 +165,113 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
   const arrivals = useArrivals()
   const toast = useToast()
 
-  const [editMode, setEditMode] = useState(false)
+  const [tool, setTool] = useState<ToolMode>('select')
   const [boardMode, setBoardMode] = useState<BoardMode>('rencana')
+  const [pan, setPan] = useState({ x: 48, y: 56 })
   const [zoom, setZoom] = useState(1)
   const [selected, setSelected] = useState<SelectedItem>(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [guestDrawerOpen, setGuestDrawerOpen] = useState(false)
+  const [blockMenuOpen, setBlockMenuOpen] = useState(false)
+  const [draggingGuest, setDraggingGuest] = useState<DraggingGuestState | null>(null)
+  const [guides, setGuides] = useState<SnapGuide[]>([])
   const [inspectingTableId, setInspectingTableId] = useState<string | 'unassigned' | null>(null)
   const [confirmArrange, setConfirmArrange] = useState(false)
+  const [deletingTable, setDeletingTable] = useState<SeatTable | null>(null)
 
-  // Posisi optimis sesaat setelah lepas geser agar tidak berkedip menunggu IndexedDB
-  const [optimisticPos, setOptimisticPos] = useState<Record<string, { x: number; y: number }>>({})
+  // Posisi & ukuran sementara saat sedang menggeser / menarik ukuran agar mulus tanpa kedip
+  const [liveOverrides, setLiveOverrides] = useState<
+    Record<string, { x: number; y: number; width?: number; height?: number }>
+  >({})
 
-  const viewportRef = useRef<HTMLDivElement>(null)
-  const dragRef = useRef<DragSession | null>(null)
+  const canvasRef = useRef<HTMLDivElement>(null)
+  const didInitialFit = useRef(false)
   const suppressClickRef = useRef(false)
 
-  // Pastikan setiap meja yang belum punya x/y disimpan ke slot grid otomatis
+  // Simpan sesi interaksi aktif (geser item, tarik ukuran blok, atau geser kanvas)
+  const interactionRef = useRef<
+    | {
+        kind: 'move'
+        pointerId: number
+        itemType: 'table' | 'block'
+        id: string
+        startClientX: number
+        startClientY: number
+        origX: number
+        origY: number
+        w: number
+        h: number
+        curX: number
+        curY: number
+        moved: boolean
+        others: BoxRect[]
+      }
+    | {
+        kind: 'resize'
+        pointerId: number
+        id: string
+        dir: ResizeHandleDir
+        startClientX: number
+        startClientY: number
+        origX: number
+        origY: number
+        origW: number
+        origH: number
+        curX: number
+        curY: number
+        curW: number
+        curH: number
+      }
+    | {
+        kind: 'pan'
+        pointerId: number
+        startClientX: number
+        startClientY: number
+        origPanX: number
+        origPanY: number
+        moved: boolean
+      }
+    | null
+  >(null)
+
+  // Pelacak dua jari untuk cubit-zoom (pinch-to-zoom) pada tablet
+  const touchPointsRef = useRef<Map<number, { x: number; y: number }>>(new Map())
+  const pinchRef = useRef<{ dist: number; midX: number; midY: number; zoom: number; panX: number; panY: number } | null>(null)
+
+  // Pastikan meja yang belum punya koordinat langsung diberi slot grid rapi
   const hasUnpositioned = tables.some((t) => typeof t.x !== 'number' || typeof t.y !== 'number')
   useEffect(() => {
-    if (hasUnpositioned) {
-      void ensureTablePositions()
-    }
+    if (hasUnpositioned) void ensureTablePositions()
   }, [hasUnpositioned, tables.length])
 
-  // Bersihkan posisi optimis begitu nilai dari IndexedDB sudah sama
+  // Bersihkan override lokal ketika IndexedDB sudah menyamai nilainya
   useEffect(() => {
-    setOptimisticPos((prev) => {
+    setLiveOverrides((prev) => {
       const keys = Object.keys(prev)
       if (!keys.length) return prev
+      if (interactionRef.current) return prev
       const next = { ...prev }
       let changed = false
       for (const k of keys) {
         const [kind, id] = k.split(':')
-        const item = kind === 'table' ? tables.find((t) => t.id === id) : blocks.find((b) => b.id === id)
-        if (!item || (item.x === next[k].x && item.y === next[k].y)) {
-          delete next[k]
-          changed = true
+        if (kind === 'table') {
+          const t = tables.find((x) => x.id === id)
+          if (!t || (t.x === next[k].x && t.y === next[k].y)) {
+            delete next[k]
+            changed = true
+          }
+        } else {
+          const b = blocks.find((x) => x.id === id)
+          if (
+            !b ||
+            (b.x === next[k].x &&
+              b.y === next[k].y &&
+              (next[k].width === undefined || b.width === next[k].width) &&
+              (next[k].height === undefined || b.height === next[k].height))
+          ) {
+            delete next[k]
+            changed = true
+          }
         }
       }
       return changed ? next : prev
@@ -135,9 +280,9 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
 
   const stats = useMemo(() => computeStats(guests, arrivals), [guests, arrivals])
 
-  const { tableMetrics, unassignedSummary, totalCapacity, seatedPeople } = useMemo(() => {
-    const byTable = new Map<string, typeof guests>()
-    const unassigned: typeof guests = []
+  const { tableMetrics, unassignedGuests, unassignedPeople, totalCapacity, seatedPeople } = useMemo(() => {
+    const byTable = new Map<string, Guest[]>()
+    const unassigned: Guest[] = []
     let seated = 0
     for (const g of guests) {
       if (!g.tableId) {
@@ -152,7 +297,7 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
 
     const metrics = new Map<
       string,
-      { guests: typeof guests; planned: number; arrived: number; stillExpected: number; hasVip: boolean }
+      { guests: Guest[]; planned: number; arrived: number; stillExpected: number; hasVip: boolean }
     >()
     for (const t of tables) {
       const mine = byTable.get(t.id) ?? []
@@ -170,160 +315,500 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
       metrics.set(t.id, { guests: mine, planned, arrived, stillExpected, hasVip })
     }
 
-    let uPlanned = 0
-    let uArrived = 0
-    let uExpected = 0
-    for (const g of unassigned) {
-      const a = stats.arrivedByGuest.get(g.id) ?? 0
-      uPlanned += g.peopleInvited
-      uArrived += a
-      uExpected += Math.max(0, g.peopleInvited - a)
-    }
-
     return {
       tableMetrics: metrics,
-      unassignedSummary: { guests: unassigned, plannedPeople: uPlanned, arrivedPeople: uArrived, stillExpected: uExpected },
+      unassignedGuests: unassigned,
+      unassignedPeople: unassigned.reduce((s, g) => s + g.peopleInvited, 0),
       totalCapacity: tables.reduce((s, t) => s + t.capacity, 0),
       seatedPeople: seated,
     }
   }, [guests, tables, stats.arrivedByGuest])
 
-  // Koordinat terhitung untuk seluruh meja & blok (termasuk fallback sinkron bila x/y belum tersimpan)
   const resolvedTables = useMemo(() => {
     return tables.map((t, idx) => {
-      const opt = optimisticPos[`table:${t.id}`]
+      const ov = liveOverrides[`table:${t.id}`]
       const fallback = gridPositionForIndex(idx)
-      const x = opt?.x ?? (typeof t.x === 'number' ? t.x : fallback.x)
-      const y = opt?.y ?? (typeof t.y === 'number' ? t.y : fallback.y)
-      return { table: t, x, y }
+      const x = ov?.x ?? (typeof t.x === 'number' ? t.x : fallback.x)
+      const y = ov?.y ?? (typeof t.y === 'number' ? t.y : fallback.y)
+      const sz = getTableNodeSize(t.shape)
+      return { table: t, x, y, w: sz.w, h: sz.h }
     })
-  }, [tables, optimisticPos])
+  }, [tables, liveOverrides])
 
   const resolvedBlocks = useMemo(() => {
     return blocks.map((b) => {
-      const opt = optimisticPos[`block:${b.id}`]
-      return { block: b, x: opt?.x ?? b.x, y: opt?.y ?? b.y }
+      const ov = liveOverrides[`block:${b.id}`]
+      return {
+        block: b,
+        x: ov?.x ?? b.x,
+        y: ov?.y ?? b.y,
+        w: ov?.width ?? b.width,
+        h: ov?.height ?? b.height,
+      }
     })
-  }, [blocks, optimisticPos])
+  }, [blocks, liveOverrides])
 
-  // Ukuran kanvas menyesuaikan posisi terjauh agar meja ke-30+ tetap leluasa digeser
-  const canvasSize = useMemo(() => {
-    let maxRight = 1120
-    let maxBottom = 720
-    for (const { table, x, y } of resolvedTables) {
-      const sz = getTableNodeSize(table.shape)
-      maxRight = Math.max(maxRight, x + sz.w + 160)
-      maxBottom = Math.max(maxBottom, y + sz.h + 160)
+  // Kotak batas ruangan (artboard putih) otomatis membingkai semua meja & blok dengan rapi
+  const roomBounds = useMemo(() => {
+    if (resolvedTables.length === 0 && resolvedBlocks.length === 0) {
+      return { minX: 0, minY: 0, maxX: 1080, maxY: 680, width: 1080, height: 680 }
     }
-    for (const { block, x, y } of resolvedBlocks) {
-      maxRight = Math.max(maxRight, x + block.width + 160)
-      maxBottom = Math.max(maxBottom, y + block.height + 160)
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    for (const t of resolvedTables) {
+      minX = Math.min(minX, t.x)
+      minY = Math.min(minY, t.y)
+      maxX = Math.max(maxX, t.x + t.w)
+      maxY = Math.max(maxY, t.y + t.h)
     }
-    return { width: snapToGrid(maxRight), height: snapToGrid(maxBottom) }
+    for (const b of resolvedBlocks) {
+      minX = Math.min(minX, b.x)
+      minY = Math.min(minY, b.y)
+      maxX = Math.max(maxX, b.x + b.w)
+      maxY = Math.max(maxY, b.y + b.h)
+    }
+    const pad = 64
+    const rx = Math.floor((minX - pad) / 16) * 16
+    const ry = Math.floor((minY - pad) / 16) * 16
+    const rw = Math.max(880, Math.ceil((maxX + pad - rx) / 16) * 16)
+    const rh = Math.max(580, Math.ceil((maxY + pad - ry) / 16) * 16)
+    return { minX: rx, minY: ry, maxX: rx + rw, maxY: ry + rh, width: rw, height: rh }
   }, [resolvedTables, resolvedBlocks])
 
-  // Penanganan geser halus berbasis Pointer Events + setPointerCapture (tanpa setState per frame)
-  const startDrag = (type: 'table' | 'block', id: string, origX: number, origY: number) => (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!editMode) return
-    if (e.button !== 0 && e.pointerType === 'mouse') return
-    if (dragRef.current) return // Abaikan sentuhan jari kedua saat sedang menggeser
+  // Sesuaikan kamera agar seluruh ruangan masuk pas di tengah layar
+  const fitToScreen = useCallback(() => {
+    const el = canvasRef.current
+    if (!el) return
+    const vw = el.clientWidth - (guestDrawerOpen ? 300 : 0)
+    const vh = el.clientHeight
+    const padX = 48
+    const padY = 128
+    const availW = Math.max(320, vw - padX * 2)
+    const availH = Math.max(240, vh - padY)
+    const nextZoom = clampZoom(Math.min(1.1, availW / roomBounds.width, availH / roomBounds.height))
+    const offsetLeft = guestDrawerOpen ? 296 : 0
+    const nextPanX = Math.round(offsetLeft + (vw - roomBounds.width * nextZoom) / 2 - roomBounds.minX * nextZoom)
+    const nextPanY = Math.round(56 + (vh - 112 - roomBounds.height * nextZoom) / 2 - roomBounds.minY * nextZoom)
+    setZoom(nextZoom)
+    setPan({ x: nextPanX, y: nextPanY })
+  }, [roomBounds, guestDrawerOpen])
 
-    e.stopPropagation()
-    const el = e.currentTarget
-    el.setPointerCapture(e.pointerId)
+  // Otomatis paskan ke layar pertama kali denah terisi
+  useEffect(() => {
+    if (didInitialFit.current) return
+    if (tables.length > 0 || blocks.length > 0) {
+      didInitialFit.current = true
+      requestAnimationFrame(() => fitToScreen())
+    }
+  }, [tables.length, blocks.length, fitToScreen])
 
-    dragRef.current = {
+  // Pintasan papan ketik ala Figma (V, H, Escape, Delete)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (e.key === 'Escape') {
+        setSelected(null)
+        setBlockMenuOpen(false)
+      } else if (e.key === 'v' || e.key === 'V') {
+        setTool('select')
+      } else if (e.key === 'h' || e.key === 'H') {
+        setTool('hand')
+        setSelected(null)
+      } else if (e.key === '0') {
+        fitToScreen()
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selected) {
+        if (selected.type === 'block') {
+          const b = blocks.find((x) => x.id === selected.id)
+          if (b) void handleDeleteBlock(b)
+        } else {
+          const t = tables.find((x) => x.id === selected.id)
+          if (t) setDeletingTable(t)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  // Pencarian cepat di atas denah: sorot meja yang cocok
+  const matchingTableIds = useMemo(() => {
+    const q = searchQuery.trim()
+    if (!q) return null
+    const set = new Set<string>()
+    for (const t of tables) {
+      const m = tableMetrics.get(t.id)
+      const nameMatches = matchesQuery(
+        { id: '', name: t.name, peopleInvited: 1, tableId: null, isVip: false, note: '', isWalkIn: false, createdAt: '', updatedAt: '' },
+        q,
+      )
+      if (nameMatches || m?.guests.some((g) => matchesQuery(g, q, t.name))) {
+        set.add(t.id)
+      }
+    }
+    return set
+  }, [searchQuery, tables, tableMetrics])
+
+  // Zoom mengarah ke titik kursor/tengah
+  const zoomAroundPoint = (nextZoomRaw: number, clientX: number, clientY: number) => {
+    const el = canvasRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const px = clientX - rect.left
+    const py = clientY - rect.top
+    setZoom((prevZoom) => {
+      const nextZoom = clampZoom(nextZoomRaw)
+      const worldX = (px - pan.x) / prevZoom
+      const worldY = (py - pan.y) / prevZoom
+      setPan({
+        x: Math.round(px - worldX * nextZoom),
+        y: Math.round(py - worldY * nextZoom),
+      })
+      return nextZoom
+    })
+  }
+
+  const stepZoom = (delta: number) => {
+    const el = canvasRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    zoomAroundPoint(zoom + delta, rect.left + rect.width / 2, rect.top + rect.height / 2)
+  }
+
+  // Wheel / Trackpad: geser 2 jari untuk pan, Ctrl/pinch untuk zoom ke arah kursor
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    if (e.ctrlKey || e.metaKey) {
+      const factor = e.deltaY < 0 ? 1.08 : 0.92
+      zoomAroundPoint(zoom * factor, e.clientX, e.clientY)
+    } else {
+      setPan((p) => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }))
+    }
+  }
+
+  const collectOtherRects = (excludeKey: string): BoxRect[] => {
+    const list: BoxRect[] = []
+    for (const t of resolvedTables) {
+      const k = `table:${t.table.id}`
+      if (k !== excludeKey) list.push({ key: k, x: t.x, y: t.y, w: t.w, h: t.h })
+    }
+    for (const b of resolvedBlocks) {
+      const k = `block:${b.block.id}`
+      if (k !== excludeKey) list.push({ key: k, x: b.x, y: b.y, w: b.w, h: b.h })
+    }
+    return list
+  }
+
+  const startMoveItem =
+    (itemType: 'table' | 'block', id: string, origX: number, origY: number, w: number, h: number) =>
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      setBlockMenuOpen(false)
+      if (tool !== 'select') return
+      if (e.button !== 0 && e.pointerType === 'mouse') return
+      if (interactionRef.current) return
+
+      e.stopPropagation()
+      canvasRef.current?.setPointerCapture(e.pointerId)
+      setSelected({ type: itemType, id })
+
+      interactionRef.current = {
+        kind: 'move',
+        pointerId: e.pointerId,
+        itemType,
+        id,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        origX,
+        origY,
+        w,
+        h,
+        curX: origX,
+        curY: origY,
+        moved: false,
+        others: collectOtherRects(`${itemType}:${id}`),
+      }
+    }
+
+  const startResizeBlock =
+    (block: FloorBlock, x: number, y: number, w: number, h: number) =>
+    (dir: ResizeHandleDir, e: React.PointerEvent<HTMLDivElement>) => {
+      if (tool !== 'select') return
+      e.stopPropagation()
+      canvasRef.current?.setPointerCapture(e.pointerId)
+      setSelected({ type: 'block', id: block.id })
+
+      interactionRef.current = {
+        kind: 'resize',
+        pointerId: e.pointerId,
+        id: block.id,
+        dir,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        origX: x,
+        origY: y,
+        origW: w,
+        origH: h,
+        curX: x,
+        curY: y,
+        curW: w,
+        curH: h,
+      }
+    }
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    setBlockMenuOpen(false)
+
+    // Lacak multi-sentuh untuk pinch-zoom dua jari
+    if (e.pointerType === 'touch') {
+      touchPointsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (touchPointsRef.current.size === 2) {
+        interactionRef.current = null
+        setGuides([])
+        const pts = [...touchPointsRef.current.values()]
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
+        const midX = (pts[0].x + pts[1].x) / 2
+        const midY = (pts[0].y + pts[1].y) / 2
+        pinchRef.current = { dist: Math.max(20, dist), midX, midY, zoom, panX: pan.x, panY: pan.y }
+        e.currentTarget.setPointerCapture(e.pointerId)
+        return
+      }
+    }
+
+    if (e.button !== 0 && e.button !== 1 && e.pointerType === 'mouse') return
+    if (interactionRef.current) return
+
+    e.currentTarget.setPointerCapture(e.pointerId)
+    interactionRef.current = {
+      kind: 'pan',
       pointerId: e.pointerId,
-      type,
-      id,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      origX,
-      origY,
-      currentX: origX,
-      currentY: origY,
+      origPanX: pan.x,
+      origPanY: pan.y,
       moved: false,
-      el,
     }
-    setSelected({ type, id })
   }
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const sess = dragRef.current
+    if (e.pointerType === 'touch' && touchPointsRef.current.has(e.pointerId)) {
+      touchPointsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (touchPointsRef.current.size === 2 && pinchRef.current && canvasRef.current) {
+        const pts = [...touchPointsRef.current.values()]
+        const dist = Math.max(20, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y))
+        const midX = (pts[0].x + pts[1].x) / 2
+        const midY = (pts[0].y + pts[1].y) / 2
+        const p = pinchRef.current
+        const nextZoom = clampZoom(p.zoom * (dist / p.dist))
+        const rect = canvasRef.current.getBoundingClientRect()
+        const startLocalX = p.midX - rect.left
+        const startLocalY = p.midY - rect.top
+        const curLocalX = midX - rect.left
+        const curLocalY = midY - rect.top
+        const worldX = (startLocalX - p.panX) / p.zoom
+        const worldY = (startLocalY - p.panY) / p.zoom
+        setZoom(nextZoom)
+        setPan({
+          x: Math.round(curLocalX - worldX * nextZoom),
+          y: Math.round(curLocalY - worldY * nextZoom),
+        })
+        return
+      }
+    }
+
+    const sess = interactionRef.current
     if (!sess || e.pointerId !== sess.pointerId) return
 
-    const rawDist = Math.hypot(e.clientX - sess.startClientX, e.clientY - sess.startClientY)
-    if (!sess.moved && rawDist < 6) return
-    sess.moved = true
+    if (sess.kind === 'pan') {
+      const dx = e.clientX - sess.startClientX
+      const dy = e.clientY - sess.startClientY
+      if (!sess.moved && Math.hypot(dx, dy) < 4) return
+      sess.moved = true
+      setPan({ x: Math.round(sess.origPanX + dx), y: Math.round(sess.origPanY + dy) })
+      return
+    }
 
-    const dx = (e.clientX - sess.startClientX) / zoom
-    const dy = (e.clientY - sess.startClientY) / zoom
-    const nextX = snapToGrid(sess.origX + dx)
-    const nextY = snapToGrid(sess.origY + dy)
-    sess.currentX = nextX
-    sess.currentY = nextY
-    sess.el.style.transform = `translate3d(${nextX - sess.origX}px, ${nextY - sess.origY}px, 0)`
+    if (sess.kind === 'move') {
+      const rawDist = Math.hypot(e.clientX - sess.startClientX, e.clientY - sess.startClientY)
+      if (!sess.moved && rawDist < 5) return
+      sess.moved = true
+
+      const dx = (e.clientX - sess.startClientX) / zoom
+      const dy = (e.clientY - sess.startClientY) / zoom
+      const snapped = computeSmartSnap(sess.origX + dx, sess.origY + dy, sess.w, sess.h, sess.others)
+      sess.curX = snapped.x
+      sess.curY = snapped.y
+      setGuides(snapped.guides)
+      setLiveOverrides((prev) => ({
+        ...prev,
+        [`${sess.itemType}:${sess.id}`]: { x: snapped.x, y: snapped.y },
+      }))
+      return
+    }
+
+    if (sess.kind === 'resize') {
+      const dx = (e.clientX - sess.startClientX) / zoom
+      const dy = (e.clientY - sess.startClientY) / zoom
+      let nextX = sess.origX
+      let nextY = sess.origY
+      let nextW = sess.origW
+      let nextH = sess.origH
+
+      if (sess.dir.includes('e')) nextW = Math.max(80, snapToGrid(sess.origW + dx))
+      if (sess.dir.includes('s')) nextH = Math.max(48, snapToGrid(sess.origH + dy))
+      if (sess.dir.includes('w')) {
+        const proposedW = Math.max(80, snapToGrid(sess.origW - dx))
+        nextX = sess.origX + (sess.origW - proposedW)
+        nextW = proposedW
+      }
+      if (sess.dir.includes('n')) {
+        const proposedH = Math.max(48, snapToGrid(sess.origH - dy))
+        nextY = sess.origY + (sess.origH - proposedH)
+        nextH = proposedH
+      }
+
+      sess.curX = nextX
+      sess.curY = nextY
+      sess.curW = nextW
+      sess.curH = nextH
+      setLiveOverrides((prev) => ({
+        ...prev,
+        [`block:${sess.id}`]: { x: nextX, y: nextY, width: nextW, height: nextH },
+      }))
+    }
   }
 
-  const finishDrag = (e: React.PointerEvent<HTMLDivElement>) => {
-    const sess = dragRef.current
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') {
+      touchPointsRef.current.delete(e.pointerId)
+      if (touchPointsRef.current.size < 2) pinchRef.current = null
+    }
+
+    const sess = interactionRef.current
     if (!sess || e.pointerId !== sess.pointerId) return
-    dragRef.current = null
+    interactionRef.current = null
+    setGuides([])
+
     try {
-      if (sess.el.hasPointerCapture(e.pointerId)) sess.el.releasePointerCapture(e.pointerId)
+      if (canvasRef.current?.hasPointerCapture(e.pointerId)) {
+        canvasRef.current.releasePointerCapture(e.pointerId)
+      }
     } catch {
       /* abaikan */
     }
 
-    if (sess.moved) {
+    if (sess.kind === 'pan') {
+      if (!sess.moved) {
+        setSelected(null)
+      }
+      return
+    }
+
+    if (sess.kind === 'move' && sess.moved) {
       suppressClickRef.current = true
       setTimeout(() => {
         suppressClickRef.current = false
       }, 60)
 
-      const { type, id, currentX, currentY } = sess
-      setOptimisticPos((prev) => ({ ...prev, [`${type}:${id}`]: { x: currentX, y: currentY } }))
-      sess.el.style.transform = ''
-
-      if (type === 'table') {
-        void updateTablePosition(id, currentX, currentY)
+      if (sess.itemType === 'table') {
+        void updateTablePosition(sess.id, sess.curX, sess.curY)
       } else {
-        void updateFloorBlock(id, { x: currentX, y: currentY })
+        void updateFloorBlock(sess.id, { x: sess.curX, y: sess.curY })
       }
-    } else {
-      sess.el.style.transform = ''
+      return
+    }
+
+    if (sess.kind === 'resize') {
+      suppressClickRef.current = true
+      setTimeout(() => {
+        suppressClickRef.current = false
+      }, 60)
+      void updateFloorBlock(sess.id, {
+        x: sess.curX,
+        y: sess.curY,
+        width: sess.curW,
+        height: sess.curH,
+      })
     }
   }
 
+  // Hitung pusat pandangan saat ini dalam koordinat kanvas untuk meletakkan item baru tepat di depan mata
+  const getViewportWorldCenter = () => {
+    const el = canvasRef.current
+    if (!el) return { x: 320, y: 240 }
+    const cx = (el.clientWidth / 2 - pan.x) / zoom
+    const cy = (el.clientHeight / 2 - pan.y) / zoom
+    return { x: snapToGrid(cx), y: snapToGrid(cy) }
+  }
+
+  const handleQuickAddTable = async () => {
+    const center = getViewportWorldCenter()
+    let nextNum = tables.length + 1
+    const existingNames = new Set(tables.map((t) => t.name.toLowerCase()))
+    while (existingNames.has(`meja ${nextNum}`)) nextNum++
+    const name = `Meja ${nextNum}`
+    const id = await saveTable({
+      name,
+      capacity: 10,
+      shape: 'round',
+      x: center.x - 92,
+      y: center.y - 92,
+    })
+    setTool('select')
+    setSelected({ type: 'table', id })
+    toast(`${name} ditambahkan ke denah`)
+  }
+
   const handleAddPresetBlock = async (preset: (typeof BLOCK_PRESETS)[number]) => {
-    const vp = viewportRef.current
-    let targetX = 288
-    let targetY = 64
-    if (vp) {
-      const centerX = (vp.scrollLeft + vp.clientWidth / 2) / zoom - preset.width / 2
-      const centerY = (vp.scrollTop + vp.clientHeight / 3) / zoom - preset.height / 2
-      targetX = snapToGrid(Math.max(32, centerX))
-      targetY = snapToGrid(Math.max(32, centerY))
-    }
+    setBlockMenuOpen(false)
+    const center = getViewportWorldCenter()
     const id = await addFloorBlock({
       label: preset.label,
       kind: preset.kind,
-      x: targetX,
-      y: targetY,
+      x: center.x - preset.width / 2,
+      y: center.y - preset.height / 2,
       width: preset.width,
       height: preset.height,
     })
+    setTool('select')
     setSelected({ type: 'block', id })
-    toast(`Blok "${preset.label}" ditambahkan ke denah`)
+    toast(`Area "${preset.label}" ditambahkan`)
+  }
+
+  const handleDuplicateTable = async (t: SeatTable) => {
+    const resolved = resolvedTables.find((r) => r.table.id === t.id)
+    const id = await saveTable({
+      name: `${t.name} (Salinan)`,
+      capacity: t.capacity,
+      shape: t.shape ?? 'round',
+      x: (resolved?.x ?? 160) + 48,
+      y: (resolved?.y ?? 160) + 48,
+    })
+    setSelected({ type: 'table', id })
+    toast(`Meja "${t.name}" diduplikasi`)
+  }
+
+  const handleDuplicateBlock = async (b: FloorBlock) => {
+    const id = await addFloorBlock({
+      label: b.label,
+      kind: b.kind,
+      x: b.x + 32,
+      y: b.y + 32,
+      width: b.width,
+      height: b.height,
+    })
+    setSelected({ type: 'block', id })
+    toast(`Area "${b.label}" diduplikasi`)
   }
 
   const handleDeleteBlock = async (b: FloorBlock) => {
     setSelected(null)
     await deleteFloorBlock(b.id)
-    toast(`Blok "${b.label}" dihapus`, {
+    toast(`Area "${b.label}" dihapus`, {
       label: 'Batalkan',
       run: async () => {
-        const newBlockId = await addFloorBlock({
+        const restoredId = await addFloorBlock({
           label: b.label,
           kind: b.kind,
           x: b.x,
@@ -331,23 +816,27 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
           width: b.width,
           height: b.height,
         })
-        setSelected({ type: 'block', id: newBlockId })
+        setSelected({ type: 'block', id: restoredId })
       },
     })
   }
 
-  const stepZoom = (dir: -1 | 1) => {
-    setZoom((z) => {
-      const idx = ZOOM_STEPS.findIndex((s) => Math.abs(s - z) < 0.02)
-      const cur = idx === -1 ? ZOOM_STEPS.indexOf(1) : idx
-      const next = Math.min(ZOOM_STEPS.length - 1, Math.max(0, cur + dir))
-      return ZOOM_STEPS[next]
-    })
-  }
-
-  const resetView = () => {
-    setZoom(1)
-    viewportRef.current?.scrollTo({ left: 0, top: 0, behavior: 'smooth' })
+  const handleDropGuestOnTable = async (guest: Guest, tableId: string) => {
+    const target = tables.find((t) => t.id === tableId)
+    if (!target) return
+    const prev = guest.tableId
+    const m = tableMetrics.get(tableId)
+    const afterOver = (m?.planned ?? 0) + guest.peopleInvited - target.capacity
+    await assignGuest(guest.id, tableId)
+    toast(
+      afterOver > 0
+        ? `${fullName(guest)} masuk ke ${target.name} (Kelebihan +${afterOver} kursi)`
+        : `${fullName(guest)} ditempatkan di ${target.name}`,
+      {
+        label: 'Batalkan',
+        run: () => assignGuest(guest.id, prev),
+      },
+    )
   }
 
   const selectedTable = selected?.type === 'table' ? tables.find((t) => t.id === selected.id) ?? null : null
@@ -356,12 +845,19 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
   const inspectTarget: InspectTarget | null = useMemo(() => {
     if (!inspectingTableId) return null
     if (inspectingTableId === 'unassigned') {
+      let uArr = 0
+      let uExp = 0
+      for (const g of unassignedGuests) {
+        const a = stats.arrivedByGuest.get(g.id) ?? 0
+        uArr += a
+        uExp += Math.max(0, g.peopleInvited - a)
+      }
       return {
         table: null,
-        guests: unassignedSummary.guests,
-        plannedPeople: unassignedSummary.plannedPeople,
-        arrivedPeople: unassignedSummary.arrivedPeople,
-        stillExpected: unassignedSummary.stillExpected,
+        guests: unassignedGuests,
+        plannedPeople: unassignedPeople,
+        arrivedPeople: uArr,
+        stillExpected: uExp,
       }
     }
     const tb = tables.find((t) => t.id === inspectingTableId)
@@ -374,10 +870,22 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
       arrivedPeople: m?.arrived ?? 0,
       stillExpected: m?.stillExpected ?? 0,
     }
-  }, [inspectingTableId, tables, tableMetrics, unassignedSummary])
+  }, [inspectingTableId, tables, tableMetrics, unassignedGuests, unassignedPeople, stats.arrivedByGuest])
+
+  // Skala otomatis untuk pencetakan satu lembar utuh
+  const printScale = Math.min(1, 960 / Math.max(1, roomBounds.width), 620 / Math.max(1, roomBounds.height))
+  const printVars = {
+    '--print-tx': `${-roomBounds.minX * printScale}px`,
+    '--print-ty': `${-roomBounds.minY * printScale}px`,
+    '--print-scale': String(printScale),
+  } as React.CSSProperties
+
+  const hoveredDropTable = draggingGuest?.hoverTableId
+    ? tables.find((t) => t.id === draggingGuest.hoverTableId)
+    : undefined
 
   return (
-    <div className="print-unlock flex h-full min-h-0 flex-col gap-3">
+    <div className="print-unlock flex h-full min-h-0 flex-col gap-2">
       {/* Tajuk khusus cetak (@media print) */}
       <div className="print-only border-b-2 border-ink pb-3">
         <div className="flex items-baseline justify-between gap-4">
@@ -393,424 +901,442 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
         <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs font-semibold tabular-nums text-ink">
             Meja: {tables.length} ({seatedPeople} / {totalCapacity} kursi terjadwal) · Hadir: {stats.totalArrived} / {stats.totalInvited} orang
-            {unassignedSummary.guests.length > 0 && ` · Belum Ada Meja: ${unassignedSummary.guests.length} undangan (${unassignedSummary.plannedPeople} orang)`}
           </p>
           <SeatLegend mode={boardMode} />
         </div>
       </div>
 
-      {/* Bilah kontrol utama */}
-      <div className="no-print card flex flex-col gap-2.5 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Kiri: Kunci Denah vs Atur Tata Letak + Rencana vs Kehadiran */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="inline-flex items-center gap-1 rounded-2xl bg-subtle p-1" role="group" aria-label="Mode interaksi denah">
-              <button
-                type="button"
-                aria-pressed={!editMode}
-                onClick={() => {
-                  setEditMode(false)
-                  setSelected(null)
-                }}
-                className={`inline-flex min-h-[42px] select-none items-center gap-1.5 rounded-xl px-3.5 text-sm font-semibold transition-colors ${
-                  !editMode ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
-                }`}
-              >
-                <Lock size={16} aria-hidden /> Kunci Denah
-              </button>
-              <button
-                type="button"
-                aria-pressed={editMode}
-                onClick={() => setEditMode(true)}
-                className={`inline-flex min-h-[42px] select-none items-center gap-1.5 rounded-xl px-3.5 text-sm font-semibold transition-colors ${
-                  editMode ? 'bg-primary-solid text-white shadow-soft' : 'text-mute hover:text-ink'
-                }`}
-              >
-                <Move size={16} aria-hidden /> Atur Tata Letak
-              </button>
-            </div>
-
-            <div className="inline-flex items-center gap-1 rounded-2xl bg-subtle p-1" role="group" aria-label="Mode data kursi">
-              <button
-                type="button"
-                aria-pressed={boardMode === 'rencana'}
-                onClick={() => setBoardMode('rencana')}
-                className={`min-h-[42px] select-none rounded-xl px-3.5 text-sm font-semibold transition-colors ${
-                  boardMode === 'rencana' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
-                }`}
-              >
-                Rencana
-              </button>
-              <button
-                type="button"
-                aria-pressed={boardMode === 'kehadiran'}
-                onClick={() => setBoardMode('kehadiran')}
-                className={`min-h-[42px] select-none rounded-xl px-3.5 text-sm font-semibold transition-colors ${
-                  boardMode === 'kehadiran' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
-                }`}
-              >
-                Kehadiran
-              </button>
+      {/* KANVAS INFINITE ALA FIGMA */}
+      <div
+        ref={canvasRef}
+        onWheel={handleWheel}
+        onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleCanvasPointerMove}
+        onPointerUp={handleCanvasPointerUp}
+        onPointerCancel={handleCanvasPointerUp}
+        style={printVars}
+        className={`floor-viewport relative min-h-0 flex-1 select-none overflow-hidden rounded-2xl border border-line bg-[#EFE8E0] shadow-inner [touch-action:none] ${
+          tool === 'hand' ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
+        }`}
+      >
+        {/* HUD Kiri Atas: Rencana/Kehadiran + Pencarian Meja/Tamu */}
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="no-print absolute left-3 top-3 z-30 flex flex-wrap items-center gap-2"
+        >
+          <div className="flex items-center gap-1 rounded-2xl border border-line bg-surface/95 p-1 shadow-soft backdrop-blur-md">
+            <button
+              type="button"
+              aria-pressed={boardMode === 'rencana'}
+              onClick={() => setBoardMode('rencana')}
+              className={`min-h-[36px] select-none rounded-xl px-3 text-xs font-bold transition-colors ${
+                boardMode === 'rencana' ? 'bg-primary-solid text-white' : 'text-mute hover:text-ink'
+              }`}
+            >
+              Rencana
+            </button>
+            <button
+              type="button"
+              aria-pressed={boardMode === 'kehadiran'}
+              onClick={() => setBoardMode('kehadiran')}
+              className={`min-h-[36px] select-none rounded-xl px-3 text-xs font-bold transition-colors ${
+                boardMode === 'kehadiran' ? 'bg-primary-solid text-white' : 'text-mute hover:text-ink'
+              }`}
+            >
+              Kehadiran
+            </button>
+            <div className="hidden border-l border-line pl-2.5 pr-2 xl:block">
+              <SeatLegend mode={boardMode} />
             </div>
           </div>
 
-          {/* Kanan: Belum ada meja, Zoom, Cetak */}
-          <div className="flex flex-wrap items-center gap-2">
-            {unassignedSummary.guests.length > 0 && (
+          {/* Pencarian cepat untuk menyorot meja */}
+          <div className="relative flex items-center rounded-2xl border border-line bg-surface/95 shadow-soft backdrop-blur-md">
+            <Search size={14} className="pointer-events-none absolute left-3 text-mute" aria-hidden />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Sorot tamu / meja…"
+              aria-label="Sorot tamu atau meja di denah"
+              className="h-[44px] w-44 rounded-2xl bg-transparent pl-8 pr-7 text-xs font-medium text-ink placeholder:text-mute/75 focus:w-56 transition-[width] [&::-webkit-search-cancel-button]:hidden"
+            />
+            {searchQuery && (
               <button
                 type="button"
-                onClick={() => setInspectingTableId('unassigned')}
-                className="inline-flex min-h-[42px] select-none items-center gap-1.5 rounded-xl border border-warn-text/40 bg-warn-bg px-3 text-xs font-bold tabular-nums text-warn-text transition-transform active:scale-95"
+                onClick={() => setSearchQuery('')}
+                aria-label="Hapus pencarian denah"
+                className="absolute right-2 rounded-md p-1 text-mute hover:text-ink"
               >
-                Belum Ada Meja: {unassignedSummary.plannedPeople} org
+                <X size={13} aria-hidden />
               </button>
             )}
+          </div>
+        </div>
 
-            <div className="inline-flex items-center gap-1 rounded-xl border border-line bg-surface p-1" role="group" aria-label="Kontrol perbesaran">
-              <button
-                type="button"
-                onClick={() => stepZoom(-1)}
-                disabled={zoom <= ZOOM_STEPS[0]}
-                aria-label="Perkecil denah"
-                className="flex h-9 w-9 select-none items-center justify-center rounded-lg text-ink hover:bg-subtle disabled:opacity-40"
-              >
-                <ZoomOut size={17} aria-hidden />
-              </button>
-              <button
-                type="button"
-                onClick={resetView}
-                aria-label="Atur ulang perbesaran ke 100 persen"
-                className="min-w-[3.6rem] select-none rounded-lg px-2 py-1 text-center text-xs font-bold tabular-nums text-ink hover:bg-subtle"
-              >
-                {Math.round(zoom * 100)}%
-              </button>
-              <button
-                type="button"
-                onClick={() => stepZoom(1)}
-                disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
-                aria-label="Perbesar denah"
-                className="flex h-9 w-9 select-none items-center justify-center rounded-lg text-ink hover:bg-subtle disabled:opacity-40"
-              >
-                <ZoomIn size={17} aria-hidden />
-              </button>
-            </div>
+        {/* HUD Kanan Atas: Rapikan, Zoom, Pas Layar, Cetak */}
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="no-print absolute right-3 top-3 z-30 flex items-center gap-2"
+        >
+          {tables.length > 1 && tool === 'select' && (
+            <button
+              type="button"
+              onClick={() => setConfirmArrange(true)}
+              title="Susun rapi seluruh meja ke dalam baris"
+              className="inline-flex h-[44px] select-none items-center gap-1.5 rounded-2xl border border-line bg-surface/95 px-3.5 text-xs font-bold text-ink shadow-soft backdrop-blur-md hover:bg-subtle active:scale-95"
+            >
+              <LayoutGrid size={15} aria-hidden /> Rapikan Grid
+            </button>
+          )}
 
-            <button type="button" className="btn-soft !min-h-[42px] !px-3.5 text-sm" onClick={() => window.print()}>
-              <Printer size={17} aria-hidden /> Cetak
+          <div className="flex h-[44px] items-center gap-0.5 rounded-2xl border border-line bg-surface/95 p-1 shadow-soft backdrop-blur-md">
+            <button
+              type="button"
+              onClick={() => stepZoom(-0.15)}
+              disabled={zoom <= MIN_ZOOM}
+              aria-label="Perkecil"
+              className="flex h-9 w-9 items-center justify-center rounded-xl text-ink hover:bg-subtle disabled:opacity-35"
+            >
+              <ZoomOut size={16} aria-hidden />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom(1)}
+              aria-label="Zoom 100 persen"
+              className="min-w-[3.2rem] rounded-xl px-1.5 py-1 text-center text-xs font-bold tabular-nums text-ink hover:bg-subtle"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => stepZoom(0.15)}
+              disabled={zoom >= MAX_ZOOM}
+              aria-label="Perbesar"
+              className="flex h-9 w-9 items-center justify-center rounded-xl text-ink hover:bg-subtle disabled:opacity-35"
+            >
+              <ZoomIn size={16} aria-hidden />
+            </button>
+            <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />
+            <button
+              type="button"
+              onClick={fitToScreen}
+              title="Paskan seluruh denah ke layar"
+              className="inline-flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-bold text-ink hover:bg-subtle"
+            >
+              <Maximize2 size={14} aria-hidden /> Pas Layar
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex h-[44px] select-none items-center gap-1.5 rounded-2xl border border-line bg-surface/95 px-3.5 text-xs font-bold text-ink shadow-soft backdrop-blur-md hover:bg-subtle active:scale-95"
+          >
+            <Printer size={15} aria-hidden /> Cetak
+          </button>
         </div>
 
-        {/* Legenda warna kursi 1 baris + petunjuk singkat */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2">
-          <SeatLegend mode={boardMode} />
-          <p className="text-xs text-mute">
-            {editMode
-              ? 'Geser meja atau blok untuk menata (otomatis menempel ke grid 16px). Ketuk item untuk mengubah bentuk/ukuran.'
-              : 'Mode aman: ketuk meja mana pun untuk melihat daftar tamu, catatan, dan status kehadiran.'}
-          </p>
-        </div>
-
-        {/* Bilah alat tambah blok & rapikan otomatis saat mode Atur Tata Letak aktif */}
-        {editMode && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-subtle p-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="px-2 text-xs font-bold text-mute">+ Tambah Blok:</span>
-              {BLOCK_PRESETS.map((p) => {
-                const Icon = p.Icon
-                return (
-                  <button
-                    key={p.label}
-                    type="button"
-                    onClick={() => handleAddPresetBlock(p)}
-                    className="inline-flex min-h-[38px] select-none items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-xs font-semibold text-ink transition-transform hover:bg-canvas active:scale-95"
-                  >
-                    <Icon size={14} /> {p.label}
-                  </button>
-                )
-              })}
-            </div>
-
-            {tables.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setConfirmArrange(true)}
-                className="inline-flex min-h-[38px] select-none items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-xs font-semibold text-ink hover:bg-canvas active:scale-95"
-              >
-                <LayoutGrid size={14} aria-hidden /> Rapikan Otomatis
-              </button>
-            )}
-          </div>
+        {/* Toolbar Kontekstual Mengambang saat Meja atau Blok Terpilih */}
+        {tool === 'select' && (
+          <SelectionToolbar
+            selectedTable={selectedTable}
+            selectedTableGuestCount={selectedTable ? (tableMetrics.get(selectedTable.id)?.guests.length ?? 0) : 0}
+            selectedBlock={selectedBlock}
+            onInspectTable={(tid) => setInspectingTableId(tid)}
+            onDuplicateTable={handleDuplicateTable}
+            onDeleteTable={(tb) => setDeletingTable(tb)}
+            onDuplicateBlock={handleDuplicateBlock}
+            onDeleteBlock={handleDeleteBlock}
+            onClose={() => setSelected(null)}
+          />
         )}
 
-        {/* Bilah kustomisasi item terpilih (Meja atau Blok) saat Atur Tata Letak aktif */}
-        {editMode && selectedTable && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary-solid/40 bg-primary-bg/50 px-3.5 py-2">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-sm font-bold text-primary-text">Meja: {selectedTable.name}</span>
-              <div className="inline-flex items-center gap-1 rounded-xl bg-surface p-1 shadow-soft" role="group" aria-label="Bentuk meja">
-                <button
-                  type="button"
-                  aria-pressed={(selectedTable.shape ?? 'round') === 'round'}
-                  onClick={() => updateTableShape(selectedTable.id, 'round')}
-                  className={`inline-flex min-h-[36px] select-none items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${
-                    (selectedTable.shape ?? 'round') === 'round' ? 'bg-primary-solid text-white' : 'text-ink hover:bg-subtle'
-                  }`}
-                >
-                  <Circle size={14} aria-hidden /> Bundar
+        {/* Panel Kiri: Seret & Lepas Tamu Belum Duduk langsung ke Meja */}
+        <UnassignedGuestDrawer
+          open={guestDrawerOpen}
+          unassignedGuests={unassignedGuests}
+          selectedTable={tool === 'select' ? selectedTable : null}
+          onClose={() => setGuestDrawerOpen(false)}
+          onDragStateChange={setDraggingGuest}
+          onDropGuestOnTable={handleDropGuestOnTable}
+        />
+
+        {/* KAMERA & ARTBOARD RUANGAN */}
+        <div
+          style={{
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+            transformOrigin: '0 0',
+          }}
+          className="floor-camera absolute left-0 top-0 will-change-transform"
+        >
+          {/* Artboard Lantai Gedung Resepsi (putih gading dengan titik grid halus) */}
+          <div
+            style={{
+              left: roomBounds.minX,
+              top: roomBounds.minY,
+              width: roomBounds.width,
+              height: roomBounds.height,
+              backgroundImage:
+                tool === 'select' ? 'radial-gradient(circle, #D8CEC4 1.25px, transparent 1.25px)' : undefined,
+              backgroundSize: tool === 'select' ? '16px 16px' : undefined,
+            }}
+            className="floor-stage pointer-events-none absolute rounded-3xl border-2 border-line bg-canvas shadow-soft"
+          >
+            <span className="no-print absolute -top-7 left-2 select-none text-xs font-bold tracking-wide text-mute/80">
+              Area Gedung Resepsi · {tables.length} meja ({seatedPeople}/{totalCapacity} kursi)
+            </span>
+          </div>
+
+          {/* Garis Bantu Penyelarasan Pintar (Smart Snap Guides ala Figma) */}
+          {guides.length > 0 && (
+            <svg
+              className="no-print pointer-events-none absolute left-0 top-0 z-50 overflow-visible"
+              width={1}
+              height={1}
+              aria-hidden
+            >
+              {guides.map((g, i) =>
+                g.axis === 'x' ? (
+                  <line
+                    key={i}
+                    x1={g.pos}
+                    y1={g.from}
+                    x2={g.pos}
+                    y2={g.to}
+                    stroke="var(--accent-vip-text)"
+                    strokeWidth={1.6 / zoom}
+                    strokeDasharray={`${5 / zoom} ${4 / zoom}`}
+                  />
+                ) : (
+                  <line
+                    key={i}
+                    x1={g.from}
+                    y1={g.pos}
+                    x2={g.to}
+                    y2={g.pos}
+                    stroke="var(--accent-vip-text)"
+                    strokeWidth={1.6 / zoom}
+                    strokeDasharray={`${5 / zoom} ${4 / zoom}`}
+                  />
+                ),
+              )}
+            </svg>
+          )}
+
+          {/* Blok Fasilitas Ruangan */}
+          {resolvedBlocks.map(({ block, x, y, w, h }) => (
+            <FloorBlockNode
+              key={block.id}
+              block={block}
+              x={x}
+              y={y}
+              width={w}
+              height={h}
+              interactiveDrag={tool === 'select'}
+              selected={tool === 'select' && selected?.type === 'block' && selected.id === block.id}
+              onPointerDown={startMoveItem('block', block.id, x, y, w, h)}
+              onResizeStart={startResizeBlock(block, x, y, w, h)}
+              onClick={(e) => {
+                e.stopPropagation()
+                if (suppressClickRef.current) return
+                if (tool === 'select') setSelected({ type: 'block', id: block.id })
+              }}
+            />
+          ))}
+
+          {/* Node Meja & Kursi */}
+          {resolvedTables.map(({ table, x, y, w, h }) => {
+            const m = tableMetrics.get(table.id)
+            const isMatched = matchingTableIds ? matchingTableIds.has(table.id) : false
+            const isDimmed = matchingTableIds ? !isMatched : false
+            const dropPeople = draggingGuest?.hoverTableId === table.id ? draggingGuest.guest.peopleInvited : null
+
+            return (
+              <FloorTableNode
+                key={table.id}
+                table={table}
+                x={x}
+                y={y}
+                planned={m?.planned ?? 0}
+                arrived={m?.arrived ?? 0}
+                stillExpected={m?.stillExpected ?? 0}
+                guestGroupCount={m?.guests.length ?? 0}
+                hasVip={m?.hasVip ?? false}
+                mode={boardMode}
+                interactiveDrag={tool === 'select'}
+                selected={tool === 'select' && selected?.type === 'table' && selected.id === table.id}
+                dimmed={isDimmed}
+                highlighted={isMatched}
+                dropPreviewPeople={dropPeople}
+                onPointerDown={startMoveItem('table', table.id, x, y, w, h)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (suppressClickRef.current) return
+                  if (tool === 'hand') {
+                    setInspectingTableId(table.id)
+                  } else {
+                    setSelected({ type: 'table', id: table.id })
+                  }
+                }}
+                onDoubleClick={() => setInspectingTableId(table.id)}
+              />
+            )
+          })}
+        </div>
+
+        {/* Petunjuk kosong bila belum ada meja & blok sama sekali */}
+        {tables.length === 0 && blocks.length === 0 && (
+          <div className="no-print pointer-events-none absolute inset-0 flex items-center justify-center p-6">
+            <div className="pointer-events-auto card max-w-md p-6 text-center shadow-soft">
+              <h2 className="font-display text-2xl font-semibold text-ink">Kanvas Denah Siap Ditata</h2>
+              <p className="mt-1.5 text-sm text-mute">
+                Tambahkan meja atau blok Pelaminan langsung dari bilah alat di bawah, lalu geser sesuka hati seperti di Figma.
+              </p>
+              <div className="mt-4 flex justify-center gap-2.5">
+                <button type="button" className="btn-primary !min-h-[44px] text-sm" onClick={handleQuickAddTable}>
+                  <Plus size={18} aria-hidden /> Tambah Meja Pertama
                 </button>
                 <button
                   type="button"
-                  aria-pressed={selectedTable.shape === 'rect'}
-                  onClick={() => updateTableShape(selectedTable.id, 'rect')}
-                  className={`inline-flex min-h-[36px] select-none items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${
-                    selectedTable.shape === 'rect' ? 'bg-primary-solid text-white' : 'text-ink hover:bg-subtle'
-                  }`}
+                  className="btn-soft !min-h-[44px] text-sm"
+                  onClick={() => handleAddPresetBlock(BLOCK_PRESETS[0])}
                 >
-                  <RectangleHorizontal size={14} aria-hidden /> Persegi
+                  <Crown size={17} aria-hidden /> Tambah Pelaminan
                 </button>
               </div>
             </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onManageTable(selectedTable.id)}
-                className="btn-soft !min-h-[36px] !px-3 text-xs"
-              >
-                Kelola Tamu di Meja Ini
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelected(null)}
-                aria-label="Tutup pengaturan meja"
-                className="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface text-ink hover:bg-subtle"
-              >
-                <X size={16} aria-hidden />
-              </button>
-            </div>
           </div>
         )}
 
-        {editMode && selectedBlock && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary-solid/40 bg-primary-bg/50 px-3.5 py-2">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <label className="text-xs font-bold text-primary-text" htmlFor="block-label-input">
-                Label:
-              </label>
-              <input
-                id="block-label-input"
-                type="text"
-                value={selectedBlock.label}
-                onChange={(e) => updateFloorBlock(selectedBlock.id, { label: e.target.value })}
-                className="h-9 w-44 rounded-lg border border-line bg-surface px-3 text-sm font-semibold text-ink"
-                placeholder="Nama area…"
-              />
+        {/* DOCK BAWAH MENGAMBANG ALA FIGMA / FIGJAM */}
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="no-print absolute bottom-3 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1.5 rounded-2xl border border-line bg-surface/95 p-1.5 shadow-soft backdrop-blur-md"
+        >
+          {/* Pilih & Tata vs Kunci & Lihat */}
+          <button
+            type="button"
+            aria-pressed={tool === 'select'}
+            title="Pilih, geser, dan atur meja/area (V)"
+            onClick={() => setTool('select')}
+            className={`inline-flex min-h-[44px] select-none items-center gap-1.5 rounded-xl px-3.5 text-sm font-bold transition-colors ${
+              tool === 'select' ? 'bg-primary-solid text-white shadow-soft' : 'text-mute hover:bg-subtle hover:text-ink'
+            }`}
+          >
+            <MousePointer2 size={17} aria-hidden /> Pilih & Tata
+          </button>
 
-              <span className="ml-1 text-xs font-bold text-primary-text">Ukuran:</span>
-              <div className="inline-flex items-center gap-1 rounded-lg bg-surface p-0.5 border border-line">
-                {BLOCK_SIZE_PRESETS.map((sz) => {
-                  const isVertical = selectedBlock.height > selectedBlock.width
-                  const targetW = isVertical ? sz.height : sz.width
-                  const targetH = isVertical ? sz.width : sz.height
-                  const activePreset = Math.abs(selectedBlock.width - targetW) <= 16 && Math.abs(selectedBlock.height - targetH) <= 16
+          <button
+            type="button"
+            aria-pressed={tool === 'hand'}
+            title="Kunci posisi & ketuk meja untuk lihat tamu (H)"
+            onClick={() => {
+              setTool('hand')
+              setSelected(null)
+              setBlockMenuOpen(false)
+            }}
+            className={`inline-flex min-h-[44px] select-none items-center gap-1.5 rounded-xl px-3.5 text-sm font-bold transition-colors ${
+              tool === 'hand' ? 'bg-primary-solid text-white shadow-soft' : 'text-mute hover:bg-subtle hover:text-ink'
+            }`}
+          >
+            <Hand size={17} aria-hidden /> Kunci & Lihat
+          </button>
+
+          <span className="mx-0.5 h-6 w-px bg-line" aria-hidden />
+
+          {/* Tambah Meja Baru langsung ke kanvas */}
+          <button
+            type="button"
+            onClick={handleQuickAddTable}
+            className="inline-flex min-h-[44px] select-none items-center gap-1.5 rounded-xl px-3 text-sm font-bold text-ink hover:bg-subtle active:scale-95"
+          >
+            <Plus size={17} className="text-primary-text" aria-hidden /> Meja Baru
+          </button>
+
+          {/* Popover Tambah Area Ruangan (Pelaminan, Pintu, Prasmanan, dll.) */}
+          <div className="relative">
+            <button
+              type="button"
+              aria-expanded={blockMenuOpen}
+              onClick={() => setBlockMenuOpen((o) => !o)}
+              className={`inline-flex min-h-[44px] select-none items-center gap-1.5 rounded-xl px-3 text-sm font-bold transition-colors ${
+                blockMenuOpen ? 'bg-subtle text-primary-text' : 'text-ink hover:bg-subtle'
+              }`}
+            >
+              <Shapes size={17} className="text-primary-text" aria-hidden /> Area Ruangan
+            </button>
+
+            {blockMenuOpen && (
+              <div className="animate-pop absolute bottom-14 left-1/2 z-50 w-52 -translate-x-1/2 origin-bottom rounded-2xl border border-line bg-surface p-1.5 shadow-soft">
+                <p className="px-2.5 py-1 text-[11px] font-bold text-mute">Tambah ke Denah</p>
+                {BLOCK_PRESETS.map((p) => {
+                  const Icon = p.Icon
                   return (
                     <button
-                      key={sz.id}
+                      key={p.label}
                       type="button"
-                      onClick={() => updateFloorBlock(selectedBlock.id, { width: targetW, height: targetH })}
-                      className={`min-h-[32px] select-none rounded-md px-2.5 text-xs font-semibold ${
-                        activePreset ? 'bg-primary-solid text-white' : 'text-ink hover:bg-subtle'
-                      }`}
+                      onClick={() => handleAddPresetBlock(p)}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm font-semibold text-ink hover:bg-subtle"
                     >
-                      {sz.label}
+                      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-subtle text-primary-text">
+                        <Icon size={15} />
+                      </span>
+                      {p.label}
                     </button>
                   )
                 })}
               </div>
-
-              <div className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-0.5 text-xs font-semibold tabular-nums text-ink">
-                <span>L</span>
-                <button
-                  type="button"
-                  aria-label="Kurangi lebar blok"
-                  onClick={() => updateFloorBlock(selectedBlock.id, { width: Math.max(64, selectedBlock.width - 32) })}
-                  className="flex h-7 w-7 items-center justify-center rounded hover:bg-subtle"
-                >
-                  <Minus size={13} aria-hidden />
-                </button>
-                <span>{selectedBlock.width}</span>
-                <button
-                  type="button"
-                  aria-label="Tambah lebar blok"
-                  onClick={() => updateFloorBlock(selectedBlock.id, { width: Math.min(800, selectedBlock.width + 32) })}
-                  className="flex h-7 w-7 items-center justify-center rounded hover:bg-subtle"
-                >
-                  <Plus size={13} aria-hidden />
-                </button>
-              </div>
-
-              <div className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-0.5 text-xs font-semibold tabular-nums text-ink">
-                <span>T</span>
-                <button
-                  type="button"
-                  aria-label="Kurangi tinggi blok"
-                  onClick={() => updateFloorBlock(selectedBlock.id, { height: Math.max(48, selectedBlock.height - 16) })}
-                  className="flex h-7 w-7 items-center justify-center rounded hover:bg-subtle"
-                >
-                  <Minus size={13} aria-hidden />
-                </button>
-                <span>{selectedBlock.height}</span>
-                <button
-                  type="button"
-                  aria-label="Tambah tinggi blok"
-                  onClick={() => updateFloorBlock(selectedBlock.id, { height: Math.min(800, selectedBlock.height + 16) })}
-                  className="flex h-7 w-7 items-center justify-center rounded hover:bg-subtle"
-                >
-                  <Plus size={13} aria-hidden />
-                </button>
-              </div>
-
-              <button
-                type="button"
-                title="Tukar lebar dan tinggi (mendatar / tegak)"
-                onClick={() => updateFloorBlock(selectedBlock.id, { width: selectedBlock.height, height: selectedBlock.width })}
-                className="inline-flex h-8 select-none items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-xs font-semibold text-ink hover:bg-subtle"
-              >
-                <ArrowLeftRight size={13} aria-hidden /> Putar
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleDeleteBlock(selectedBlock)}
-                className="btn-danger !min-h-[36px] !px-3 text-xs"
-              >
-                <Trash2 size={14} aria-hidden /> Hapus Blok
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelected(null)}
-                aria-label="Tutup pengaturan blok"
-                className="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface text-ink hover:bg-subtle"
-              >
-                <X size={16} aria-hidden />
-              </button>
-            </div>
+            )}
           </div>
-        )}
+
+          <span className="mx-0.5 h-6 w-px bg-line" aria-hidden />
+
+          {/* Panel Seret & Lepas Tamu Belum Duduk */}
+          <button
+            type="button"
+            aria-pressed={guestDrawerOpen}
+            onClick={() => setGuestDrawerOpen((o) => !o)}
+            className={`inline-flex min-h-[44px] select-none items-center gap-2 rounded-xl px-3.5 text-sm font-bold transition-colors ${
+              guestDrawerOpen
+                ? 'bg-primary-bg text-primary-text'
+                : unassignedGuests.length > 0
+                  ? 'bg-warn-bg/80 text-warn-text hover:bg-warn-bg'
+                  : 'text-ink hover:bg-subtle'
+            }`}
+          >
+            <Users size={17} aria-hidden />
+            <span>Tamu Belum Duduk</span>
+            <span className="rounded-full bg-surface/90 px-2 py-0.5 text-xs font-extrabold tabular-nums text-ink">
+              {unassignedGuests.length}
+            </span>
+          </button>
+        </div>
       </div>
 
-      {/* Area Kanvas Denah */}
-      {tables.length === 0 && blocks.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center">
-          <EmptyState
-            title="Denah masih kosong"
-            hint="Setiap meja yang Anda buat di tab Meja akan otomatis muncul di sini. Anda juga bisa memuat Data Contoh di Pengaturan atau mengaktifkan Atur Tata Letak untuk menambah blok Pelaminan."
-          >
-            <button type="button" className="btn-primary" onClick={() => onManageTable(null)}>
-              Buka Tab Meja
-            </button>
-            <button type="button" className="btn-soft" onClick={() => setEditMode(true)}>
-              <Move size={18} aria-hidden /> Atur Tata Letak
-            </button>
-          </EmptyState>
-        </div>
-      ) : (
+      {/* Kartu Layang (Ghost Chip) saat menyeret tamu dari panel kiri ke meja */}
+      {draggingGuest && (
         <div
-          ref={viewportRef}
-          className="floor-viewport card relative min-h-0 flex-1 overflow-auto bg-canvas/70 [overscroll-behavior:contain]"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && editMode) setSelected(null)
+          style={{
+            transform: `translate3d(${draggingGuest.clientX + 14}px, ${draggingGuest.clientY - 22}px, 0)`,
           }}
+          className="no-print pointer-events-none fixed left-0 top-0 z-[80] flex items-center gap-2 rounded-2xl border-2 border-primary-solid bg-surface px-3.5 py-2 shadow-soft"
         >
-          <div
-            className="floor-zoom-sizer relative"
-            style={{
-              width: canvasSize.width * zoom,
-              height: canvasSize.height * zoom,
-            }}
+          <span className="text-sm font-bold text-ink">{fullName(draggingGuest.guest)}</span>
+          <span className="rounded-full bg-primary-bg px-2 py-0.5 text-xs font-extrabold tabular-nums text-primary-text">
+            {draggingGuest.guest.peopleInvited} org
+          </span>
+          <span
+            className={`rounded-full px-2 py-0.5 text-xs font-bold ${
+              hoveredDropTable ? 'bg-primary-solid text-white' : 'bg-subtle text-mute'
+            }`}
           >
-            <div
-              onPointerMove={handleCanvasPointerMove}
-              onPointerUp={finishDrag}
-              onPointerCancel={finishDrag}
-              onClick={(e) => {
-                if (e.target === e.currentTarget && editMode) setSelected(null)
-              }}
-              style={{
-                width: canvasSize.width,
-                height: canvasSize.height,
-                transform: `scale(${zoom})`,
-                transformOrigin: '0 0',
-                backgroundImage: editMode ? 'radial-gradient(circle, var(--border-soft) 1.35px, transparent 1.35px)' : undefined,
-                backgroundSize: editMode ? '16px 16px' : undefined,
-              }}
-              className="floor-stage relative"
-            >
-              {/* Blok ruangan (Pelaminan, Pintu Masuk, Prasmanan, dll.) */}
-              {resolvedBlocks.map(({ block, x, y }) => (
-                <FloorBlockNode
-                  key={block.id}
-                  block={block}
-                  x={x}
-                  y={y}
-                  editMode={editMode}
-                  selected={editMode && selected?.type === 'block' && selected.id === block.id}
-                  onPointerDown={startDrag('block', block.id, x, y)}
-                  onClick={() => {
-                    if (suppressClickRef.current) return
-                    if (editMode) setSelected({ type: 'block', id: block.id })
-                  }}
-                />
-              ))}
-
-              {/* Node meja otomatis sinkron dari IndexedDB */}
-              {resolvedTables.map(({ table, x, y }) => {
-                const m = tableMetrics.get(table.id)
-                return (
-                  <FloorTableNode
-                    key={table.id}
-                    table={table}
-                    x={x}
-                    y={y}
-                    planned={m?.planned ?? 0}
-                    arrived={m?.arrived ?? 0}
-                    stillExpected={m?.stillExpected ?? 0}
-                    hasVip={m?.hasVip ?? false}
-                    mode={boardMode}
-                    editMode={editMode}
-                    selected={editMode && selected?.type === 'table' && selected.id === table.id}
-                    onPointerDown={startDrag('table', table.id, x, y)}
-                    onClick={() => {
-                      if (suppressClickRef.current) return
-                      if (editMode) {
-                        setSelected({ type: 'table', id: table.id })
-                      } else {
-                        setInspectingTableId(table.id)
-                      }
-                    }}
-                  />
-                )
-              })}
-            </div>
-          </div>
-
-          {/* Tombol cepat reset zoom bila sedang diperbesar/diperkecil */}
-          {Math.abs(zoom - 1) > 0.02 && (
-            <button
-              type="button"
-              onClick={resetView}
-              className="no-print btn-soft fixed bottom-7 right-7 z-30 !min-h-[42px] !px-3.5 text-xs shadow-soft"
-            >
-              <RotateCcw size={15} aria-hidden /> Reset Pandangan (100%)
-            </button>
-          )}
+            {hoveredDropTable ? `Lepas ke ${hoveredDropTable.name}` : 'Arahkan ke meja'}
+          </span>
         </div>
       )}
 
-      {/* Modal inspeksi tamu saat meja diketuk di mode Kunci Denah */}
+      {/* Drawer Rincian Tamu di Meja */}
       {inspectTarget && (
         <TableInspectModal
           target={inspectTarget}
@@ -825,16 +1351,32 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
         />
       )}
 
-      {/* Konfirmasi Rapikan Otomatis */}
+      {/* Konfirmasi Rapikan Grid */}
       {confirmArrange && (
         <ConfirmDialog
-          title="Rapikan posisi meja otomatis?"
+          title="Rapikan posisi meja ke grid?"
           confirmLabel="Ya, Rapikan Meja"
-          message="Semua meja akan disusun ulang ke dalam baris-baris grid yang rapi. Blok fasilitas seperti Pelaminan atau Pintu Masuk tidak akan berubah posisi."
+          message="Seluruh meja akan disusun ulang menjadi baris-baris yang sejajar rapi, kemudian dipaskan ke layar. Area seperti Pelaminan atau Pintu Masuk tetap di posisinya."
           onClose={() => setConfirmArrange(false)}
           onConfirm={async () => {
             await autoArrangeTables()
-            toast('Semua meja telah dirapikan secara otomatis')
+            requestAnimationFrame(() => fitToScreen())
+            toast('Meja berhasil dirapikan')
+          }}
+        />
+      )}
+
+      {/* Konfirmasi Hapus Meja dari Denah */}
+      {deletingTable && (
+        <ConfirmDialog
+          title="Hapus meja dari denah?"
+          confirmLabel="Ya, Hapus Meja"
+          message={`${deletingTable.name} akan dihapus. Tamu yang duduk di meja ini tidak terhapus dan otomatis kembali ke daftar Tamu Belum Duduk.`}
+          onClose={() => setDeletingTable(null)}
+          onConfirm={async () => {
+            if (selected?.type === 'table' && selected.id === deletingTable.id) setSelected(null)
+            await deleteTable(deletingTable.id)
+            toast(`Meja "${deletingTable.name}" dihapus`)
           }}
         />
       )}

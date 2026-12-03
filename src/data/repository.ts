@@ -22,8 +22,8 @@ import type { Arrival, FloorBlock, FloorBlockKind, Guest, GuestInput, SeatTable,
 export type { Arrival, FloorBlock, FloorBlockKind, Guest, GuestInput, SeatTable, TableShape, Wedding } from './types'
 export { initDatabase, DEFAULT_CATEGORIES, DEFAULT_WEDDING_NAME }
 
-export const FLOOR_SNAP = 16
-export const snapToGrid = (v: number) => Math.max(16, Math.round(v / FLOOR_SNAP) * FLOOR_SNAP)
+export const FLOOR_SNAP = 8
+export const snapToGrid = (v: number) => Math.round(v / FLOOR_SNAP) * FLOOR_SNAP
 
 /** Hitung slot grid rapi bebas tumpang tindih untuk indeks meja ke-i (4 kolom). */
 export function gridPositionForIndex(index: number): { x: number; y: number } {
@@ -201,17 +201,30 @@ export async function assignGuest(guestId: string, tableId: string | null): Prom
 
 /* -------------------------------- Meja --------------------------------- */
 
-export async function saveTable(input: { name: string; capacity: number; shape?: TableShape }, id?: string): Promise<string> {
+export async function saveTable(
+  input: { name: string; capacity: number; shape?: TableShape; x?: number; y?: number },
+  id?: string,
+): Promise<string> {
   const name = clean(input.name)
   const capacity = Math.max(1, Math.round(input.capacity) || 1)
   const t = nowIso()
   const tid = id ?? newId()
   if (id) {
-    await db.seatTables.update(id, { name, capacity, ...(input.shape ? { shape: input.shape } : {}), updatedAt: t })
+    await db.seatTables.update(id, {
+      name,
+      capacity,
+      ...(input.shape ? { shape: input.shape } : {}),
+      ...(typeof input.x === 'number' ? { x: snapToGrid(input.x) } : {}),
+      ...(typeof input.y === 'number' ? { y: snapToGrid(input.y) } : {}),
+      updatedAt: t,
+    })
   } else {
     await db.transaction('rw', [db.seatTables, db.floorBlocks], async () => {
       const [tables, blocks] = await Promise.all([db.seatTables.toArray(), db.floorBlocks.toArray()])
-      const pos = findFreeTableSlot(tables, blocks)
+      const pos =
+        typeof input.x === 'number' && typeof input.y === 'number'
+          ? { x: snapToGrid(input.x), y: snapToGrid(input.y) }
+          : findFreeTableSlot(tables, blocks)
       await db.seatTables.add({
         id: tid,
         name,
