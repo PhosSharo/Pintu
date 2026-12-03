@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Download, FileSpreadsheet, Palette, Pencil, Plus, RotateCcw, Sparkles, Trash2, Upload, X } from 'lucide-react'
+import { Check, Download, Lock, FileSpreadsheet, Palette, Pencil, Plus, RotateCcw, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import {
   addCategory,
   deleteCategory,
@@ -14,6 +14,7 @@ import {
   useWedding,
 } from '../data/repository'
 import { ConfirmDialog, useToast } from '../components/ui'
+import { logout } from '../lib/auth'
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -191,6 +192,12 @@ export default function Settings() {
           </div>
         </Section>
       </div>
+
+      <Section title="Kunci Layar" hint="Kembali ke layar masuk, misalnya saat tablet ditinggalkan. Semua data tamu, meja, dan kehadiran tetap tersimpan.">
+        <button className="btn-soft" onClick={logout}>
+          <Lock size={20} aria-hidden /> Kunci Layar / Keluar
+        </button>
+      </Section>
 
       {delCat && (
         <ConfirmDialog
