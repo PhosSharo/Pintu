@@ -8,11 +8,11 @@ const fold = (s: string) =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
 
-/** Cari per kata, urutan bebas, di gelar + nama + kategori + catatan. */
-export function matchesQuery(g: Guest, query: string): boolean {
+/** Cari per kata, urutan bebas, di gelar + nama + kategori + catatan (+ info tambahan opsional seperti nama meja). */
+export function matchesQuery(g: Guest, query: string, extra?: string): boolean {
   const tokens = fold(query).split(/\s+/).filter(Boolean)
   if (!tokens.length) return true
-  const hay = fold([g.title, g.name, g.category, g.note].filter(Boolean).join(' '))
+  const hay = fold([g.title, g.name, g.category, g.note, extra].filter(Boolean).join(' '))
   return tokens.every((t) => hay.includes(t))
 }
 
@@ -87,11 +87,19 @@ export interface TableLoad {
   remaining: number // negatif bila kelebihan
 }
 
-/** Kursi dihitung per ORANG, bukan per baris tamu. */
+/** Kursi dihitung per ORANG, bukan per baris tamu. Diindeks dengan Map agar tetap instan pada 300+ tamu & 30+ meja. */
 export function computeTableLoads(tables: SeatTable[], guests: Guest[]): TableLoad[] {
+  const byTable = new Map<string, Guest[]>()
+  for (const g of guests) {
+    if (!g.tableId) continue
+    const list = byTable.get(g.tableId)
+    if (list) list.push(g)
+    else byTable.set(g.tableId, [g])
+  }
   return tables.map((table) => {
-    const mine = guests.filter((g) => g.tableId === table.id)
-    const people = mine.reduce((s, g) => s + g.peopleInvited, 0)
+    const mine = byTable.get(table.id) ?? []
+    let people = 0
+    for (const g of mine) people += g.peopleInvited
     return { table, guests: mine, people, remaining: table.capacity - people }
   })
 }

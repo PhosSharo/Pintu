@@ -126,6 +126,13 @@
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 .animate-fade { animation: fade-in 140ms cubic-bezier(0.23, 1, 0.32, 1); }
 
+/* Panel geser rincian meja: kurva sheet yang halus */
+@keyframes slide-in-right {
+  from { opacity: 0; transform: translateX(100%); }
+  to { opacity: 1; transform: none; }
+}
+.drawer-panel { animation: slide-in-right 220ms cubic-bezier(0.32, 0.72, 0, 1); }
+
 /* Toast: transisi (bukan keyframe) agar bisa diinterupsi, masuk dan keluar dari tepi bawah */
 .toast {
   transform: translateY(calc(100% + 1.5rem));
@@ -136,7 +143,65 @@
 
 /* Gerak dikurangi: tetap ada kejelasan lewat pudar, tanpa pergeseran atau skala */
 @media (prefers-reduced-motion: reduce) {
-  .animate-pop { animation-name: fade-in; }
+  .animate-pop, .drawer-panel { animation-name: fade-in; }
   .toast { transform: none; }
   .btn:active { transform: none; }
+}
+
+/* Hanya tampil saat cetak */
+.print-only { display: none; }
+
+@page {
+  margin: 12mm;
+}
+
+@media print {
+  .no-print { display: none !important; }
+  .print-only { display: block !important; }
+
+  html, body, #root, .print-shell, .print-unlock {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  body {
+    background: #FFFFFF !important;
+    color: #1F1D1B !important;
+    padding: 0 !important;
+  }
+
+  .print-board-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+
+  .print-two-col {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .print-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none !important;
+    border: 1px solid #C8BFB5 !important;
+    background: #FFFFFF !important;
+  }
+
+  .print-section {
+    box-shadow: none !important;
+    border: 1px solid #C8BFB5 !important;
+    background: #FFFFFF !important;
+  }
+
+  .print-row {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .seat-dot, .pill {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
 }
