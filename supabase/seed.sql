@@ -294,3 +294,27 @@ values (
   3,
   now() + interval '30 days'
 );
+
+-- --------------------------------------------------------- SUPERADMIN (M3)
+-- Akun internal untuk Konsol Developer. Tabel `superadmins` tidak dapat
+-- ditulis klien; baris ini hanya dibuat lewat seed lokal atau CLI.
+--
+--   superadmin@pintu.local / SuperadminPintu2026  -> Konsol Developer (#/console)
+insert into public.superadmins (auth_user_id, email, name, active, note)
+select
+  pg_temp.make_user(
+    'c0000000-0000-4000-8000-00000000ad01',
+    'superadmin@pintu.local',
+    'SuperadminPintu2026',
+    jsonb_build_object('role', 'superadmin')
+  ),
+  'superadmin@pintu.local',
+  'Rani Superadmin',
+  true,
+  'Akun internal lokal untuk pengujian Konsol Developer.'
+on conflict (auth_user_id) do update
+  set email = excluded.email,
+      name = excluded.name,
+      active = true,
+      note = excluded.note;
+

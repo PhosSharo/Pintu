@@ -11,6 +11,7 @@ import { ToastProvider, FullScreenProvider } from './components/ui'
 import { hydratePairedDevice } from './data/device'
 import { registerDataRefresher } from './data/refresh'
 import { startSessionListener } from './lib/session'
+import { startConsoleSessionListener, syncSupportSession } from './lib/console'
 import { isSupabaseConfigured } from './lib/supabase'
 import SetupNotice from './components/SetupNotice'
 
@@ -30,7 +31,13 @@ async function bootstrap() {
   registerDataRefresher(() => queryClient.invalidateQueries({ queryKey: ['event'] }))
 
   await hydratePairedDevice()
-  if (isSupabaseConfigured) startSessionListener()
+  if (isSupabaseConfigured) {
+    startSessionListener()
+    // Sesi Mode Dukungan: tanpa catatan sah di perangkat, sesi bayangan diakhiri
+    // agar tidak pernah ada akses admin ke acara pelanggan tanpa banner.
+    void syncSupportSession()
+    startConsoleSessionListener()
+  }
 
   createRoot(document.getElementById('root')!).render(
     <StrictMode>

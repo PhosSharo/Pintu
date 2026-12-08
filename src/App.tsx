@@ -24,6 +24,7 @@ import MobileBlocker from './components/MobileBlocker'
 import { useQueryClient } from '@tanstack/react-query'
 import { useFullScreen } from './components/ui'
 import { useEventRealtime } from './data/realtime'
+import { endSupportMode, useSupportSession } from './lib/console'
 import Checkin from './screens/Checkin'
 import Guests from './screens/Guests'
 import Tables from './screens/Tables'
@@ -74,9 +75,55 @@ export default function App() {
   return (
     <>
       <MobileBlocker />
+      <SupportModeBanner />
       <ConnectionBanner />
       <AppShell />
     </>
+  )
+}
+
+/**
+ * Spanduk "Mode Dukungan" yang tidak dapat diabaikan selama superadmin berada
+ * di dalam acara pelanggan. Testid memudahkan pengujian manual.
+ */
+function SupportModeBanner() {
+  const support = useSupportSession()
+  const [leaving, setLeaving] = useState(false)
+  if (!support) return null
+
+  const exit = async () => {
+    setLeaving(true)
+    const res = await endSupportMode()
+    setLeaving(false)
+    if (!res.ok) {
+      // Sesi aplikasi sudah dikeluarkan; sesi server dapat diakhiri dari Konsol.
+      location.hash = '/console'
+    }
+  }
+
+  return (
+    <div
+      className="no-print flex flex-wrap items-center justify-between gap-2 bg-absent-solid px-4 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] text-sm font-semibold text-white"
+      role="status"
+      aria-live="polite"
+      data-testid="support-mode-banner"
+    >
+      <p className="flex min-w-0 items-center gap-2">
+        <ShieldAlert size={17} aria-hidden className="shrink-0" />
+        <span className="truncate">
+          Mode Dukungan — {support.tenantName}
+          <span className="ml-2 hidden font-normal opacity-90 sm:inline">Alasan: {support.reason}</span>
+        </span>
+      </p>
+      <button
+        type="button"
+        onClick={() => void exit()}
+        disabled={leaving}
+        className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg bg-white/15 px-3 text-xs font-bold text-white transition-transform active:scale-95 disabled:opacity-60"
+      >
+        <LogOut size={14} aria-hidden /> {leaving ? 'Keluar…' : 'Keluar dari Mode Dukungan'}
+      </button>
+    </div>
   )
 }
 

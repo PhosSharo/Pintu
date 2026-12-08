@@ -7,6 +7,7 @@ import { loginStaffWithPin } from '../lib/staffAuth'
 import { takePairNotice } from '../lib/pairing'
 import { useConnection } from '../lib/connection'
 import AdminScreen from '../screens/AdminScreen'
+import ConsoleScreen from '../screens/ConsoleScreen'
 import OnboardingFlow from './OnboardingFlow'
 import PinPad from './PinPad'
 import { useToast } from './ui'
@@ -14,6 +15,8 @@ import { RingsIcon } from '../icons'
 
 /**
  * Gerbang masuk aplikasi.
+ * - Layar `#/console` adalah Konsol Developer internal (email + kata sandi,
+ *   sesi terpisah) dan tidak pernah ditautkan dari layar pelanggan/staf.
  * - Layar `/admin` (atau `#/admin`) khusus sesi admin.
  * - Perangkat yang sudah dipasangkan ke acara: pilih peran lalu masukkan PIN staf.
  * - Perangkat yang belum dipasangkan: arahkan ke aktivasi (M2) atau masuk admin.
@@ -36,6 +39,7 @@ export default function LoginGate({ children }: { children: ReactNode }) {
 
   // Jalur khusus onboarding dapat dibuka meski perangkat sudah dipasangkan.
   const route = hashRoute()
+  if (route === 'console') return <ConsoleScreen />
   if (route === 'aktivasi' || route === 'onboarding') return <OnboardingFlow />
 
   if (adminRoute) return <AdminScreen />

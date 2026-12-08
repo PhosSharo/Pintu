@@ -1,0 +1,511 @@
+/**
+ * Klien Konsol Developer / Superadmin (Milestone 3).
+ *
+ * Sesi konsol memakai KLIEN SUPABASE TERPISAH dengan kunci penyimpanan sendiri
+ * (`pintu:console-auth:v1`), sehingga masuk ke konsol tidak pernah memakai,
+ * menimpa, atau membocorkan sesi pelanggan/staf — dan sebaliknya.
+ *
+ * Seluruh data lintas instansi dibaca lewat RPC `console_*` yang menolak setiap
+ * pemanggil yang bukan superadmin (lihat migrasi M3). `service_role` tidak
+ * pernah ada di peramban.
+ */
+import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js'
+import { useSyncExternalStore } from 'react'
+import { getSupabase, SUPABASE_ANON_KEY, SUPABASE_URL } from './supabase'
+import { storage } from '../services/storage'
+
+/* -------------------------------- Tipe data -------------------------------- */
+
+export interface ConsoleIdentity {
+  id: string
+  email: string
+  name: string
+}
+
+export interface ConsoleTenant {
+  id: string
+  name: string
+  status: 'active' | 'suspended'
+  max_events: number
+  valid_until: string | null
+  created_at: string
+  used_events: number
+  total_guests: number
+  total_staff: number
+  pending_codes: number
+  last_activity_at: string | null
+}
+
+export interface ModuleFlags {
+  invitation: boolean
+  album: boolean
+  tips: boolean
+}
+
+export interface ConsoleEvent {
+  id: string
+  tenant_id: string
+  name: string
+  date: string | null
+  type: 'pernikahan' | 'acara_umum'
+  status: 'aktif' | 'arsip'
+  module_flags: ModuleFlags
+  updated_at: string
+  guest_count: number
+  arrived_count: number
+}
+
+export interface ConsoleSupportRow {
+  id: string
+  tenant_id: string
+  tenant_name: string
+  event_id: string
+  event_name: string
+  reason: string
+  superadmin_email: string
+  started_at: string
+  ended_at: string | null
+}
+
+export interface ConsoleActivity {
+  id: string
+  action: string
+  summary: string
+  actor_email: string
+  tenant_id: string | null
+  tenant_name: string | null
+  created_at: string
+}
+
+export interface ConsoleCreatedTenant {
+  tenant_id: string
+  tenant_name: string
+  activation_code: string
+  code_expires_at: string
+  max_events: number
+  valid_until: string | null
+}
+
+export interface ConsoleIssuedCode {
+  tenant_id: string
+  activation_code: string
+  code_expires_at: string
+  revoked_count: number
+}
+
+/** Status Mode Dukungan yang disimpan di perangkat selama sesi berlangsung. */
+export interface SupportSessionInfo {
+  sessionId: string
+  tenantId: string
+  tenantName: string
+  eventId: string
+  eventName: string
+  reason: string
+  superadminEmail: string
+  startedAt: string
+}
+
+export type { ActionResult } from '../data/mutations'
+import type { ActionResult } from '../data/mutations'
+
+/* ------------------------------ Klien konsol ------------------------------ */
+
+const CONSOLE_STORAGE_KEY = 'pintu:console-auth:v1'
+const SUPPORT_STORAGE_KEY = 'pintu:support:v1'
+
+let consoleClient: SupabaseClient | null = null
+
+/** Klien khusus konsol: penyimpanan sesi terpisah dari aplikasi pelanggan. */
+export function getConsoleClient(): SupabaseClient {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+    throw new Error('Supabase belum dikonfigurasi.')
+  }
+  if (!consoleClient) {
+    consoleClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
+        storageKey: CONSOLE_STORAGE_KEY,
+      },
+    })
+  }
+  return consoleClient
+}
+
+/* ------------------------------- Sesi konsol ------------------------------ */
+
+interface ConsoleAuthSnapshot {
+  ready: boolean
+  session: Session | null
+  identity: ConsoleIdentity | null
+}
+
+let authSnapshot: ConsoleAuthSnapshot = { ready: false, session: null, identity: null }
+const authListeners = new Set<() => void>()
+
+function publishAuth(next: ConsoleAuthSnapshot) {
+  authSnapshot = next
+  for (const fn of authListeners) fn()
+}
+
+let started = false
+
+/** Mulai mendengarkan sesi konsol; aman dipanggil berulang. */
+export function startConsoleSessionListener(): void {
+  if (started) return
+  started = true
+  const client = getConsoleClient()
+
+  const resolve = async (session: Session | null) => {
+    if (!session) {
+      publishAuth({ ready: true, session: null, identity: null })
+      return
+    }
+    const identity = await fetchConsoleIdentity()
+    // Sesi sah secara autentikasi tetapi bukan superadmin: jangan pernah
+    // dibiarkan tersimpan di peramban.
+    if (!identity) {
+      await client.auth.signOut()
+      publishAuth({ ready: true, session: null, identity: null })
+      return
+    }
+    publishAuth({ ready: true, session, identity })
+  }
+
+  void client.auth.getSession().then(({ data }) => resolve(data.session))
+  client.auth.onAuthStateChange((_event, session) => {
+    void resolve(session)
+  })
+}
+
+export function useConsoleAuth(): ConsoleAuthSnapshot {
+  return useSyncExternalStore(
+    (cb) => {
+      authListeners.add(cb)
+      return () => {
+        authListeners.delete(cb)
+      }
+    },
+    () => authSnapshot,
+    () => authSnapshot,
+  )
+}
+
+async function fetchConsoleIdentity(): Promise<ConsoleIdentity | null> {
+  const { data, error } = await getConsoleClient().rpc('console_me')
+  if (error || !data) return null
+  const row = data as { is_superadmin?: boolean; id?: string; email?: string; name?: string }
+  if (!row.is_superadmin || !row.id) return null
+  return {
+    id: row.id,
+    email: row.email ?? '',
+    name: row.name ?? row.email ?? 'Superadmin',
+  }
+}
+
+/** Masuk konsol. Menolak dan langsung keluar bila akun bukan superadmin. */
+export async function consoleSignIn(email: string, password: string): Promise<{ ok: boolean; message?: string }> {
+  const client = getConsoleClient()
+  const { error } = await client.auth.signInWithPassword({ email: email.trim(), password })
+  if (error) {
+    return {
+      ok: false,
+      message: error.message.toLowerCase().includes('invalid')
+        ? 'Email atau kata sandi salah.'
+        : error.message,
+    }
+  }
+
+  const identity = await fetchConsoleIdentity()
+  if (!identity) {
+    await client.auth.signOut()
+    return { ok: false, message: 'Akun ini tidak memiliki akses Konsol Developer.' }
+  }
+  publishAuth({ ready: true, session: (await client.auth.getSession()).data.session, identity })
+  return { ok: true }
+}
+
+export async function consoleSignOut(): Promise<void> {
+  await getConsoleClient().auth.signOut()
+  publishAuth({ ready: true, session: null, identity: null })
+}
+
+/* ----------------------------- Pemanggil RPC ----------------------------- */
+
+function messageOf(error: unknown, fallback: string): string {
+  const text = (error as { message?: string } | null)?.message
+  return text && text.trim().length > 0 ? text : fallback
+}
+
+async function rpc<T>(name: string, params: Record<string, unknown>, fallback: string): Promise<ActionResult<T>> {
+  const { data, error } = await getConsoleClient().rpc(name, params)
+  if (error) return { ok: false, code: 'CONSOLE_RPC_FAILED', message: messageOf(error, fallback) }
+  return { ok: true, data: data as T }
+}
+
+export const consoleApi = {
+  async listTenants(): Promise<ActionResult<ConsoleTenant[]>> {
+    return rpc<ConsoleTenant[]>('console_list_tenants', {}, 'Daftar instansi tidak dapat dimuat.')
+  },
+
+  async createTenant(input: {
+    name: string
+    maxEvents: number
+    validDays: number
+  }): Promise<ActionResult<ConsoleCreatedTenant>> {
+    return rpc<ConsoleCreatedTenant>(
+      'console_create_tenant',
+      { p_name: input.name.trim(), p_max_events: input.maxEvents, p_valid_days: input.validDays },
+      'Instansi baru tidak dapat dibuat.',
+    )
+  },
+
+  async issueActivationCode(tenantId: string, validDays = 30): Promise<ActionResult<ConsoleIssuedCode>> {
+    return rpc<ConsoleIssuedCode>(
+      'console_issue_activation_code',
+      { p_tenant_id: tenantId, p_valid_days: validDays },
+      'Kode aktivasi baru tidak dapat diterbitkan.',
+    )
+  },
+
+  async revokeActivationCodes(tenantId: string): Promise<ActionResult<number>> {
+    return rpc<number>(
+      'console_revoke_activation_codes',
+      { p_tenant_id: tenantId },
+      'Kode aktivasi tidak dapat dicabut.',
+    )
+  },
+
+  async setTenantStatus(tenantId: string, status: 'active' | 'suspended'): Promise<ActionResult<unknown>> {
+    return rpc(
+      'console_set_tenant_status',
+      { p_tenant_id: tenantId, p_status: status },
+      'Status instansi tidak dapat diubah.',
+    )
+  },
+
+  async updateTenant(
+    tenantId: string,
+    maxEvents: number,
+    validUntil: string | null,
+  ): Promise<ActionResult<unknown>> {
+    return rpc(
+      'console_update_tenant',
+      { p_tenant_id: tenantId, p_max_events: maxEvents, p_valid_until: validUntil },
+      'Kuota & masa aktif tidak dapat disimpan.',
+    )
+  },
+
+  async listEvents(tenantId: string): Promise<ActionResult<ConsoleEvent[]>> {
+    return rpc<ConsoleEvent[]>('console_list_events', { p_tenant_id: tenantId }, 'Daftar acara tidak dapat dimuat.')
+  },
+
+  async setModuleFlags(eventId: string, flags: ModuleFlags): Promise<ActionResult<unknown>> {
+    return rpc(
+      'console_set_module_flags',
+      { p_event_id: eventId, p_flags: flags },
+      'Modul acara tidak dapat diubah.',
+    )
+  },
+
+  async listSupportSessions(): Promise<ActionResult<ConsoleSupportRow[]>> {
+    return rpc<ConsoleSupportRow[]>(
+      'console_list_support_sessions',
+      { p_limit: 50 },
+      'Riwayat Mode Dukungan tidak dapat dimuat.',
+    )
+  },
+
+  async listRecentActivity(): Promise<ActionResult<ConsoleActivity[]>> {
+    return rpc<ConsoleActivity[]>(
+      'console_recent_activity',
+      { p_limit: 50 },
+      'Jejak aktivitas konsol tidak dapat dimuat.',
+    )
+  },
+}
+
+/* ------------------------------- Mode Dukungan ------------------------------ */
+
+/** Panggil Edge Function dengan token sesi KONSOL (bukan token akun bayangan). */
+async function invokeSupport<T>(body: Record<string, unknown>): Promise<ActionResult<T>> {
+  const { data, error } = await getConsoleClient().functions.invoke('console-support', { body })
+  if (error) {
+    let message = 'Layanan Mode Dukungan tidak dapat dihubungi.'
+    const context = (error as { context?: { body?: unknown } }).context
+    const payload = context?.body
+    if (payload && typeof payload === 'object' && typeof (payload as Record<string, unknown>).message === 'string') {
+      message = (payload as Record<string, unknown>).message as string
+    }
+    return { ok: false, code: 'CONSOLE_FUNCTION_FAILED', message }
+  }
+  return { ok: true, data: data as T }
+}
+
+/** Bentuk respons mentah Edge Function (snake_case) sebelum dipetakan. */
+interface SupportStartResponse {
+  session_id: string
+  tenant_id: string
+  tenant_name: string
+  event_id: string
+  event_name: string
+  reason: string
+  superadmin_email: string
+  started_at: string
+  access_token: string
+  refresh_token: string
+}
+
+/**
+ * Masuk Mode Dukungan: sesi dicatat server-side, lalu aplikasi memakai sesi
+ * akun bayangan yang dibatasi RLS. Banner peringatan akan tampil di atas layar
+ * pelanggan sampai sesi ditutup.
+ */
+export async function startSupportMode(eventId: string, reason: string): Promise<ActionResult<SupportSessionInfo>> {
+  const res = await invokeSupport<SupportStartResponse>({
+    action: 'start',
+    event_id: eventId,
+    reason: reason.trim(),
+  })
+  if (!res.ok) return res
+
+  const payload = res.data
+  const { error } = await getSupabase().auth.setSession({
+    access_token: payload.access_token,
+    refresh_token: payload.refresh_token,
+  })
+  if (error) {
+    // Jangan tinggalkan sesi dukungan terbuka tanpa sesi aplikasi.
+    await invokeSupport({ action: 'end', session_id: payload.session_id })
+    return { ok: false, code: 'SUPPORT_SESSION_FAILED', message: 'Sesi aplikasi untuk Mode Dukungan gagal dibuat.' }
+  }
+
+  const info: SupportSessionInfo = {
+    sessionId: payload.session_id,
+    tenantId: payload.tenant_id,
+    tenantName: payload.tenant_name,
+    eventId: payload.event_id,
+    eventName: payload.event_name,
+    reason: payload.reason,
+    superadminEmail: payload.superadmin_email,
+    startedAt: payload.started_at,
+  }
+  await storage.setJson(SUPPORT_STORAGE_KEY, info)
+  supportSnapshot = info
+  for (const fn of supportListeners) fn()
+  return { ok: true, data: info }
+}
+
+/** Keluar dari Mode Dukungan: sesi server ditutup, sesi aplikasi dikeluarkan. */
+export async function endSupportMode(): Promise<ActionResult<null>> {
+  const info = supportSnapshot ?? (await storage.getJson<SupportSessionInfo>(SUPPORT_STORAGE_KEY))
+  if (!info) return { ok: false, code: 'SUPPORT_NOT_FOUND', message: 'Tidak ada sesi dukungan yang aktif.' }
+
+  const res = await invokeSupport<unknown>({ action: 'end', session_id: info.sessionId })
+  // Sesi aplikasi selalu dikeluarkan; bila sesi server gagal ditutup, catatan
+  // tetap tersedia di Konsol agar superadmin dapat mengakhirinya dari sana.
+  await getSupabase().auth.signOut()
+  await storage.remove(SUPPORT_STORAGE_KEY)
+  supportSnapshot = null
+  for (const fn of supportListeners) fn()
+
+  if (!res.ok) {
+    return res.message
+      ? res
+      : { ok: false, code: 'SUPPORT_END_FAILED', message: 'Sesi dukungan gagal ditutup di server.' }
+  }
+  return { ok: true, data: null }
+}
+
+/** Mengakhiri sesi dukungan lain langsung dari Konsol (pemulihan admin). */
+export async function endSupportSessionFromConsole(sessionId: string): Promise<ActionResult<null>> {
+  const res = await invokeSupport<unknown>({ action: 'end', session_id: sessionId })
+  return res.ok ? { ok: true, data: null } : res as { ok: false; code: string; message: string }
+}
+
+let supportSnapshot: SupportSessionInfo | null = null
+const supportListeners = new Set<() => void>()
+
+export function useSupportSession(): SupportSessionInfo | null {
+  return useSyncExternalStore(
+    (cb) => {
+      supportListeners.add(cb)
+      return () => {
+        supportListeners.delete(cb)
+      }
+    },
+    () => supportSnapshot,
+    () => null,
+  )
+}
+
+/**
+ * Dipanggil sekali saat aplikasi mulai. Bila sesi aplikasi ternyata sesi
+ * akun bayangan tetapi catatan dukungan hilang (mis. penyimpanan dibersihkan),
+ * sesi tersebut diakhiri agar tidak ada akses admin tanpa banner.
+ */
+export async function syncSupportSession(): Promise<void> {
+  supportSnapshot = await storage.getJson<SupportSessionInfo>(SUPPORT_STORAGE_KEY)
+
+  const { data } = await getSupabase().auth.getSession()
+  const meta = (data.session?.user.app_metadata ?? {}) as Record<string, unknown>
+  const claimId = typeof meta.support_session_id === 'string' ? meta.support_session_id : null
+
+  if (!claimId) {
+    if (supportSnapshot) {
+      // Catatan basi tanpa sesi bayangan aktif.
+      await storage.remove(SUPPORT_STORAGE_KEY)
+      supportSnapshot = null
+    }
+    return
+  }
+
+  if (supportSnapshot && supportSnapshot.sessionId === claimId) return
+
+  // Sesi bayangan tanpa catatan dukungan: tidak ada alasan sah untuk dipakai.
+  await getSupabase().auth.signOut()
+  await storage.remove(SUPPORT_STORAGE_KEY)
+  supportSnapshot = null
+}
+
+/* -------------------------------- Utilitas -------------------------------- */
+
+/** Format tanggal ringkas berbahasa Indonesia, mis. "12 Jan 2027". */
+export function formatConsoleDate(iso: string | null | undefined): string {
+  if (!iso) return 'Tanpa batas'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return 'Tanpa batas'
+  return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
+/** Format tanggal + jam, mis. "12 Jan 2027 14.05". */
+export function formatConsoleDateTime(iso: string | null | undefined): string {
+  if (!iso) return 'Belum ada'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return 'Belum ada'
+  return d.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+/** Nama modul acara dalam Bahasa Indonesia. */
+export const MODULE_LABELS: { key: keyof ModuleFlags; label: string; hint: string }[] = [
+  { key: 'invitation', label: 'Undangan', hint: 'Undangan digital tamu' },
+  { key: 'album', label: 'Album', hint: 'Galeri foto acara' },
+  { key: 'tips', label: 'Tips', hint: 'Panduan & tips acara' },
+]
+
+/** Normalisasi nilai modul dari database menjadi tiga saklar boolean. */
+export function normalizeModuleFlags(raw: unknown): ModuleFlags {
+  const row = (raw ?? {}) as Record<string, unknown>
+  return {
+    invitation: Boolean(row.invitation),
+    album: Boolean(row.album),
+    tips: Boolean(row.tips),
+  }
+}

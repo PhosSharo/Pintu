@@ -99,6 +99,19 @@ Deno.serve(async (req: Request) => {
 
   if (eventError || !eventRow) return json({ message: 'Acara tidak ditemukan.' }, 404)
 
+  // Instansi yang ditangguhkan (Milestone 3) tidak boleh membuat sesi staf baru.
+  // Acara yang sudah berjalan tidak diubah: hanya login baru yang ditolak.
+  const { data: tenantRow, error: tenantError } = await admin
+    .from('tenants')
+    .select('id, status, valid_until')
+    .eq('id', eventRow.tenant_id)
+    .single()
+
+  if (tenantError || !tenantRow) return json({ message: 'Instansi tidak ditemukan.' }, 404)
+  if (tenantRow.status !== 'active') {
+    return json({ message: 'Akun instansi sedang ditangguhkan. Hubungi penyedia layanan.' }, 403)
+  }
+
   // App metadata menentukan seluruh cakupan RLS sesi ini.
   const appMetadata = {
     tenant_id: staffRow.tenant_id,
