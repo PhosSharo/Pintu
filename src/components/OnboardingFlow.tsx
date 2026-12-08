@@ -18,6 +18,7 @@ import { createEvent, type EventType } from '../data/repository'
 import { EVENT_TYPE_PRESETS } from '../data/repository'
 import { useAdminEvents } from '../lib/adminEvents'
 import { RingsIcon } from '../icons'
+import { LoadingBlock } from './ui'
 
 type Path = 'choose' | 'activate' | 'signin'
 
@@ -346,7 +347,7 @@ export function AdminConsole({
       )}
 
       {loading ? (
-        <p className="text-center text-sm text-mute">Memuat acara…</p>
+        <LoadingBlock rows={3} label="Memuat daftar acara" />
       ) : events.length === 0 ? (
         <div className="card space-y-4 p-6">
           <h2 className="font-display text-xl font-semibold">Buat acara pertama</h2>

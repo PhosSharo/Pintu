@@ -1,0 +1,1021 @@
+/**
+ * Kerangka navigasi tablet.
+ *
+ * Keputusan desain (Milestone 4):
+ * - Identitas acara punya ruangnya sendiri: rail di lanskap, header dua baris di
+ *   potret. Nama acara tidak lagi berbagi satu baris sempit dengan tab, pencarian,
+ *   status, dan tombol aksi — penyebab utama judul terpotong di versi lama.
+ * - Lanskap: rail kiri yang bisa diringkas menjadi rel ikon; area kerja mendapat
+ *   sisa lebar penuh. Potret: bar bawah besar, tanpa baris ganda.
+ * - Perpindahan petugas cukup 1–2 ketukan (PIN), tanpa memutus pasangan tablet.
+ * - Semua target sentuh >= 44px, teks Bahasa Indonesia, tanpa emoji.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowLeft,
+  CalendarClock,
+  ChevronRight,
+  Command as CommandIcon,
+  Delete,
+  KeyRound,
+  LayoutGrid,
+  LogOut,
+  Map as MapIcon,
+  Maximize2,
+  Minimize2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ShieldCheck,
+  Users,
+  WifiOff,
+  X,
+} from 'lucide-react'
+import { roleLabel, type Role } from '../lib/session'
+import { useCan } from '../lib/permissions'
+import { useConnection } from '../lib/connection'
+import { formatDateShort, initials } from '../lib/format'
+import { GateIcon, RingsIcon, RoundTableIcon } from '../icons'
+
+export type Tab = 'pintu' | 'tamu' | 'meja' | 'denah' | 'rundown' | 'ringkasan'
+
+export interface NavSpec {
+  id: Tab
+  /** Label pendek untuk rail & bar bawah. */
+  label: string
+  /** Satu kalimat yang menjelaskan isi layar. */
+  sub: string
+  Icon: React.ComponentType<{ size?: number }>
+  group: 'pelayanan' | 'kursi' | 'informasi'
+}
+
+export const NAV_SPECS: NavSpec[] = [
+  {
+    id: 'pintu',
+    label: 'Pintu',
+    sub: 'Sambut tamu, catat kehadiran, dan tambah walk-in',
+    Icon: GateIcon,
+    group: 'pelayanan',
+  },
+  {
+    id: 'tamu',
+    label: 'Tamu',
+    sub: 'Daftar undangan, kategori, dan tempat duduk',
+    Icon: Users,
+    group: 'pelayanan',
+  },
+  {
+    id: 'denah',
+    label: 'Denah',
+    sub: 'Tata letak ruangan dan kondisi kursi',
+    Icon: MapIcon,
+    group: 'kursi',
+  },
+  {
+    id: 'meja',
+    label: 'Meja',
+    sub: 'Daftar meja dan penempatan tamu manual',
+    Icon: RoundTableIcon,
+    group: 'kursi',
+  },
+  {
+    id: 'rundown',
+    label: 'Rundown',
+    sub: 'Susunan acara, PIC, dan sesi berjalan',
+    Icon: CalendarClock,
+    group: 'informasi',
+  },
+  {
+    id: 'ringkasan',
+    label: 'Ringkasan',
+    sub: 'Papan meja, area, dan direktori tamu',
+    Icon: LayoutGrid,
+    group: 'informasi',
+  },
+]
+
+export const GROUP_LABEL: Record<NavSpec['group'], string> = {
+  pelayanan: 'Pelayanan tamu',
+  kursi: 'Lantai & tempat duduk',
+  informasi: 'Informasi acara',
+}
+
+/** Tab yang boleh dilihat peran aktif; izin tetap ditegakkan database. */
+export function useVisibleTabs(): NavSpec[] {
+  const canPintu = useCan('view_pintu')
+  const canTamu = useCan('view_tamu')
+  const canDenah = useCan('view_denah')
+  const canMeja = useCan('view_meja')
+  const canRundown = useCan('view_rundown')
+  const canRingkasan = useCan('view_ringkasan')
+  return useMemo(() => {
+    const allowed: Record<Tab, boolean> = {
+      pintu: canPintu,
+      tamu: canTamu,
+      denah: canDenah,
+      meja: canMeja,
+      rundown: canRundown,
+      ringkasan: canRingkasan,
+    }
+    return NAV_SPECS.filter((t) => allowed[t.id])
+  }, [canPintu, canTamu, canDenah, canMeja, canRundown, canRingkasan])
+}
+
+/* ------------------------------- Elemen kecil ------------------------------- */
+
+/** Status koneksi yang jujur tetapi tidak berteriak. */
+export function ConnectionChip({ compact = false }: { compact?: boolean }) {
+  const connection = useConnection()
+  const offline = connection.network === 'offline' || connection.realtime === 'disconnected'
+  if (offline) {
+    return (
+      <span
+        className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-warn-bg px-2.5 py-1 text-xs font-bold text-warn-text"
+        title="Editan dijeda sampai tablet tersambung kembali"
+      >
+        <WifiOff size={13} aria-hidden /> {compact ? 'Luring' : 'Tidak ada koneksi'}
+      </span>
+    )
+  }
+  const connecting = connection.realtime !== 'subscribed'
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
+        connecting ? 'bg-subtle text-mute' : 'bg-primary-bg text-primary-text'
+      }`}
+      title={connecting ? 'Menyambungkan ke server acara' : 'Tersambung ke server acara'}
+    >
+      <span
+        className={`h-1.5 w-1.5 rounded-full ${connecting ? 'bg-warn-text' : 'bg-primary-solid'}`}
+        aria-hidden
+      />
+      {connecting ? 'Menyambung…' : compact ? 'Sinkron' : 'Tersambung'}
+    </span>
+  )
+}
+
+/** Avatar tekstual: inisial di dalam bulatan. Tanpa gambar, tanpa emoji. */
+export function StaffAvatar({ name, size = 36 }: { name: string; size?: number }) {
+  const text = initials(name) || '?'
+  return (
+    <span
+      className="flex shrink-0 items-center justify-center rounded-full bg-primary-bg font-bold text-primary-text"
+      style={{ width: size, height: size, fontSize: Math.round(size * 0.38) }}
+      aria-hidden
+    >
+      {text}
+    </span>
+  )
+}
+
+/* --------------------------------- Rail ---------------------------------- */
+
+export function EventRail({
+  eventName,
+  eventDate,
+  tabs,
+  activeTab,
+  hasLiveRundown,
+  isFullScreen,
+  onToggleFullScreen,
+  staffName,
+  role,
+  onNavigate,
+  onSwitchStaff,
+  onOpenCommand,
+  onOpenAdmin,
+  canOpenAdmin,
+}: {
+  eventName: string
+  eventDate?: string | null
+  tabs: NavSpec[]
+  activeTab: Tab
+  hasLiveRundown?: boolean
+  isFullScreen: boolean
+  onToggleFullScreen: () => void
+  staffName: string
+  role: Role | null
+  onNavigate: (tab: Tab) => void
+  onSwitchStaff: () => void
+  onOpenCommand: () => void
+  onOpenAdmin: () => void
+  canOpenAdmin: boolean
+}) {
+  const [collapsed, setCollapsed] = useState(false)
+
+  const groups = useMemo(() => {
+    const order: NavSpec['group'][] = ['pelayanan', 'kursi', 'informasi']
+    return order
+      .map((g) => ({ group: g, items: tabs.filter((t) => t.group === g) }))
+      .filter((entry) => entry.items.length > 0)
+  }, [tabs])
+
+  return (
+    <aside
+      aria-label="Navigasi utama"
+      className={`no-print hidden shrink-0 flex-col overflow-hidden border-r border-line bg-canvas transition-[width] duration-200 lg:flex ${
+        collapsed ? 'w-[80px]' : 'w-[272px]'
+      }`}
+      style={{ transitionTimingFunction: 'var(--ease-out)' }}
+    >
+      {/* Identitas acara — satu-satunya tempat nama acara tinggal di lanskap. */}
+      <div className="shrink-0 px-3 pb-3 pt-[max(0.85rem,env(safe-area-inset-top))]">
+        <div className={`flex items-start gap-2.5 ${collapsed ? 'justify-center' : ''}`}>
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
+            <RingsIcon size={24} />
+          </span>
+          {!collapsed && (
+            <div className="min-w-0 flex-1 pt-0.5">
+              <p className="text-[11px] font-semibold text-mute">Acara aktif</p>
+              <h1
+                className="line-clamp-2 text-[15px] font-bold leading-snug text-ink"
+                title={eventName}
+                translate="no"
+              >
+                {eventName}
+              </h1>
+            </div>
+          )}
+        </div>
+        {!collapsed && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            {eventDate ? (
+              <span className="inline-flex items-center rounded-full bg-subtle px-2.5 py-1 text-[11px] font-semibold text-ink">
+                {formatDateShort(eventDate)}
+              </span>
+            ) : (
+              <span className="inline-flex items-center rounded-full bg-warn-bg px-2.5 py-1 text-[11px] font-semibold text-warn-text">
+                Tanggal belum diisi
+              </span>
+            )}
+            <ConnectionChip compact />
+          </div>
+        )}
+      </div>
+
+      <div className="mx-3 h-px shrink-0 bg-line" />
+
+      {/* Daftar layar, dikelompokkan menurut pekerjaan yang sedang dilakukan. */}
+      <nav className="min-h-0 flex-1 overflow-y-auto px-2 py-3 [overscroll-behavior:contain]">
+        {groups.map(({ group, items }) => (
+          <div key={group} className="mb-4 last:mb-0">
+            {!collapsed && (
+              <p className="mb-1.5 px-2.5 text-[11px] font-semibold text-mute">{GROUP_LABEL[group]}</p>
+            )}
+            <div className="space-y-1">
+              {items.map(({ id, label, Icon }) => {
+                const isCurrent = activeTab === id
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => onNavigate(id)}
+                    aria-current={isCurrent ? 'page' : undefined}
+                    title={collapsed ? label : undefined}
+                    className={`relative flex min-h-[48px] w-full select-none items-center gap-3 rounded-xl px-2.5 text-left text-sm font-semibold transition-[background-color,color,transform] active:scale-[0.985] ${
+                      isCurrent
+                        ? 'bg-surface text-primary-text shadow-soft'
+                        : 'text-mute hover:bg-subtle hover:text-ink'
+                    } ${collapsed ? 'justify-center px-0' : ''}`}
+                  >
+                    {isCurrent && !collapsed && (
+                      <span aria-hidden className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-primary-solid" />
+                    )}
+                    <Icon size={19} />
+                    {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
+                    {id === 'rundown' && hasLiveRundown && (
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full bg-primary-solid"
+                        title="Ada sesi acara sedang berlangsung"
+                        aria-label="Ada sesi acara sedang berlangsung"
+                      />
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ))}
+
+        {!collapsed && (
+          <div className="mt-4 border-t border-line pt-3">
+            {canOpenAdmin ? (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-mute transition-colors hover:bg-subtle hover:text-ink"
+              >
+                <ShieldCheck size={17} aria-hidden />
+                <span className="flex-1 text-left">Panel Admin</span>
+                <ChevronRight size={14} aria-hidden />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                title="Panel pengelola acara"
+                className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-mute transition-colors hover:bg-subtle hover:text-ink"
+              >
+                <ShieldCheck size={17} aria-hidden />
+                <span className="flex-1 text-left">Panel Admin</span>
+                <KeyRound size={13} aria-hidden />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onToggleFullScreen}
+              className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-mute transition-colors hover:bg-subtle hover:text-ink"
+            >
+              {isFullScreen ? <Minimize2 size={17} aria-hidden /> : <Maximize2 size={17} aria-hidden />}
+              <span className="flex-1 text-left">{isFullScreen ? 'Keluar layar penuh' : 'Layar penuh'}</span>
+            </button>
+          </div>
+        )}
+      </nav>
+
+      {/* Kaki rail: petugas aktif + pergantian cepat. */}
+      <div className="shrink-0 space-y-2 border-t border-line p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+        <button
+          type="button"
+          onClick={onOpenCommand}
+          title="Perintah cepat (Ctrl+K)"
+          className={`flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-2.5 text-sm font-semibold text-mute transition-colors hover:bg-subtle hover:text-ink ${
+            collapsed ? 'justify-center px-0' : ''
+          }`}
+        >
+          <CommandIcon size={18} aria-hidden />
+          {!collapsed && (
+            <>
+              <span className="flex-1 text-left">Perintah cepat</span>
+              <kbd className="rounded-md border border-line bg-surface px-1.5 py-0.5 text-[10px] font-bold text-mute">
+                Ctrl K
+              </kbd>
+            </>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={onSwitchStaff}
+          title="Ganti petugas dengan PIN"
+          className={`flex min-h-[56px] w-full items-center gap-2.5 rounded-2xl border border-line bg-surface px-2.5 text-left transition-[background-color,transform] hover:bg-subtle active:scale-[0.985] ${
+            collapsed ? 'justify-center px-0' : ''
+          }`}
+        >
+          <StaffAvatar name={staffName} />
+          {!collapsed && (
+            <>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-bold text-ink">{staffName}</span>
+                <span className="block truncate text-[11px] font-semibold text-primary-text">
+                  {role ? roleLabel(role) : 'Petugas'}
+                </span>
+              </span>
+              <span className="shrink-0 rounded-lg bg-primary-bg px-2 py-1 text-[11px] font-bold text-primary-text">
+                Ganti
+              </span>
+            </>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setCollapsed((v) => !v)}
+          aria-label={collapsed ? 'Lebarkan panel navigasi' : 'Ringkas panel navigasi'}
+          title={collapsed ? 'Lebarkan panel navigasi' : 'Ringkas panel navigasi'}
+          className={`flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-2.5 text-[11px] font-semibold text-mute transition-colors hover:bg-subtle hover:text-ink ${
+            collapsed ? 'justify-center px-0' : ''
+          }`}
+        >
+          {collapsed ? <PanelLeftOpen size={16} aria-hidden /> : <PanelLeftClose size={16} aria-hidden />}
+          {!collapsed && <span className="flex-1 text-left">Ringkas panel</span>}
+        </button>
+      </div>
+    </aside>
+  )
+}
+
+/* ------------------------------ Bar bawah ------------------------------ */
+
+export function BottomNav({
+  tabs,
+  activeTab,
+  hasLiveRundown,
+  onNavigate,
+}: {
+  tabs: NavSpec[]
+  activeTab: Tab
+  hasLiveRundown?: boolean
+  onNavigate: (tab: Tab) => void
+}) {
+  return (
+    <nav
+      aria-label="Navigasi utama"
+      className="no-print chrome-glass flex shrink-0 items-stretch gap-0.5 border-t border-line px-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))] pt-1.5 lg:hidden"
+    >
+      {tabs.map(({ id, label, Icon }) => {
+        const isCurrent = activeTab === id
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onNavigate(id)}
+            aria-current={isCurrent ? 'page' : undefined}
+            className={`relative flex min-h-[52px] flex-1 select-none flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-semibold transition-[background-color,color] active:scale-[0.97] ${
+              isCurrent ? 'bg-primary-bg text-primary-text' : 'text-mute hover:bg-subtle hover:text-ink'
+            }`}
+          >
+            <Icon size={21} />
+            <span className="max-w-full truncate">{label}</span>
+            {id === 'rundown' && hasLiveRundown && (
+              <span
+                className="absolute right-3 top-2 h-1.5 w-1.5 rounded-full bg-primary-solid"
+                aria-label="Ada sesi acara sedang berlangsung"
+              />
+            )}
+          </button>
+        )
+      })}
+    </nav>
+  )
+}
+
+/* ---------------------------- Lembar bawah umum ---------------------------- */
+
+/**
+ * Lembar bawah: dipakai untuk penggantian petugas, perintah cepat, dan gerbang
+ * admin. Menutup lewat tombol, latar gelap, atau Escape. Fokus dipindah ke panel
+ * agar papan ketik fisik tidak mengetik ke layar di belakangnya.
+ */
+export function BottomSheet({
+  open,
+  title,
+  hint,
+  onClose,
+  children,
+  hideHeader = false,
+}: {
+  open: boolean
+  title: string
+  hint?: string
+  onClose: () => void
+  children: React.ReactNode
+  hideHeader?: boolean
+}) {
+  const panelRef = useRef<HTMLDivElement>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeRef.current()
+    }
+    window.addEventListener('keydown', onKey)
+    const root = panelRef.current
+    if (root && !root.contains(document.activeElement)) root.focus()
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
+
+  if (!open) return null
+
+  return (
+    <div className="no-print fixed inset-0 z-[70] flex items-end justify-center sm:items-center">
+      <div className="sheet-backdrop absolute inset-0 bg-ink/45" onClick={onClose} aria-hidden />
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        tabIndex={-1}
+        className="sheet-panel relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-line bg-surface shadow-soft outline-none sm:max-w-lg sm:rounded-3xl"
+      >
+        {!hideHeader && (
+          <div className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-5 pb-3 pt-4">
+            <div className="min-w-0">
+              <h2 className="font-display text-xl font-semibold leading-tight text-ink">{title}</h2>
+              {hint && <p className="mt-0.5 text-sm text-mute">{hint}</p>}
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-mute transition-[background-color,color,transform] hover:bg-subtle hover:text-ink active:scale-95"
+            >
+              <X size={19} aria-hidden />
+            </button>
+          </div>
+        )}
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 [overscroll-behavior:contain]">
+          {children}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* --------------------------- Perintah cepat --------------------------- */
+
+export interface CommandItem {
+  id: string
+  label: string
+  hint?: string
+  Icon: React.ComponentType<{ size?: number }>
+  run: () => void
+}
+
+export function CommandSheet({
+  open,
+  onClose,
+  tabs,
+  activeTab,
+  onNavigate,
+  extra,
+}: {
+  open: boolean
+  onClose: () => void
+  tabs: NavSpec[]
+  activeTab: Tab
+  onNavigate: (tab: Tab) => void
+  extra: CommandItem[]
+}) {
+  const [query, setQuery] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (open) {
+      setQuery('')
+      window.setTimeout(() => inputRef.current?.focus(), 60)
+    }
+  }, [open])
+
+  const items = useMemo<CommandItem[]>(
+    () => [
+      ...tabs.map((t) => ({
+        id: `nav:${t.id}`,
+        label: t.label,
+        hint: t.sub,
+        Icon: t.Icon,
+        run: () => onNavigate(t.id),
+      })),
+      ...extra,
+    ],
+    [tabs, extra, onNavigate],
+  )
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return items
+    return items.filter((i) => `${i.label} ${i.hint ?? ''}`.toLowerCase().includes(q))
+  }, [items, query])
+
+  return (
+    <BottomSheet open={open} onClose={onClose} title="Perintah cepat" hint="Pindah layar tanpa mencari tombol.">
+      <div className="relative mb-3">
+        <CommandIcon
+          size={17}
+          className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-mute"
+          aria-hidden
+        />
+        <input
+          ref={inputRef}
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Ketik nama layar atau tindakan…"
+          aria-label="Cari perintah"
+          autoComplete="off"
+          className="field !pl-11 [&::-webkit-search-cancel-button]:hidden"
+        />
+      </div>
+      <ul className="space-y-1">
+        {filtered.map((item) => {
+          const active = item.id === `nav:${activeTab}`
+          return (
+            <li key={item.id}>
+              <button
+                type="button"
+                onClick={() => {
+                  item.run()
+                  onClose()
+                }}
+                className={`flex min-h-[56px] w-full items-center gap-3 rounded-xl px-3 text-left transition-colors ${
+                  active ? 'bg-primary-bg text-primary-text' : 'text-ink hover:bg-subtle'
+                }`}
+              >
+                <item.Icon size={19} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-base font-semibold">{item.label}</span>
+                  {item.hint && <span className="block truncate text-xs text-mute">{item.hint}</span>}
+                </span>
+                {active && <span className="shrink-0 text-xs font-bold text-primary-text">Aktif</span>}
+              </button>
+            </li>
+          )
+        })}
+        {filtered.length === 0 && (
+          <li className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-mute">
+            Tidak ada perintah yang cocok.
+          </li>
+        )}
+      </ul>
+    </BottomSheet>
+  )
+}
+
+/* ------------------------- Ganti petugas (PIN) ------------------------- */
+
+export interface SwitchableStaff {
+  id: string
+  name: string
+  role: Extract<Role, 'registration' | 'usher'>
+}
+
+/**
+ * Ganti petugas dalam 1–2 ketukan: pilih peran (peran berjalan sudah terpilih)
+ * lalu masukkan PIN. Tablet tetap terpasang ke acara; setiap catatan tetap
+ * tercatat atas nama staf yang PIN-nya dipakai.
+ */
+export function StaffSwitcherSheet({
+  open,
+  onClose,
+  currentName,
+  currentRole,
+  staff,
+  eventName,
+  onLogin,
+  onLock,
+  onAdminEntry,
+}: {
+  open: boolean
+  onClose: () => void
+  currentName: string
+  currentRole: Role | null
+  staff: SwitchableStaff[]
+  eventName: string
+  onLogin: (
+    role: Extract<Role, 'registration' | 'usher'>,
+    pin: string,
+  ) => Promise<{ ok: boolean; message?: string; lockedForSeconds?: number }>
+  onLock: () => void
+  onAdminEntry?: () => void
+}) {
+  const [role, setRole] = useState<Extract<Role, 'registration' | 'usher'>>('registration')
+  const [pin, setPin] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [lockSeconds, setLockSeconds] = useState(0)
+  const [mode, setMode] = useState<'pilih' | 'pin'>('pilih')
+
+  // Peran default mengikuti petugas yang sedang bertugas agar satu ketukan lebih hemat.
+  useEffect(() => {
+    if (!open) return
+    setMode('pilih')
+    setPin('')
+    setError(null)
+    setLockSeconds(0)
+    setBusy(false)
+    if (currentRole === 'usher' || currentRole === 'registration') setRole(currentRole)
+  }, [open, currentRole])
+
+  useEffect(() => {
+    if (lockSeconds <= 0) return
+    const id = window.setTimeout(() => setLockSeconds((s) => Math.max(0, s - 1)), 1000)
+    return () => window.clearTimeout(id)
+  }, [lockSeconds])
+
+  const staffForRole = useMemo(() => staff.filter((s) => s.role === role), [staff, role])
+
+  const submit = useCallback(async () => {
+    if (busy || pin.length < 4 || lockSeconds > 0) return
+    setBusy(true)
+    setError(null)
+    const res = await onLogin(role, pin)
+    setBusy(false)
+    if (!res.ok) {
+      setError(res.message ?? 'PIN tidak diterima.')
+      setPin('')
+      if (res.lockedForSeconds) setLockSeconds(res.lockedForSeconds)
+      return
+    }
+    onClose()
+  }, [busy, pin, lockSeconds, onLogin, role, onClose])
+
+  // Papan angka fisik (numpad / pemindai keyboard-wedge) tetap bekerja di sini.
+  useEffect(() => {
+    if (!open || mode !== 'pin') return
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (/^\d$/.test(e.key)) {
+        e.preventDefault()
+        setPin((p) => (p.length < 6 ? p + e.key : p))
+        setError(null)
+      } else if (e.key === 'Backspace') {
+        e.preventDefault()
+        setPin((p) => p.slice(0, -1))
+      } else if (e.key === 'Enter') {
+        e.preventDefault()
+        void submit()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, mode, submit])
+
+  return (
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      title="Ganti petugas"
+      hint={mode === 'pilih' ? 'Tablet tetap terpasang ke acara ini.' : 'Masukkan PIN 4–6 angka milik Anda.'}
+    >
+      <div className="mb-4 flex items-center gap-3 rounded-2xl border border-line bg-canvas px-3.5 py-3">
+        <StaffAvatar name={currentName} size={40} />
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-semibold text-mute">Sedang bertugas</p>
+          <p className="truncate text-base font-bold text-ink">{currentName}</p>
+          <p className="truncate text-xs font-semibold text-primary-text">
+            {currentRole ? roleLabel(currentRole) : 'Petugas'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            onLock()
+            onClose()
+          }}
+          className="btn-soft !min-h-[44px] shrink-0 !px-3 text-xs"
+        >
+          <LogOut size={15} aria-hidden /> Kunci
+        </button>
+      </div>
+
+      {mode === 'pilih' ? (
+        <>
+          <p className="mb-2 text-sm font-semibold text-ink">Peran petugas berikutnya</p>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                { id: 'registration', label: 'Meja Registrasi', hint: 'Pintu, tamu, rundown', Icon: GateIcon },
+                { id: 'usher', label: 'Usher', hint: 'Denah, kursi, meja', Icon: MapIcon },
+              ] as const
+            ).map((opt) => {
+              const active = role === opt.id
+              const people = staff.filter((s) => s.role === opt.id)
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setRole(opt.id)}
+                  className={`flex min-h-[88px] select-none flex-col items-start justify-center gap-1 rounded-2xl border-2 px-3.5 text-left transition-[background-color,border-color,transform] active:scale-[0.98] ${
+                    active ? 'border-primary-solid bg-primary-bg' : 'border-line bg-surface hover:bg-subtle'
+                  }`}
+                >
+                  <span
+                    className={`flex items-center gap-1.5 text-sm font-bold ${active ? 'text-primary-text' : 'text-ink'}`}
+                  >
+                    <opt.Icon size={16} /> {opt.label}
+                  </span>
+                  <span className="text-[11px] font-medium text-mute">{opt.hint}</span>
+                  <span className="text-[11px] font-semibold text-mute">
+                    {people.length > 0
+                      ? `${people.length} petugas terdaftar`
+                      : currentRole === 'customer_admin' || staff.length > 0
+                        ? 'Belum ada petugas'
+                        : 'Masukkan PIN Anda'}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+
+          {staffForRole.length > 0 && (
+            <div className="mt-4">
+              <p className="mb-1.5 text-[11px] font-semibold text-mute">
+                Petugas {roleLabel(role)} di acara ini
+              </p>
+              <ul className="space-y-1">
+                {staffForRole.map((s) => (
+                  <li
+                    key={s.id}
+                    className="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2"
+                  >
+                    <StaffAvatar name={s.name} size={28} />
+                    <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{s.name}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <button type="button" onClick={() => setMode('pin')} className="btn-primary mt-4 w-full !min-h-[56px]">
+            <KeyRound size={19} aria-hidden /> Masukkan PIN {roleLabel(role)}
+          </button>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="min-w-0 truncate text-xs text-mute">
+              Bertugas di <strong className="text-ink">{eventName}</strong>
+            </p>
+            {onAdminEntry && (
+              <button
+                type="button"
+                onClick={onAdminEntry}
+                className="shrink-0 rounded-lg px-2 py-1 text-xs font-semibold text-mute underline underline-offset-2 hover:text-ink"
+              >
+                Masuk Admin
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <PinPanel
+          pin={pin}
+          role={role}
+          busy={busy}
+          error={lockSeconds > 0 ? `Terlalu banyak percobaan. Coba lagi dalam ${lockSeconds} detik.` : error}
+          disabled={busy || lockSeconds > 0}
+          onBack={() => {
+            setMode('pilih')
+            setPin('')
+            setError(null)
+          }}
+          onChange={(next) => {
+            setPin(next)
+            setError(null)
+          }}
+          onSubmit={() => void submit()}
+        />
+      )}
+    </BottomSheet>
+  )
+}
+
+/** Papan angka besar khusus penggantian petugas (target sentuh 60px). */
+function PinPanel({
+  pin,
+  role,
+  busy,
+  error,
+  disabled,
+  onBack,
+  onChange,
+  onSubmit,
+}: {
+  pin: string
+  role: Extract<Role, 'registration' | 'usher'>
+  busy: boolean
+  error: string | null
+  disabled: boolean
+  onBack: () => void
+  onChange: (next: string) => void
+  onSubmit: () => void
+}) {
+  const press = (d: string) => {
+    if (disabled || pin.length >= 6) return
+    onChange(pin + d)
+  }
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <button type="button" onClick={onBack} className="btn-ghost !min-h-[44px] !px-2.5 text-xs">
+          <ArrowLeft size={16} aria-hidden /> Ganti peran
+        </button>
+        <span className="rounded-full bg-subtle px-2.5 py-1 text-xs font-bold text-ink">{roleLabel(role)}</span>
+      </div>
+
+      <div
+        className="flex items-center justify-center gap-2.5 py-1"
+        role="status"
+        aria-label={`PIN terisi ${pin.length} angka`}
+      >
+        {Array.from({ length: 6 }, (_, i) => {
+          const filled = i < pin.length
+          const optional = i >= 4
+          return (
+            <span
+              key={i}
+              className={`flex h-10 w-10 items-center justify-center rounded-xl border-2 transition-colors ${
+                filled
+                  ? 'border-primary-solid bg-primary-solid'
+                  : optional
+                    ? 'border-dashed border-line bg-canvas'
+                    : 'border-line bg-surface'
+              }`}
+            >
+              {filled && <span className="h-2.5 w-2.5 rounded-full bg-surface" />}
+            </span>
+          )
+        })}
+      </div>
+
+      {error && (
+        <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-center text-sm font-semibold text-warn-text">
+          {error}
+        </p>
+      )}
+
+      <div className="grid grid-cols-3 gap-2" role="group" aria-label="Papan tombol PIN">
+        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+          <button
+            key={d}
+            type="button"
+            disabled={disabled}
+            onClick={() => press(d)}
+            className="flex min-h-[60px] select-none items-center justify-center rounded-2xl border border-line bg-surface font-display text-2xl font-semibold tabular-nums text-ink transition-[transform,background-color] duration-100 hover:bg-subtle active:scale-[0.96] disabled:opacity-40 [touch-action:manipulation]"
+          >
+            {d}
+          </button>
+        ))}
+        <button
+          type="button"
+          disabled={disabled || pin.length === 0}
+          onClick={() => onChange('')}
+          className="flex min-h-[60px] select-none items-center justify-center rounded-2xl border border-line bg-subtle text-xs font-bold text-mute transition-transform active:scale-[0.96] disabled:opacity-35"
+        >
+          Ulangi
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => press('0')}
+          className="flex min-h-[60px] select-none items-center justify-center rounded-2xl border border-line bg-surface font-display text-2xl font-semibold tabular-nums text-ink transition-[transform,background-color] duration-100 hover:bg-subtle active:scale-[0.96] disabled:opacity-40"
+        >
+          0
+        </button>
+        <button
+          type="button"
+          disabled={disabled || pin.length === 0}
+          onClick={() => onChange(pin.slice(0, -1))}
+          aria-label="Hapus satu angka"
+          className="flex min-h-[60px] select-none items-center justify-center rounded-2xl border border-line bg-subtle text-ink transition-[transform,background-color] duration-100 hover:bg-line/50 active:scale-[0.96] disabled:opacity-35"
+        >
+          <Delete size={22} aria-hidden />
+        </button>
+      </div>
+
+      <button
+        type="button"
+        disabled={disabled || pin.length < 4}
+        onClick={onSubmit}
+        className="btn-primary w-full !min-h-[56px]"
+      >
+        {busy ? 'Memeriksa PIN…' : `Masuk sebagai ${roleLabel(role)}`}
+      </button>
+      <p className="text-center text-[11px] text-mute">
+        Semua catatan kehadiran tetap tersimpan atas nama petugas yang PIN-nya dipakai.
+      </p>
+    </div>
+  )
+}
+
+/** Tombol petugas di header potret: ketuk = ganti petugas. */
+export function StaffButton({
+  name,
+  role,
+  onClick,
+}: {
+  name: string
+  role: Role | null
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title="Ganti petugas"
+      aria-label={`Ganti petugas — sekarang ${name}, ${role ? roleLabel(role) : 'Petugas'}`}
+      className="flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl border border-line bg-surface pl-1 pr-2.5 transition-[background-color,transform] hover:bg-subtle active:scale-95"
+    >
+      <StaffAvatar name={name} size={32} />
+      <span className="hidden min-w-0 text-left sm:block">
+        <span className="block max-w-[7.5rem] truncate text-xs font-bold leading-tight text-ink">{name}</span>
+        <span className="block max-w-[7.5rem] truncate text-[10px] font-semibold text-primary-text">
+          Ganti petugas
+        </span>
+      </span>
+    </button>
+  )
+}
+
+/** Tombol layar penuh untuk header potret. */
+export function FullScreenButton({
+  isFullScreen,
+  onToggle,
+}: {
+  isFullScreen: boolean
+  onToggle: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-pressed={isFullScreen}
+      aria-label={isFullScreen ? 'Keluar dari mode layar penuh' : 'Buka mode layar penuh'}
+      title={isFullScreen ? 'Keluar dari mode layar penuh' : 'Layar penuh tanpa panel navigasi'}
+      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-ink transition-[background-color,transform] hover:bg-subtle active:scale-95"
+    >
+      {isFullScreen ? <Minimize2 size={18} aria-hidden /> : <Maximize2 size={18} aria-hidden />}
+    </button>
+  )
+}

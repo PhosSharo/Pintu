@@ -27,7 +27,7 @@ import {
 } from '../../data/repository'
 import { useCan } from '../../lib/permissions'
 import { computeSeatedStats, computeStats, formatDate, matchesQuery } from '../../lib/guests'
-import { FilterPills, FullScreenToggleButton, SearchBar, SelectDropdown } from '../../components/ui'
+import { FilterPills, SearchBar, SelectDropdown } from '../../components/ui'
 import TableBoardView from './TableBoardView'
 import GuestDirectoryView, { type DirectoryLayout, type GroupBy } from './GuestDirectoryView'
 import type { BoardMode } from './SeatDots'
@@ -303,7 +303,6 @@ export default function OverviewScreen({
             <button type="button" className="btn-soft !min-h-[42px] !px-4 text-sm" onClick={() => window.print()}>
               <Printer size={17} aria-hidden /> Cetak
             </button>
-            <FullScreenToggleButton compact />
           </div>
         </div>
 
@@ -380,7 +379,7 @@ export default function OverviewScreen({
 
                       {areas.length > 0 && (
                         <div className="space-y-2">
-                          <p className="text-xs font-extrabold uppercase tracking-wider text-mute">
+                          <p className="text-xs font-extrabold text-mute">
                             Area Tempat Duduk ({areas.length})
                           </p>
                           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -412,7 +411,7 @@ export default function OverviewScreen({
 
                       {facilities.length > 0 && (
                         <div className="space-y-2">
-                          <p className="text-xs font-extrabold uppercase tracking-wider text-mute">
+                          <p className="text-xs font-extrabold text-mute">
                             Fasilitas Ruangan ({facilities.length})
                           </p>
                           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">

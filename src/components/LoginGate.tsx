@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowLeft, Check, ClipboardCheck, Compass, MapPin, WifiOff } from 'lucide-react'
-import { useEventSnapshot } from '../data/hooks'
+import { useEventSnapshot, useStaff } from '../data/hooks'
 import { usePairedDevice } from '../data/device'
 import { useSession, signOut, roleLabel } from '../lib/session'
 import { loginStaffWithPin } from '../lib/staffAuth'
@@ -44,11 +44,9 @@ export default function LoginGate({ children }: { children: ReactNode }) {
 
   if (adminRoute) return <AdminScreen />
 
-  // Admin tidak memakai layar PIN staf; ia mengelola acara dari panel admin.
-  if (session?.role === 'customer_admin') {
-    return <AdminRouteRedirect />
-  }
-
+  // Sesi admin boleh membuka layar petugas pada tablet yang sama: satu tablet
+  // dipakai bergantian untuk konfigurasi dan operasional lantai. Kontrol admin
+  // tetap di balik kata sandi, dan rail menyediakan jalan pulang yang jelas.
   if (session) return <>{children}</>
 
   if (!paired) return <OnboardingFlow />
@@ -91,14 +89,6 @@ export function isAdminRoute(): boolean {
   return path === '/admin' || hash === 'admin'
 }
 
-/** Admin yang membuka jalur staf diarahkan ke panel admin. */
-function AdminRouteRedirect() {
-  useEffect(() => {
-    location.hash = '/admin'
-  }, [])
-  return null
-}
-
 /** Perangkat terpasang: pilih peran lalu masukkan PIN pribadi staf. */
 function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: string }) {
   const toast = useToast()
@@ -112,6 +102,11 @@ function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: str
 
   const offline = connection.network === 'offline'
   const resolvedName = snapshot?.event.name ?? eventName
+  const staff = useStaff()
+  const registered = {
+    registration: staff.filter((s) => s.role === 'registration' && s.active).length,
+    usher: staff.filter((s) => s.role === 'usher' && s.active).length,
+  }
 
   useEffect(() => {
     if (lockSeconds <= 0) return
@@ -146,7 +141,7 @@ function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: str
           </h1>
           <p className="mt-1 flex items-center justify-center gap-1.5 text-base text-mute">
             <MapPin size={15} aria-hidden />
-            {role ? `Masukkan PIN ${roleLabel(role)} Anda (4–6 angka)` : 'Pilih peran Anda untuk memulai'}
+            {role ? `Masukkan PIN ${roleLabel(role)} Anda (4–6 angka)` : 'Pilih peran Anda untuk bertugas'}
           </p>
           {offline && (
             <p className="mx-auto mt-3 inline-flex items-center gap-2 rounded-full bg-warn-bg px-3 py-1 text-sm font-semibold text-warn-text">
@@ -156,46 +151,54 @@ function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: str
         </div>
 
         {!role ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2" role="group" aria-label="Pilih peran">
-            <button
-              type="button"
-              onClick={() => {
-                setRole('registration')
-                setPin('')
-                setError(null)
-              }}
-              className="card group flex min-h-[220px] select-none flex-col items-start justify-between p-7 text-left transition-[transform,border-color,background-color] duration-150 hover:border-primary-solid hover:bg-subtle/40 active:scale-[0.98] [touch-action:manipulation]"
-            >
-              <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary-bg text-primary-text transition-colors group-hover:bg-primary-solid group-hover:text-white">
-                <ClipboardCheck size={34} aria-hidden />
-              </span>
-              <div className="mt-5">
-                <h2 className="font-display text-2xl font-semibold text-ink">Meja Registrasi</h2>
-                <p className="mt-1.5 text-base leading-snug text-mute">
-                  Sambut tamu di pintu, catat kehadiran & walk-in, serta kelola daftar tamu.
-                </p>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setRole('usher')
-                setPin('')
-                setError(null)
-              }}
-              className="card group flex min-h-[220px] select-none flex-col items-start justify-between p-7 text-left transition-[transform,border-color,background-color] duration-150 hover:border-primary-solid hover:bg-subtle/40 active:scale-[0.98] [touch-action:manipulation]"
-            >
-              <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary-bg text-primary-text transition-colors group-hover:bg-primary-solid group-hover:text-white">
-                <Compass size={34} aria-hidden />
-              </span>
-              <div className="mt-5">
-                <h2 className="font-display text-2xl font-semibold text-ink">Usher</h2>
-                <p className="mt-1.5 text-base leading-snug text-mute">
-                  Pintu & check-in, kelola tamu, atur denah & tempat duduk, tandai tidak hadir, dan lacak kursi.
-                </p>
-              </div>
-            </button>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="group" aria-label="Pilih peran">
+            {(
+              [
+                {
+                  id: 'registration' as const,
+                  label: 'Meja Registrasi',
+                  hint: 'Sambut tamu di pintu, catat kehadiran dan walk-in, arahkan ke meja.',
+                  Icon: ClipboardCheck,
+                },
+                {
+                  id: 'usher' as const,
+                  label: 'Usher',
+                  hint: 'Antar tamu ke kursi, pantau denah, dan atur tempat duduk di lantai.',
+                  Icon: Compass,
+                },
+              ] as const
+            ).map((opt) => {
+              const count = registered[opt.id]
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setRole(opt.id)
+                    setPin('')
+                    setError(null)
+                  }}
+                  className="card group flex min-h-[168px] select-none flex-col justify-between gap-4 p-5 text-left transition-[transform,border-color,background-color] duration-150 hover:border-primary-solid hover:bg-subtle/40 active:scale-[0.985] [touch-action:manipulation]"
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-bg text-primary-text transition-colors group-hover:bg-primary-solid group-hover:text-white">
+                      <opt.Icon size={26} aria-hidden />
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                        count > 0 ? 'bg-primary-bg text-primary-text' : 'bg-warn-bg text-warn-text'
+                      }`}
+                    >
+                      {count > 0 ? `${count} petugas` : 'Belum ada petugas'}
+                    </span>
+                  </span>
+                  <span>
+                    <span className="block font-display text-xl font-semibold text-ink">{opt.label}</span>
+                    <span className="mt-1 block text-sm leading-snug text-mute">{opt.hint}</span>
+                  </span>
+                </button>
+              )
+            })}
           </div>
         ) : (
           <div className="card mx-auto max-w-md space-y-4 p-6">
@@ -255,11 +258,21 @@ function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: str
           </div>
         )}
 
-        <div className="mt-4 flex items-center justify-center gap-4 text-xs text-mute">
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-mute">
           <span>Sesi tetap aktif saat tablet dimuat ulang.</span>
-          <button type="button" className="font-semibold text-primary-text underline underline-offset-2" onClick={() => void signOut()}>
-            Lepas perangkat
+          <button
+            type="button"
+            className="font-semibold text-primary-text underline underline-offset-2"
+            onClick={() => void signOut()}
+          >
+            Kunci layar
           </button>
+          <a
+            href="#/admin"
+            className="font-semibold text-mute underline underline-offset-2 hover:text-ink"
+          >
+            Masuk Admin
+          </a>
         </div>
       </div>
     </main>

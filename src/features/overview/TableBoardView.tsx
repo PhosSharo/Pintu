@@ -172,6 +172,13 @@ export default function TableBoardView({
     return { cards: builtCards, looseGuestsCard: lCard, unassignedCard: uCard }
   }, [tables, allGuests, hasActiveFilter, hasNonQueryFilter, query, filteredIds, statusFilter, arrivedByGuest, showRoomBadge, roomNameById, roomFilter, chairById])
 
+  const printPeople = useMemo(
+    () =>
+      cards.reduce((sum, c) => sum + (mode === 'rencana' ? c.plannedPeople : c.arrivedPeople), 0) +
+      (mode === 'rencana' ? (looseGuestsCard?.plannedPeople ?? 0) + (unassignedCard?.plannedPeople ?? 0) : (looseGuestsCard?.arrivedPeople ?? 0) + (unassignedCard?.arrivedPeople ?? 0)),
+    [cards, mode, looseGuestsCard, unassignedCard],
+  )
+
   const groupedRoomCards = useMemo(() => {
     if (!groupByRoom) return []
     const byRoom = new Map<string, TableCardSummary[]>()
@@ -352,6 +359,11 @@ export default function TableBoardView({
           <span className="print-only text-xs font-bold uppercase tracking-wide text-ink">
             Mode Papan: {mode === 'rencana' ? 'Rencana Penempatan Kursi' : 'Kehadiran Aktual'}
           </span>
+          {printPeople > 0 && (
+            <span className="print-only text-xs font-semibold tabular-nums text-ink">
+              {mode === 'rencana' ? 'Direncanakan' : 'Hadir'}: {printPeople} orang
+            </span>
+          )}
           <SeatLegend mode={mode} />
         </div>
 

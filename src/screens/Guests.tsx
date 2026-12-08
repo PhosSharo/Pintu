@@ -38,7 +38,6 @@ import { computeSeatedStats, computeStats, formatTime, fullName, matchesQuery } 
 import {
   EmptyState,
   FilterPills,
-  FullScreenToggleButton,
   GuestPills,
   SearchBar,
   SelectDropdown,
@@ -210,14 +209,14 @@ export default function Guests({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-baseline gap-3">
-          <h2 className="font-display text-2xl font-semibold text-ink">
-            {isUsherView ? 'Tamu & Tempat Duduk' : 'Daftar Tamu'}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-baseline gap-2.5">
+          <h2 className="font-display text-xl font-semibold leading-tight text-ink">
+            {isUsherView ? 'Tamu & tempat duduk' : 'Daftar tamu'}
           </h2>
           <p className="text-sm font-medium text-mute tabular-nums">
-            {list.length} undangan ({people} orang)
-            {list.length !== guests.length && ` dari ${guests.length}`}
+            {list.length} undangan · {people} orang
+            {list.length !== guests.length && ` (dari ${guests.length})`}
           </p>
           {inlineNotice && (
             <span role="status" aria-live="polite" className="rounded-full bg-primary-bg px-3 py-0.5 text-xs font-bold text-primary-text">
@@ -234,7 +233,8 @@ export default function Guests({
                 role="switch"
                 aria-checked={seatedTrackingEnabled}
                 onClick={() => void updateEvent(eventId, { seatedTrackingEnabled: !seatedTrackingEnabled })}
-                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
+                title="Pelacakan status duduk di kursi"
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
                   seatedTrackingEnabled
                     ? 'border-primary-solid bg-primary-bg text-primary-text'
                     : 'border-line bg-surface text-mute hover:text-ink'
@@ -242,8 +242,8 @@ export default function Guests({
               >
                 <Armchair size={14} aria-hidden />
                 {seatedTrackingEnabled
-                  ? `Pelacakan Duduk: ${seatedStats.seatedCount}/${seatedStats.arrivedPeople} hadir`
-                  : 'Pelacakan Duduk: Mati'}
+                  ? `Duduk ${seatedStats.seatedCount}/${seatedStats.arrivedPeople}`
+                  : 'Pelacakan duduk mati'}
               </button>
               {seatedTrackingEnabled && seatedStats.arrivedPeople > seatedStats.seatedCount && (
                 <button
@@ -257,11 +257,11 @@ export default function Guests({
                       await setAllGuestChairsSeated(g, 'duduk')
                       updated++
                     }
-                    flashNotice(`${updated} undangan ditandai Sudah Duduk`)
+                    flashNotice(`${updated} undangan ditandai sudah duduk`)
                   }}
-                  className="btn-tint !min-h-[40px] !px-3 text-xs"
+                  className="btn-tint !min-h-[44px] !px-3 text-xs"
                 >
-                  <CheckCheck size={14} aria-hidden /> Semua Hadir Duduk
+                  <CheckCheck size={14} aria-hidden /> Tandai semua sudah duduk
                 </button>
               )}
             </>
@@ -270,27 +270,26 @@ export default function Guests({
             <>
               <button
                 type="button"
-                className="btn-soft !min-h-[42px] !px-3.5 text-sm"
+                className="btn-soft !min-h-[44px] !px-3.5 text-sm"
                 onClick={() => {
                   setEditing(null)
                   setImporting(true)
                 }}
               >
-                <FileUp size={17} /> Impor CSV
+                <FileUp size={16} /> Impor CSV
               </button>
               <button
                 type="button"
-                className="btn-primary !min-h-[42px] !px-4 text-sm"
+                className="btn-primary !min-h-[44px] !px-4 text-sm"
                 onClick={() => {
                   setImporting(false)
                   setEditing('new')
                 }}
               >
-                <Plus size={18} /> Tambah Tamu
+                <Plus size={17} /> Tambah tamu
               </button>
             </>
           )}
-          <FullScreenToggleButton compact />
         </div>
       </div>
 
@@ -461,7 +460,12 @@ export default function Guests({
                     </div>
 
                     <div className="shrink-0 text-right">
-                      <StatusPill arrived={arrived} invited={g.peopleInvited} attendanceStatus={g.attendanceStatus} />
+                      <StatusPill
+                        arrived={arrived}
+                        invited={g.peopleInvited}
+                        attendanceStatus={g.attendanceStatus}
+                        arrivedAt={arrivedAt}
+                      />
                       <p className="mt-1 text-xs font-semibold tabular-nums text-mute">{g.peopleInvited} orang</p>
                     </div>
                   </div>
@@ -498,7 +502,7 @@ export default function Guests({
                     {canCheckIn && arrived < g.peopleInvited && (
                       <button
                         type="button"
-                        className="btn-primary !min-h-[38px] !px-3 text-xs"
+                        className="btn-primary !min-h-[44px] !px-3 text-xs"
                         onClick={async () => {
                           const addCount = Math.max(1, g.peopleInvited - arrived)
                           const res = await checkIn({ guests, arrivals }, g.id, addCount)
@@ -513,7 +517,7 @@ export default function Guests({
                       (isTidakHadir ? (
                         <button
                           type="button"
-                          className="btn-soft !min-h-[38px] !px-3 text-xs"
+                          className="btn-soft !min-h-[44px] !px-3 text-xs"
                           onClick={async () => {
                             const res = await setGuestAttendance(g.id, 'belum_hadir')
                             flashNotice(res.message)
@@ -524,7 +528,7 @@ export default function Guests({
                       ) : (
                         <button
                           type="button"
-                          className="btn-absent !min-h-[38px] !px-3 text-xs"
+                          className="btn-absent !min-h-[44px] !px-3 text-xs"
                           onClick={async () => {
                             const res = await setGuestAttendance(g.id, 'tidak_hadir')
                             flashNotice(res.message)
@@ -575,7 +579,7 @@ export default function Guests({
                           canSeatedTracking && (
                             <button
                               type="button"
-                              className="btn-danger !min-h-[38px] !px-3 text-xs"
+                              className="btn-danger !min-h-[44px] !px-3 text-xs"
                               onClick={() => setConfirmDeleteId(g.id)}
                               aria-label={`Hapus ${fullName(g)}`}
                             >

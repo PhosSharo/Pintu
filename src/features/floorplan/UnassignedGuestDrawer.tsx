@@ -1,5 +1,17 @@
 import { useMemo, useRef, useState } from 'react'
-import { Armchair, Check, Crown, GripVertical, Layers, MapPin, MousePointerClick, Plus, Search, X } from 'lucide-react'
+import {
+  Armchair,
+  ArrowRightLeft,
+  Check,
+  Crown,
+  GripVertical,
+  Layers,
+  MapPin,
+  MousePointerClick,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react'
 import { type Chair, type Guest, type Room, type SeatTable } from '../../data/repository'
 import { markChairSeated } from '../../data/actions'
 import { getChairSlots } from '../../data/geometry'
@@ -30,6 +42,7 @@ type DrawerTab = 'hadir_blm_duduk' | 'belum_kursi' | 'sudah_kursi'
  */
 export default function UnassignedGuestDrawer({
   open,
+  embedded = false,
   allGuests = [],
   chairs = [],
   tables = [],
@@ -44,11 +57,14 @@ export default function UnassignedGuestDrawer({
   onStartGuestDrag,
   onQuickPlaceGuest,
   onStartTapPlaceGuest,
+  onAutoSeatGuest,
   activePlacingGuestId,
   onFocusGuestSeat,
   onEnableSeatedTracking,
 }: {
   open: boolean
+  /** true bila dirender di dalam lembar bawah: tanpa kartu & tanpa posisi absolut. */
+  embedded?: boolean
   allGuests: Guest[]
   chairs: Chair[]
   tables: SeatTable[]
@@ -63,6 +79,8 @@ export default function UnassignedGuestDrawer({
   onStartGuestDrag: (guest: Guest, clientX: number, clientY: number) => void
   onQuickPlaceGuest: (guest: Guest) => void
   onStartTapPlaceGuest?: (guest: Guest) => void
+  /** Tempatkan langsung ke kursi kosong terbaik tanpa memilih meja. */
+  onAutoSeatGuest?: (guest: Guest) => void
   activePlacingGuestId?: string | null
   onFocusGuestSeat: (guest: Guest) => void
   onEnableSeatedTracking?: () => void
@@ -361,23 +379,39 @@ export default function UnassignedGuestDrawer({
             <Plus size={12} aria-hidden /> Masuk
           </button>
         ) : mode === 'need_seat' && onStartTapPlaceGuest ? (
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation()
-              onStartTapPlaceGuest(g)
-            }}
-            title="Ketuk untuk memilih meja atau kursi tujuan di kanvas"
-            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] font-bold transition-colors ${
-              activePlacingGuestId === g.id
-                ? 'bg-primary-solid text-white'
-                : 'border border-primary-solid/40 bg-primary-bg text-primary-text hover:bg-primary-solid hover:text-white'
-            }`}
-          >
-            <MousePointerClick size={12} aria-hidden />
-            {activePlacingGuestId === g.id ? 'Pilih…' : 'Tempatkan'}
-          </button>
+          <span className="flex shrink-0 items-center gap-1">
+            {onAutoSeatGuest && (
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onAutoSeatGuest(g)
+                }}
+                title="Tempatkan ke kursi kosong yang tersedia"
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-primary-solid px-2.5 text-[11px] font-bold text-white transition-transform active:scale-95"
+              >
+                <ArrowRightLeft size={12} aria-hidden /> Kursi
+              </button>
+            )}
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation()
+                onStartTapPlaceGuest(g)
+              }}
+              title="Pilih meja atau kursi tujuan di kanvas"
+              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
+                activePlacingGuestId === g.id
+                  ? 'bg-primary-solid text-white'
+                  : 'border border-primary-solid/40 bg-primary-bg text-primary-text hover:bg-primary-solid hover:text-white'
+              }`}
+            >
+              <MousePointerClick size={12} aria-hidden />
+              {activePlacingGuestId === g.id ? 'Pilih…' : 'Pilih'}
+            </button>
+          </span>
         ) : mode === 'assigned' ? (
           <span
             className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -409,23 +443,28 @@ export default function UnassignedGuestDrawer({
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
       aria-label="Panel penempatan dan pemantauan tamu"
-      className="no-print animate-pop absolute bottom-3 left-3 top-3 z-30 flex min-h-0 w-[304px] shrink-0 origin-left flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-soft"
+      className={
+        embedded
+          ? 'flex h-full min-h-0 flex-col overflow-hidden'
+          : 'no-print animate-pop absolute bottom-3 left-3 top-3 z-30 flex min-h-0 w-[304px] shrink-0 origin-left flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-soft'
+      }
     >
-      {/* Header Panel Kiri */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3.5 py-2.5">
-        <div className="flex items-center gap-2">
-          <Armchair size={16} className="text-primary-text" aria-hidden />
-          <h3 className="font-display text-sm font-extrabold text-ink">Tamu & Kursi</h3>
+      {!embedded && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3.5 py-2.5">
+          <div className="flex items-center gap-2">
+            <Armchair size={16} className="text-primary-text" aria-hidden />
+            <h3 className="font-display text-sm font-extrabold text-ink">Tamu & Kursi</h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Sembunyikan panel tamu"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink"
+          >
+            <X size={15} aria-hidden />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Sembunyikan panel tamu"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink"
-        >
-          <X size={15} aria-hidden />
-        </button>
-      </div>
+      )}
 
       {/* 3 Tab Filter Jelas */}
       <div className="grid shrink-0 grid-cols-3 gap-1 border-b border-line bg-subtle/60 p-1.5" role="tablist">
@@ -438,7 +477,7 @@ export default function UnassignedGuestDrawer({
             tab === 'hadir_blm_duduk' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
           }`}
         >
-          <span>Hadir · Blm</span>
+          <span>Perlu Kursi</span>
           <span
             className={`mt-0.5 rounded-full px-1.5 text-[10px] font-extrabold tabular-nums ${
               arrivedUnseatedTotal > 0 ? 'bg-warn-bg text-warn-text' : 'bg-subtle text-mute'
@@ -457,7 +496,7 @@ export default function UnassignedGuestDrawer({
             tab === 'belum_kursi' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
           }`}
         >
-          <span>Blm Kursi</span>
+          <span>Belum Kursi</span>
           <span className="mt-0.5 rounded-full bg-subtle px-1.5 text-[10px] font-extrabold tabular-nums text-ink">
             {unassignedAll.length}
           </span>
@@ -472,7 +511,7 @@ export default function UnassignedGuestDrawer({
             tab === 'sudah_kursi' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
           }`}
         >
-          <span>Di Kursi</span>
+          <span>Sudah Kursi</span>
           <span className="mt-0.5 rounded-full bg-subtle px-1.5 text-[10px] font-extrabold tabular-nums text-ink">
             {assignedAll.length}
           </span>
@@ -550,7 +589,7 @@ export default function UnassignedGuestDrawer({
               <>
                 {filteredNeedSeat.length > 0 && (
                   <div className="space-y-1.5">
-                    <p className="px-1 text-[10px] font-extrabold uppercase tracking-wide text-warn-text">
+                    <p className="px-1 text-[11px] font-bold text-warn-text">
                       Hadir · Butuh Kursi ({filteredNeedSeat.length})
                     </p>
                     {filteredNeedSeat.map((g) => renderGuestRow(g, 'need_seat'))}
@@ -559,7 +598,7 @@ export default function UnassignedGuestDrawer({
 
                 {filteredEnRoute.length > 0 && (
                   <div className="space-y-1.5">
-                    <p className="px-1 text-[10px] font-extrabold uppercase tracking-wide text-primary-text">
+                    <p className="px-1 text-[11px] font-bold text-primary-text">
                       Hadir · Punya Kursi, Belum Duduk ({filteredEnRoute.length})
                     </p>
                     {filteredEnRoute.map((g) => renderGuestRow(g, 'en_route'))}

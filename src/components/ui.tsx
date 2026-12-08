@@ -5,8 +5,6 @@ import {
   CheckCircle2,
   ChevronDown,
   Crown,
-  Maximize2,
-  Minimize2,
   Minus,
   Plus,
   Search,
@@ -14,6 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import type { AttendanceStatus, Guest, GuestCategory } from '../data/repository'
+import { relativeTime } from '../lib/format'
 
 /* ------------------------------- Stepper ------------------------------- */
 
@@ -108,10 +107,13 @@ export function StatusPill({
   arrived,
   invited,
   attendanceStatus,
+  arrivedAt,
 }: {
   arrived: number
   invited: number
   attendanceStatus?: AttendanceStatus
+  /** Waktu check-in terakhir; ditampilkan sebagai "baru saja" agar antrean terbaca cepat. */
+  arrivedAt?: string
 }) {
   if (attendanceStatus === 'tidak_hadir') {
     return (
@@ -123,6 +125,7 @@ export function StatusPill({
   return arrived > 0 ? (
     <span className="pill bg-primary-bg text-primary-text">
       <CheckCircle2 size={15} aria-hidden /> Hadir {arrived}/{invited}
+      {arrivedAt && <span className="font-medium opacity-75">· {relativeTime(arrivedAt)}</span>}
     </span>
   ) : (
     <span className="pill border border-line bg-surface text-mute">Belum Hadir</span>
@@ -166,7 +169,7 @@ export const SearchBar = function SearchBar({
   return (
     <div className={`relative min-w-0 ${className}`}>
       <Search
-        className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-mute"
+        className={`pointer-events-none absolute top-1/2 -translate-y-1/2 text-mute ${compact ? 'left-3' : 'left-3.5'}`}
         size={compact ? 16 : 18}
         aria-hidden
       />
@@ -183,7 +186,7 @@ export const SearchBar = function SearchBar({
         name="cari"
         spellCheck={false}
         enterKeyHint="search"
-        className={`field !pl-10 ${value ? '!pr-10' : '!pr-3.5'} ${
+        className={`field ${compact ? '!pl-9' : '!pl-10'} ${value ? '!pr-10' : '!pr-3.5'} ${
           compact ? '!min-h-[42px] text-sm' : '!min-h-[46px] text-sm sm:text-[15px]'
         } [&::-webkit-search-cancel-button]:hidden`}
       />
@@ -509,14 +512,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastCtx.Provider value={show}>
       {children}
-      <div className="no-print pointer-events-none fixed inset-x-0 bottom-6 z-[60] flex justify-center px-4" role="status" aria-live="polite">
+      <div
+        className="no-print pointer-events-none fixed inset-x-0 top-[max(4.75rem,calc(env(safe-area-inset-top)+4rem))] z-[80] flex justify-center px-4 lg:top-[max(0.75rem,env(safe-area-inset-top))]"
+        role="status"
+        aria-live="polite"
+      >
         <div
-          className="toast flex items-center gap-3 rounded-2xl bg-ink py-2 pl-5 pr-2 text-base font-semibold text-canvas shadow-soft"
+          className="toast flex max-w-[min(38rem,calc(100vw-2rem))] items-center gap-3 rounded-2xl bg-ink py-2 pl-5 pr-2 text-base font-semibold text-canvas shadow-soft"
           data-open={state.open}
           aria-hidden={!state.open}
         >
           <CheckCircle2 size={20} className="shrink-0" aria-hidden />
-          <span className="py-1.5">{state.text}</span>
+          <span className="min-w-0 py-1.5 [overflow-wrap:anywhere]">{state.text}</span>
           {state.action && (
             <button
               tabIndex={state.open ? 0 : -1}
@@ -533,6 +540,21 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         </div>
       </div>
     </ToastCtx.Provider>
+  )
+}
+
+/** Kerangka muat yang tenang: tanpa teks "Memuat…" yang berkedip. */
+export function LoadingBlock({ rows = 3, label = 'Memuat data acara' }: { rows?: number; label?: string }) {
+  return (
+    <div className="space-y-2" role="status" aria-label={label} aria-busy="true">
+      {Array.from({ length: rows }, (_, i) => (
+        <div
+          key={i}
+          className="h-16 animate-pulse rounded-xl border border-line bg-subtle/70"
+          style={{ animationDelay: `${i * 60}ms` }}
+        />
+      ))}
+    </div>
   )
 }
 
@@ -624,42 +646,3 @@ export function FullScreenProvider({ children }: { children: ReactNode }) {
   )
 }
 
-export function FullScreenToggleButton({
-  compact = false,
-  iconOnly = false,
-  className = '',
-}: {
-  compact?: boolean
-  iconOnly?: boolean
-  className?: string
-}) {
-  const { isFullScreen, toggleFullScreen } = useFullScreen()
-  const label = isFullScreen ? 'Keluar Fokus' : 'Layar Penuh'
-  return (
-    <button
-      type="button"
-      onClick={toggleFullScreen}
-      aria-pressed={isFullScreen}
-      aria-label={isFullScreen ? 'Keluar dari mode layar penuh' : 'Buka mode layar penuh tanpa header atas'}
-      title={
-        isFullScreen
-          ? 'Keluar dari mode layar penuh (tampilkan kembali navigasi atas)'
-          : 'Layar Penuh — sembunyikan navigasi atas agar tampilan fokus tanpa distraksi'
-      }
-      className={`no-print inline-flex select-none items-center justify-center gap-1.5 rounded-xl border font-semibold transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.97] ${
-        iconOnly
-          ? 'h-9 w-9'
-          : compact
-            ? 'min-h-[42px] px-3 text-xs sm:text-sm'
-            : 'min-h-[46px] px-3.5 text-sm'
-      } ${
-        isFullScreen
-          ? 'border-primary-solid bg-primary-bg text-primary-text shadow-soft'
-          : 'border-line bg-surface text-ink hover:bg-subtle'
-      } ${className}`}
-    >
-      {isFullScreen ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
-      {!iconOnly && <span>{label}</span>}
-    </button>
-  )
-}

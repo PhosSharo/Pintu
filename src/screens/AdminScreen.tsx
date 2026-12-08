@@ -1,12 +1,17 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { getSupabase } from '../lib/supabase'
 import {
   ArrowLeft,
+  Building2 as BuildingIcon,
+  CalendarClock,
   Check,
+  ChevronDown,
   Clock,
+  History,
   KeyRound,
   LogOut,
   Plus,
+  Settings as SettingsIcon,
   ShieldCheck,
   Trash2,
   UserCog,
@@ -28,7 +33,7 @@ import { useAuth, roleLabel, signOut } from '../lib/session'
 import { useAdminEvents } from '../lib/adminEvents'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEventRealtime } from '../data/realtime'
-import { formatTime } from '../lib/guests'
+import { formatDate, formatTime } from '../lib/guests'
 import PinPad from '../components/PinPad'
 import RundownScreen from './RundownScreen'
 import { AdminConsole } from '../components/OnboardingFlow'
@@ -68,71 +73,234 @@ export default function AdminScreen() {
   }
 
   return (
-    <div className="flex h-dvh flex-col bg-canvas">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-5 py-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-            <ShieldCheck size={24} aria-hidden />
-          </span>
-          <div>
-            <h1 className="font-display text-xl font-semibold text-ink">Panel Admin</h1>
-            <p className="text-xs text-mute">{event?.name ?? 'Memuat acara…'}</p>
+    <div className="app-shell-guarded h-dvh flex-col overflow-hidden lg:flex-row">
+      {/* Rail admin: sama bahasa visualnya dengan rail petugas, sehingga berpindah
+          dari lantai ke konfigurasi tidak terasa seperti aplikasi lain. */}
+      <aside
+        aria-label="Navigasi admin"
+        className="no-print hidden shrink-0 flex-col border-r border-line bg-canvas lg:flex lg:w-[272px]"
+      >
+        <div className="shrink-0 px-3 pb-3 pt-[max(0.85rem,env(safe-area-inset-top))]">
+          <div className="flex items-start gap-2.5">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
+              <ShieldCheck size={22} aria-hidden />
+            </span>
+            <div className="min-w-0 flex-1 pt-0.5">
+              <p className="text-[11px] font-semibold text-mute">Panel Admin</p>
+              <h1 className="line-clamp-2 text-[15px] font-bold leading-snug text-ink">
+                {event?.name ?? 'Memuat acara…'}
+              </h1>
+            </div>
           </div>
+          <p className="mt-2 truncate text-[11px] font-semibold text-mute">{session?.user?.email}</p>
         </div>
 
-        <nav className="flex items-center gap-1 rounded-2xl bg-subtle p-1" aria-label="Menu admin">
-          {(
-            [
-              { id: 'staf', label: 'Staf & PIN' },
-              { id: 'rundown', label: 'Rundown' },
-              { id: 'log', label: 'Catatan Aktivitas' },
-              { id: 'pengaturan', label: 'Acara & Perangkat' },
-              { id: 'acara', label: 'Kelola Acara' },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              aria-current={tab === item.id ? 'page' : undefined}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition-colors ${
-                tab === item.id ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+        <div className="mx-3 h-px shrink-0 bg-line" />
+
+        <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 py-3 [overscroll-behavior:contain]">
+          {ADMIN_TABS.map((item) => {
+            const isCurrent = tab === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                aria-current={isCurrent ? 'page' : undefined}
+                className={`relative flex min-h-[52px] w-full items-center gap-3 rounded-xl px-2.5 text-left transition-[background-color,color] active:scale-[0.985] ${
+                  isCurrent ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:bg-subtle hover:text-ink'
+                }`}
+              >
+                {isCurrent && <span aria-hidden className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-primary-solid" />}
+                <item.Icon size={19} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">{item.label}</span>
+                  <span className="block truncate text-[11px] font-medium text-mute">{item.hint}</span>
+                </span>
+              </button>
+            )
+          })}
         </nav>
 
-        <div className="flex items-center gap-2">
-          <a href="#/pintu" className="btn-soft !min-h-[44px] !px-4 text-sm">
-            <ArrowLeft size={17} aria-hidden /> Layar Petugas
+        <div className="shrink-0 space-y-2 border-t border-line p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+          <a
+            href="#/denah"
+            className="flex min-h-[48px] w-full items-center gap-2.5 rounded-xl bg-primary-bg px-2.5 text-sm font-bold text-primary-text transition-transform active:scale-[0.985]"
+          >
+            <ArrowLeft size={18} aria-hidden /> <span className="flex-1">Layar Petugas</span>
           </a>
           <button
             type="button"
             onClick={() => void signOut()}
-            className="btn-soft !min-h-[44px] !px-4 text-sm"
+            className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-mute transition-colors hover:bg-subtle hover:text-ink"
           >
-            <LogOut size={17} aria-hidden /> Keluar
+            <LogOut size={17} aria-hidden /> <span className="flex-1 text-left">Keluar dari akun</span>
           </button>
         </div>
-      </header>
+      </aside>
 
-      <main
-        className={`min-h-0 flex-1 p-5 [overscroll-behavior:contain] ${
-          tab === 'rundown' ? 'overflow-hidden' : 'overflow-y-auto'
-        }`}
-      >
-        {tab === 'staf' && <StaffManagementPanel />}
-        {tab === 'rundown' && <RundownScreen />}
-        {tab === 'log' && <AuditLogPanel />}
-        {tab === 'pengaturan' && <Settings />}
-        {tab === 'acara' && (
-          <div className="mx-auto max-w-4xl">
-            <AdminConsole embedded />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
+        {/* Header ringkas: judul halaman + acara aktif. Tidak ada tab berjejal. */}
+        <header className="no-print shrink-0 border-b border-line bg-surface px-3 pb-2.5 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-4 lg:px-5 lg:pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold text-mute">Panel Admin</p>
+              <h1 className="font-display text-xl font-semibold leading-tight text-ink">
+                {ADMIN_TABS.find((t) => t.id === tab)?.label ?? 'Panel Admin'}
+              </h1>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <EventSwitcher currentName={event?.name} />
+              <a
+                href="#/denah"
+                className="btn-soft !min-h-[44px] !px-3 text-xs lg:hidden"
+              >
+                <ArrowLeft size={16} aria-hidden /> Layar Petugas
+              </a>
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                className="btn-soft !min-h-[44px] !px-3 text-xs lg:hidden"
+              >
+                <LogOut size={16} aria-hidden /> Keluar
+              </button>
+            </div>
           </div>
-        )}
-      </main>
+
+          {/* Navigasi tab untuk layar sempit: satu baris bisa digeser, tanpa pemotongan teks. */}
+          <nav
+            aria-label="Menu admin"
+            className="-mx-3 mt-2 flex gap-1 overflow-x-auto px-3 pb-0.5 [scrollbar-width:none] lg:hidden [&::-webkit-scrollbar]:hidden"
+          >
+            {ADMIN_TABS.map((item) => {
+              const isCurrent = tab === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  aria-current={isCurrent ? 'page' : undefined}
+                  className={`flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-colors ${
+                    isCurrent ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-ink'
+                  }`}
+                >
+                  <item.Icon size={15} aria-hidden /> {item.label}
+                </button>
+              )
+            })}
+          </nav>
+        </header>
+
+        <main
+          className={`min-h-0 flex-1 [overscroll-behavior:contain] ${
+            tab === 'rundown' ? 'overflow-hidden p-2 sm:p-3' : 'overflow-y-auto p-3 sm:p-4 lg:p-5'
+          }`}
+        >
+          {tab === 'staf' && <StaffManagementPanel />}
+          {tab === 'rundown' && <RundownScreen />}
+          {tab === 'log' && <AuditLogPanel />}
+          {tab === 'pengaturan' && <Settings />}
+          {tab === 'acara' && (
+            <div className="mx-auto max-w-4xl">
+              <AdminConsole embedded />
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  )
+}
+
+const ADMIN_TABS: {
+  id: AdminTab
+  label: string
+  hint: string
+  Icon: React.ComponentType<{ size?: number }>
+}[] = [
+  { id: 'staf', label: 'Staf & PIN', hint: 'Petugas, peran, dan PIN', Icon: UserCog },
+  { id: 'rundown', label: 'Rundown', hint: 'Susunan acara', Icon: CalendarClock },
+  { id: 'log', label: 'Catatan Aktivitas', hint: 'Siapa mengubah apa', Icon: History },
+  { id: 'pengaturan', label: 'Acara & Perangkat', hint: 'Identitas, kategori, ekspor', Icon: SettingsIcon },
+  { id: 'acara', label: 'Kelola Acara', hint: 'Daftar acara & pasangkan tablet', Icon: BuildingIcon },
+]
+
+/**
+ * Pemilih acara aktif yang tidak bisa salah dibaca: nama acara selalu terlihat,
+ * dan daftar acara lain tersedia dalam satu ketukan.
+ */
+function EventSwitcher({ currentName }: { currentName?: string }) {
+  const { events, openEvent, selectedEventId } = useAdminEvents()
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('pointerdown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const active = events.find((e) => e.id === selectedEventId)
+
+  return (
+    <div ref={rootRef} className="relative min-w-0">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        className="flex min-h-[44px] max-w-[min(20rem,60vw)] items-center gap-2 rounded-xl border border-line bg-canvas px-2.5 text-left transition-colors hover:bg-subtle"
+      >
+        <span className="min-w-0">
+          <span className="block text-[10px] font-semibold text-mute">Acara aktif</span>
+          <span className="block truncate text-xs font-bold text-ink">{currentName ?? active?.name ?? '—'}</span>
+        </span>
+        {events.length > 1 && <ChevronDown size={15} className="shrink-0 text-mute" aria-hidden />}
+      </button>
+
+      {open && events.length > 1 && (
+        <div
+          role="listbox"
+          aria-label="Pilih acara aktif"
+          className="animate-pop absolute right-0 top-[calc(100%+0.35rem)] z-50 w-72 origin-top-right space-y-1 rounded-2xl border border-line bg-surface p-1.5 shadow-soft"
+        >
+          {events.map((ev) => {
+            const isCurrent = ev.id === selectedEventId
+            return (
+              <button
+                key={ev.id}
+                type="button"
+                role="option"
+                aria-selected={isCurrent}
+                onClick={async () => {
+                  await openEvent(ev)
+                  setOpen(false)
+                }}
+                className={`flex min-h-[48px] w-full items-center gap-2 rounded-xl px-2.5 text-left transition-colors ${
+                  isCurrent ? 'bg-primary-bg text-primary-text' : 'text-ink hover:bg-subtle'
+                }`}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">{ev.name}</span>
+                  <span className="block text-[11px] text-mute">
+                    {ev.status === 'aktif' ? 'Aktif' : 'Diarsipkan'}
+                    {ev.date ? ` · ${formatDate(ev.date)}` : ''}
+                  </span>
+                </span>
+                {isCurrent && <Check size={15} className="shrink-0" aria-hidden />}
+              </button>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }

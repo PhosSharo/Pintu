@@ -46,7 +46,6 @@ import {
 import { computeTableLoads, fullName, matchesQuery } from '../lib/guests'
 import {
   EmptyState,
-  FullScreenToggleButton,
   GuestPills,
   Modal,
   OverCapacity,
@@ -478,7 +477,7 @@ export default function Tables({
                 )}
               </button>
             )}
-            <FullScreenToggleButton compact />
+            
             <button
               type="button"
               className="btn-primary !min-h-[42px] !px-4 text-sm"
@@ -822,7 +821,7 @@ export default function Tables({
 
           {looseSummary.showCard && filteredLoads.length > 0 && (
             <div className="flex items-center gap-2 pt-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-mute">
+              <span className="text-[11px] font-extrabold text-mute">
                 Daftar Meja ({filteredLoads.length})
               </span>
               <span className="h-px flex-1 bg-line" aria-hidden />

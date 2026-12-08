@@ -42,7 +42,6 @@ import { formatDate } from '../lib/guests'
 import {
   EmptyState,
   FilterPills,
-  FullScreenToggleButton,
   Modal,
   SearchBar,
   SelectDropdown,
@@ -357,7 +356,7 @@ export default function RundownScreen() {
       <div className="print-only mb-4 border-b-2 border-ink pb-3">
         <div className="flex items-end justify-between gap-4">
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-mute">Susunan Acara Resepsi (Rundown)</p>
+            <p className="text-xs font-bold text-mute">Susunan Acara Resepsi (Rundown)</p>
             <h1 className="font-display text-2xl font-bold text-ink">{event?.name ?? 'Acara'}</h1>
             <p className="text-sm text-mute">
               {event?.date ? formatDate(event.date) : 'Tanggal acara belum ditetapkan'}
@@ -658,8 +657,6 @@ export default function RundownScreen() {
                 <Printer size={16} aria-hidden /> Cetak
               </button>
             )}
-
-            <FullScreenToggleButton compact />
 
             {canManage && (
               <button
@@ -1006,7 +1003,7 @@ export default function RundownScreen() {
                                   }}
                                   aria-label={`Geser ${item.title} ke atas`}
                                   title="Geser urutan ke atas (jam otomatis menyesuaikan)"
-                                  className="flex h-[32px] w-[30px] items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink disabled:opacity-35"
+                                  className="flex h-[44px] w-[34px] items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink disabled:opacity-35"
                                 >
                                   <ArrowUp size={14} aria-hidden />
                                 </button>
@@ -1019,7 +1016,7 @@ export default function RundownScreen() {
                                   }}
                                   aria-label={`Geser ${item.title} ke bawah`}
                                   title="Geser urutan ke bawah (jam otomatis menyesuaikan)"
-                                  className="flex h-[32px] w-[30px] items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink disabled:opacity-35"
+                                  className="flex h-[44px] w-[34px] items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink disabled:opacity-35"
                                 >
                                   <ArrowDown size={14} aria-hidden />
                                 </button>
@@ -1045,7 +1042,7 @@ export default function RundownScreen() {
                               }}
                               aria-label={`Duplikat sesi ${item.title}`}
                               title="Duplikat sesi"
-                              className="btn-soft !min-h-[38px] !w-[38px] !px-0 text-mute hover:text-ink"
+                              className="btn-soft !min-h-[44px] !w-[44px] !px-0 text-mute hover:text-ink"
                             >
                               <Copy size={14} aria-hidden />
                             </button>

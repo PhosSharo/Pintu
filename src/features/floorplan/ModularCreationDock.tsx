@@ -3,7 +3,6 @@ import {
   Armchair,
   Building2,
   Camera,
-  Check,
   ChevronDown,
   Circle,
   ClipboardCheck,
@@ -62,8 +61,6 @@ export default function ModularCreationDock({
   canvasLocked,
   selectedCount,
   selectionLocked,
-  freeRotateEnabled,
-  canAutoArrange,
   onSelectTool,
   onRunBulkAdd,
   onAddBlockElement,
@@ -72,15 +69,12 @@ export default function ModularCreationDock({
   onFlipVertical,
   onToggleLockSelected,
   onDeleteSelected,
-  onToggleFreeRotate,
-  onAutoArrangeTables,
+  onOpenCanvasTools,
 }: {
   pointerTool: 'select' | 'pan'
   canvasLocked: boolean
   selectedCount: number
   selectionLocked: boolean
-  freeRotateEnabled: boolean
-  canAutoArrange: boolean
   onSelectTool: (tool: 'select' | 'pan') => void
   onRunBulkAdd: (spec: Omit<BulkFloorAddSpec, 'originX' | 'originY'>) => Promise<void>
   onAddBlockElement: (input: {
@@ -95,8 +89,8 @@ export default function ModularCreationDock({
   onFlipVertical: () => void
   onToggleLockSelected: () => void
   onDeleteSelected: () => void
-  onToggleFreeRotate: () => void
-  onAutoArrangeTables: () => Promise<void>
+  /** Membuka lembar alat kanvas (urungkan, cetak, pelacakan duduk). */
+  onOpenCanvasTools?: () => void
 }) {
   const [openMenu, setOpenMenu] = useState<ActiveDockMenu>(null)
   const dockRef = useRef<HTMLDivElement>(null)
@@ -118,7 +112,6 @@ export default function ModularCreationDock({
   const [customBlockName, setCustomBlockName] = useState('')
 
   // Konfirmasi rapikan grid
-  const [confirmGrid, setConfirmGrid] = useState(false)
 
   useEffect(() => {
     if (!openMenu) return
@@ -139,7 +132,6 @@ export default function ModularCreationDock({
   }, [openMenu])
 
   const toggleMenu = (m: Exclude<ActiveDockMenu, null>) => {
-    setConfirmGrid(false)
     setOpenMenu((cur) => (cur === m ? null : m))
   }
 
@@ -153,7 +145,7 @@ export default function ModularCreationDock({
       data-floor-overlay
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
-      className="no-print absolute bottom-3 left-1/2 z-40 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-1.5 rounded-2xl border border-line bg-surface/95 p-1.5 shadow-soft backdrop-blur-sm"
+      className="no-print absolute bottom-3 left-1/2 z-40 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-2xl border border-line bg-surface/95 p-1.5 shadow-soft backdrop-blur-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       {/* 1. ALAT KURSOR: PILIH (V) vs GESER (H) */}
       <div className="inline-flex shrink-0 items-center gap-0.5 rounded-xl bg-subtle p-0.5" role="group" aria-label="Alat kursor">
@@ -212,7 +204,7 @@ export default function ModularCreationDock({
             className={`animate-pop absolute bottom-12 left-0 z-50 w-80 origin-bottom-left space-y-2.5 rounded-2xl border border-line bg-surface p-3 shadow-soft ${popoverScrollClass}`}
           >
             <div>
-              <p className="mb-1.5 text-[10px] font-extrabold uppercase tracking-wider text-mute">
+              <p className="mb-1.5 text-[10px] font-extrabold text-mute">
                 Tambah Cepat
               </p>
               <div className="grid grid-cols-2 gap-1.5">
@@ -309,7 +301,7 @@ export default function ModularCreationDock({
               className="space-y-2 border-t border-line pt-2.5"
             >
               <div className="flex items-center justify-between">
-                <p className="text-[10px] font-extrabold uppercase tracking-wider text-mute">Kustom</p>
+                <p className="text-[10px] font-extrabold text-mute">Kustom</p>
                 <span className="rounded-full bg-primary-bg px-2 py-0.5 text-[10px] font-bold tabular-nums text-primary-text">
                   {tUnitCount === 0 ? 'Tanpa kursi' : `${totalTableSeats} dudukan`}
                 </span>
@@ -470,7 +462,7 @@ export default function ModularCreationDock({
             className={`animate-pop absolute bottom-12 left-0 z-50 w-72 origin-bottom-left space-y-2.5 rounded-2xl border border-line bg-surface p-3 shadow-soft ${popoverScrollClass}`}
           >
             <div>
-              <p className="mb-1.5 text-[10px] font-extrabold uppercase tracking-wider text-mute">
+              <p className="mb-1.5 text-[10px] font-extrabold text-mute">
                 Tambah Cepat
               </p>
               <div className="grid grid-cols-2 gap-1.5">
@@ -544,7 +536,7 @@ export default function ModularCreationDock({
               }}
               className="space-y-2 border-t border-line pt-2.5"
             >
-              <p className="text-[10px] font-extrabold uppercase tracking-wider text-mute">Kustom</p>
+              <p className="text-[10px] font-extrabold text-mute">Kustom</p>
 
               <div className="grid grid-cols-2 gap-1.5">
                 <button
@@ -871,94 +863,19 @@ export default function ModularCreationDock({
 
       <span className="h-6 w-px shrink-0 bg-line" aria-hidden />
 
-      {/* 6. PENGATURAN KANVAS LANJUTAN (PUTAR BEBAS, RAPIKAN GRID & PINTASAN) */}
+      {/* 6. ALAT KANVAS: satu pintu ke lembar alat (urungkan, cetak, pelacakan duduk). */}
       <div className="relative shrink-0">
         <button
           type="button"
-          aria-expanded={openMenu === 'alat'}
-          onClick={() => toggleMenu('alat')}
-          title="Pengaturan sudut bebas & tata ulang grid"
-          className={`inline-flex h-9 select-none items-center gap-1 rounded-xl px-2.5 text-xs font-bold transition-colors ${
-            openMenu === 'alat' || freeRotateEnabled
-              ? 'bg-primary-bg text-primary-text'
-              : 'text-mute hover:bg-subtle hover:text-ink'
+          onClick={() => onOpenCanvasTools?.()}
+          title="Urungkan, cetak denah, dan pelacakan duduk"
+          className={`inline-flex h-10 select-none items-center gap-1 rounded-xl px-2.5 text-xs font-bold transition-colors ${
+            'text-mute hover:bg-subtle hover:text-ink'
           }`}
         >
-          <SlidersHorizontal size={14} aria-hidden />
+          <SlidersHorizontal size={15} aria-hidden />
           <span className="hidden md:inline">Alat</span>
         </button>
-
-        {openMenu === 'alat' && (
-          <div
-            className={`animate-pop absolute bottom-12 right-0 z-50 w-72 origin-bottom-right space-y-2.5 rounded-2xl border border-line bg-surface p-3 shadow-soft ${popoverScrollClass}`}
-          >
-            <p className="text-[11px] font-extrabold uppercase tracking-wide text-mute">Alat Kanvas</p>
-
-            <button
-              type="button"
-              role="switch"
-              aria-checked={freeRotateEnabled}
-              onClick={onToggleFreeRotate}
-              className="flex min-h-[42px] w-full items-center justify-between rounded-xl border border-line bg-canvas px-3 py-2 text-left text-xs font-bold text-ink hover:bg-subtle"
-            >
-              <span>Gagang Putar Sudut Bebas</span>
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
-                  freeRotateEnabled ? 'bg-primary-solid text-white' : 'bg-subtle text-mute'
-                }`}
-              >
-                {freeRotateEnabled ? 'Aktif' : 'Mati'}
-              </span>
-            </button>
-
-            {canAutoArrange &&
-              (confirmGrid ? (
-                <div className="space-y-2 rounded-xl border border-warn-text/35 bg-warn-bg p-2.5">
-                  <p className="text-xs font-semibold text-warn-text">
-                    Susun ulang seluruh meja tidak terkunci ke baris grid rapi? (Bisa Undo)
-                  </p>
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmGrid(false)}
-                      className="btn-soft !min-h-[34px] flex-1 !px-2 text-xs"
-                    >
-                      Batal
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmGrid(false)
-                        setOpenMenu(null)
-                        void onAutoArrangeTables()
-                      }}
-                      className="btn-primary !min-h-[34px] flex-1 !px-2 text-xs"
-                    >
-                      <Check size={13} aria-hidden /> Rapikan
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmGrid(true)}
-                  className="flex min-h-[40px] w-full items-center justify-between rounded-xl border border-line bg-canvas px-3 py-2 text-left text-xs font-bold text-ink hover:bg-subtle"
-                >
-                  <span>Rapikan Semua Meja ke Grid</span>
-                  <span className="text-[11px] font-semibold text-primary-text">Susun</span>
-                </button>
-              ))}
-
-            <div className="rounded-xl bg-subtle/65 p-2.5 text-[11px] text-mute">
-              <p className="mb-1 font-bold text-ink">Pintasan Cepat:</p>
-              <p>
-                <strong className="text-ink">V</strong> Pilih · <strong className="text-ink">H</strong> Geser ·{' '}
-                <strong className="text-ink">R</strong> Putar 90° · <strong className="text-ink">Shift+H/V</strong> Balik
-              </p>
-              <p className="mt-0.5">Ketuk 2× kursi meja untuk memilih 1 kursi individual.</p>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   )
