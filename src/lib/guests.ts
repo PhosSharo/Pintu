@@ -1,4 +1,4 @@
-import type { Arrival, Guest, SeatTable } from '../data/repository'
+import type { Arrival, AttendanceStatus, Chair, Guest, SeatTable } from '../data/repository'
 
 export const fullName = (g: Pick<Guest, 'title' | 'name'>) => (g.title ? `${g.title} ${g.name}` : g.name)
 
@@ -8,17 +8,16 @@ const fold = (s: string) =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
 
-/** Cari per kata, urutan bebas, di gelar + nama + kategori + catatan (+ info tambahan opsional seperti nama meja). */
-export function matchesQuery(g: Guest, query: string, extra?: string): boolean {
+/** Cari per kata, urutan bebas, di gelar + nama + tingkat + kategori + catatan (+ info tambahan opsional seperti nama meja/area). */
+export function matchesQuery(g: Pick<Guest, 'title' | 'name' | 'tier' | 'category' | 'note'>, query: string, extra?: string): boolean {
   const tokens = fold(query).split(/\s+/).filter(Boolean)
   if (!tokens.length) return true
-  const hay = fold([g.title, g.name, g.category, g.note, extra].filter(Boolean).join(' '))
+  const hay = fold([g.title, g.name, g.tier, g.category, g.note, extra].filter(Boolean).join(' '))
   return tokens.every((t) => hay.includes(t))
 }
 
 const TITLES = new Set(['bpk', 'bapak', 'ibu', 'dr', 'h', 'hj', 'sdr', 'sdri', 'drs', 'ir', 'prof'])
 
-/** Kunci pembanding nama untuk deteksi duplikat: abaikan gelar, tanda baca, urutan kata. */
 export function nameKey(name: string): string {
   return fold(name)
     .replace(/[^a-z0-9\s]/g, ' ')
@@ -37,10 +36,15 @@ export function findSimilar(guests: Guest[], name: string, excludeId?: string): 
     const k = nameKey(g.name)
     if (k === key) return true
     const gt = k.split(' ')
-    // Cocok bila seluruh kata salah satu nama termuat di nama lain (min 2 kata).
     const [small, big] = tokens.length <= gt.length ? [tokens, gt] : [gt, tokens]
     return small.length >= 2 && small.every((t) => big.includes(t))
   })
+}
+
+export function getGuestAttendance(g: Guest, arrivedCount: number): AttendanceStatus {
+  if (g.attendanceStatus === 'tidak_hadir') return 'tidak_hadir'
+  if (arrivedCount > 0 || g.attendanceStatus === 'hadir') return 'hadir'
+  return 'belum_hadir'
 }
 
 export interface GuestStats {
@@ -51,6 +55,8 @@ export interface GuestStats {
   invitedGuests: number
   invitedGuestsArrived: number
   walkInPeople: number
+  tidakHadirGuests: number
+  tidakHadirPeople: number
 }
 
 export function computeStats(guests: Guest[], arrivals: Arrival[]): GuestStats {
@@ -67,17 +73,60 @@ export function computeStats(guests: Guest[], arrivals: Arrival[]): GuestStats {
   let invitedGuests = 0
   let invitedGuestsArrived = 0
   let walkInPeople = 0
+  let tidakHadirGuests = 0
+  let tidakHadirPeople = 0
+
   for (const g of guests) {
-    const arrived = arrivedByGuest.get(g.id) ?? 0
+    const isTidakHadir = g.attendanceStatus === 'tidak_hadir'
+    const arrived = isTidakHadir ? 0 : (arrivedByGuest.get(g.id) ?? 0)
     totalInvited += g.peopleInvited
     totalArrived += arrived
-    if (g.isWalkIn) walkInPeople += arrived
-    else {
+    if (isTidakHadir) {
+      tidakHadirGuests++
+      tidakHadirPeople += g.peopleInvited
+    }
+    if (g.isWalkIn) {
+      walkInPeople += arrived
+    } else {
       invitedGuests++
-      if (arrived > 0) invitedGuestsArrived++
+      if (arrived > 0 && !isTidakHadir) invitedGuestsArrived++
     }
   }
-  return { arrivedByGuest, arrivalsByGuest, totalInvited, totalArrived, invitedGuests, invitedGuestsArrived, walkInPeople }
+  return {
+    arrivedByGuest,
+    arrivalsByGuest,
+    totalInvited,
+    totalArrived,
+    invitedGuests,
+    invitedGuestsArrived,
+    walkInPeople,
+    tidakHadirGuests,
+    tidakHadirPeople,
+  }
+}
+
+export function computeSeatedStats(chairs: Chair[], guests: Guest[], arrivedByGuest: Map<string, number>): {
+  seatedCount: number
+  awayCount: number
+  arrivedPeople: number
+} {
+  const guestById = new Map(guests.map((g) => [g.id, g]))
+  let seatedCount = 0
+  let awayCount = 0
+  for (const ch of chairs) {
+    if (!ch.guestId) continue
+    const g = guestById.get(ch.guestId)
+    if (!g || g.attendanceStatus === 'tidak_hadir') continue
+    const weight = Math.max(1, ch.seatCount || 1)
+    if (ch.seatedState === 'duduk') seatedCount += weight
+    else if (ch.seatedState === 'sedang_pergi') awayCount += weight
+  }
+  let arrivedPeople = 0
+  for (const g of guests) {
+    if (g.attendanceStatus === 'tidak_hadir') continue
+    arrivedPeople += arrivedByGuest.get(g.id) ?? 0
+  }
+  return { seatedCount, awayCount, arrivedPeople }
 }
 
 export interface TableLoad {
@@ -87,7 +136,6 @@ export interface TableLoad {
   remaining: number // negatif bila kelebihan
 }
 
-/** Kursi dihitung per ORANG, bukan per baris tamu. Diindeks dengan Map agar tetap instan pada 300+ tamu & 30+ meja. */
 export function computeTableLoads(tables: SeatTable[], guests: Guest[]): TableLoad[] {
   const byTable = new Map<string, Guest[]>()
   for (const g of guests) {

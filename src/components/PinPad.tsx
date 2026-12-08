@@ -1,0 +1,142 @@
+import { useEffect } from 'react'
+import { Delete } from 'lucide-react'
+
+/**
+ * Papan angka PIN sentuh 4-6 digit untuk tablet (target sentuh >= 64x64px,
+ * umpan balik tekan instan, mendukung juga papan ketik fisik / numpad).
+ */
+export default function PinPad({
+  pin,
+  onChange,
+  onSubmit,
+  disabled = false,
+  submitLabel = 'Masuk',
+  error,
+}: {
+  pin: string
+  onChange: (next: string) => void
+  onSubmit: () => void
+  disabled?: boolean
+  submitLabel?: string
+  error?: string | null
+}) {
+  const canSubmit = !disabled && pin.length >= 4 && pin.length <= 6
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (disabled) return
+      const tag = (e.target as HTMLElement)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (/^\d$/.test(e.key)) {
+        e.preventDefault()
+        if (pin.length < 6) onChange(pin + e.key)
+      } else if (e.key === 'Backspace') {
+        e.preventDefault()
+        if (pin.length > 0) onChange(pin.slice(0, -1))
+      } else if (e.key === 'Enter' && pin.length >= 4) {
+        e.preventDefault()
+        onSubmit()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [pin, disabled, onChange, onSubmit])
+
+  const pressDigit = (d: string) => {
+    if (disabled || pin.length >= 6) return
+    onChange(pin + d)
+  }
+
+  const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
+
+  return (
+    <div className="space-y-4">
+      {/* Indikator bulatan PIN 6 slot */}
+      <div
+        role="status"
+        aria-label={`PIN terisi ${pin.length} angka`}
+        className="flex items-center justify-center gap-3 py-2"
+      >
+        {Array.from({ length: 6 }, (_, i) => {
+          const filled = i < pin.length
+          const optionalSlot = i >= 4
+          return (
+            <span
+              key={i}
+              className={`flex h-11 w-11 items-center justify-center rounded-2xl border-2 transition-[transform,background-color,border-color] duration-150 ${
+                filled
+                  ? 'scale-105 border-primary-solid bg-primary-solid text-white'
+                  : optionalSlot
+                    ? 'border-dashed border-line bg-canvas'
+                    : 'border-line bg-surface'
+              }`}
+            >
+              {filled && <span className="h-3 w-3 rounded-full bg-surface" />}
+            </span>
+          )
+        })}
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          aria-live="polite"
+          className="rounded-2xl border border-warn-text/30 bg-warn-bg px-4 py-3 text-center text-sm font-semibold text-warn-text"
+        >
+          {error}
+        </div>
+      )}
+
+      <div className="grid grid-cols-3 gap-2.5" role="group" aria-label="Papan tombol PIN">
+        {digits.map((d) => (
+          <button
+            key={d}
+            type="button"
+            disabled={disabled}
+            onClick={() => pressDigit(d)}
+            className="flex min-h-[64px] select-none items-center justify-center rounded-2xl border border-line bg-surface font-display text-2xl font-semibold tabular-nums text-ink shadow-soft transition-[transform,background-color] duration-100 hover:bg-subtle active:scale-[0.96] disabled:opacity-40 [touch-action:manipulation]"
+          >
+            {d}
+          </button>
+        ))}
+
+        <button
+          type="button"
+          disabled={disabled || pin.length === 0}
+          onClick={() => onChange('')}
+          className="flex min-h-[64px] select-none items-center justify-center rounded-2xl border border-line bg-subtle text-sm font-bold text-mute transition-[transform,background-color] duration-100 hover:text-ink active:scale-[0.96] disabled:opacity-35 [touch-action:manipulation]"
+        >
+          Ulangi
+        </button>
+
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => pressDigit('0')}
+          className="flex min-h-[64px] select-none items-center justify-center rounded-2xl border border-line bg-surface font-display text-2xl font-semibold tabular-nums text-ink shadow-soft transition-[transform,background-color] duration-100 hover:bg-subtle active:scale-[0.96] disabled:opacity-40 [touch-action:manipulation]"
+        >
+          0
+        </button>
+
+        <button
+          type="button"
+          disabled={disabled || pin.length === 0}
+          onClick={() => onChange(pin.slice(0, -1))}
+          aria-label="Hapus satu angka"
+          className="flex min-h-[64px] select-none items-center justify-center rounded-2xl border border-line bg-subtle text-ink transition-[transform,background-color] duration-100 hover:bg-line/50 active:scale-[0.96] disabled:opacity-35 [touch-action:manipulation]"
+        >
+          <Delete size={24} aria-hidden />
+        </button>
+      </div>
+
+      <button
+        type="button"
+        disabled={!canSubmit}
+        onClick={onSubmit}
+        className="btn-primary min-h-[60px] w-full !text-lg"
+      >
+        {submitLabel}
+      </button>
+    </div>
+  )
+}

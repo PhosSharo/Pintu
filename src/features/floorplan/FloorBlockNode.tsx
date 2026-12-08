@@ -1,41 +1,14 @@
-import { Crown, DoorOpen, Sparkles, Tag, Utensils } from 'lucide-react'
+import { Building2, Crown, DoorOpen, Lock, MapPin, RotateCw, Sparkles, Utensils } from 'lucide-react'
 import type { FloorBlock, FloorBlockKind } from '../../data/repository'
 
 export type ResizeHandleDir = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se'
 
-const BLOCK_THEME: Record<
-  FloorBlockKind,
-  {
-    classes: string
-    innerBorder: string
-    Icon: React.ComponentType<{ size?: number; className?: string }>
-  }
-> = {
-  stage: {
-    classes: 'border-2 border-vip-text/50 bg-vip-bg/90 text-vip-text',
-    innerBorder: 'border border-vip-text/25',
-    Icon: Crown,
-  },
-  entrance: {
-    classes: 'border-2 border-dashed border-primary-solid bg-primary-bg/85 text-primary-text',
-    innerBorder: 'border border-dashed border-primary-solid/30',
-    Icon: DoorOpen,
-  },
-  catering: {
-    classes: 'border-2 border-warn-text/50 bg-warn-bg/90 text-warn-text',
-    innerBorder: 'border border-warn-text/25',
-    Icon: Utensils,
-  },
-  label: {
-    classes: 'border-2 border-line bg-subtle/95 text-ink',
-    innerBorder: 'border border-line/60',
-    Icon: Tag,
-  },
-  custom: {
-    classes: 'border-2 border-line bg-surface/95 text-ink',
-    innerBorder: 'border border-line/60',
-    Icon: Sparkles,
-  },
+const FACILITY_ICONS: Record<FloorBlockKind, React.ComponentType<{ size?: number; className?: string }>> = {
+  stage: Crown,
+  entrance: DoorOpen,
+  catering: Utensils,
+  label: Building2,
+  custom: Sparkles,
 }
 
 const HANDLES: { dir: ResizeHandleDir; posClass: string; cursor: string }[] = [
@@ -55,10 +28,14 @@ export default function FloorBlockNode({
   y,
   width,
   height,
+  rotation,
   interactiveDrag,
+  showFreeRotate,
   selected,
+  singleSelected,
   onPointerDown,
   onResizeStart,
+  onRotateStart,
   onClick,
 }: {
   block: FloorBlock
@@ -66,49 +43,87 @@ export default function FloorBlockNode({
   y: number
   width: number
   height: number
+  rotation: number
   interactiveDrag: boolean
+  showFreeRotate: boolean
   selected: boolean
+  singleSelected: boolean
   onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void
   onResizeStart: (dir: ResizeHandleDir, e: React.PointerEvent<HTMLDivElement>) => void
+  onRotateStart: (e: React.PointerEvent<HTMLDivElement>) => void
   onClick: (e: React.MouseEvent<HTMLDivElement>) => void
 }) {
-  const theme = BLOCK_THEME[block.kind] ?? BLOCK_THEME.custom
-  const Icon = theme.Icon
+  const isArea = block.elementType === 'area'
+  const isLocked = Boolean(block.locked)
+  const Icon = isArea ? MapPin : (FACILITY_ICONS[block.kind] ?? Building2)
 
   return (
     <div
       role={interactiveDrag ? 'button' : undefined}
       tabIndex={interactiveDrag ? 0 : -1}
-      aria-label={`Area ${block.label}`}
-      style={{ left: x, top: y, width, height }}
+      aria-label={`${isArea ? 'Area' : 'Fasilitas'} ${block.label}${isLocked ? ' (Terkunci)' : ''}`}
+      style={{
+        left: x,
+        top: y,
+        width,
+        height,
+        transform: `rotate(${rotation}deg)`,
+        transformOrigin: '50% 50%',
+        backgroundColor: isArea ? 'var(--floor-area-bg)' : 'var(--floor-facility-bg)',
+        borderColor: selected
+          ? 'var(--accent-primary-solid)'
+          : isArea
+            ? 'var(--floor-area-border)'
+            : 'var(--floor-facility-border)',
+      }}
       onPointerDown={onPointerDown}
       onClick={onClick}
-      className={`floor-node print-card absolute flex select-none items-center justify-center rounded-2xl p-1.5 text-center shadow-soft outline-none ${
-        theme.classes
-      } ${interactiveDrag ? 'cursor-grab active:cursor-grabbing [touch-action:none]' : 'pointer-events-none'} ${
-        selected ? 'z-30 ring-2 ring-primary-solid' : 'z-[5]'
-      }`}
+      className={`floor-node print-card absolute flex select-none items-center justify-center rounded-2xl border-2 px-3 py-2 text-center text-ink shadow-soft outline-none ${
+        isArea ? 'border-dashed' : 'border-solid'
+      } ${
+        interactiveDrag
+          ? isLocked
+            ? 'cursor-pointer [touch-action:manipulation]'
+            : 'cursor-grab active:cursor-grabbing [touch-action:none]'
+          : 'pointer-events-none'
+      } ${selected ? 'z-30 ring-2 ring-primary-solid' : 'z-[5]'}`}
     >
-      {/* Bingkai arsitektural bagian dalam */}
-      <div className={`pointer-events-none flex h-full w-full flex-col items-center justify-center gap-1 rounded-xl px-3 py-1.5 ${theme.innerBorder}`}>
-        <div className="flex items-center justify-center gap-2">
-          <Icon size={18} className="shrink-0 opacity-85" aria-hidden />
-          <span className="font-display text-base font-bold leading-tight tracking-wide [overflow-wrap:anywhere]">{block.label}</span>
-        </div>
+      {isLocked && interactiveDrag && (
+        <span
+          title="Posisi terkunci"
+          className="no-print pointer-events-none absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-warn-bg text-warn-text"
+        >
+          <Lock size={11} aria-hidden />
+        </span>
+      )}
 
-        {/* Ornamen stasiun prasmanan saat cukup besar */}
-        {block.kind === 'catering' && (width >= 200 || height >= 200) && (
-          <div className="mt-1 flex items-center gap-2 opacity-45" aria-hidden>
-            <span className="h-2.5 w-2.5 rounded-full border border-current" />
-            <span className="h-2.5 w-2.5 rounded-full border border-current" />
-            <span className="h-2.5 w-2.5 rounded-full border border-current" />
-          </div>
-        )}
+      <div className="pointer-events-none flex max-w-full flex-col items-center justify-center gap-0.5">
+        <div className="flex max-w-full items-center justify-center gap-1.5">
+          <Icon
+            size={17}
+            className={`shrink-0 ${isArea ? 'text-primary-text' : 'text-ink'}`}
+            aria-hidden
+          />
+          <span className="whitespace-pre-wrap break-words font-display text-base font-bold leading-snug text-ink">
+            {block.label}
+          </span>
+        </div>
+        <span className="text-[10px] font-bold tracking-wide text-mute">
+          {isArea ? 'Area Duduk' : 'Fasilitas'}
+        </span>
       </div>
 
-      {/* 8 Titik Tarik Ukuran (Resize Handles) ala Figma saat terpilih */}
-      {selected && interactiveDrag && (
+      {singleSelected && interactiveDrag && !isLocked && (
         <>
+          {showFreeRotate && (
+            <div
+              onPointerDown={onRotateStart}
+              title="Tarik untuk putar sudut bebas"
+              className="no-print absolute -top-9 left-1/2 flex h-7 w-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border-2 border-primary-solid bg-surface text-primary-text shadow-soft active:cursor-grabbing [touch-action:none]"
+            >
+              <RotateCw size={13} aria-hidden />
+            </div>
+          )}
           {HANDLES.map((h) => (
             <div
               key={h.dir}
@@ -118,9 +133,6 @@ export default function FloorBlockNode({
               <span className="h-3 w-3 rounded-sm border-2 border-primary-solid bg-surface shadow-soft" />
             </div>
           ))}
-          <span className="no-print pointer-events-none absolute -bottom-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-primary-solid px-2 py-0.5 text-[11px] font-bold tabular-nums text-white shadow-soft">
-            {width} × {height}
-          </span>
         </>
       )}
     </div>

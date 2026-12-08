@@ -1,6 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, CheckCircle2, Crown, Minus, Plus, Search, X } from 'lucide-react'
-import type { Guest } from '../data/repository'
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Crown,
+  Maximize2,
+  Minimize2,
+  Minus,
+  Plus,
+  Search,
+  UserX,
+  X,
+} from 'lucide-react'
+import type { AttendanceStatus, Guest, GuestTier } from '../data/repository'
 
 /* ------------------------------- Stepper ------------------------------- */
 
@@ -20,11 +33,11 @@ export function Stepper({
   label: string
 }) {
   const set = (n: number) => onChange(Math.min(max, Math.max(min, n)))
-  const btn = big ? 'h-[72px] w-[72px]' : 'h-[52px] w-[52px]'
+  const btn = big ? 'h-[64px] w-[64px]' : 'h-[44px] w-[44px]'
   return (
-    <div className="inline-flex items-center gap-2" role="group" aria-label={label}>
-      <button type="button" className={`btn-soft ${btn} !px-0`} onClick={() => set(value - 1)} disabled={value <= min} aria-label="Kurangi">
-        <Minus size={big ? 28 : 22} aria-hidden />
+    <div className="inline-flex items-center gap-1.5" role="group" aria-label={label}>
+      <button type="button" className={`btn-soft ${btn} !min-h-0 !px-0`} onClick={() => set(value - 1)} disabled={value <= min} aria-label="Kurangi">
+        <Minus size={big ? 24 : 18} aria-hidden />
       </button>
       <input
         inputMode="numeric"
@@ -37,10 +50,10 @@ export function Stepper({
           if (!isNaN(n)) set(n)
         }}
         onFocus={(e) => e.target.select()}
-        className={`rounded-xl border border-line bg-surface text-center font-bold ${big ? 'h-[72px] w-[84px] text-4xl' : 'h-[52px] w-[68px] text-xl'}`}
+        className={`rounded-xl border border-line bg-surface text-center font-bold tabular-nums ${big ? 'h-[64px] w-[80px] text-3xl' : 'h-[44px] w-[60px] text-base'}`}
       />
-      <button type="button" className={`btn-soft ${btn} !px-0`} onClick={() => set(value + 1)} disabled={value >= max} aria-label="Tambah">
-        <Plus size={big ? 28 : 22} aria-hidden />
+      <button type="button" className={`btn-soft ${btn} !min-h-0 !px-0`} onClick={() => set(value + 1)} disabled={value >= max} aria-label="Tambah">
+        <Plus size={big ? 24 : 18} aria-hidden />
       </button>
     </div>
   )
@@ -54,6 +67,14 @@ export function VipPill() {
       <Crown size={15} aria-hidden /> VIP
     </span>
   )
+}
+
+export function TierPill({ tier }: { tier: GuestTier }) {
+  if (tier === 'VIP') return <VipPill />
+  if (tier === 'Umum') {
+    return <span className="pill border border-line bg-canvas text-mute">Umum</span>
+  }
+  return <span className="pill bg-subtle text-ink">Reguler</span>
 }
 
 export function CategoryPill({ name }: { name?: string }) {
@@ -83,7 +104,22 @@ export function TableBadge({ name }: { name?: string }) {
   )
 }
 
-export function StatusPill({ arrived, invited }: { arrived: number; invited: number }) {
+export function StatusPill({
+  arrived,
+  invited,
+  attendanceStatus,
+}: {
+  arrived: number
+  invited: number
+  attendanceStatus?: AttendanceStatus
+}) {
+  if (attendanceStatus === 'tidak_hadir') {
+    return (
+      <span className="pill bg-absent-bg text-absent-text">
+        <UserX size={15} aria-hidden /> Tidak Hadir
+      </span>
+    )
+  }
   return arrived > 0 ? (
     <span className="pill bg-primary-bg text-primary-text">
       <CheckCircle2 size={15} aria-hidden /> Hadir {arrived}/{invited}
@@ -96,7 +132,7 @@ export function StatusPill({ arrived, invited }: { arrived: number; invited: num
 export function GuestPills({ g }: { g: Guest }) {
   return (
     <>
-      {g.isVip && <VipPill />}
+      <TierPill tier={g.tier ?? (g.isVip ? 'VIP' : 'Reguler')} />
       <CategoryPill name={g.category} />
       {g.isWalkIn && <span className="pill bg-subtle text-ink">Walk-in</span>}
     </>
@@ -111,16 +147,24 @@ export const SearchBar = function SearchBar({
   placeholder,
   onEnter,
   inputRef,
+  compact = false,
+  className = '',
 }: {
   value: string
   onChange: (v: string) => void
   placeholder: string
   onEnter?: () => void
   inputRef?: React.Ref<HTMLInputElement>
+  compact?: boolean
+  className?: string
 }) {
   return (
-    <div className="relative">
-      <Search className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-mute" size={22} aria-hidden />
+    <div className={`relative min-w-0 ${className}`}>
+      <Search
+        className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-mute"
+        size={compact ? 16 : 18}
+        aria-hidden
+      />
       <input
         ref={inputRef}
         type="search"
@@ -128,21 +172,24 @@ export const SearchBar = function SearchBar({
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && onEnter?.()}
         placeholder={placeholder}
+        title={placeholder}
         aria-label={placeholder}
         autoComplete="off"
         name="cari"
         spellCheck={false}
         enterKeyHint="search"
-        className="field !pl-12 !pr-16 text-lg [&::-webkit-search-cancel-button]:hidden"
+        className={`field !pl-10 ${value ? '!pr-10' : '!pr-3.5'} ${
+          compact ? '!min-h-[42px] text-sm' : '!min-h-[46px] text-sm sm:text-[15px]'
+        } [&::-webkit-search-cancel-button]:hidden`}
       />
       {value && (
         <button
           type="button"
           onClick={() => onChange('')}
           aria-label="Hapus pencarian"
-          className="absolute right-1.5 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-xl bg-subtle text-ink transition-transform active:scale-95"
+          className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg bg-subtle text-ink transition-transform hover:bg-line/70 active:scale-95"
         >
-          <X size={24} aria-hidden />
+          <X size={16} aria-hidden />
         </button>
       )}
     </div>
@@ -155,15 +202,158 @@ export function FilterPills<T extends string>({ options, value, onChange }: { op
       {options.map((o) => (
         <button
           key={o.id}
+          type="button"
           aria-pressed={value === o.id}
           onClick={() => onChange(o.id)}
-          className={`min-h-[48px] rounded-full border px-5 text-base font-semibold transition-[transform,background-color] duration-150 active:scale-[0.97] ${
+          className={`min-h-[44px] rounded-full border px-4 text-sm font-semibold transition-[transform,background-color] duration-150 active:scale-[0.97] xl:min-h-[46px] xl:px-5 xl:text-base ${
             value === o.id ? 'border-primary-solid bg-primary-solid text-white' : 'border-line bg-surface text-ink hover:bg-subtle'
           }`}
         >
           {o.label}
         </button>
       ))}
+    </div>
+  )
+}
+
+/* ------------------------- Custom Select Dropdown ------------------------- */
+
+export interface SelectOption<T extends string = string> {
+  value: T
+  label: string
+  sub?: string
+  badge?: string
+}
+
+/**
+ * Dropdown kustom bergaya penuh (menggantikan kotak <select> bawaan sistem operasi yang kaku)
+ * dengan daftar bergulir halus, tanda centang aktif, navigasi tombol panah/Escape, dan ramah sentuhan tablet.
+ */
+export function SelectDropdown<T extends string = string>({
+  value,
+  onChange,
+  options,
+  ariaLabel,
+  placeholder = 'Pilih…',
+  compact = false,
+  className = '',
+  leadingIcon,
+  disabled = false,
+}: {
+  value: T
+  onChange: (next: T) => void
+  options: SelectOption<T>[]
+  ariaLabel: string
+  placeholder?: string
+  compact?: boolean
+  className?: string
+  leadingIcon?: ReactNode
+  disabled?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const [flipUp, setFlipUp] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  const selected = options.find((o) => o.value === value)
+
+  useEffect(() => {
+    if (!open) return
+    const rect = rootRef.current?.getBoundingClientRect()
+    if (rect) {
+      const spaceBelow = window.innerHeight - rect.bottom
+      setFlipUp(spaceBelow < 240 && rect.top > 260)
+    }
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  return (
+    <div ref={rootRef} className={`relative ${className}`}>
+      <button
+        type="button"
+        disabled={disabled}
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={`flex w-full select-none items-center justify-between gap-2 rounded-xl border bg-surface text-left font-semibold text-ink transition-[border-color,background-color,box-shadow] duration-150 disabled:pointer-events-none disabled:opacity-45 ${
+          compact ? 'min-h-[42px] px-3 py-1.5 text-sm' : 'min-h-[48px] px-3.5 py-2 text-sm xl:text-base'
+        } ${
+          open
+            ? 'border-primary-solid ring-2 ring-primary-solid/20'
+            : 'border-line hover:border-[#CFC3B6] hover:bg-subtle/35'
+        }`}
+      >
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          {leadingIcon && <span className="shrink-0 text-primary-text">{leadingIcon}</span>}
+          <span className={`truncate ${selected ? 'text-ink' : 'text-mute'}`}>
+            {selected ? selected.label : placeholder}
+          </span>
+        </span>
+        <ChevronDown
+          size={17}
+          aria-hidden
+          className={`shrink-0 text-mute transition-transform duration-150 ${open ? 'rotate-180 text-primary-text' : ''}`}
+        />
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label={ariaLabel}
+          onWheel={(e) => e.stopPropagation()}
+          className={`animate-pop absolute left-0 right-0 z-50 max-h-[17rem] min-w-[12.5rem] overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-soft [overscroll-behavior:contain] ${
+            flipUp ? 'bottom-[calc(100%+0.4rem)] origin-bottom' : 'top-[calc(100%+0.4rem)] origin-top'
+          }`}
+        >
+          {options.map((opt) => {
+            const active = opt.value === value
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="option"
+                aria-selected={active}
+                onClick={() => {
+                  onChange(opt.value)
+                  setOpen(false)
+                }}
+                className={`flex min-h-[40px] w-full select-none items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors ${
+                  active
+                    ? 'bg-primary-bg font-bold text-primary-text'
+                    : 'font-medium text-ink hover:bg-subtle'
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate">{opt.label}</p>
+                  {opt.sub && <p className="truncate text-xs font-normal text-mute">{opt.sub}</p>}
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {opt.badge && (
+                    <span className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-bold tabular-nums text-mute">
+                      {opt.badge}
+                    </span>
+                  )}
+                  {active && <Check size={16} className="text-primary-text" aria-hidden />}
+                </div>
+              </button>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
@@ -229,15 +419,20 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`animate-pop card flex max-h-[92vh] w-full flex-col outline-none ${wide ? 'max-w-3xl' : 'max-w-xl'}`}
+        className={`animate-pop card flex max-h-[90dvh] w-full flex-col outline-none ${wide ? 'max-w-2xl' : 'max-w-lg'}`}
       >
-        <div className="flex items-center justify-between gap-4 border-b border-line px-6 py-4">
-          <h2 className="font-display text-2xl font-semibold">{title}</h2>
-          <button className="btn-soft h-12 w-12 !px-0" onClick={onClose} aria-label="Tutup">
-            <X size={22} aria-hidden />
+        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-5 py-3.5 sm:px-6">
+          <h2 className="font-display text-xl font-semibold text-ink">{title}</h2>
+          <button
+            type="button"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-mute transition-colors hover:bg-subtle hover:text-ink"
+            onClick={onClose}
+            aria-label="Tutup"
+          >
+            <X size={18} aria-hidden />
           </button>
         </div>
-        <div className="overflow-y-auto px-6 py-5 [overscroll-behavior:contain]">{children}</div>
+        <div className="min-h-0 overflow-y-auto px-5 py-4 sm:px-6 sm:py-5 [overscroll-behavior:contain]">{children}</div>
       </div>
     </div>
   )
@@ -343,5 +538,123 @@ export function EmptyState({ title, hint, children }: { title: string; hint?: st
       {hint && <p className="mx-auto mt-1 max-w-md text-base text-mute">{hint}</p>}
       {children && <div className="mt-4 flex flex-wrap justify-center gap-3">{children}</div>}
     </div>
+  )
+}
+
+/* --------------------- Mode Layar Penuh (Tanpa Distraksi) --------------------- */
+
+interface FullScreenContextValue {
+  isFullScreen: boolean
+  toggleFullScreen: () => void
+  exitFullScreen: () => void
+}
+
+const FullScreenCtx = createContext<FullScreenContextValue>({
+  isFullScreen: false,
+  toggleFullScreen: () => {},
+  exitFullScreen: () => {},
+})
+
+export const useFullScreen = () => useContext(FullScreenCtx)
+
+export function FullScreenProvider({ children }: { children: ReactNode }) {
+  const [isFullScreen, setIsFullScreen] = useState(false)
+
+  const exitFullScreen = useCallback(() => {
+    setIsFullScreen(false)
+    try {
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        void document.exitFullscreen?.().catch(() => {})
+      }
+    } catch {
+      /* abaikan bila browser tidak mengizinkan */
+    }
+  }, [])
+
+  const toggleFullScreen = useCallback(() => {
+    setIsFullScreen((prev) => {
+      const next = !prev
+      try {
+        if (typeof document !== 'undefined') {
+          if (next && !document.fullscreenElement) {
+            void document.documentElement.requestFullscreen?.().catch(() => {})
+          } else if (!next && document.fullscreenElement) {
+            void document.exitFullscreen?.().catch(() => {})
+          }
+        }
+      } catch {
+        /* tetap jalankan mode fokus penuh dalam aplikasi walau Fullscreen API diblokir */
+      }
+      return next
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!isFullScreen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      // Jangan keluar layar penuh bila ada dialog modal atau dropdown listbox yang sedang terbuka
+      if (document.querySelector('[role="dialog"], [role="listbox"]')) return
+      setIsFullScreen(false)
+    }
+    const onFsChange = () => {
+      // Bila pengguna menekan Esc pada browser fullscreen bawaan, sinkronkan bila tidak ada dialog
+      if (!document.fullscreenElement && !document.querySelector('[role="dialog"]')) {
+        // Tetap sinkron secara mulus bila keluar dari native fullscreen
+        setIsFullScreen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    document.addEventListener('fullscreenchange', onFsChange)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('fullscreenchange', onFsChange)
+    }
+  }, [isFullScreen])
+
+  return (
+    <FullScreenCtx.Provider value={{ isFullScreen, toggleFullScreen, exitFullScreen }}>
+      {children}
+    </FullScreenCtx.Provider>
+  )
+}
+
+export function FullScreenToggleButton({
+  compact = false,
+  iconOnly = false,
+  className = '',
+}: {
+  compact?: boolean
+  iconOnly?: boolean
+  className?: string
+}) {
+  const { isFullScreen, toggleFullScreen } = useFullScreen()
+  const label = isFullScreen ? 'Keluar Fokus' : 'Layar Penuh'
+  return (
+    <button
+      type="button"
+      onClick={toggleFullScreen}
+      aria-pressed={isFullScreen}
+      aria-label={isFullScreen ? 'Keluar dari mode layar penuh' : 'Buka mode layar penuh tanpa header atas'}
+      title={
+        isFullScreen
+          ? 'Keluar dari mode layar penuh (tampilkan kembali navigasi atas)'
+          : 'Layar Penuh — sembunyikan navigasi atas agar tampilan fokus tanpa distraksi'
+      }
+      className={`no-print inline-flex select-none items-center justify-center gap-1.5 rounded-xl border font-semibold transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.97] ${
+        iconOnly
+          ? 'h-9 w-9'
+          : compact
+            ? 'min-h-[42px] px-3 text-xs sm:text-sm'
+            : 'min-h-[46px] px-3.5 text-sm'
+      } ${
+        isFullScreen
+          ? 'border-primary-solid bg-primary-bg text-primary-text shadow-soft'
+          : 'border-line bg-surface text-ink hover:bg-subtle'
+      } ${className}`}
+    >
+      {isFullScreen ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
+      {!iconOnly && <span>{label}</span>}
+    </button>
   )
 }

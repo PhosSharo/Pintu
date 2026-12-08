@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpDown, Check, Columns2, Crown, Table2 } from 'lucide-react'
-import type { Guest, SeatTable } from '../../data/repository'
+import { ArrowDown, ArrowUp, ArrowUpDown, Check, Columns2, Crown, Layers, Table2, UserX } from 'lucide-react'
+import { DEFAULT_ROOM_ID, type Chair, type FloorRoom, type Guest, type SeatTable } from '../../data/repository'
+import { canPerform } from '../../lib/auth'
 import { fullName } from '../../lib/guests'
 import { EmptyState } from '../../components/ui'
 
 export type DirectoryLayout = 'dua-kolom' | 'tabel'
-export type GroupBy = 'semua' | 'meja' | 'kategori'
-type SortKey = 'nama' | 'kategori' | 'meja' | 'diundang' | 'hadir' | 'status'
+export type GroupBy = 'semua' | 'meja' | 'ruangan' | 'kategori'
+type SortKey = 'nama' | 'kategori' | 'meja' | 'ruangan' | 'diundang' | 'hadir' | 'status'
 
 interface GuestSection {
   key: string
@@ -20,6 +21,8 @@ interface GuestSection {
 export default function GuestDirectoryView({
   guests,
   tables,
+  chairs = [],
+  rooms = [],
   arrivedByGuest,
   layout,
   onLayoutChange,
@@ -28,6 +31,8 @@ export default function GuestDirectoryView({
 }: {
   guests: Guest[]
   tables: SeatTable[]
+  chairs?: Chair[]
+  rooms?: FloorRoom[]
   arrivedByGuest: Map<string, number>
   layout: DirectoryLayout
   onLayoutChange: (l: DirectoryLayout) => void
@@ -36,8 +41,38 @@ export default function GuestDirectoryView({
 }) {
   const [sortKey, setSortKey] = useState<SortKey>('nama')
   const [sortAsc, setSortAsc] = useState(true)
+  const showSeating = canPerform('manage_seating')
+  const hasMultiRoom = rooms.length > 1
 
   const tableMap = useMemo(() => new Map(tables.map((t) => [t.id, t])), [tables])
+  const chairMap = useMemo(() => new Map(chairs.map((c) => [c.id, c])), [chairs])
+  const roomNameById = useMemo(() => new Map(rooms.map((r) => [r.id, r.name])), [rooms])
+
+  const getGuestRoomId = useMemo(
+    () => (g: Guest) => {
+      if (g.tableId) {
+        const tb = tableMap.get(g.tableId)
+        if (tb) return tb.roomId || DEFAULT_ROOM_ID
+      }
+      for (const cid of g.chairIds) {
+        const ch = chairMap.get(cid)
+        if (ch) return ch.roomId || DEFAULT_ROOM_ID
+      }
+      return null
+    },
+    [tableMap, chairMap],
+  )
+
+  const getGuestSeatLabel = useMemo(
+    () => (g: Guest) => {
+      if (g.tableId) return tableMap.get(g.tableId)?.name ?? null
+      const loose = g.chairIds
+        .map((cid) => chairMap.get(cid)?.label)
+        .filter((lbl): lbl is string => Boolean(lbl))
+      return loose.length > 0 ? `Kursi ${loose.join(', ')}` : null
+    },
+    [tableMap, chairMap],
+  )
 
   const sortedGuests = useMemo(() => {
     const dir = sortAsc ? 1 : -1
@@ -53,9 +88,21 @@ export default function GuestDirectoryView({
           cmp = (a.category ?? 'zzz').localeCompare(b.category ?? 'zzz', 'id')
           break
         case 'meja': {
-          const ta = a.tableId ? (tableMap.get(a.tableId)?.name ?? '') : 'zzz'
-          const tb = b.tableId ? (tableMap.get(b.tableId)?.name ?? '') : 'zzz'
+          const ta = getGuestSeatLabel(a) ?? 'zzz'
+          const tb = getGuestSeatLabel(b) ?? 'zzz'
           cmp = ta.localeCompare(tb, 'id', { numeric: true })
+          break
+        }
+        case 'ruangan': {
+          const ra = (() => {
+            const rid = getGuestRoomId(a)
+            return rid ? (roomNameById.get(rid) ?? 'zzz') : 'zzz'
+          })()
+          const rb = (() => {
+            const rid = getGuestRoomId(b)
+            return rid ? (roomNameById.get(rid) ?? 'zzz') : 'zzz'
+          })()
+          cmp = ra.localeCompare(rb, 'id', { numeric: true })
           break
         }
         case 'diundang':
@@ -73,7 +120,7 @@ export default function GuestDirectoryView({
       }
       return cmp !== 0 ? cmp * dir : a.name.localeCompare(b.name, 'id')
     })
-  }, [guests, arrivedByGuest, sortKey, sortAsc, tableMap])
+  }, [guests, arrivedByGuest, sortKey, sortAsc, getGuestSeatLabel, getGuestRoomId, roomNameById])
 
   const sections: GuestSection[] = useMemo(() => {
     const summarize = (key: string, title: string, list: Guest[], meta?: string): GuestSection => {
@@ -90,26 +137,59 @@ export default function GuestDirectoryView({
       return [summarize('all', 'Semua Tamu', sortedGuests)]
     }
 
+    if (groupBy === 'ruangan') {
+      const byRoom = new Map<string, Guest[]>()
+      const unplaced: Guest[] = []
+      for (const g of sortedGuests) {
+        const rid = getGuestRoomId(g)
+        if (!rid) {
+          unplaced.push(g)
+        } else {
+          const l = byRoom.get(rid)
+          if (l) l.push(g)
+          else byRoom.set(rid, [g])
+        }
+      }
+      const out: GuestSection[] = []
+      for (const r of rooms) {
+        const list = byRoom.get(r.id)
+        if (!list?.length) continue
+        out.push(summarize(`room:${r.id}`, r.name, list))
+      }
+      if (unplaced.length) {
+        out.push(summarize('room:none', 'Belum Ada Ruangan / Kursi', unplaced))
+      }
+      return out
+    }
+
     if (groupBy === 'meja') {
       const byTable = new Map<string, Guest[]>()
+      const looseSeated: Guest[] = []
       const unassigned: Guest[] = []
       for (const g of sortedGuests) {
-        if (!g.tableId || !tableMap.has(g.tableId)) {
-          unassigned.push(g)
-        } else {
+        if (g.tableId && tableMap.has(g.tableId)) {
           const l = byTable.get(g.tableId)
           if (l) l.push(g)
           else byTable.set(g.tableId, [g])
+        } else if (g.chairIds.length > 0) {
+          looseSeated.push(g)
+        } else {
+          unassigned.push(g)
         }
       }
       const out: GuestSection[] = []
       for (const t of tables) {
         const list = byTable.get(t.id)
         if (!list?.length) continue
-        out.push(summarize(t.id, t.name, list, `kapasitas ${t.capacity} kursi`))
+        const rName = hasMultiRoom ? roomNameById.get(t.roomId || DEFAULT_ROOM_ID) : undefined
+        const meta = rName ? `${rName} · kapasitas ${t.capacity} kursi` : `kapasitas ${t.capacity} kursi`
+        out.push(summarize(t.id, t.name, list, meta))
+      }
+      if (looseSeated.length) {
+        out.push(summarize('loose', 'Kursi Tanpa Meja', looseSeated, 'kursi mandiri'))
       }
       if (unassigned.length) {
-        out.push(summarize('unassigned', 'Belum Ada Meja', unassigned))
+        out.push(summarize('unassigned', 'Belum Ada Kursi', unassigned))
       }
       return out
     }
@@ -130,13 +210,13 @@ export default function GuestDirectoryView({
     const out = cats.map((c) => summarize(`cat:${c}`, c, byCat.get(c)!))
     if (uncategorized.length) out.push(summarize('cat:none', 'Tanpa Kategori', uncategorized))
     return out
-  }, [sortedGuests, groupBy, tables, tableMap, arrivedByGuest])
+  }, [sortedGuests, groupBy, tables, tableMap, arrivedByGuest, rooms, getGuestRoomId, hasMultiRoom, roomNameById])
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortAsc((s) => !s)
     else {
       setSortKey(key)
-      setSortAsc(key === 'nama' || key === 'kategori' || key === 'meja')
+      setSortAsc(key === 'nama' || key === 'kategori' || key === 'meja' || key === 'ruangan')
     }
   }
 
@@ -154,7 +234,8 @@ export default function GuestDirectoryView({
           {(
             [
               { id: 'semua', label: 'Semua' },
-              { id: 'meja', label: 'Per Meja' },
+              ...(showSeating ? ([{ id: 'meja', label: 'Per Meja' }] as const) : []),
+              ...(hasMultiRoom ? ([{ id: 'ruangan', label: 'Per Ruangan' }] as const) : []),
               { id: 'kategori', label: 'Per Kategori' },
             ] as const
           ).map((g) => (
@@ -215,22 +296,30 @@ export default function GuestDirectoryView({
               )}
               <div className="print-two-col grid grid-cols-1 divide-y divide-line md:grid-cols-2 md:divide-y-0">
                 {sec.guests.map((g, idx) => {
-                  const arrived = arrivedByGuest.get(g.id) ?? 0
-                  const tName = g.tableId ? tableMap.get(g.tableId)?.name : undefined
+                  const isAbsent = g.attendanceStatus === 'tidak_hadir'
+                  const arrived = isAbsent ? 0 : (arrivedByGuest.get(g.id) ?? 0)
+                  const seatLabel = getGuestSeatLabel(g)
+                  const roomId = hasMultiRoom ? getGuestRoomId(g) : null
+                  const rName = roomId ? roomNameById.get(roomId) : undefined
                   return (
                     <div
                       key={g.id}
                       className={`print-row flex items-center justify-between gap-2 border-b border-line/70 px-3.5 py-2 text-sm ${
                         idx % 2 === 0 ? 'md:border-r md:border-r-line/70' : ''
-                      }`}
+                      } ${isAbsent ? 'bg-absent-bg/25' : ''}`}
                     >
                       <div className="flex min-w-0 items-center gap-2">
-                        <span className="truncate font-semibold text-ink" title={fullName(g)}>
+                        <span className={`truncate font-semibold ${isAbsent ? 'text-absent-text' : 'text-ink'}`} title={fullName(g)}>
                           {fullName(g)}
                         </span>
-                        {g.isVip && (
+                        {g.tier === 'VIP' && (
                           <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-vip-bg px-1.5 py-0.5 text-[11px] font-bold text-vip-text">
                             <Crown size={11} aria-hidden /> VIP
+                          </span>
+                        )}
+                        {g.tier === 'Umum' && (
+                          <span className="shrink-0 rounded-full border border-line bg-canvas px-1.5 py-0.5 text-[11px] font-semibold text-mute">
+                            Umum
                           </span>
                         )}
                         {g.category && groupBy !== 'kategori' && (
@@ -240,16 +329,25 @@ export default function GuestDirectoryView({
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-2 tabular-nums">
-                        {groupBy !== 'meja' && (
-                          <span
-                            className={`max-w-[7.5rem] truncate rounded-full px-2 py-0.5 text-xs font-semibold ${
-                              tName ? 'bg-primary-bg text-primary-text' : 'bg-warn-bg text-warn-text'
-                            }`}
-                          >
-                            {tName ?? 'Belum Ada Meja'}
+                        {hasMultiRoom && groupBy !== 'ruangan' && rName && (
+                          <span className="hidden items-center gap-1 rounded-full bg-subtle px-2 py-0.5 text-[11px] font-bold text-mute sm:inline-flex">
+                            <Layers size={10} aria-hidden /> {rName}
                           </span>
                         )}
-                        {arrived > 0 ? (
+                        {showSeating && groupBy !== 'meja' && (
+                          <span
+                            className={`max-w-[7.5rem] truncate rounded-full px-2 py-0.5 text-xs font-semibold ${
+                              seatLabel ? 'bg-primary-bg text-primary-text' : 'bg-warn-bg text-warn-text'
+                            }`}
+                          >
+                            {seatLabel ?? 'Belum Ada Kursi'}
+                          </span>
+                        )}
+                        {isAbsent ? (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-absent-bg px-2 py-0.5 text-xs font-bold text-absent-text">
+                            <UserX size={11} aria-hidden /> Tidak Hadir
+                          </span>
+                        ) : arrived > 0 ? (
                           <span className="inline-flex min-w-[3.4rem] items-center justify-end gap-0.5 text-xs font-bold text-primary-text">
                             <Check size={12} aria-hidden /> {arrived}/{g.peopleInvited}
                           </span>
@@ -287,7 +385,8 @@ export default function GuestDirectoryView({
                         [
                           { id: 'nama', label: 'Nama', align: 'left' },
                           { id: 'kategori', label: 'Kategori', align: 'left' },
-                          { id: 'meja', label: 'Meja', align: 'left' },
+                          { id: 'meja', label: 'Meja / Kursi', align: 'left' },
+                          ...(hasMultiRoom ? ([{ id: 'ruangan', label: 'Ruangan', align: 'left' }] as const) : []),
                           { id: 'diundang', label: 'Diundang', align: 'right' },
                           { id: 'hadir', label: 'Hadir', align: 'right' },
                           { id: 'status', label: 'Status', align: 'left' },
@@ -317,16 +416,24 @@ export default function GuestDirectoryView({
                   </thead>
                   <tbody className="divide-y divide-line/70">
                     {sec.guests.map((g) => {
-                      const arrived = arrivedByGuest.get(g.id) ?? 0
-                      const tName = g.tableId ? tableMap.get(g.tableId)?.name : undefined
+                      const isAbsent = g.attendanceStatus === 'tidak_hadir'
+                      const arrived = isAbsent ? 0 : (arrivedByGuest.get(g.id) ?? 0)
+                      const seatLabel = getGuestSeatLabel(g)
+                      const roomId = hasMultiRoom ? getGuestRoomId(g) : null
+                      const rName = roomId ? roomNameById.get(roomId) : undefined
                       return (
-                        <tr key={g.id} className="print-row hover:bg-subtle/50">
+                        <tr key={g.id} className={`print-row hover:bg-subtle/50 ${isAbsent ? 'bg-absent-bg/25' : ''}`}>
                           <td className="px-3.5 py-2 font-semibold text-ink">
                             <div className="flex items-center gap-1.5">
-                              <span>{fullName(g)}</span>
-                              {g.isVip && (
+                              <span className={isAbsent ? 'text-absent-text' : 'text-ink'}>{fullName(g)}</span>
+                              {g.tier === 'VIP' && (
                                 <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-vip-bg px-1.5 py-0.5 text-[11px] font-bold text-vip-text">
                                   <Crown size={11} aria-hidden /> VIP
+                                </span>
+                              )}
+                              {g.tier === 'Umum' && (
+                                <span className="rounded-full border border-line bg-canvas px-1.5 py-0.5 text-[11px] font-semibold text-mute">
+                                  Umum
                                 </span>
                               )}
                               {g.isWalkIn && <span className="rounded-full bg-subtle px-1.5 py-0.5 text-[11px] font-semibold text-mute">Walk-in</span>}
@@ -334,18 +441,35 @@ export default function GuestDirectoryView({
                           </td>
                           <td className="px-3.5 py-2 text-mute">{g.category ?? '—'}</td>
                           <td className="px-3.5 py-2">
-                            {tName ? (
-                              <span className="rounded-full bg-primary-bg px-2.5 py-0.5 text-xs font-semibold text-primary-text">{tName}</span>
+                            {!showSeating ? (
+                              <span className="text-xs text-mute">—</span>
+                            ) : seatLabel ? (
+                              <span className="rounded-full bg-primary-bg px-2.5 py-0.5 text-xs font-semibold text-primary-text">{seatLabel}</span>
                             ) : (
-                              <span className="rounded-full bg-warn-bg px-2.5 py-0.5 text-xs font-semibold text-warn-text">Belum Ada Meja</span>
+                              <span className="rounded-full bg-warn-bg px-2.5 py-0.5 text-xs font-semibold text-warn-text">Belum Ada Kursi</span>
                             )}
                           </td>
+                          {hasMultiRoom && (
+                            <td className="px-3.5 py-2 text-xs font-semibold text-mute">
+                              {rName ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-subtle px-2 py-0.5 text-ink">
+                                  <Layers size={11} aria-hidden /> {rName}
+                                </span>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                          )}
                           <td className="px-3.5 py-2 text-right font-medium tabular-nums text-ink">{g.peopleInvited}</td>
                           <td className="px-3.5 py-2 text-right font-semibold tabular-nums text-ink">{arrived}</td>
                           <td className="px-3.5 py-2">
-                            {arrived > 0 ? (
+                            {isAbsent ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-absent-bg px-2.5 py-0.5 text-xs font-bold text-absent-text">
+                                <UserX size={12} aria-hidden /> Tidak Hadir
+                              </span>
+                            ) : arrived > 0 ? (
                               <span className="inline-flex items-center gap-1 rounded-full bg-primary-bg px-2.5 py-0.5 text-xs font-bold text-primary-text">
-                                <Check size={12} aria-hidden /> Sudah Hadir
+                                <Check size={12} aria-hidden /> Hadir
                               </span>
                             ) : (
                               <span className="text-xs font-medium text-mute">Belum Hadir</span>

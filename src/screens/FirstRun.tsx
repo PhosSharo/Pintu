@@ -1,5 +1,6 @@
 import { FileUp, Sparkles, UserPlus } from 'lucide-react'
 import { loadDemoData } from '../data/repository'
+import { canPerform } from '../lib/auth'
 import { RoundTableIcon } from '../icons'
 import { useToast } from '../components/ui'
 
@@ -8,10 +9,11 @@ export default function FirstRun({
   onNavigate,
   onWalkIn,
 }: {
-  onNavigate: (tab: 'tamu' | 'meja' | 'pengaturan') => void
+  onNavigate: (tab: 'tamu' | 'meja') => void
   onWalkIn: () => void
 }) {
   const toast = useToast()
+  const canSeat = canPerform('manage_seating')
   const steps = [
     { title: 'Masukkan daftar tamu', hint: 'Ketik satu per satu, atau impor dari berkas CSV Excel.' },
     { title: 'Atur meja', hint: 'Buat meja lalu ketuk tamu untuk menempatkannya.' },
@@ -43,9 +45,11 @@ export default function FirstRun({
         <button className="btn-soft min-h-[56px]" onClick={() => onNavigate('tamu')}>
           <FileUp size={22} aria-hidden /> Impor CSV
         </button>
-        <button className="btn-soft min-h-[56px]" onClick={() => onNavigate('meja')}>
-          <RoundTableIcon size={22} /> Buat Meja
-        </button>
+        {canSeat && (
+          <button className="btn-soft min-h-[56px]" onClick={() => onNavigate('meja')}>
+            <RoundTableIcon size={22} /> Buat Meja
+          </button>
+        )}
         <button
           className="btn-tint min-h-[56px]"
           onClick={async () => {

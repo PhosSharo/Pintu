@@ -19,6 +19,7 @@ export default {
         primary: { bg: v('accent-primary-bg'), text: v('accent-primary-text'), solid: v('accent-primary-solid') },
         vip: { bg: v('accent-vip-bg'), text: v('accent-vip-text') },
         warn: { bg: v('accent-warning-bg'), text: v('accent-warning-text') },
+        absent: { bg: v('accent-absent-bg'), text: v('accent-absent-text'), solid: v('accent-absent-solid') },
       },
       fontFamily: {
         display: ['"Fraunces Variable"', 'Georgia', 'serif'],

@@ -14,7 +14,7 @@ import {
   useWedding,
 } from '../data/repository'
 import { ConfirmDialog, useToast } from '../components/ui'
-import { logout } from '../lib/auth'
+import { logoutStaff } from '../lib/auth'
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -193,8 +193,8 @@ export default function Settings() {
         </Section>
       </div>
 
-      <Section title="Kunci Layar" hint="Kembali ke layar masuk, misalnya saat tablet ditinggalkan. Semua data tamu, meja, dan kehadiran tetap tersimpan.">
-        <button className="btn-soft" onClick={logout}>
+      <Section title="Kunci Layar Petugas" hint="Keluar dari sesi petugas aktif dan kembali ke layar PIN. Semua data tamu, kursi, dan kehadiran tetap tersimpan.">
+        <button className="btn-soft" onClick={logoutStaff}>
           <Lock size={20} aria-hidden /> Kunci Layar / Keluar
         </button>
       </Section>

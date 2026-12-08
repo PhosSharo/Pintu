@@ -1,9 +1,58 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRightLeft, CheckCircle2, ChevronDown, ChevronsDownUp, ChevronsUpDown, Pencil, Plus, Trash2, UserMinus, X } from 'lucide-react'
-import { assignGuest, deleteTable, saveTable, useGuests, useTables, useWedding, type Guest, type SeatTable } from '../data/repository'
+import {
+  Armchair,
+  ArrowRightLeft,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Circle,
+  Crown,
+  Layers,
+  Pencil,
+  Plus,
+  RectangleHorizontal,
+  Trash2,
+  UserMinus,
+  X,
+} from 'lucide-react'
+import {
+  DEFAULT_ROOM_ID,
+  assignGuest,
+  assignGuestToChair,
+  assignGuestToLooseChairs,
+  deleteTable,
+  releaseAllGuestChairs,
+  restoreGuestChairs,
+  saveTable,
+  useChairs,
+  useGuests,
+  useRooms,
+  useTables,
+  useWedding,
+  type ChairKind,
+  type Guest,
+  type SeatTable,
+  type TableShape,
+} from '../data/repository'
 import { computeTableLoads, fullName, matchesQuery } from '../lib/guests'
-import { ConfirmDialog, EmptyState, GuestPills, Modal, OverCapacity, SearchBar, Stepper, useToast } from '../components/ui'
+import {
+  EmptyState,
+  FullScreenToggleButton,
+  GuestPills,
+  Modal,
+  OverCapacity,
+  SearchBar,
+  SelectDropdown,
+  Stepper,
+  type SelectOption,
+} from '../components/ui'
 import { SeatIcon } from '../icons'
+
+type TableCapacityFilter = 'all' | 'available' | 'full_or_over' | 'empty'
+
+const LOOSE_TARGET_ID = '__loose_chairs__'
 
 export default function Tables({
   focusRequest,
@@ -14,28 +63,49 @@ export default function Tables({
 }) {
   const guests = useGuests()
   const tables = useTables()
+  const chairs = useChairs()
+  const rooms = useRooms()
   const wedding = useWedding()
-  const toast = useToast()
 
-  const [query, setQuery] = useState('')
-  const deferredQuery = useDeferredValue(query)
+  // Pencarian & filter tamu belum ada meja (kiri)
+  const [guestQuery, setGuestQuery] = useState('')
+  const deferredGuestQuery = useDeferredValue(guestQuery)
   const [category, setCategory] = useState('')
+
+  // Pencarian & filter meja (kanan)
+  const [tableQuery, setTableQuery] = useState('')
+  const deferredTableQuery = useDeferredValue(tableQuery)
+  const [tableCapFilter, setTableCapFilter] = useState<TableCapacityFilter>('all')
+  const [roomFilter, setRoomFilter] = useState<string>('all')
+
   const [activeId, setActiveId] = useState<string | null>(null)
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set())
   const [editing, setEditing] = useState<SeatTable | 'new' | null>(null)
-  const [deleting, setDeleting] = useState<SeatTable | null>(null)
-  const [moving, setMoving] = useState<Guest | null>(null)
+  const [confirmDeleteTableId, setConfirmDeleteTableId] = useState<string | null>(null)
+  const [movingGuestId, setMovingGuestId] = useState<string | null>(null)
+  const [inlineNotice, setInlineNotice] = useState<{
+    text: string
+    undo?: () => Promise<void>
+  } | null>(null)
+
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map())
 
+  const flashNotice = (text: string, undo?: () => Promise<void>) => {
+    setInlineNotice({ text, undo })
+  }
+
+  const roomNameById = useMemo(() => new Map(rooms.map((r) => [r.id, r.name])), [rooms])
   const loads = useMemo(() => computeTableLoads(tables, guests), [tables, guests])
   const active = loads.find((l) => l.table.id === activeId)
 
-  // Saat datang dari tab Ringkasan -> "Kelola di Tab Meja", pilih & buka meja tersebut.
   useEffect(() => {
     if (!focusRequest) return
     const tid = focusRequest.tableId
     setActiveId(tid)
     if (tid) {
+      setTableQuery('')
+      setTableCapFilter('all')
+      setRoomFilter('all')
       setCollapsedIds((prev) => {
         if (!prev.has(tid)) return prev
         const next = new Set(prev)
@@ -49,26 +119,162 @@ export default function Tables({
     onFocusHandled?.()
   }, [focusRequest, onFocusHandled])
 
-  const unassigned = useMemo(() => guests.filter((g) => !g.tableId), [guests])
-  const filtered = useMemo(
-    () => unassigned.filter((g) => matchesQuery(g, deferredQuery) && (!category || g.category === category)),
-    [unassigned, deferredQuery, category],
+  const unassigned = useMemo(
+    () => guests.filter((g) => !g.tableId && g.chairIds.length === 0),
+    [guests],
   )
-  const unassignedPeople = useMemo(() => unassigned.reduce((s, g) => s + g.peopleInvited, 0), [unassigned])
+  const filteredUnassigned = useMemo(
+    () =>
+      unassigned.filter(
+        (g) => matchesQuery(g, deferredGuestQuery) && (!category || g.category === category),
+      ),
+    [unassigned, deferredGuestQuery, category],
+  )
+  const unassignedPeople = useMemo(
+    () => unassigned.reduce((s, g) => s + g.peopleInvited, 0),
+    [unassigned],
+  )
 
-  // Apakah semua meja (selain meja aktif bila ada >1 meja) sedang diringkas?
+  const chairById = useMemo(() => new Map(chairs.map((c) => [c.id, c])), [chairs])
+
+  // Kelompok pintar: Kursi Mandiri / Tanpa Meja (terpisah dari Meja)
+  const looseSummary = useMemo(() => {
+    const allLooseChairs = chairs.filter((c) => !c.tableId)
+    const scopedLooseChairs =
+      roomFilter === 'all'
+        ? allLooseChairs
+        : allLooseChairs.filter((c) => (c.roomId || DEFAULT_ROOM_ID) === roomFilter)
+
+    const freeLooseChairs = scopedLooseChairs
+      .filter((c) => !c.guestId)
+      .sort((a, b) => a.label.localeCompare(b.label, 'id', { numeric: true }))
+
+    let totalSeats = 0
+    let freeSeats = 0
+    for (const c of scopedLooseChairs) {
+      const w = Math.max(1, c.seatCount || 1)
+      totalSeats += w
+      if (!c.guestId) freeSeats += w
+    }
+    const occupiedSeats = totalSeats - freeSeats
+
+    const looseChairIdsByGuest = new Map<string, string[]>()
+    for (const c of allLooseChairs) {
+      if (!c.guestId) continue
+      const list = looseChairIdsByGuest.get(c.guestId)
+      if (list) list.push(c.id)
+      else looseChairIdsByGuest.set(c.guestId, [c.id])
+    }
+
+    const entries: {
+      guest: Guest
+      chairs: typeof allLooseChairs
+      chairSummary: string
+      roomLabels: string[]
+    }[] = []
+
+    for (const g of guests) {
+      if (g.tableId) continue
+      const fromGuest = g.chairIds.map((id) => chairById.get(id)).filter((c): c is NonNullable<typeof c> => Boolean(c && !c.tableId))
+      const fromChairs = (looseChairIdsByGuest.get(g.id) ?? [])
+        .map((id) => chairById.get(id))
+        .filter((c): c is NonNullable<typeof c> => Boolean(c))
+      const mergedMap = new Map<string, (typeof allLooseChairs)[number]>()
+      for (const c of [...fromGuest, ...fromChairs]) mergedMap.set(c.id, c)
+      const myChairs = Array.from(mergedMap.values()).sort((a, b) =>
+        a.label.localeCompare(b.label, 'id', { numeric: true }),
+      )
+      if (myChairs.length === 0) continue
+
+      if (
+        roomFilter !== 'all' &&
+        !myChairs.some((c) => (c.roomId || DEFAULT_ROOM_ID) === roomFilter)
+      ) {
+        continue
+      }
+
+      const roomSet = new Set(myChairs.map((c) => roomNameById.get(c.roomId || DEFAULT_ROOM_ID) ?? ''))
+      const roomLabels = Array.from(roomSet).filter(Boolean)
+      const chairSummary = myChairs
+        .map((c) => (c.kind === 'sofa' || (c.seatCount ?? 1) >= 2 ? `${c.label} (${c.seatCount}D)` : c.label))
+        .join(', ')
+
+      entries.push({ guest: g, chairs: myChairs, chairSummary, roomLabels })
+    }
+
+    entries.sort((a, b) => a.guest.name.localeCompare(b.guest.name, 'id'))
+
+    const q = deferredTableQuery.trim()
+    const visibleEntries = q
+      ? entries.filter(
+          (e) =>
+            matchesQuery(e.guest, q, `${e.chairSummary} ${e.roomLabels.join(' ')} kursi tanpa meja`),
+        )
+      : entries
+
+    const hasAnyLoose = scopedLooseChairs.length > 0 || entries.length > 0
+    let matchesCap = true
+    if (tableCapFilter === 'available') matchesCap = freeSeats > 0
+    else if (tableCapFilter === 'full_or_over') matchesCap = totalSeats > 0 && freeSeats === 0
+    else if (tableCapFilter === 'empty') matchesCap = scopedLooseChairs.length > 0 && entries.length === 0
+
+    const groupMetaMatches = q
+      ? matchesQuery({ name: 'Kursi Tanpa Meja', tier: 'Reguler', note: 'kursi saja mandiri sofa' }, q) ||
+        freeLooseChairs.some((c) => matchesQuery({ name: c.label, tier: 'Reguler', note: '' }, q))
+      : true
+
+    const showCard = hasAnyLoose && matchesCap && (!q || visibleEntries.length > 0 || groupMetaMatches)
+
+    return {
+      showCard,
+      scopedLooseChairs,
+      freeLooseChairs,
+      entries,
+      visibleEntries,
+      totalSeats,
+      occupiedSeats,
+      freeSeats,
+      totalPeopleSeated: entries.reduce((s, e) => s + e.guest.peopleInvited, 0),
+    }
+  }, [chairs, guests, chairById, roomFilter, roomNameById, deferredTableQuery, tableCapFilter])
+
+  const isLooseActive = activeId === LOOSE_TARGET_ID
+
+  // Filter & Pencarian Meja (mencari nama meja, ruangan, maupun nama tamu yang duduk di meja tsb!)
+  const filteredLoads = useMemo(() => {
+    const q = deferredTableQuery.trim()
+    return loads.filter((l) => {
+      const rId = l.table.roomId || DEFAULT_ROOM_ID
+      if (roomFilter !== 'all' && rId !== roomFilter) return false
+
+      if (tableCapFilter === 'available' && l.remaining <= 0) return false
+      if (tableCapFilter === 'full_or_over' && l.remaining > 0) return false
+      if (tableCapFilter === 'empty' && l.people > 0) return false
+
+      if (!q) return true
+      const rName = roomNameById.get(rId) ?? ''
+      const tableMatches = matchesQuery({ name: l.table.name, tier: 'Reguler', note: rName }, q)
+      if (tableMatches) return true
+      return l.guests.some((g) => matchesQuery(g, q))
+    })
+  }, [loads, deferredTableQuery, roomFilter, tableCapFilter, roomNameById])
+
   const allCollapsed = useMemo(() => {
-    if (loads.length === 0) return false
-    const candidates = loads.length > 1 && activeId ? loads.filter((l) => l.table.id !== activeId) : loads
-    return candidates.every((l) => collapsedIds.has(l.table.id))
-  }, [loads, collapsedIds, activeId])
+    const ids = [
+      ...(looseSummary.showCard ? [LOOSE_TARGET_ID] : []),
+      ...filteredLoads.map((l) => l.table.id),
+    ]
+    if (ids.length === 0) return false
+    const candidates = ids.length > 1 && activeId ? ids.filter((id) => id !== activeId) : ids
+    return candidates.every((id) => collapsedIds.has(id))
+  }, [looseSummary.showCard, filteredLoads, collapsedIds, activeId])
 
   const toggleAllCollapsed = () => {
     if (allCollapsed) {
       setCollapsedIds(new Set())
     } else {
-      const next = new Set(loads.map((l) => l.table.id))
-      if (activeId && loads.length > 1) next.delete(activeId)
+      const next = new Set([LOOSE_TARGET_ID, ...loads.map((l) => l.table.id)])
+      if (activeId && loads.length + (looseSummary.showCard ? 1 : 0) > 1) next.delete(activeId)
       setCollapsedIds(next)
     }
   }
@@ -78,7 +284,6 @@ export default function Tables({
       setActiveId(null)
     } else {
       setActiveId(tableId)
-      // Otomatis buka meja yang dipilih agar tamu yang masuk langsung terlihat
       setCollapsedIds((prev) => {
         if (!prev.has(tableId)) return prev
         const next = new Set(prev)
@@ -100,107 +305,535 @@ export default function Tables({
   const seat = async (g: Guest, tableId: string) => {
     const l = loads.find((x) => x.table.id === tableId)
     if (!l) return
-    const prev = g.tableId
+    const prevTableId = g.tableId
+    const prevChairIds = [...g.chairIds]
     await assignGuest(g.id, tableId)
     const over = l.people + g.peopleInvited - l.table.capacity
-    toast(over > 0 ? `${fullName(g)} masuk ${l.table.name}. Kelebihan +${over} kursi` : `${fullName(g)} masuk ${l.table.name}`, {
-      label: 'Batalkan',
-      run: () => assignGuest(g.id, prev),
-    })
+    flashNotice(
+      over > 0
+        ? `${fullName(g)} masuk ${l.table.name} (kelebihan +${over} kursi)`
+        : `${fullName(g)} masuk ${l.table.name}`,
+      () => restoreGuestChairs(g.id, prevChairIds, prevTableId),
+    )
   }
 
+  const seatToLoose = async (g: Guest) => {
+    if (looseSummary.freeLooseChairs.length === 0) {
+      flashNotice('Semua kursi tanpa meja penuh — tambah kursi di Denah atau lepas tamu lain')
+      return
+    }
+    const prevTableId = g.tableId
+    const prevChairIds = [...g.chairIds]
+    const assignedIds = await assignGuestToLooseChairs(g.id, roomFilter)
+    if (assignedIds.length === 0) {
+      flashNotice('Tidak ada kursi kosong tanpa meja di ruangan ini')
+      return
+    }
+    const labels = assignedIds.map((id) => chairById.get(id)?.label ?? '').filter(Boolean).join(', ')
+    flashNotice(
+      `${fullName(g)} duduk di kursi ${labels || 'tanpa meja'}`,
+      () => restoreGuestChairs(g.id, prevChairIds, prevTableId),
+    )
+  }
+
+  const categoryOptions: SelectOption<string>[] = useMemo(
+    () => [
+      { value: '', label: 'Semua Grup / Relasi' },
+      ...(wedding?.customCategories ?? []).map((c) => ({ value: c, label: c })),
+    ],
+    [wedding?.customCategories],
+  )
+
+  const tableCapOptions: SelectOption<TableCapacityFilter>[] = [
+    { value: 'all', label: 'Status: Semua Meja' },
+    { value: 'available', label: 'Masih Ada Sisa Kursi' },
+    { value: 'full_or_over', label: 'Penuh / Kelebihan' },
+    { value: 'empty', label: 'Meja Kosong (0 Tamu)' },
+  ]
+
+  const roomOptions: SelectOption<string>[] = useMemo(
+    () => [
+      { value: 'all', label: `Semua Ruangan (${rooms.length})` },
+      ...rooms.map((r) => ({ value: r.id, label: r.name })),
+    ],
+    [rooms],
+  )
+
   return (
-    <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] gap-4">
-      {/* Kiri: belum ada meja */}
-      <section className="card flex min-h-0 flex-col gap-3 p-4" aria-label="Tamu belum ada meja">
-        <div>
-          <h2 className="font-display text-2xl font-semibold">Belum Ada Meja</h2>
-          <p className="text-base text-mute tabular-nums">
-            {unassigned.length} tamu, {unassignedPeople} orang
-          </p>
+    <div className="grid h-full min-h-0 grid-cols-[minmax(0,0.95fr)_minmax(0,1.2fr)] gap-4">
+      {/* Kiri: Tamu belum dapat kursi */}
+      <section className="card flex min-h-0 flex-col gap-3 p-4" aria-label="Tamu belum dapat kursi">
+        <div className="flex items-baseline justify-between gap-2">
+          <div>
+            <h2 className="font-display text-2xl font-semibold text-ink">Belum Dapat Kursi</h2>
+            <p className="text-sm font-medium text-mute tabular-nums">
+              {unassigned.length} undangan · {unassignedPeople} orang
+            </p>
+          </div>
         </div>
-        <SearchBar value={query} onChange={setQuery} placeholder="Cari tamu…" />
-        <select className="field" value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Filter kategori">
-          <option value="">Semua Kategori</option>
-          {(wedding?.customCategories ?? []).map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </select>
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pb-1 [overscroll-behavior:contain]">
-          {filtered.map((g) => (
+
+        <SearchBar compact value={guestQuery} onChange={setGuestQuery} placeholder="Cari tamu belum duduk…" />
+        <SelectDropdown
+          value={category}
+          onChange={setCategory}
+          options={categoryOptions}
+          ariaLabel="Filter grup relasi tamu"
+          compact
+        />
+
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5 pb-1 [overscroll-behavior:contain]">
+          {filteredUnassigned.map((g) => (
             <button
               key={g.id}
-              onClick={() => (active ? seat(g, active.table.id) : toast('Pilih meja di kanan dulu, lalu ketuk tamu'))}
-              className="cv-row flex min-h-[68px] w-full select-none items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-left hover:bg-subtle active:scale-[0.99] [touch-action:manipulation]"
+              type="button"
+              onClick={() =>
+                isLooseActive
+                  ? void seatToLoose(g)
+                  : active
+                    ? void seat(g, active.table.id)
+                    : flashNotice('Pilih meja atau Kursi Tanpa Meja di kanan dahulu, lalu ketuk tamu')
+              }
+              className="cv-row flex min-h-[66px] w-full select-none items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-2.5 text-left transition-colors hover:border-primary-solid/60 hover:bg-subtle active:scale-[0.99]"
             >
               <div className="min-w-0 flex-1">
-                <p className="truncate text-lg font-semibold">{fullName(g)}</p>
+                <p className="truncate text-base font-bold text-ink xl:text-lg">{fullName(g)}</p>
                 <div className="mt-1 flex flex-wrap gap-1.5">
                   <GuestPills g={g} />
                 </div>
               </div>
-              <span className="shrink-0 text-lg font-bold tabular-nums">{g.peopleInvited} orang</span>
-              {active && <Plus size={22} className="shrink-0 text-primary-text" aria-hidden />}
+              <span className="shrink-0 text-base font-bold tabular-nums text-ink">{g.peopleInvited} org</span>
+              {(active || isLooseActive) && <Plus size={20} className="shrink-0 text-primary-text" aria-hidden />}
             </button>
           ))}
-          {filtered.length === 0 && (
+          {filteredUnassigned.length === 0 && (
             <EmptyState
-              title={unassigned.length ? 'Tidak ada tamu yang cocok' : guests.length ? 'Semua tamu sudah punya meja' : 'Belum ada tamu'}
-              hint={unassigned.length || !guests.length ? undefined : 'Kerja bagus. Atur ulang lewat tombol Pindah atau Lepas di meja.'}
+              title={
+                unassigned.length
+                  ? 'Tidak ada tamu yang cocok'
+                  : guests.length
+                    ? 'Semua tamu sudah punya kursi'
+                    : 'Belum ada tamu'
+              }
+              hint={
+                unassigned.length || !guests.length
+                  ? undefined
+                  : 'Atur ulang lewat tombol Pindah atau Lepas pada kartu di kanan.'
+              }
             />
           )}
         </div>
       </section>
 
-      {/* Kanan: daftar meja */}
+      {/* Kanan: Pencarian & Daftar Meja */}
       <section className="flex min-h-0 flex-col gap-3" aria-label="Daftar meja">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-display text-2xl font-semibold">
-            Daftar Meja {tables.length > 0 && <span className="text-lg font-normal text-mute tabular-nums">({tables.length})</span>}
-          </h2>
-          <div className="flex items-center gap-2">
-            {tables.length > 0 && (
-              <button
-                type="button"
-                className="btn-soft !px-4"
-                onClick={toggleAllCollapsed}
-              >
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-baseline gap-2.5">
+            <h2 className="font-display text-2xl font-semibold text-ink">
+              Daftar Meja{' '}
+              {tables.length > 0 && (
+                <span className="text-base font-normal text-mute tabular-nums">
+                  ({filteredLoads.length}
+                  {filteredLoads.length !== tables.length ? ` dari ${tables.length}` : ''})
+                </span>
+              )}
+            </h2>
+            {inlineNotice && (
+              <span className="inline-flex items-center gap-2 rounded-full bg-primary-bg px-3 py-1 text-xs font-bold text-primary-text">
+                {inlineNotice.text}
+                {inlineNotice.undo && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const fn = inlineNotice.undo
+                      setInlineNotice(null)
+                      await fn?.()
+                    }}
+                    className="underline underline-offset-2"
+                  >
+                    Batalkan
+                  </button>
+                )}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(tables.length > 0 || looseSummary.showCard) && (
+              <button type="button" className="btn-soft !min-h-[42px] !px-3.5 text-sm" onClick={toggleAllCollapsed}>
                 {allCollapsed ? (
                   <>
-                    <ChevronsUpDown size={19} aria-hidden /> Buka Semua
+                    <ChevronsUpDown size={17} aria-hidden /> Buka Semua
                   </>
                 ) : (
                   <>
-                    <ChevronsDownUp size={19} aria-hidden /> Ringkas Semua
+                    <ChevronsDownUp size={17} aria-hidden /> Ringkas Semua
                   </>
                 )}
               </button>
             )}
-            <button className="btn-primary" onClick={() => setEditing('new')}>
-              <Plus size={22} aria-hidden /> Tambah Meja
+            <FullScreenToggleButton compact />
+            <button
+              type="button"
+              className="btn-primary !min-h-[42px] !px-4 text-sm"
+              onClick={() => setEditing('new')}
+            >
+              <Plus size={18} aria-hidden /> Tambah Meja
             </button>
           </div>
         </div>
 
-        {active ? (
-          <div className="flex items-center gap-3 rounded-2xl border-2 border-primary-solid bg-primary-bg px-5 py-3 text-primary-text" role="status">
-            <CheckCircle2 size={24} className="shrink-0" aria-hidden />
-            <p className="min-w-0 flex-1 text-base font-semibold">
+        {/* Bilah Pencarian & Penyaring Meja */}
+        <div className="card space-y-2.5 p-3">
+          <SearchBar
+            compact
+            value={tableQuery}
+            onChange={setTableQuery}
+            placeholder="Cari nama meja atau nama tamu di dalam meja…"
+          />
+          <div className={`grid gap-2 ${rooms.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+            <SelectDropdown<TableCapacityFilter>
+              value={tableCapFilter}
+              onChange={setTableCapFilter}
+              options={tableCapOptions}
+              ariaLabel="Filter kapasitas meja"
+              compact
+            />
+            {rooms.length > 1 && (
+              <SelectDropdown
+                value={roomFilter}
+                onChange={setRoomFilter}
+                options={roomOptions}
+                ariaLabel="Filter lantai atau ruangan meja"
+                leadingIcon={<Layers size={15} />}
+                compact
+              />
+            )}
+          </div>
+        </div>
+
+        {/* Dialog Modal Tambah / Ubah Meja (dengan pilihan Kursi Biasa / Kursi Panjang) */}
+        {editing !== null && (
+          <TableFormModal
+            key={editing === 'new' ? 'new' : editing.id}
+            table={editing === 'new' ? undefined : editing}
+            rooms={rooms}
+            defaultRoomId={roomFilter !== 'all' ? roomFilter : (rooms[0]?.id ?? DEFAULT_ROOM_ID)}
+            onClose={() => setEditing(null)}
+            onSaved={(msg) => {
+              setEditing(null)
+              flashNotice(msg)
+            }}
+          />
+        )}
+
+        {isLooseActive ? (
+          <div
+            className="flex items-center gap-3 rounded-2xl border-2 border-primary-solid bg-primary-bg px-4 py-2.5 text-primary-text"
+            role="status"
+          >
+            <Armchair size={20} className="shrink-0" aria-hidden />
+            <p className="min-w-0 flex-1 text-sm font-semibold">
+              Mode Pilih: Ketuk tamu di kiri untuk duduk di <span className="font-bold">Kursi Tanpa Meja</span>
+              <span className="ml-1 font-normal tabular-nums">(sisa {looseSummary.freeSeats} dudukan kosong)</span>
+            </p>
+            <button
+              type="button"
+              className="btn-soft !min-h-[38px] shrink-0 !px-3 text-xs"
+              onClick={() => setActiveId(null)}
+            >
+              <X size={15} aria-hidden /> Selesai
+            </button>
+          </div>
+        ) : active ? (
+          <div
+            className="flex items-center gap-3 rounded-2xl border-2 border-primary-solid bg-primary-bg px-4 py-2.5 text-primary-text"
+            role="status"
+          >
+            <CheckCircle2 size={20} className="shrink-0" aria-hidden />
+            <p className="min-w-0 flex-1 text-sm font-semibold">
               Mode Pilih: Ketuk tamu di kiri untuk masuk ke <span className="font-bold">{active.table.name}</span>
               <span className="ml-1 font-normal tabular-nums">(sisa {Math.max(0, active.remaining)} kursi)</span>
             </p>
-            <button className="btn-soft !min-h-[44px] shrink-0 !px-4" onClick={() => setActiveId(null)}>
-              <X size={18} aria-hidden /> Selesai
+            <button
+              type="button"
+              className="btn-soft !min-h-[38px] shrink-0 !px-3 text-xs"
+              onClick={() => setActiveId(null)}
+            >
+              <X size={15} aria-hidden /> Selesai
             </button>
           </div>
         ) : (
-          tables.length > 0 && <p className="rounded-2xl bg-subtle px-5 py-3 text-base text-mute">Ketuk sebuah meja untuk mulai memasukkan tamu dengan satu ketukan.</p>
+          (tables.length > 0 || looseSummary.showCard) &&
+          !editing && (
+            <p className="rounded-2xl bg-subtle px-4 py-2.5 text-xs font-medium text-mute">
+              Ketuk kartu meja atau Kursi Tanpa Meja untuk mengaktifkan penempatan 1-ketukan dari daftar tamu di sebelah kiri.
+            </p>
+          )
         )}
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pb-2 [overscroll-behavior:contain]">
-          {loads.map((l) => {
+        {/* Daftar Kelompok Kursi Tanpa Meja + Kartu Meja */}
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-0.5 pb-2 [overscroll-behavior:contain]">
+          {looseSummary.showCard && (() => {
+            const isCollapsed = collapsedIds.has(LOOSE_TARGET_ID) && !tableQuery.trim()
+            const loosePct =
+              looseSummary.totalSeats > 0
+                ? Math.min(1, looseSummary.occupiedSeats / looseSummary.totalSeats)
+                : 0
+            return (
+              <div
+                className={`overflow-hidden rounded-2xl border-2 border-dashed transition-colors ${
+                  isLooseActive
+                    ? 'border-primary-solid bg-primary-bg/20 ring-2 ring-primary-solid'
+                    : 'border-primary-solid/45 bg-canvas/90'
+                } shadow-soft`}
+              >
+                <div className="flex min-h-[64px] items-center gap-2 px-4 py-2.5">
+                  <button
+                    type="button"
+                    aria-pressed={isLooseActive}
+                    onClick={() => {
+                      if (isLooseActive) {
+                        setActiveId(null)
+                      } else if (looseSummary.freeLooseChairs.length > 0) {
+                        selectTable(LOOSE_TARGET_ID)
+                      } else {
+                        toggleCardCollapse(LOOSE_TARGET_ID)
+                        flashNotice('Semua kursi tanpa meja sudah terisi — tambah kursi di Denah atau pindah/lepas tamu')
+                      }
+                    }}
+                    className="flex min-w-0 flex-1 select-none items-center justify-between gap-3 rounded-xl py-1 text-left"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-bg text-primary-text">
+                        <Armchair size={20} aria-hidden />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="truncate font-display text-lg font-semibold leading-snug text-ink sm:text-xl">
+                            Kursi Tanpa Meja
+                          </p>
+                          <span className="inline-flex items-center rounded-full border border-dashed border-primary-solid/50 bg-surface px-2 py-0.5 text-[11px] font-bold text-primary-text">
+                            Kursi Saja
+                          </span>
+                        </div>
+                        <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-mute tabular-nums">
+                          <span>
+                            Terisi {looseSummary.occupiedSeats} / {looseSummary.totalSeats} dudukan
+                          </span>
+                          <span>·</span>
+                          <span>{looseSummary.entries.length} undangan ({looseSummary.totalPeopleSeated} org)</span>
+                        </p>
+                      </div>
+                    </div>
+
+                    {looseSummary.totalSeats > 0 && looseSummary.freeSeats === 0 ? (
+                      <span className="pill bg-primary-bg text-primary-text">Penuh</span>
+                    ) : (
+                      <span className="pill bg-surface text-primary-text ring-1 ring-primary-solid/30 tabular-nums">
+                        Sisa {looseSummary.freeSeats} dudukan
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-expanded={!isCollapsed}
+                    aria-label={isCollapsed ? 'Buka rincian Kursi Tanpa Meja' : 'Ringkas Kursi Tanpa Meja'}
+                    onClick={() => toggleCardCollapse(LOOSE_TARGET_ID)}
+                    className="flex h-11 w-11 shrink-0 select-none items-center justify-center rounded-xl border border-line bg-surface text-ink transition-colors hover:bg-subtle active:scale-95"
+                  >
+                    <ChevronDown
+                      size={19}
+                      className={`transition-transform duration-150 ${isCollapsed ? '' : 'rotate-180'}`}
+                      aria-hidden
+                    />
+                  </button>
+                </div>
+
+                <div className={`mx-4 h-1.5 overflow-hidden rounded-full bg-subtle ${isCollapsed ? 'mb-3' : ''}`} aria-hidden>
+                  <div
+                    className="h-full origin-left rounded-full bg-primary-solid transition-transform duration-200"
+                    style={{ transform: `scaleX(${loosePct})` }}
+                  />
+                </div>
+
+                {!isCollapsed && (
+                  <div className="space-y-2.5 px-4 pb-3.5 pt-3">
+                    {looseSummary.visibleEntries.length > 0 ? (
+                      <ul className="space-y-2">
+                        {looseSummary.visibleEntries.map(({ guest: g, chairs: myChairs, chairSummary, roomLabels }) => {
+                          const isMovingThis = movingGuestId === g.id
+                          const prevIds = myChairs.map((c) => c.id)
+                          return (
+                            <li key={g.id} className="space-y-2 rounded-xl border border-line bg-surface px-3 py-2">
+                              <div className="flex min-h-[44px] items-center gap-2.5">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <p className="truncate text-sm font-bold text-ink xl:text-base">{fullName(g)}</p>
+                                    {g.tier === 'VIP' && (
+                                      <span className="inline-flex items-center gap-0.5 rounded-full bg-vip-bg px-1.5 py-0.5 text-[10px] font-bold text-vip-text">
+                                        <Crown size={10} aria-hidden /> VIP
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-mute tabular-nums">
+                                    <span>{g.peopleInvited} orang</span>
+                                    <span>·</span>
+                                    <span className="inline-flex items-center gap-1 font-semibold text-primary-text">
+                                      <Armchair size={12} aria-hidden /> {chairSummary}
+                                    </span>
+                                    {rooms.length > 1 && roomLabels.length > 0 && (
+                                      <span className="rounded-full bg-subtle px-1.5 py-0.5 text-[10px] font-semibold text-mute">
+                                        {roomLabels.join(', ')}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  aria-expanded={isMovingThis}
+                                  className={`btn-soft !min-h-[38px] !px-3 text-xs ${
+                                    isMovingThis ? 'border-primary-solid bg-primary-bg text-primary-text' : ''
+                                  }`}
+                                  onClick={() => setMovingGuestId(isMovingThis ? null : g.id)}
+                                >
+                                  <ArrowRightLeft size={15} aria-hidden /> Pindah
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-soft !min-h-[38px] !px-3 text-xs"
+                                  onClick={async () => {
+                                    await releaseAllGuestChairs(g.id)
+                                    flashNotice(
+                                      `${fullName(g)} dilepas dari kursi ${chairSummary}`,
+                                      () => restoreGuestChairs(g.id, prevIds, null),
+                                    )
+                                  }}
+                                >
+                                  <UserMinus size={15} aria-hidden /> Lepas
+                                </button>
+                              </div>
+
+                              {isMovingThis && (
+                                <div className="space-y-2 rounded-xl border border-primary-solid/35 bg-primary-bg/25 p-2.5">
+                                  <div>
+                                    <p className="mb-1.5 text-xs font-bold text-ink">
+                                      Pindahkan {fullName(g)} ({g.peopleInvited} org) ke meja:
+                                    </p>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {loads.map((dest) => {
+                                        const after = dest.remaining - g.peopleInvited
+                                        return (
+                                          <button
+                                            key={dest.table.id}
+                                            type="button"
+                                            onClick={async () => {
+                                              setMovingGuestId(null)
+                                              await seat(g, dest.table.id)
+                                            }}
+                                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1 text-xs font-bold text-ink hover:border-primary-solid hover:bg-subtle"
+                                          >
+                                            <span>{dest.table.name}</span>
+                                            <span
+                                              className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
+                                                after < 0 ? 'bg-warn-bg text-warn-text' : 'bg-primary-bg text-primary-text'
+                                              }`}
+                                            >
+                                              {after < 0 ? `+${-after}` : `sisa ${after}`}
+                                            </span>
+                                          </button>
+                                        )
+                                      })}
+                                      {loads.length === 0 && (
+                                        <span className="text-xs text-mute">Belum ada meja tersedia.</span>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {looseSummary.freeLooseChairs.length > 0 && (
+                                    <div className="border-t border-primary-solid/20 pt-2">
+                                      <p className="mb-1.5 text-[11px] font-bold text-mute">
+                                        Atau pindah ke kursi tanpa meja lain:
+                                      </p>
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {looseSummary.freeLooseChairs.slice(0, 12).map((ch) => (
+                                          <button
+                                            key={ch.id}
+                                            type="button"
+                                            onClick={async () => {
+                                              setMovingGuestId(null)
+                                              await assignGuestToChair(g.id, ch.id)
+                                              flashNotice(
+                                                `${fullName(g)} pindah ke kursi ${ch.label}`,
+                                                () => restoreGuestChairs(g.id, prevIds, null),
+                                              )
+                                            }}
+                                            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-dashed border-primary-solid/50 bg-surface px-2.5 py-1 text-xs font-bold text-primary-text hover:bg-primary-bg/40"
+                                          >
+                                            <Armchair size={12} aria-hidden />
+                                            <span>{ch.label}</span>
+                                            {(ch.seatCount ?? 1) > 1 && (
+                                              <span className="text-[10px] text-mute">({ch.seatCount}D)</span>
+                                            )}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    ) : (
+                      <p className="rounded-xl bg-surface/80 px-3 py-2 text-xs text-mute">
+                        {looseSummary.freeLooseChairs.length > 0
+                          ? 'Belum ada tamu di kursi tanpa meja. Ketuk kartu ini lalu pilih tamu di kiri untuk menempatkan otomatis.'
+                          : 'Tidak ada tamu yang cocok di kelompok kursi tanpa meja.'}
+                      </p>
+                    )}
+
+                    {looseSummary.freeLooseChairs.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line/70 bg-surface/80 px-3 py-2 text-[11px]">
+                        <span className="font-bold text-mute">Kursi kosong tersedia:</span>
+                        {looseSummary.freeLooseChairs.slice(0, 10).map((ch) => (
+                          <span
+                            key={ch.id}
+                            className="inline-flex items-center gap-1 rounded-lg border border-line bg-canvas px-2 py-0.5 font-semibold text-ink tabular-nums"
+                          >
+                            {ch.label}
+                            {(ch.seatCount ?? 1) > 1 ? ` (${ch.seatCount}D)` : ''}
+                          </span>
+                        ))}
+                        {looseSummary.freeLooseChairs.length > 10 && (
+                          <span className="font-semibold text-mute tabular-nums">
+                            +{looseSummary.freeLooseChairs.length - 10} lainnya
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })()}
+
+          {looseSummary.showCard && filteredLoads.length > 0 && (
+            <div className="flex items-center gap-2 pt-1">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-mute">
+                Daftar Meja ({filteredLoads.length})
+              </span>
+              <span className="h-px flex-1 bg-line" aria-hidden />
+            </div>
+          )}
+          {filteredLoads.map((l) => {
             const isActive = l.table.id === activeId
-            const isCollapsed = collapsedIds.has(l.table.id)
+            const isCollapsed = collapsedIds.has(l.table.id) && !tableQuery.trim()
+            const rName = rooms.length > 1 ? roomNameById.get(l.table.roomId || DEFAULT_ROOM_ID) : undefined
+            const isConfirmingDelete = confirmDeleteTableId === l.table.id
+
             return (
               <div
                 key={l.table.id}
@@ -208,31 +841,45 @@ export default function Tables({
                   if (el) cardRefs.current.set(l.table.id, el)
                   else cardRefs.current.delete(l.table.id)
                 }}
-                className={`card overflow-hidden transition-colors ${isActive ? 'border-primary-solid bg-subtle ring-2 ring-primary-solid' : ''}`}
+                className={`card overflow-hidden transition-colors ${
+                  isActive ? 'border-primary-solid bg-subtle ring-2 ring-primary-solid' : ''
+                }`}
               >
-                <div className="flex min-h-[68px] items-center gap-2 px-4 py-2.5">
+                <div className="flex min-h-[64px] items-center gap-2 px-4 py-2.5">
                   <button
                     type="button"
                     aria-pressed={isActive}
                     onClick={() => selectTable(l.table.id)}
-                    className="flex min-w-0 flex-1 select-none items-center justify-between gap-3 rounded-xl py-1 text-left [touch-action:manipulation]"
+                    className="flex min-w-0 flex-1 select-none items-center justify-between gap-3 rounded-xl py-1 text-left"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="truncate font-display text-2xl font-semibold leading-snug">{l.table.name}</p>
-                      <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-mute tabular-nums">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate font-display text-xl font-semibold leading-snug text-ink">
+                          {l.table.name}
+                        </p>
+                        {rName && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-line bg-canvas px-2 py-0.5 text-[11px] font-bold text-mute">
+                            <Layers size={11} aria-hidden /> {rName}
+                          </span>
+                        )}
+                      </div>
+                      <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-mute tabular-nums">
                         <span className="inline-flex items-center gap-1">
-                          <SeatIcon size={16} /> Terisi {l.people} / {l.table.capacity} kursi
+                          <SeatIcon size={15} /> Terisi {l.people} / {l.table.capacity} kursi
                         </span>
                         <span>·</span>
-                        <span>{l.guests.length} tamu</span>
+                        <span>{l.guests.length} undangan</span>
                       </p>
                     </div>
+
                     {l.remaining < 0 ? (
                       <OverCapacity by={-l.remaining} />
-                    ) : l.remaining === 0 ? (
+                    ) : l.table.capacity > 0 && l.remaining === 0 ? (
                       <span className="pill bg-primary-bg text-primary-text">Penuh</span>
                     ) : (
-                      <span className="pill bg-primary-bg text-primary-text tabular-nums">Sisa {l.remaining} kursi</span>
+                      <span className="pill bg-primary-bg text-primary-text tabular-nums">
+                        Sisa {Math.max(0, l.remaining)} kursi
+                      </span>
                     )}
                   </button>
 
@@ -241,134 +888,407 @@ export default function Tables({
                     aria-expanded={!isCollapsed}
                     aria-label={isCollapsed ? `Buka rincian ${l.table.name}` : `Ringkas ${l.table.name}`}
                     onClick={() => toggleCardCollapse(l.table.id)}
-                    className="flex h-12 w-12 shrink-0 select-none items-center justify-center rounded-xl border border-line bg-surface text-ink transition-colors hover:bg-subtle active:scale-95 [touch-action:manipulation]"
+                    className="flex h-11 w-11 shrink-0 select-none items-center justify-center rounded-xl border border-line bg-surface text-ink transition-colors hover:bg-subtle active:scale-95"
                   >
-                    <ChevronDown size={20} className={`transition-transform duration-150 ${isCollapsed ? '' : 'rotate-180'}`} aria-hidden />
+                    <ChevronDown
+                      size={19}
+                      className={`transition-transform duration-150 ${isCollapsed ? '' : 'rotate-180'}`}
+                      aria-hidden
+                    />
                   </button>
                 </div>
 
-                {/* Bar progres mini (selalu tampil, baik ringkas maupun terbuka) */}
-                <div className={`mx-4 h-2 overflow-hidden rounded-full bg-subtle ${isCollapsed ? 'mb-3' : ''}`} aria-hidden>
+                {/* Bar progres mini */}
+                <div className={`mx-4 h-1.5 overflow-hidden rounded-full bg-subtle ${isCollapsed ? 'mb-3' : ''}`} aria-hidden>
                   <div
-                    className={`h-full origin-left rounded-full transition-transform duration-200 ${l.remaining < 0 ? 'bg-warn-text' : 'bg-primary-solid'}`}
-                    style={{ transform: `scaleX(${Math.min(1, l.people / l.table.capacity)})` }}
+                    className={`h-full origin-left rounded-full transition-transform duration-200 ${
+                      l.remaining < 0 ? 'bg-warn-text' : 'bg-primary-solid'
+                    }`}
+                    style={{
+                      transform: `scaleX(${l.table.capacity > 0 ? Math.min(1, l.people / l.table.capacity) : 0})`,
+                    }}
                   />
                 </div>
 
                 {!isCollapsed && (
                   <>
                     <ul className="space-y-2 px-4 pt-3">
-                      {l.guests.map((g) => (
-                        <li key={g.id} className="flex min-h-[56px] items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2">
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-base font-semibold">{fullName(g)}</p>
-                            <p className="text-sm text-mute tabular-nums">{g.peopleInvited} orang</p>
-                          </div>
-                          <button className="btn-soft !min-h-[44px] !px-4" onClick={() => setMoving(g)}>
-                            <ArrowRightLeft size={18} aria-hidden /> Pindah
-                          </button>
-                          <button
-                            className="btn-soft !min-h-[44px] !px-4"
-                            onClick={async () => {
-                              await assignGuest(g.id, null)
-                              toast(`${fullName(g)} dilepas dari ${l.table.name}`, { label: 'Batalkan', run: () => assignGuest(g.id, l.table.id) })
-                            }}
+                      {l.guests.map((g) => {
+                        const isMovingThis = movingGuestId === g.id
+                        return (
+                          <li
+                            key={g.id}
+                            className="space-y-2 rounded-xl border border-line bg-surface px-3 py-2"
                           >
-                            <UserMinus size={18} aria-hidden /> Lepas
-                          </button>
-                        </li>
-                      ))}
-                      {l.guests.length === 0 && <li className="py-1 text-base text-mute">Belum ada tamu di meja ini.</li>}
+                            <div className="flex min-h-[44px] items-center gap-2.5">
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-bold text-ink xl:text-base">{fullName(g)}</p>
+                                <p className="text-xs text-mute tabular-nums">{g.peopleInvited} orang</p>
+                              </div>
+                              <button
+                                type="button"
+                                aria-expanded={isMovingThis}
+                                className={`btn-soft !min-h-[38px] !px-3 text-xs ${
+                                  isMovingThis ? 'border-primary-solid bg-primary-bg text-primary-text' : ''
+                                }`}
+                                onClick={() => setMovingGuestId(isMovingThis ? null : g.id)}
+                              >
+                                <ArrowRightLeft size={15} aria-hidden /> Pindah
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-soft !min-h-[38px] !px-3 text-xs"
+                                onClick={async () => {
+                                  const prevIds = [...g.chairIds]
+                                  await assignGuest(g.id, null)
+                                  flashNotice(`${fullName(g)} dilepas dari ${l.table.name}`, () =>
+                                    restoreGuestChairs(g.id, prevIds, l.table.id),
+                                  )
+                                }}
+                              >
+                                <UserMinus size={15} aria-hidden /> Lepas
+                              </button>
+                            </div>
+
+                            {/* Pemilih meja tujuan inline saat tombol Pindah ditekan */}
+                            {isMovingThis && (
+                              <div className="space-y-2 rounded-xl border border-primary-solid/35 bg-primary-bg/25 p-2.5">
+                                <div>
+                                  <p className="mb-1.5 text-xs font-bold text-ink">
+                                    Pindahkan {fullName(g)} ({g.peopleInvited} org) ke meja:
+                                  </p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {loads
+                                      .filter((dest) => dest.table.id !== l.table.id)
+                                      .map((dest) => {
+                                        const after = dest.remaining - g.peopleInvited
+                                        return (
+                                          <button
+                                            key={dest.table.id}
+                                            type="button"
+                                            onClick={async () => {
+                                              setMovingGuestId(null)
+                                              await seat(g, dest.table.id)
+                                            }}
+                                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1 text-xs font-bold text-ink hover:border-primary-solid hover:bg-subtle"
+                                          >
+                                            <span>{dest.table.name}</span>
+                                            <span
+                                              className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
+                                                after < 0 ? 'bg-warn-bg text-warn-text' : 'bg-primary-bg text-primary-text'
+                                              }`}
+                                            >
+                                              {after < 0 ? `+${-after}` : `sisa ${after}`}
+                                            </span>
+                                          </button>
+                                        )
+                                      })}
+                                    {loads.length < 2 && looseSummary.freeLooseChairs.length === 0 && (
+                                      <span className="text-xs text-mute">Belum ada meja tujuan lain.</span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {looseSummary.freeLooseChairs.length > 0 && (
+                                  <div className="border-t border-primary-solid/20 pt-2">
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        setMovingGuestId(null)
+                                        await seatToLoose(g)
+                                      }}
+                                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-dashed border-primary-solid/60 bg-surface px-3 py-1 text-xs font-bold text-primary-text hover:bg-primary-bg/40"
+                                    >
+                                      <Armchair size={13} aria-hidden />
+                                      <span>Pindah ke Kursi Tanpa Meja</span>
+                                      <span className="rounded-full bg-primary-bg px-1.5 py-0.5 text-[10px] tabular-nums">
+                                        sisa {looseSummary.freeSeats} dudukan
+                                      </span>
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </li>
+                        )
+                      })}
+                      {l.guests.length === 0 && (
+                        <li className="py-1 text-sm text-mute">Belum ada tamu di meja ini.</li>
+                      )}
                     </ul>
 
-                    <div className="flex justify-end gap-2 px-4 py-3">
-                      <button className="btn-soft !min-h-[44px] !px-4" onClick={() => setEditing(l.table)}>
-                        <Pencil size={18} aria-hidden /> Ubah Meja
+                    <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3">
+                      <button
+                        type="button"
+                        className="btn-soft !min-h-[38px] !px-3.5 text-xs"
+                        onClick={() => setEditing(l.table)}
+                      >
+                        <Pencil size={15} aria-hidden /> Ubah Meja
                       </button>
-                      <button className="btn-danger !min-h-[44px] !px-4" onClick={() => setDeleting(l.table)}>
-                        <Trash2 size={18} aria-hidden /> Hapus Meja
-                      </button>
+
+                      {isConfirmingDelete ? (
+                        <div className="inline-flex items-center gap-1.5 rounded-xl border border-warn-text/45 bg-warn-bg px-2.5 py-1">
+                          <span className="text-xs font-bold text-warn-text">Hapus {l.table.name}?</span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setConfirmDeleteTableId(null)
+                              if (activeId === l.table.id) setActiveId(null)
+                              await deleteTable(l.table.id)
+                              flashNotice(`Meja ${l.table.name} dihapus`)
+                            }}
+                            className="rounded-lg bg-warn-text px-2.5 py-1 text-xs font-bold text-white"
+                          >
+                            Ya
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteTableId(null)}
+                            className="rounded-lg bg-surface px-2 py-1 text-xs font-bold text-ink"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn-danger !min-h-[38px] !px-3.5 text-xs"
+                          onClick={() => setConfirmDeleteTableId(l.table.id)}
+                        >
+                          <Trash2 size={15} aria-hidden /> Hapus Meja
+                        </button>
+                      )}
                     </div>
                   </>
                 )}
               </div>
             )
           })}
-          {tables.length === 0 && <EmptyState title="Belum ada meja" hint="Ketuk Tambah Meja untuk membuat meja pertama, misalnya Meja 1 berkapasitas 10." />}
+
+          {filteredLoads.length === 0 && !looseSummary.showCard && (
+            <EmptyState
+              title={tables.length > 0 ? 'Tidak ada meja yang cocok' : 'Belum ada meja'}
+              hint={
+                tables.length > 0
+                  ? 'Coba ubah kata kunci pencarian meja atau filter kapasitas di atas.'
+                  : 'Ketuk Tambah Meja untuk membuat meja pertama, misalnya Meja 1 berkapasitas 10.'
+              }
+            />
+          )}
         </div>
       </section>
-
-      {editing && <TableForm table={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
-      {deleting && (
-        <ConfirmDialog
-          title="Hapus meja?"
-          confirmLabel="Ya, Hapus Meja"
-          message={`${deleting.name} akan dihapus. Tamu di meja ini tidak ikut terhapus, mereka kembali ke daftar Belum Ada Meja.`}
-          onClose={() => setDeleting(null)}
-          onConfirm={async () => {
-            if (activeId === deleting.id) setActiveId(null)
-            await deleteTable(deleting.id)
-            toast('Meja dihapus')
-          }}
-        />
-      )}
-      {moving && (
-        <Modal title={`Pindahkan ${fullName(moving)}`} onClose={() => setMoving(null)}>
-          <p className="mb-3 text-base text-mute">Ketuk meja tujuan ({moving.peopleInvited} orang).</p>
-          <div className="space-y-2">
-            {loads
-              .filter((l) => l.table.id !== moving.tableId)
-              .map((l) => {
-                const after = l.remaining - moving.peopleInvited
-                return (
-                  <button
-                    key={l.table.id}
-                    className="flex min-h-[60px] w-full select-none items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-left hover:bg-subtle [touch-action:manipulation]"
-                    onClick={async () => {
-                      await seat(moving, l.table.id)
-                      setMoving(null)
-                    }}
-                  >
-                    <span className="text-lg font-semibold">{l.table.name}</span>
-                    {after < 0 ? <OverCapacity by={-after} /> : <span className="pill bg-primary-bg text-primary-text tabular-nums">Sisa {after} kursi</span>}
-                  </button>
-                )
-              })}
-            {loads.length < 2 && <EmptyState title="Belum ada meja lain" hint="Tambahkan meja dulu." />}
-          </div>
-        </Modal>
-      )}
     </div>
   )
 }
 
-function TableForm({ table, onClose }: { table?: SeatTable; onClose: () => void }) {
-  const toast = useToast()
+function TableFormModal({
+  table,
+  rooms,
+  defaultRoomId,
+  onClose,
+  onSaved,
+}: {
+  table?: SeatTable
+  rooms: { id: string; name: string }[]
+  defaultRoomId: string
+  onClose: () => void
+  onSaved: (msg: string) => void
+}) {
   const [name, setName] = useState(table?.name ?? '')
-  const [capacity, setCapacity] = useState(table?.capacity ?? 10)
+  const [shape, setShape] = useState<TableShape>(table?.shape ?? 'round')
+  const [chairKind, setChairKind] = useState<ChairKind>('single')
+  const [unitCount, setUnitCount] = useState(table?.capacity ?? 10)
+  const [seatsPerLongChair, setSeatsPerLongChair] = useState(3)
+  const [roomId, setRoomId] = useState(table?.roomId || defaultRoomId)
+
+  const roomOpts: SelectOption<string>[] = useMemo(
+    () => rooms.map((r) => ({ value: r.id, label: r.name })),
+    [rooms],
+  )
+
+  const computedTotalSeats = table
+    ? unitCount
+    : chairKind === 'sofa'
+      ? unitCount * seatsPerLongChair
+      : unitCount
+
   return (
-    <Modal title={table ? 'Ubah Meja' : 'Tambah Meja'} onClose={onClose} dismissOnBackdrop={false}>
+    <Modal
+      wide
+      dismissOnBackdrop={false}
+      title={table ? `Ubah ${table.name}` : 'Tambah Meja Baru'}
+      onClose={onClose}
+    >
       <form
-        className="space-y-5"
         onSubmit={async (e) => {
           e.preventDefault()
           if (!name.trim()) return
-          await saveTable({ name, capacity }, table?.id)
-          toast(table ? 'Meja diperbarui' : 'Meja ditambahkan')
-          onClose()
+          if (table) {
+            await saveTable({ name, capacity: unitCount, shape, roomId }, table.id)
+          } else {
+            await saveTable({
+              name,
+              capacity: computedTotalSeats,
+              shape,
+              chairKind,
+              seatCountPerChair: chairKind === 'sofa' ? seatsPerLongChair : 1,
+              chairUnitCount: unitCount,
+              roomId,
+            })
+          }
+          onSaved(table ? `Meja ${name.trim()} diperbarui` : `Meja ${name.trim()} (${computedTotalSeats} dudukan) ditambahkan`)
         }}
+        className="space-y-4"
       >
-        <div>
-          <label className="label" htmlFor="t-name">Nama Meja</label>
-          <input id="t-name" name="nama-meja" autoComplete="off" className="field text-lg" value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Meja 1, VIP A, Keluarga 2" autoFocus required />
+        <div className={`grid grid-cols-1 gap-3 ${rooms.length > 1 ? 'sm:grid-cols-2' : ''}`}>
+          <div>
+            <label className="mb-1.5 block text-xs font-bold text-ink" htmlFor="t-name">
+              Nama Meja
+            </label>
+            <input
+              id="t-name"
+              name="nama-meja"
+              autoComplete="off"
+              className="field !min-h-[44px] text-sm font-semibold sm:text-base"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Contoh: Meja 1, VIP A, Keluarga…"
+              autoFocus
+              required
+            />
+          </div>
+
+          {rooms.length > 1 && (
+            <div>
+              <span className="mb-1.5 block text-xs font-bold text-ink">Lantai / Ruangan</span>
+              <SelectDropdown
+                value={roomId}
+                onChange={setRoomId}
+                options={roomOpts}
+                ariaLabel="Pilih lantai atau ruangan meja"
+                compact
+              />
+            </div>
+          )}
         </div>
+
+        {/* Pilihan Bentuk Meja */}
         <div>
-          <span className="label">Kapasitas (kursi)</span>
-          <Stepper value={capacity} onChange={setCapacity} label="Kapasitas meja" />
+          <span className="mb-1.5 block text-xs font-bold text-ink">Bentuk Meja</span>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: 'round', label: 'Meja Bundar', Icon: Circle },
+                { id: 'rect', label: 'Meja Persegi', Icon: RectangleHorizontal },
+                { id: 'long', label: 'Meja Panjang', Icon: RectangleHorizontal },
+              ] as const
+            ).map((sh) => {
+              const Icon = sh.Icon
+              const active = shape === sh.id
+              return (
+                <button
+                  key={sh.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setShape(sh.id)}
+                  className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold sm:text-sm transition-colors ${
+                    active
+                      ? 'border-primary-solid bg-primary-solid text-white'
+                      : 'border-line bg-surface text-ink hover:bg-subtle'
+                  }`}
+                >
+                  <Icon size={14} aria-hidden /> {sh.label}
+                </button>
+              )
+            })}
+          </div>
         </div>
-        <div className="flex justify-end gap-3 border-t border-line pt-4">
-          <button type="button" className="btn-soft" onClick={onClose}>Batal</button>
-          <button type="submit" className="btn-primary" disabled={!name.trim()}>Simpan Meja</button>
+
+        {/* Pilihan Jenis Kursi (saat membuat meja baru) */}
+        {!table && (
+          <div>
+            <span className="mb-1.5 block text-xs font-bold text-ink">Jenis Kursi pada Meja</span>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                aria-pressed={chairKind === 'single'}
+                onClick={() => {
+                  setChairKind('single')
+                  if (unitCount <= 4) setUnitCount(8)
+                }}
+                className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-bold sm:text-sm transition-colors ${
+                  chairKind === 'single'
+                    ? 'border-primary-solid bg-primary-bg text-primary-text'
+                    : 'border-line bg-surface text-ink hover:bg-subtle'
+                }`}
+              >
+                <Armchair size={15} aria-hidden /> Kursi Biasa (1 Dudukan)
+              </button>
+              <button
+                type="button"
+                aria-pressed={chairKind === 'sofa'}
+                onClick={() => {
+                  setChairKind('sofa')
+                  if (unitCount > 4) setUnitCount(2)
+                }}
+                className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-bold sm:text-sm transition-colors ${
+                  chairKind === 'sofa'
+                    ? 'border-primary-solid bg-primary-bg text-primary-text'
+                    : 'border-line bg-surface text-ink hover:bg-subtle'
+                }`}
+              >
+                <Armchair size={15} aria-hidden /> Kursi Panjang ({seatsPerLongChair} Dudukan)
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-3 rounded-2xl border border-line bg-canvas/70 p-3.5 sm:grid-cols-2">
+          <div>
+            <span className="mb-1.5 block text-xs font-bold text-ink">
+              {table
+                ? 'Total Kapasitas Dudukan'
+                : chairKind === 'sofa'
+                  ? 'Jumlah Unit Kursi Panjang'
+                  : 'Jumlah Kursi Biasa (0 = Meja Saja)'}
+            </span>
+            <Stepper
+              min={0}
+              max={60}
+              value={unitCount}
+              onChange={setUnitCount}
+              label="Jumlah unit kursi"
+            />
+          </div>
+
+          {!table && chairKind === 'sofa' && unitCount > 0 && (
+            <div>
+              <span className="mb-1.5 block text-xs font-bold text-ink">Dudukan per Kursi Panjang</span>
+              <Stepper
+                min={2}
+                max={10}
+                value={seatsPerLongChair}
+                onChange={setSeatsPerLongChair}
+                label="Dudukan per kursi panjang"
+              />
+            </div>
+          )}
+
+          {!table && (
+            <p className="text-xs text-mute sm:col-span-2">
+              Total kapasitas: <strong className="text-ink tabular-nums">{computedTotalSeats} dudukan</strong>.
+              {chairKind === 'sofa' && unitCount > 0 && ' Lebar & tinggi meja di Denah otomatis menyesuaikan agar kursi panjang tidak saling bertumpuk.'}
+            </p>
+          )}
+        </div>
+
+        <div className="flex justify-end gap-2 border-t border-line pt-3.5">
+          <button type="button" className="btn-soft !min-h-[42px] !px-4 text-sm" onClick={onClose}>
+            Batal
+          </button>
+          <button type="submit" className="btn-primary !min-h-[42px] !px-5 text-sm" disabled={!name.trim()}>
+            <Check size={16} aria-hidden /> {table ? 'Simpan Perubahan' : 'Simpan Meja'}
+          </button>
         </div>
       </form>
     </Modal>

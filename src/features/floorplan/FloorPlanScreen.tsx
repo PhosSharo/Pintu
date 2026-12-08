@@ -1,57 +1,105 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Crown,
-  DoorOpen,
-  Hand,
-  LayoutGrid,
+  Check,
+  CheckCheck,
+  ChevronDown,
+  Layers,
+  Lock,
   Maximize2,
-  MousePointer2,
+  MoreHorizontal,
+  Pencil,
   Plus,
   Printer,
+  Redo2,
   Search,
-  Shapes,
   Sparkles,
-  Tag,
+  Trash2,
+  Undo2,
+  Unlock,
   Users,
-  Utensils,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
 import {
+  DEFAULT_ROOM_ID,
   DEFAULT_WEDDING_NAME,
   addFloorBlock,
+  addFloorRoom,
+  applyCanvasGeometryPatch,
   assignGuest,
+  attachChairsToTable,
   autoArrangeTables,
+  bulkAddSeatingElements,
+  captureCanvasSnapshot,
+  deleteChair,
   deleteFloorBlock,
+  deleteFloorRoom,
   deleteTable,
-  ensureTablePositions,
-  gridPositionForIndex,
+  markAllArrivedGuestsSeated,
+  moveOrSwapGuestChair,
+  moveSingleGuestSeat,
+  renameFloorRoom,
+  restoreCanvasSnapshot,
   saveTable,
+  setElementsLocked,
+  setSeatedTrackingEnabled,
   snapToGrid,
+  updateChairSeatCount,
   updateFloorBlock,
-  updateTablePosition,
+  updateTableShape,
   useArrivals,
+  useChairs,
+  useChangeRequests,
   useFloorBlocks,
   useGuests,
+  useRooms,
   useTables,
   useWedding,
+  type BulkFloorAddSpec,
+  type CanvasSnapshot,
+  type Chair,
   type FloorBlock,
   type FloorBlockKind,
+  type FloorElementType,
   type Guest,
+  type GuestChangeRequest,
   type SeatTable,
+  type TableShape,
 } from '../../data/repository'
-import { computeStats, formatDate, fullName, matchesQuery } from '../../lib/guests'
-import { ConfirmDialog, useToast } from '../../components/ui'
-import { SeatLegend, type BoardMode } from '../overview/SeatDots'
-import TableInspectModal, { type InspectTarget } from '../overview/TableInspectModal'
-import FloorTableNode, { getTableNodeSize } from './FloorTableNode'
+import {
+  canonicalizeChairGeometry,
+  computeTableUnitBounds,
+  flipAngle,
+  normalizeAngle,
+  rotateChildChairWithTable,
+} from '../../data/geometry'
+import { FullScreenToggleButton } from '../../components/ui'
+import { useSession } from '../../lib/auth'
+import { computeSeatedStats, computeStats, formatDate, fullName, matchesQuery } from '../../lib/guests'
+import { SeatLegend } from '../overview/SeatDots'
 import FloorBlockNode, { type ResizeHandleDir } from './FloorBlockNode'
-import SelectionToolbar from './SelectionToolbar'
+import FloorChairNode, {
+  partyGroupColor,
+  shortGuestCallName,
+  type ChairDropHighlight,
+  type ChairVisualState,
+} from './FloorChairNode'
+import FloorTableNode, { type TableDropHighlight, type TableResizeDir } from './FloorTableNode'
+import ModularCreationDock from './ModularCreationDock'
+import SelectionToolbar, { type AlignAction, type MoveGuestScope } from './SelectionToolbar'
 import UnassignedGuestDrawer, { type DraggingGuestState } from './UnassignedGuestDrawer'
 
-type ToolMode = 'select' | 'hand'
-type SelectedItem = { type: 'table'; id: string } | { type: 'block'; id: string } | null
+export type DenahMode = 'atur' | 'pantau'
+type SelectionKey = `table:${string}` | `chair:${string}` | `block:${string}`
+
+export interface SeatFocusRequest {
+  chairId?: string | null
+  tableId?: string | null
+  guestId?: string | null
+  blockId?: string | null
+  seq: number
+}
 
 interface SnapGuide {
   axis: 'x' | 'y'
@@ -68,33 +116,48 @@ interface BoxRect {
   h: number
 }
 
-const MIN_ZOOM = 0.4
-const MAX_ZOOM = 1.75
+interface LiveGeom {
+  x: number
+  y: number
+  width: number
+  height: number
+  rotation: number
+}
+
+const MIN_ZOOM = 0.35
+const MAX_ZOOM = 2.0
+const MAX_HISTORY = 40
 const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(z * 100) / 100))
 const snap8 = (v: number) => Math.round(v / 8) * 8
 
-const BLOCK_PRESETS: {
-  label: string
-  kind: FloorBlockKind
-  width: number
-  height: number
-  Icon: React.ComponentType<{ size?: number }>
-}[] = [
-  { label: 'Pelaminan', kind: 'stage', width: 400, height: 96, Icon: Crown },
-  { label: 'Pintu Masuk', kind: 'entrance', width: 240, height: 64, Icon: DoorOpen },
-  { label: 'Panggung', kind: 'stage', width: 320, height: 96, Icon: Sparkles },
-  { label: 'Prasmanan', kind: 'catering', width: 160, height: 320, Icon: Utensils },
-  { label: 'Label Area', kind: 'label', width: 224, height: 56, Icon: Tag },
-]
+function localTodayYmd(): string {
+  const d = new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
 
-/** Hitung tempelan magnet (smart alignment guides ala Figma) terhadap tepi & titik tengah objek lain. */
+/** Atur Denah sebelum tanggal acara (atau bila tanggal belum diisi); Pantau Acara pada hari-H dan setelahnya. */
+export function resolveDefaultDenahMode(eventDate?: string): DenahMode {
+  if (!eventDate || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) return 'atur'
+  return localTodayYmd() >= eventDate ? 'pantau' : 'atur'
+}
+
+function snapAngleWith90(deg: number, force90: boolean): number {
+  const norm = normalizeAngle(deg)
+  if (force90) return normalizeAngle(Math.round(norm / 90) * 90)
+  for (const target of [0, 90, 180, 270, 360]) {
+    if (Math.abs(norm - target) <= 5) return target === 360 ? 0 : target
+  }
+  return Math.round(norm * 10) / 10
+}
+
 function computeSmartSnap(
   movingX: number,
   movingY: number,
   w: number,
   h: number,
   others: BoxRect[],
-  threshold = 7,
+  threshold = 6,
 ): { x: number; y: number; guides: SnapGuide[] } {
   let snappedX = snap8(movingX)
   let snappedY = snap8(movingY)
@@ -117,9 +180,8 @@ function computeSmartSnap(
   ]
 
   for (const ob of others) {
-    const obXPoints = [ob.x, ob.x + ob.w / 2, ob.x + ob.w]
     for (const mp of myXPoints) {
-      for (const tx of obXPoints) {
+      for (const tx of [ob.x, ob.x + ob.w / 2, ob.x + ob.w]) {
         const diff = Math.abs(mp.val - tx)
         if (diff < bestDx) {
           bestDx = diff
@@ -133,10 +195,8 @@ function computeSmartSnap(
         }
       }
     }
-
-    const obYPoints = [ob.y, ob.y + ob.h / 2, ob.y + ob.h]
     for (const mp of myYPoints) {
-      for (const ty of obYPoints) {
+      for (const ty of [ob.y, ob.y + ob.h / 2, ob.y + ob.h]) {
         const diff = Math.abs(mp.val - ty)
         if (diff < bestDy) {
           bestDy = diff
@@ -157,70 +217,189 @@ function computeSmartSnap(
   return { x: snappedX, y: snappedY, guides }
 }
 
-export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tableId: string | null) => void }) {
+export default function FloorPlanScreen({
+  seatFocusRequest,
+  onSeatFocusHandled,
+}: {
+  seatFocusRequest?: SeatFocusRequest | null
+  onSeatFocusHandled?: () => void
+}) {
   const wedding = useWedding()
-  const tables = useTables()
-  const blocks = useFloorBlocks()
+  const rooms = useRooms()
+  const allTables = useTables()
+  const allChairs = useChairs()
+  const allBlocks = useFloorBlocks()
   const guests = useGuests()
   const arrivals = useArrivals()
-  const toast = useToast()
+  const changeRequests = useChangeRequests()
+  const session = useSession()
 
-  const [tool, setTool] = useState<ToolMode>('select')
-  const [boardMode, setBoardMode] = useState<BoardMode>('rencana')
-  const [pan, setPan] = useState({ x: 48, y: 56 })
+  const seatedTrackingEnabled = Boolean(wedding?.seatedTrackingEnabled)
+
+  // Multi-Ruangan / Multi-Lantai ala Figma Pages
+  const [selectedRoomId, setSelectedRoomId] = useState<string>(DEFAULT_ROOM_ID)
+  const activeRoomId = useMemo(() => {
+    if (rooms.length === 0) return DEFAULT_ROOM_ID
+    return rooms.some((r) => r.id === selectedRoomId) ? selectedRoomId : rooms[0].id
+  }, [rooms, selectedRoomId])
+  const activeRoom = useMemo(() => rooms.find((r) => r.id === activeRoomId), [rooms, activeRoomId])
+
+  const [roomMenuOpen, setRoomMenuOpen] = useState(false)
+  const [newRoomNameDraft, setNewRoomNameDraft] = useState('')
+  const [renamingRoomId, setRenamingRoomId] = useState<string | null>(null)
+  const [roomNameDraft, setRoomNameDraft] = useState('')
+  const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null)
+
+  // Filter objek sesuai Lantai / Ruangan aktif saat ini
+  const tables = useMemo(
+    () => allTables.filter((t) => (t.roomId || DEFAULT_ROOM_ID) === activeRoomId),
+    [allTables, activeRoomId],
+  )
+  const chairs = useMemo(
+    () => allChairs.filter((c) => (c.roomId || DEFAULT_ROOM_ID) === activeRoomId),
+    [allChairs, activeRoomId],
+  )
+  const blocks = useMemo(
+    () => allBlocks.filter((b) => (b.roomId || DEFAULT_ROOM_ID) === activeRoomId),
+    [allBlocks, activeRoomId],
+  )
+  const allChairsById = useMemo(() => new Map(allChairs.map((c) => [c.id, c])), [allChairs])
+
+  // Mode ditentukan otomatis dari tanggal acara sampai pengguna menggantinya manual
+  const [userModeOverride, setUserModeOverride] = useState<DenahMode | null>(null)
+  const denahMode: DenahMode = userModeOverride ?? resolveDefaultDenahMode(wedding?.date)
+  const pantauMode = denahMode === 'pantau'
+
+  const [pan, setPan] = useState({ x: 56, y: 48 })
   const [zoom, setZoom] = useState(1)
-  const [selected, setSelected] = useState<SelectedItem>(null)
-  const [searchQuery, setSearchQuery] = useState('')
-  const [guestDrawerOpen, setGuestDrawerOpen] = useState(false)
-  const [blockMenuOpen, setBlockMenuOpen] = useState(false)
-  const [draggingGuest, setDraggingGuest] = useState<DraggingGuestState | null>(null)
-  const [guides, setGuides] = useState<SnapGuide[]>([])
-  const [inspectingTableId, setInspectingTableId] = useState<string | 'unassigned' | null>(null)
-  const [confirmArrange, setConfirmArrange] = useState(false)
-  const [deletingTable, setDeletingTable] = useState<SeatTable | null>(null)
+  const [canvasLocked, setCanvasLocked] = useState(false)
+  const [pointerTool, setPointerTool] = useState<'select' | 'pan'>('select')
+  const [selectedKeys, setSelectedKeys] = useState<Set<SelectionKey>>(() => new Set())
+  const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
 
-  // Posisi & ukuran sementara saat sedang menggeser / menarik ukuran agar mulus tanpa kedip
-  const [liveOverrides, setLiveOverrides] = useState<
-    Record<string, { x: number; y: number; width?: number; height?: number }>
-  >({})
+  const [overflowOpen, setOverflowOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [guestDrawerOpen, setGuestDrawerOpen] = useState(true)
+  const [freeRotateEnabled, setFreeRotateEnabled] = useState(false)
+  const [draggingGuest, setDraggingGuest] = useState<(DraggingGuestState & { fromChairId?: string }) | null>(null)
+  const [movingGuest, setMovingGuest] = useState<MoveGuestScope | null>(null)
+  const [showPartyRelations, setShowPartyRelations] = useState(false)
+  const [hoveredPartyGuestId, setHoveredPartyGuestId] = useState<string | null>(null)
+  const [attachHoverTableId, setAttachHoverTableId] = useState<string | null>(null)
+  const [canvasFeedback, setCanvasFeedback] = useState<string | null>(null)
+  const [guides, setGuides] = useState<SnapGuide[]>([])
+
+  const flashCanvasFeedback = useCallback((msg: string) => {
+    setCanvasFeedback(msg)
+    window.setTimeout(() => setCanvasFeedback((cur) => (cur === msg ? null : cur)), 2400)
+  }, [])
+
+  const [liveOverrides, setLiveOverrides] = useState<Record<string, LiveGeom>>({})
+
+  // Riwayat Undo / Redo khusus sesi pengguna aktif saat ini
+  const actorStaffId = session?.staffId ?? 'anon'
+  const undoStackRef = useRef<{ staffId: string; past: CanvasSnapshot[]; future: CanvasSnapshot[] }>({
+    staffId: actorStaffId,
+    past: [],
+    future: [],
+  })
+  const [historyCounts, setHistoryCounts] = useState({ undo: 0, redo: 0 })
+
+  useEffect(() => {
+    if (undoStackRef.current.staffId !== actorStaffId) {
+      undoStackRef.current = { staffId: actorStaffId, past: [], future: [] }
+      setHistoryCounts({ undo: 0, redo: 0 })
+    }
+  }, [actorStaffId])
+
+  const syncHistoryCounts = () => {
+    setHistoryCounts({
+      undo: undoStackRef.current.past.length,
+      redo: undoStackRef.current.future.length,
+    })
+  }
+
+  const pushUndoSnapshot = useCallback(async (preCaptured?: CanvasSnapshot) => {
+    const snap = preCaptured ?? (await captureCanvasSnapshot())
+    const st = undoStackRef.current
+    st.past.push(snap)
+    if (st.past.length > MAX_HISTORY) st.past.shift()
+    st.future = []
+    syncHistoryCounts()
+  }, [])
+
+  const handleUndo = useCallback(async () => {
+    const st = undoStackRef.current
+    const prev = st.past.pop()
+    if (!prev) return
+    const current = await captureCanvasSnapshot()
+    st.future.push(current)
+    syncHistoryCounts()
+    setLiveOverrides({})
+    await restoreCanvasSnapshot(prev, 'Undo')
+  }, [])
+
+  const handleRedo = useCallback(async () => {
+    const st = undoStackRef.current
+    const next = st.future.pop()
+    if (!next) return
+    const current = await captureCanvasSnapshot()
+    st.past.push(current)
+    syncHistoryCounts()
+    setLiveOverrides({})
+    await restoreCanvasSnapshot(next, 'Redo')
+  }, [])
 
   const canvasRef = useRef<HTMLDivElement>(null)
   const didInitialFit = useRef(false)
   const suppressClickRef = useRef(false)
 
-  // Simpan sesi interaksi aktif (geser item, tarik ukuran blok, atau geser kanvas)
   const interactionRef = useRef<
     | {
         kind: 'move'
         pointerId: number
-        itemType: 'table' | 'block'
-        id: string
         startClientX: number
         startClientY: number
-        origX: number
-        origY: number
-        w: number
-        h: number
-        curX: number
-        curY: number
-        moved: boolean
+        leadKey: SelectionKey
+        leadOrig: LiveGeom
+        items: Map<SelectionKey, LiveGeom>
+        latest: Map<SelectionKey, LiveGeom>
         others: BoxRect[]
+        moved: boolean
+        beforeSnapPromise: Promise<CanvasSnapshot>
+      }
+    | {
+        kind: 'rotate'
+        pointerId: number
+        targetKey: SelectionKey
+        centerX: number
+        centerY: number
+        startPointerAngle: number
+        origGeom: LiveGeom
+        childChairs: { id: string; orig: LiveGeom }[]
+        latest: Map<SelectionKey, LiveGeom>
+        moved: boolean
+        beforeSnapPromise: Promise<CanvasSnapshot>
       }
     | {
         kind: 'resize'
         pointerId: number
-        id: string
-        dir: ResizeHandleDir
+        targetKey: SelectionKey
+        dir: ResizeHandleDir | TableResizeDir
         startClientX: number
         startClientY: number
-        origX: number
-        origY: number
-        origW: number
-        origH: number
-        curX: number
-        curY: number
-        curW: number
-        curH: number
+        orig: LiveGeom
+        cur: LiveGeom
+        moved: boolean
+        beforeSnapPromise: Promise<CanvasSnapshot>
+      }
+    | {
+        kind: 'marquee'
+        pointerId: number
+        startWorldX: number
+        startWorldY: number
+        additive: boolean
       }
     | {
         kind: 'pan'
@@ -234,134 +413,341 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
     | null
   >(null)
 
-  // Pelacak dua jari untuk cubit-zoom (pinch-to-zoom) pada tablet
   const touchPointsRef = useRef<Map<number, { x: number; y: number }>>(new Map())
   const pinchRef = useRef<{ dist: number; midX: number; midY: number; zoom: number; panX: number; panY: number } | null>(null)
 
-  // Pastikan meja yang belum punya koordinat langsung diberi slot grid rapi
-  const hasUnpositioned = tables.some((t) => typeof t.x !== 'number' || typeof t.y !== 'number')
-  useEffect(() => {
-    if (hasUnpositioned) void ensureTablePositions()
-  }, [hasUnpositioned, tables.length])
+  const stats = useMemo(() => computeStats(guests, arrivals), [guests, arrivals])
+  const guestById = useMemo(() => new Map(guests.map((g) => [g.id, g])), [guests])
+  const seatedStats = useMemo(
+    () => computeSeatedStats(allChairs, guests, stats.arrivedByGuest),
+    [allChairs, guests, stats.arrivedByGuest],
+  )
+  const latestRequestByGuest = useMemo(() => {
+    const m = new Map<string, GuestChangeRequest>()
+    for (const r of changeRequests) {
+      if (!m.has(r.guestId)) m.set(r.guestId, r) // changeRequests sudah urut terbaru dulu
+    }
+    return m
+  }, [changeRequests])
 
-  // Bersihkan override lokal ketika IndexedDB sudah menyamai nilainya
   useEffect(() => {
+    if (interactionRef.current) return
     setLiveOverrides((prev) => {
       const keys = Object.keys(prev)
       if (!keys.length) return prev
-      if (interactionRef.current) return prev
       const next = { ...prev }
       let changed = false
       for (const k of keys) {
         const [kind, id] = k.split(':')
-        if (kind === 'table') {
-          const t = tables.find((x) => x.id === id)
-          if (!t || (t.x === next[k].x && t.y === next[k].y)) {
-            delete next[k]
-            changed = true
-          }
-        } else {
-          const b = blocks.find((x) => x.id === id)
-          if (
-            !b ||
-            (b.x === next[k].x &&
-              b.y === next[k].y &&
-              (next[k].width === undefined || b.width === next[k].width) &&
-              (next[k].height === undefined || b.height === next[k].height))
-          ) {
-            delete next[k]
-            changed = true
-          }
+        const ov = next[k]
+        const rec =
+          kind === 'table'
+            ? tables.find((x) => x.id === id)
+            : kind === 'chair'
+              ? chairs.find((x) => x.id === id)
+              : blocks.find((x) => x.id === id)
+        if (
+          !rec ||
+          (Math.abs(rec.x - ov.x) < 0.2 &&
+            Math.abs(rec.y - ov.y) < 0.2 &&
+            Math.abs(rec.width - ov.width) < 0.2 &&
+            Math.abs(rec.height - ov.height) < 0.2 &&
+            Math.abs(rec.rotation - ov.rotation) < 0.2)
+        ) {
+          delete next[k]
+          changed = true
         }
       }
       return changed ? next : prev
     })
-  }, [tables, blocks])
+  }, [tables, chairs, blocks])
 
-  const stats = useMemo(() => computeStats(guests, arrivals), [guests, arrivals])
+  const resolvedTables = useMemo(
+    () =>
+      tables.map((t) => {
+        const ov = liveOverrides[`table:${t.id}`]
+        return {
+          table: t,
+          x: ov?.x ?? t.x,
+          y: ov?.y ?? t.y,
+          w: ov?.width ?? t.width,
+          h: ov?.height ?? t.height,
+          rot: ov?.rotation ?? t.rotation,
+        }
+      }),
+    [tables, liveOverrides],
+  )
 
-  const { tableMetrics, unassignedGuests, unassignedPeople, totalCapacity, seatedPeople } = useMemo(() => {
-    const byTable = new Map<string, Guest[]>()
-    const unassigned: Guest[] = []
-    let seated = 0
+  const resolvedChairs = useMemo(
+    () =>
+      chairs.map((c) => {
+        const ov = liveOverrides[`chair:${c.id}`]
+        return {
+          chair: c,
+          x: ov?.x ?? c.x,
+          y: ov?.y ?? c.y,
+          w: ov?.width ?? c.width,
+          h: ov?.height ?? c.height,
+          rot: ov?.rotation ?? c.rotation,
+        }
+      }),
+    [chairs, liveOverrides],
+  )
+
+  const resolvedBlocks = useMemo(
+    () =>
+      blocks.map((b) => {
+        const ov = liveOverrides[`block:${b.id}`]
+        return {
+          block: b,
+          x: ov?.x ?? b.x,
+          y: ov?.y ?? b.y,
+          w: ov?.width ?? b.width,
+          h: ov?.height ?? b.height,
+          rot: ov?.rotation ?? b.rotation,
+        }
+      }),
+    [blocks, liveOverrides],
+  )
+
+  // Lompat langsung ke kursi/meja tamu saat Usher mengetuk tamu dari tab Tamu (otomatis pindah ke Lantai/Ruangan tempat kursi itu berada!)
+  useEffect(() => {
+    if (!seatFocusRequest) return
+    const el = canvasRef.current
+    let targetX: number | null = null
+    let targetY: number | null = null
+    let keyToSelect: SelectionKey | null = null
+    let targetRoom: string | null = null
+
+    if (seatFocusRequest.blockId) {
+      const blk = allBlocks.find((b) => b.id === seatFocusRequest.blockId)
+      if (blk) {
+        targetX = blk.x + blk.width / 2
+        targetY = blk.y + blk.height / 2
+        keyToSelect = `block:${blk.id}`
+        targetRoom = blk.roomId || DEFAULT_ROOM_ID
+      }
+    }
+    if (!keyToSelect && seatFocusRequest.chairId) {
+      const ch = allChairs.find((c) => c.id === seatFocusRequest.chairId)
+      if (ch) {
+        targetX = ch.x + ch.width / 2
+        targetY = ch.y + ch.height / 2
+        keyToSelect = `chair:${ch.id}`
+        targetRoom = ch.roomId || DEFAULT_ROOM_ID
+      }
+    }
+    if (!keyToSelect && seatFocusRequest.tableId) {
+      const tb = allTables.find((t) => t.id === seatFocusRequest.tableId)
+      if (tb) {
+        targetX = tb.x + tb.width / 2
+        targetY = tb.y + tb.height / 2
+        keyToSelect = `table:${tb.id}`
+        targetRoom = tb.roomId || DEFAULT_ROOM_ID
+      }
+    }
+
+    if (targetRoom && targetRoom !== activeRoomId) {
+      setSelectedRoomId(targetRoom)
+    }
+
+    if (keyToSelect) {
+      const isBlockTarget = keyToSelect.startsWith('block:')
+      setUserModeOverride(isBlockTarget ? 'atur' : 'pantau')
+      setSelectedKeys(new Set<SelectionKey>([keyToSelect]))
+      if (el && targetX !== null && targetY !== null) {
+        const nextZoom = Math.max(zoom, 1.05)
+        const leftW = !isBlockTarget && guestDrawerOpen ? 316 : 0
+        const availW = el.clientWidth - leftW - 332
+        setZoom(nextZoom)
+        setPan({
+          x: Math.round(leftW + availW / 2 - targetX * nextZoom),
+          y: Math.round(el.clientHeight / 2 - targetY * nextZoom),
+        })
+      }
+    } else if (seatFocusRequest.guestId) {
+      setUserModeOverride('pantau')
+      setGuestDrawerOpen(true)
+    }
+    onSeatFocusHandled?.()
+  }, [seatFocusRequest, allBlocks, allChairs, allTables, activeRoomId, zoom, guestDrawerOpen, onSeatFocusHandled])
+
+  const boardMode = pantauMode ? 'kehadiran' : 'rencana'
+
+  const { tableMetrics, totalSeatUnits, occupiedSeatUnits, arrivedUnseatedGuestsCount } = useMemo(() => {
+    const chairsByTable = new Map<string, Chair[]>()
+    const chairsByGuest = new Map<string, Chair[]>()
+    let totalUnits = 0
+    let occUnits = 0
+    for (const c of chairs) {
+      const u = Math.max(1, c.seatCount || 1)
+      totalUnits += u
+      if (c.guestId) {
+        occUnits += u
+        const gl = chairsByGuest.get(c.guestId) ?? []
+        gl.push(c)
+        chairsByGuest.set(c.guestId, gl)
+      }
+      if (c.tableId) {
+        const l = chairsByTable.get(c.tableId) ?? []
+        l.push(c)
+        chairsByTable.set(c.tableId, l)
+      }
+    }
+
+    const byTableGuests = new Map<string, Guest[]>()
+    const globalChairsByGuest = new Map<string, Chair[]>()
+    for (const c of allChairs) {
+      if (!c.guestId) continue
+      const gl = globalChairsByGuest.get(c.guestId) ?? []
+      gl.push(c)
+      globalChairsByGuest.set(c.guestId, gl)
+    }
+    let arrivedUnseatedTotal = 0
     for (const g of guests) {
-      if (!g.tableId) {
-        unassigned.push(g)
-      } else {
-        seated += g.peopleInvited
-        const l = byTable.get(g.tableId)
-        if (l) l.push(g)
-        else byTable.set(g.tableId, [g])
+      const isAbsent = g.attendanceStatus === 'tidak_hadir'
+      const arr = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
+      const myChairs = globalChairsByGuest.get(g.id) ?? []
+      const isDuduk = myChairs.some((c) => c.seatedState === 'duduk')
+      if (!isAbsent && arr > 0 && !isDuduk) {
+        arrivedUnseatedTotal++
+      }
+      if (g.tableId) {
+        const l = byTableGuests.get(g.tableId) ?? []
+        l.push(g)
+        byTableGuests.set(g.tableId, l)
       }
     }
 
     const metrics = new Map<
       string,
-      { guests: Guest[]; planned: number; arrived: number; stillExpected: number; hasVip: boolean }
+      {
+        guests: Guest[]
+        chairs: Chair[]
+        planned: number
+        arrived: number
+        hasVip: boolean
+        totalSeats: number
+        occupiedSeats: number
+        absentSeats: number
+        freeChairCount: number
+        arrivedUnseatedCount: number
+      }
     >()
+
     for (const t of tables) {
-      const mine = byTable.get(t.id) ?? []
+      const mine = byTableGuests.get(t.id) ?? []
+      const tChairs = (chairsByTable.get(t.id) ?? []).slice().sort((a, b) =>
+        a.label.localeCompare(b.label, 'id', { numeric: true }),
+      )
       let planned = 0
       let arrived = 0
-      let stillExpected = 0
       let hasVip = false
       for (const g of mine) {
-        const a = stats.arrivedByGuest.get(g.id) ?? 0
+        const a = g.attendanceStatus === 'tidak_hadir' ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
         planned += g.peopleInvited
         arrived += a
-        stillExpected += Math.max(0, g.peopleInvited - a)
-        if (g.isVip) hasVip = true
+        if (g.tier === 'VIP') hasVip = true
       }
-      metrics.set(t.id, { guests: mine, planned, arrived, stillExpected, hasVip })
+      let tSeats = 0
+      let oSeats = 0
+      let absSeats = 0
+      let freeChairs = 0
+      let tableArrUnseated = 0
+      for (const ch of tChairs) {
+        const u = Math.max(1, ch.seatCount || 1)
+        tSeats += u
+        if (ch.guestId) {
+          oSeats += u
+          const owner = guestById.get(ch.guestId)
+          if (owner?.attendanceStatus === 'tidak_hadir') {
+            absSeats += u
+          } else if (owner && (stats.arrivedByGuest.get(owner.id) ?? 0) > 0 && ch.seatedState !== 'duduk') {
+            tableArrUnseated++
+          }
+        } else {
+          freeChairs++
+        }
+      }
+      metrics.set(t.id, {
+        guests: mine,
+        chairs: tChairs,
+        planned,
+        arrived,
+        hasVip,
+        totalSeats: tSeats,
+        occupiedSeats: oSeats,
+        absentSeats: absSeats,
+        freeChairCount: freeChairs,
+        arrivedUnseatedCount: tableArrUnseated,
+      })
     }
 
     return {
       tableMetrics: metrics,
-      unassignedGuests: unassigned,
-      unassignedPeople: unassigned.reduce((s, g) => s + g.peopleInvited, 0),
-      totalCapacity: tables.reduce((s, t) => s + t.capacity, 0),
-      seatedPeople: seated,
+      totalSeatUnits: totalUnits,
+      occupiedSeatUnits: occUnits,
+      arrivedUnseatedGuestsCount: arrivedUnseatedTotal,
     }
-  }, [guests, tables, stats.arrivedByGuest])
+  }, [chairs, allChairs, guests, tables, stats.arrivedByGuest, guestById])
 
-  const resolvedTables = useMemo(() => {
-    return tables.map((t, idx) => {
-      const ov = liveOverrides[`table:${t.id}`]
-      const fallback = gridPositionForIndex(idx)
-      const x = ov?.x ?? (typeof t.x === 'number' ? t.x : fallback.x)
-      const y = ov?.y ?? (typeof t.y === 'number' ? t.y : fallback.y)
-      const sz = getTableNodeSize(t.shape)
-      return { table: t, x, y, w: sz.w, h: sz.h }
-    })
-  }, [tables, liveOverrides])
-
-  const resolvedBlocks = useMemo(() => {
-    return blocks.map((b) => {
-      const ov = liveOverrides[`block:${b.id}`]
-      return {
-        block: b,
-        x: ov?.x ?? b.x,
-        y: ov?.y ?? b.y,
-        w: ov?.width ?? b.width,
-        h: ov?.height ?? b.height,
+  // Metadata urutan kursi dalam satu rombongan tamu (mis. Bpk. Hendri kursi 1/4, 2/4, 3/4, 4/4)
+  const partySeatMetaByChair = useMemo(() => {
+    const m = new Map<string, { index: number; total: number; guestId: string }>()
+    for (const g of guests) {
+      const validIds = g.chairIds.filter((cid) => allChairsById.has(cid))
+      if (validIds.length === 0) continue
+      for (let i = 0; i < validIds.length; i++) {
+        m.set(validIds[i], { index: i + 1, total: validIds.length, guestId: g.id })
       }
-    })
-  }, [blocks, liveOverrides])
+    }
+    return m
+  }, [guests, allChairsById])
 
-  // Kotak batas ruangan (artboard putih) otomatis membingkai semua meja & blok dengan rapi
+  const looseChairsInRoom = useMemo(() => chairs.filter((c) => c.tableId === null), [chairs])
+
+  // Kotak batas gabungan SATU garis untuk setiap meja yang dipilih (membungkus meja + semua kursi anaknya)
+  const selectedTableUnitBounds = useMemo(() => {
+    const out: { tableId: string; x: number; y: number; width: number; height: number }[] = []
+    for (const k of selectedKeys) {
+      if (!k.startsWith('table:')) continue
+      const tid = k.slice(6)
+      const rt = resolvedTables.find((x) => x.table.id === tid)
+      if (!rt) continue
+      const childGeoms = resolvedChairs
+        .filter((rc) => rc.chair.tableId === tid)
+        .map((rc) => ({ x: rc.x, y: rc.y, width: rc.w, height: rc.h, rotation: rc.rot }))
+      const b = computeTableUnitBounds(
+        { x: rt.x, y: rt.y, width: rt.w, height: rt.h, rotation: rt.rot },
+        childGeoms,
+        8,
+      )
+      out.push({ tableId: tid, ...b })
+    }
+    return out
+  }, [selectedKeys, resolvedTables, resolvedChairs])
+
+  const isEmptyDenah = resolvedTables.length === 0 && resolvedBlocks.length === 0 && resolvedChairs.length === 0
+
   const roomBounds = useMemo(() => {
-    if (resolvedTables.length === 0 && resolvedBlocks.length === 0) {
-      return { minX: 0, minY: 0, maxX: 1080, maxY: 680, width: 1080, height: 680 }
+    if (isEmptyDenah) {
+      return { minX: 0, minY: 0, maxX: 1120, maxY: 700, width: 1120, height: 700 }
     }
     let minX = Infinity
     let minY = Infinity
     let maxX = -Infinity
     let maxY = -Infinity
     for (const t of resolvedTables) {
-      minX = Math.min(minX, t.x)
-      minY = Math.min(minY, t.y)
-      maxX = Math.max(maxX, t.x + t.w)
-      maxY = Math.max(maxY, t.y + t.h)
+      minX = Math.min(minX, t.x - 44)
+      minY = Math.min(minY, t.y - 44)
+      maxX = Math.max(maxX, t.x + t.w + 44)
+      maxY = Math.max(maxY, t.y + t.h + 44)
+    }
+    for (const c of resolvedChairs) {
+      minX = Math.min(minX, c.x)
+      minY = Math.min(minY, c.y)
+      maxX = Math.max(maxX, c.x + c.w)
+      maxY = Math.max(maxY, c.y + c.h)
     }
     for (const b of resolvedBlocks) {
       minX = Math.min(minX, b.x)
@@ -369,89 +755,127 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
       maxX = Math.max(maxX, b.x + b.w)
       maxY = Math.max(maxY, b.y + b.h)
     }
-    const pad = 64
+    const pad = 72
     const rx = Math.floor((minX - pad) / 16) * 16
     const ry = Math.floor((minY - pad) / 16) * 16
-    const rw = Math.max(880, Math.ceil((maxX + pad - rx) / 16) * 16)
-    const rh = Math.max(580, Math.ceil((maxY + pad - ry) / 16) * 16)
+    const rw = Math.max(920, Math.ceil((maxX + pad - rx) / 16) * 16)
+    const rh = Math.max(600, Math.ceil((maxY + pad - ry) / 16) * 16)
     return { minX: rx, minY: ry, maxX: rx + rw, maxY: ry + rh, width: rw, height: rh }
-  }, [resolvedTables, resolvedBlocks])
+  }, [isEmptyDenah, resolvedTables, resolvedChairs, resolvedBlocks])
 
-  // Sesuaikan kamera agar seluruh ruangan masuk pas di tengah layar
+  const hasRightPanel = selectedKeys.size > 0
+
   const fitToScreen = useCallback(() => {
     const el = canvasRef.current
     if (!el) return
-    const vw = el.clientWidth - (guestDrawerOpen ? 300 : 0)
+    const leftOffset = pantauMode && guestDrawerOpen ? 316 : 0
+    const rightOffset = hasRightPanel ? 332 : 0
+    const vw = el.clientWidth - leftOffset - rightOffset
     const vh = el.clientHeight
-    const padX = 48
-    const padY = 128
-    const availW = Math.max(320, vw - padX * 2)
-    const availH = Math.max(240, vh - padY)
+    const availW = Math.max(320, vw - 64)
+    const availH = Math.max(240, vh - 120)
     const nextZoom = clampZoom(Math.min(1.1, availW / roomBounds.width, availH / roomBounds.height))
-    const offsetLeft = guestDrawerOpen ? 296 : 0
-    const nextPanX = Math.round(offsetLeft + (vw - roomBounds.width * nextZoom) / 2 - roomBounds.minX * nextZoom)
-    const nextPanY = Math.round(56 + (vh - 112 - roomBounds.height * nextZoom) / 2 - roomBounds.minY * nextZoom)
+    const nextPanX = Math.round(leftOffset + (vw - roomBounds.width * nextZoom) / 2 - roomBounds.minX * nextZoom)
+    const nextPanY = Math.round(32 + (vh - 100 - roomBounds.height * nextZoom) / 2 - roomBounds.minY * nextZoom)
     setZoom(nextZoom)
     setPan({ x: nextPanX, y: nextPanY })
-  }, [roomBounds, guestDrawerOpen])
+  }, [roomBounds, pantauMode, guestDrawerOpen, hasRightPanel])
 
-  // Otomatis paskan ke layar pertama kali denah terisi
   useEffect(() => {
     if (didInitialFit.current) return
-    if (tables.length > 0 || blocks.length > 0) {
+    if (!isEmptyDenah) {
       didInitialFit.current = true
       requestAnimationFrame(() => fitToScreen())
     }
-  }, [tables.length, blocks.length, fitToScreen])
+  }, [isEmptyDenah, fitToScreen])
 
-  // Pintasan papan ketik ala Figma (V, H, Escape, Delete)
+  // Pintasan papan ketik
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
-      if (e.key === 'Escape') {
-        setSelected(null)
-        setBlockMenuOpen(false)
-      } else if (e.key === 'v' || e.key === 'V') {
-        setTool('select')
-      } else if (e.key === 'h' || e.key === 'H') {
-        setTool('hand')
-        setSelected(null)
-      } else if (e.key === '0') {
-        fitToScreen()
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selected) {
-        if (selected.type === 'block') {
-          const b = blocks.find((x) => x.id === selected.id)
-          if (b) void handleDeleteBlock(b)
-        } else {
-          const t = tables.find((x) => x.id === selected.id)
-          if (t) setDeletingTable(t)
+
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
+        e.preventDefault()
+        if (e.shiftKey) void handleRedo()
+        else void handleUndo()
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) {
+        e.preventDefault()
+        void handleRedo()
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'l' || e.key === 'L')) {
+        e.preventDefault()
+        if (!pantauMode && selectedKeys.size > 0) void handleToggleLockSelected()
+        return
+      }
+      if (!e.ctrlKey && !e.metaKey && !pantauMode) {
+        if (e.shiftKey && (e.key === 'h' || e.key === 'H')) {
+          if (selectedKeys.size > 0) {
+            e.preventDefault()
+            void handleFlipSelected('horizontal')
+          }
+          return
         }
+        if (e.shiftKey && (e.key === 'v' || e.key === 'V')) {
+          if (selectedKeys.size > 0) {
+            e.preventDefault()
+            void handleFlipSelected('vertical')
+          }
+          return
+        }
+        if ((e.key === 'r' || e.key === 'R') && selectedKeys.size > 0 && !selectionLocked) {
+          e.preventDefault()
+          void handleToggleOrientation90()
+          return
+        }
+        if (!e.shiftKey && (e.key === 'v' || e.key === 'V')) setPointerTool('select')
+        else if (!e.shiftKey && (e.key === 'h' || e.key === 'H')) setPointerTool('pan')
+      }
+      if (e.key === 'Escape') {
+        setSelectedKeys(new Set())
+        setMovingGuest(null)
+        setOverflowOpen(false)
+        setRoomMenuOpen(false)
+      } else if (e.key === '0' && !canvasLocked) {
+        fitToScreen()
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedKeys.size > 0 && !pantauMode) {
+        e.preventDefault()
+        void handleDeleteSelected()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  // Pencarian cepat di atas denah: sorot meja yang cocok
-  const matchingTableIds = useMemo(() => {
+  const { matchingTableIds, matchingChairIds } = useMemo(() => {
     const q = searchQuery.trim()
-    if (!q) return null
-    const set = new Set<string>()
+    if (!q) return { matchingTableIds: null, matchingChairIds: null }
+    const tSet = new Set<string>()
+    const cSet = new Set<string>()
     for (const t of tables) {
-      const m = tableMetrics.get(t.id)
-      const nameMatches = matchesQuery(
-        { id: '', name: t.name, peopleInvited: 1, tableId: null, isVip: false, note: '', isWalkIn: false, createdAt: '', updatedAt: '' },
-        q,
-      )
-      if (nameMatches || m?.guests.some((g) => matchesQuery(g, q, t.name))) {
-        set.add(t.id)
+      if (matchesQuery({ name: t.name, tier: 'Reguler', note: '' }, q)) tSet.add(t.id)
+    }
+    for (const c of chairs) {
+      const g = c.guestId ? guestById.get(c.guestId) : undefined
+      if (matchesQuery({ name: c.label, tier: 'Reguler', note: '' }, q) || (g && matchesQuery(g, q))) {
+        cSet.add(c.id)
+        if (c.tableId) tSet.add(c.tableId)
       }
     }
-    return set
-  }, [searchQuery, tables, tableMetrics])
+    return { matchingTableIds: tSet, matchingChairIds: cSet }
+  }, [searchQuery, tables, chairs, guestById])
 
-  // Zoom mengarah ke titik kursor/tengah
+  const clientToWorld = (clientX: number, clientY: number) => {
+    const rect = canvasRef.current?.getBoundingClientRect()
+    return {
+      x: (clientX - (rect?.left ?? 0) - pan.x) / zoom,
+      y: (clientY - (rect?.top ?? 0) - pan.y) / zoom,
+    }
+  }
+
   const zoomAroundPoint = (nextZoomRaw: number, clientX: number, clientY: number) => {
     const el = canvasRef.current
     if (!el) return
@@ -477,94 +901,263 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
     zoomAroundPoint(zoom + delta, rect.left + rect.width / 2, rect.top + rect.height / 2)
   }
 
-  // Wheel / Trackpad: geser 2 jari untuk pan, Ctrl/pinch untuk zoom ke arah kursor
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+  const wheelFnRef = useRef<(e: WheelEvent) => void>(() => {})
+  wheelFnRef.current = (e: WheelEvent) => {
+    const target = e.target as Element | null
+    if (target?.closest('aside, [data-floor-overlay]')) return
     e.preventDefault()
+    if (canvasLocked) return
     if (e.ctrlKey || e.metaKey) {
-      const factor = e.deltaY < 0 ? 1.08 : 0.92
-      zoomAroundPoint(zoom * factor, e.clientX, e.clientY)
+      zoomAroundPoint(zoom * (e.deltaY < 0 ? 1.08 : 0.92), e.clientX, e.clientY)
     } else {
       setPan((p) => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }))
     }
   }
 
-  const collectOtherRects = (excludeKey: string): BoxRect[] => {
-    const list: BoxRect[] = []
-    for (const t of resolvedTables) {
-      const k = `table:${t.table.id}`
-      if (k !== excludeKey) list.push({ key: k, x: t.x, y: t.y, w: t.w, h: t.h })
+  useEffect(() => {
+    const el = canvasRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => wheelFnRef.current(e)
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [])
+
+  const isKeyLocked = useCallback(
+    (key: SelectionKey): boolean => {
+      const [kind, id] = key.split(':')
+      if (kind === 'table') return Boolean(tables.find((t) => t.id === id)?.locked)
+      if (kind === 'chair') {
+        const ch = chairs.find((c) => c.id === id)
+        if (!ch) return false
+        if (ch.locked) return true
+        if (ch.tableId) return Boolean(tables.find((t) => t.id === ch.tableId)?.locked)
+        return false
+      }
+      return Boolean(blocks.find((b) => b.id === id)?.locked)
+    },
+    [tables, chairs, blocks],
+  )
+
+  const selectionLocked = useMemo(() => {
+    if (selectedKeys.size === 0) return false
+    for (const k of selectedKeys) {
+      if (isKeyLocked(k)) return true
     }
-    for (const b of resolvedBlocks) {
-      const k = `block:${b.block.id}`
-      if (k !== excludeKey) list.push({ key: k, x: b.x, y: b.y, w: b.w, h: b.h })
+    return false
+  }, [selectedKeys, isKeyLocked])
+
+  const multiAttachCandidate = useMemo(() => {
+    if (pantauMode || selectedKeys.size < 2) return null
+    const tableIds: string[] = []
+    const looseChairIds: string[] = []
+    for (const k of selectedKeys) {
+      if (k.startsWith('table:')) tableIds.push(k.slice(6))
+      else if (k.startsWith('chair:')) {
+        const ch = chairs.find((c) => c.id === k.slice(6))
+        if (ch && !ch.tableId && !ch.locked) looseChairIds.push(ch.id)
+      } else {
+        return null
+      }
     }
-    return list
+    if (tableIds.length === 1 && looseChairIds.length >= 1) {
+      const tb = tables.find((t) => t.id === tableIds[0])
+      if (tb && !tb.locked) return { table: tb, chairIds: looseChairIds }
+    }
+    return null
+  }, [pantauMode, selectedKeys, chairs, tables])
+
+  const getLiveGeomForKey = (key: SelectionKey): LiveGeom | null => {
+    const [kind, id] = key.split(':')
+    if (kind === 'table') {
+      const r = resolvedTables.find((x) => x.table.id === id)
+      return r ? { x: r.x, y: r.y, width: r.w, height: r.h, rotation: r.rot } : null
+    }
+    if (kind === 'chair') {
+      const r = resolvedChairs.find((x) => x.chair.id === id)
+      return r ? { x: r.x, y: r.y, width: r.w, height: r.h, rotation: r.rot } : null
+    }
+    const r = resolvedBlocks.find((x) => x.block.id === id)
+    return r ? { x: r.x, y: r.y, width: r.w, height: r.h, rotation: r.rot } : null
   }
 
-  const startMoveItem =
-    (itemType: 'table' | 'block', id: string, origX: number, origY: number, w: number, h: number) =>
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      setBlockMenuOpen(false)
-      if (tool !== 'select') return
-      if (e.button !== 0 && e.pointerType === 'mouse') return
-      if (interactionRef.current) return
+  const buildMovingGroup = (keys: Set<SelectionKey>): Map<SelectionKey, LiveGeom> => {
+    const map = new Map<SelectionKey, LiveGeom>()
+    for (const k of keys) {
+      const g = getLiveGeomForKey(k)
+      if (g) map.set(k, g)
+      if (k.startsWith('table:')) {
+        const tid = k.slice(6)
+        for (const rc of resolvedChairs) {
+          if (rc.chair.tableId === tid) {
+            map.set(`chair:${rc.chair.id}`, {
+              x: rc.x,
+              y: rc.y,
+              width: rc.w,
+              height: rc.h,
+              rotation: rc.rot,
+            })
+          }
+        }
+      }
+    }
+    return map
+  }
 
-      e.stopPropagation()
-      canvasRef.current?.setPointerCapture(e.pointerId)
-      setSelected({ type: itemType, id })
+  const collectOtherRects = (excluded: Set<SelectionKey>): BoxRect[] => {
+    const out: BoxRect[] = []
+    for (const t of resolvedTables) {
+      const k: SelectionKey = `table:${t.table.id}`
+      if (!excluded.has(k)) out.push({ key: k, x: t.x, y: t.y, w: t.w, h: t.h })
+    }
+    for (const b of resolvedBlocks) {
+      const k: SelectionKey = `block:${b.block.id}`
+      if (!excluded.has(k)) out.push({ key: k, x: b.x, y: b.y, w: b.w, h: b.h })
+    }
+    for (const c of resolvedChairs) {
+      const k: SelectionKey = `chair:${c.chair.id}`
+      if (!excluded.has(k) && !c.chair.tableId) {
+        out.push({ key: k, x: c.x, y: c.y, w: c.w, h: c.h })
+      }
+    }
+    return out
+  }
 
-      interactionRef.current = {
-        kind: 'move',
-        pointerId: e.pointerId,
-        itemType,
-        id,
-        startClientX: e.clientX,
-        startClientY: e.clientY,
-        origX,
-        origY,
-        w,
-        h,
-        curX: origX,
-        curY: origY,
-        moved: false,
-        others: collectOtherRects(`${itemType}:${id}`),
+  /**
+   * Memilih atau menyeret elemen:
+   * - Bila pengguna menyentuh kursi milik sebuah meja (dan kursi itu belum dipilih secara individual lewat ketuk-ganda/tahan-lama),
+   *   otomatis pilih & gerakkan SELURUH unit meja beserta kursi-kursinya (`table:<tableId>`).
+   */
+  const resolveUnitLeadKey = (rawKey: SelectionKey): SelectionKey => {
+    if (rawKey.startsWith('chair:')) {
+      // Bila kursi ini memang sudah dipilih secara individual, pertahankan pilihan kursi tunggal tersebut
+      if (selectedKeys.size === 1 && selectedKeys.has(rawKey)) return rawKey
+      const cid = rawKey.slice(6)
+      const ch = chairs.find((c) => c.id === cid)
+      if (ch?.tableId) return `table:${ch.tableId}`
+    }
+    return rawKey
+  }
+
+  const startMoveNode = (rawKey: SelectionKey) => (e: React.PointerEvent<HTMLDivElement>) => {
+    setOverflowOpen(false)
+    setRoomMenuOpen(false)
+    if (pantauMode) return
+    if (e.button !== 0 && e.pointerType === 'mouse') return
+    if (interactionRef.current) return
+
+    const leadKey = resolveUnitLeadKey(rawKey)
+    e.stopPropagation()
+    canvasRef.current?.setPointerCapture(e.pointerId)
+
+    let nextSelected: Set<SelectionKey>
+    if (e.shiftKey) {
+      nextSelected = new Set(selectedKeys)
+      if (nextSelected.has(leadKey)) nextSelected.delete(leadKey)
+      else nextSelected.add(leadKey)
+      setSelectedKeys(nextSelected)
+      if (!nextSelected.has(leadKey)) return
+    } else if (selectedKeys.has(leadKey)) {
+      nextSelected = new Set(selectedKeys)
+    } else {
+      nextSelected = new Set([leadKey])
+      setSelectedKeys(nextSelected)
+    }
+
+    // Jika salah satu elemen yang akan digerakkan sedang dikunci (locked), cukup pilih tanpa menggesernya!
+    for (const k of nextSelected) {
+      if (isKeyLocked(k)) return
+    }
+
+    const items = buildMovingGroup(nextSelected)
+    const leadOrig = items.get(leadKey)
+    if (!leadOrig) return
+
+    interactionRef.current = {
+      kind: 'move',
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      leadKey,
+      leadOrig,
+      items,
+      latest: new Map(items),
+      others: collectOtherRects(new Set(items.keys())),
+      moved: false,
+      beforeSnapPromise: captureCanvasSnapshot(),
+    }
+  }
+
+  const startRotateNode = (targetKey: SelectionKey) => (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pantauMode || isKeyLocked(targetKey)) return
+    e.stopPropagation()
+    canvasRef.current?.setPointerCapture(e.pointerId)
+
+    const orig = getLiveGeomForKey(targetKey)
+    if (!orig) return
+    const cx = orig.x + orig.width / 2
+    const cy = orig.y + orig.height / 2
+    const pt = clientToWorld(e.clientX, e.clientY)
+    const startAngle = (Math.atan2(pt.y - cy, pt.x - cx) * 180) / Math.PI
+
+    const childChairs: { id: string; orig: LiveGeom }[] = []
+    if (targetKey.startsWith('table:')) {
+      const tid = targetKey.slice(6)
+      for (const rc of resolvedChairs) {
+        if (rc.chair.tableId === tid) {
+          childChairs.push({
+            id: rc.chair.id,
+            orig: { x: rc.x, y: rc.y, width: rc.w, height: rc.h, rotation: rc.rot },
+          })
+        }
       }
     }
 
-  const startResizeBlock =
-    (block: FloorBlock, x: number, y: number, w: number, h: number) =>
-    (dir: ResizeHandleDir, e: React.PointerEvent<HTMLDivElement>) => {
-      if (tool !== 'select') return
+    interactionRef.current = {
+      kind: 'rotate',
+      pointerId: e.pointerId,
+      targetKey,
+      centerX: cx,
+      centerY: cy,
+      startPointerAngle: startAngle,
+      origGeom: orig,
+      childChairs,
+      latest: new Map([[targetKey, orig]]),
+      moved: false,
+      beforeSnapPromise: captureCanvasSnapshot(),
+    }
+  }
+
+  const startResizeNode =
+    (targetKey: SelectionKey) => (dir: ResizeHandleDir | TableResizeDir, e: React.PointerEvent<HTMLDivElement>) => {
+      if (pantauMode || isKeyLocked(targetKey)) return
       e.stopPropagation()
       canvasRef.current?.setPointerCapture(e.pointerId)
-      setSelected({ type: 'block', id: block.id })
+      const orig = getLiveGeomForKey(targetKey)
+      if (!orig) return
 
       interactionRef.current = {
         kind: 'resize',
         pointerId: e.pointerId,
-        id: block.id,
+        targetKey,
         dir,
         startClientX: e.clientX,
         startClientY: e.clientY,
-        origX: x,
-        origY: y,
-        origW: w,
-        origH: h,
-        curX: x,
-        curY: y,
-        curW: w,
-        curH: h,
+        orig,
+        cur: { ...orig },
+        moved: false,
+        beforeSnapPromise: captureCanvasSnapshot(),
       }
     }
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    setBlockMenuOpen(false)
+    setOverflowOpen(false)
+    setRoomMenuOpen(false)
 
-    // Lacak multi-sentuh untuk pinch-zoom dua jari
-    if (e.pointerType === 'touch') {
+    if (e.pointerType === 'touch' && !canvasLocked) {
       touchPointsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
       if (touchPointsRef.current.size === 2) {
         interactionRef.current = null
+        setMarquee(null)
         setGuides([])
         const pts = [...touchPointsRef.current.values()]
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
@@ -580,6 +1173,29 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
     if (interactionRef.current) return
 
     e.currentTarget.setPointerCapture(e.pointerId)
+
+    // Di Atur Denah: bila Kanvas Dikunci, ATAU alat kursor = 'select' (Pilih Multi-Objek), ATAU Shift ditekan -> tarik persegi multi-select!
+    const shouldMarquee =
+      !pantauMode && e.button === 0 && (canvasLocked || pointerTool === 'select' || e.shiftKey)
+
+    if (shouldMarquee) {
+      const w = clientToWorld(e.clientX, e.clientY)
+      interactionRef.current = {
+        kind: 'marquee',
+        pointerId: e.pointerId,
+        startWorldX: w.x,
+        startWorldY: w.y,
+        additive: e.shiftKey,
+      }
+      setMarquee({ x1: w.x, y1: w.y, x2: w.x, y2: w.y })
+      return
+    }
+
+    if (canvasLocked) {
+      setSelectedKeys(new Set())
+      return
+    }
+
     interactionRef.current = {
       kind: 'pan',
       pointerId: e.pointerId,
@@ -602,16 +1218,12 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
         const p = pinchRef.current
         const nextZoom = clampZoom(p.zoom * (dist / p.dist))
         const rect = canvasRef.current.getBoundingClientRect()
-        const startLocalX = p.midX - rect.left
-        const startLocalY = p.midY - rect.top
-        const curLocalX = midX - rect.left
-        const curLocalY = midY - rect.top
-        const worldX = (startLocalX - p.panX) / p.zoom
-        const worldY = (startLocalY - p.panY) / p.zoom
+        const worldX = (p.midX - rect.left - p.panX) / p.zoom
+        const worldY = (p.midY - rect.top - p.panY) / p.zoom
         setZoom(nextZoom)
         setPan({
-          x: Math.round(curLocalX - worldX * nextZoom),
-          y: Math.round(curLocalY - worldY * nextZoom),
+          x: Math.round(midX - rect.left - worldX * nextZoom),
+          y: Math.round(midY - rect.top - worldY * nextZoom),
         })
         return
       }
@@ -629,54 +1241,142 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
       return
     }
 
+    if (sess.kind === 'marquee') {
+      const w = clientToWorld(e.clientX, e.clientY)
+      setMarquee({ x1: sess.startWorldX, y1: sess.startWorldY, x2: w.x, y2: w.y })
+      return
+    }
+
     if (sess.kind === 'move') {
-      const rawDist = Math.hypot(e.clientX - sess.startClientX, e.clientY - sess.startClientY)
-      if (!sess.moved && rawDist < 5) return
+      if (!sess.moved && Math.hypot(e.clientX - sess.startClientX, e.clientY - sess.startClientY) < 5) return
       sess.moved = true
 
-      const dx = (e.clientX - sess.startClientX) / zoom
-      const dy = (e.clientY - sess.startClientY) / zoom
-      const snapped = computeSmartSnap(sess.origX + dx, sess.origY + dy, sess.w, sess.h, sess.others)
-      sess.curX = snapped.x
-      sess.curY = snapped.y
-      setGuides(snapped.guides)
-      setLiveOverrides((prev) => ({
-        ...prev,
-        [`${sess.itemType}:${sess.id}`]: { x: snapped.x, y: snapped.y },
-      }))
+      const rawDx = (e.clientX - sess.startClientX) / zoom
+      const rawDy = (e.clientY - sess.startClientY) / zoom
+      const snappedLead = computeSmartSnap(
+        sess.leadOrig.x + rawDx,
+        sess.leadOrig.y + rawDy,
+        sess.leadOrig.width,
+        sess.leadOrig.height,
+        sess.others,
+      )
+      const appliedDx = snappedLead.x - sess.leadOrig.x
+      const appliedDy = snappedLead.y - sess.leadOrig.y
+      setGuides(snappedLead.guides)
+
+      const patchObj: Record<string, LiveGeom> = {}
+      sess.latest.clear()
+      for (const [k, orig] of sess.items.entries()) {
+        const next: LiveGeom = {
+          ...orig,
+          x: Math.round((orig.x + appliedDx) * 10) / 10,
+          y: Math.round((orig.y + appliedDy) * 10) / 10,
+        }
+        sess.latest.set(k, next)
+        patchObj[k] = next
+      }
+      setLiveOverrides((prev) => ({ ...prev, ...patchObj }))
+
+      // Deteksi bila menyeret kursi mandiri ke atas sebuah meja di Atur Denah -> tawarkan tempel otomatis!
+      let hoverAttachTid: string | null = null
+      if (sess.leadKey.startsWith('chair:')) {
+        const leadCh = chairs.find((c) => c.id === sess.leadKey.slice(6))
+        const leadNext = sess.latest.get(sess.leadKey)
+        if (leadCh && !leadCh.tableId && leadNext) {
+          const lcx = leadNext.x + leadNext.width / 2
+          const lcy = leadNext.y + leadNext.height / 2
+          for (const rt of resolvedTables) {
+            if (rt.table.locked || sess.items.has(`table:${rt.table.id}`)) continue
+            if (lcx >= rt.x - 18 && lcx <= rt.x + rt.w + 18 && lcy >= rt.y - 18 && lcy <= rt.y + rt.h + 18) {
+              hoverAttachTid = rt.table.id
+              break
+            }
+          }
+        }
+      }
+      setAttachHoverTableId(hoverAttachTid)
+      return
+    }
+
+    if (sess.kind === 'rotate') {
+      sess.moved = true
+      const pt = clientToWorld(e.clientX, e.clientY)
+      const curAngle = (Math.atan2(pt.y - sess.centerY, pt.x - sess.centerX) * 180) / Math.PI
+      const rawTarget = sess.origGeom.rotation + (curAngle - sess.startPointerAngle)
+      const snappedDeg = snapAngleWith90(rawTarget, e.shiftKey)
+      const deltaDeg = snappedDeg - sess.origGeom.rotation
+
+      const patchObj: Record<string, LiveGeom> = {}
+      sess.latest.clear()
+      const nextMain: LiveGeom = { ...sess.origGeom, rotation: snappedDeg }
+      sess.latest.set(sess.targetKey, nextMain)
+      patchObj[sess.targetKey] = nextMain
+
+      for (const child of sess.childChairs) {
+        const rotChild = rotateChildChairWithTable(child.orig, sess.centerX, sess.centerY, deltaDeg)
+        const cGeom: LiveGeom = {
+          ...child.orig,
+          x: rotChild.x,
+          y: rotChild.y,
+          rotation: rotChild.rotation,
+        }
+        const ck: SelectionKey = `chair:${child.id}`
+        sess.latest.set(ck, cGeom)
+        patchObj[ck] = cGeom
+      }
+      setLiveOverrides((prev) => ({ ...prev, ...patchObj }))
       return
     }
 
     if (sess.kind === 'resize') {
+      sess.moved = true
       const dx = (e.clientX - sess.startClientX) / zoom
       const dy = (e.clientY - sess.startClientY) / zoom
-      let nextX = sess.origX
-      let nextY = sess.origY
-      let nextW = sess.origW
-      let nextH = sess.origH
+      const minW = sess.targetKey.startsWith('chair:') ? 40 : 88
+      const minH = sess.targetKey.startsWith('chair:') ? 26 : 48
 
-      if (sess.dir.includes('e')) nextW = Math.max(80, snapToGrid(sess.origW + dx))
-      if (sess.dir.includes('s')) nextH = Math.max(48, snapToGrid(sess.origH + dy))
+      let nextX = sess.orig.x
+      let nextY = sess.orig.y
+      let nextW = sess.orig.width
+      let nextH = sess.orig.height
+
+      if (sess.dir.includes('e')) nextW = Math.max(minW, snapToGrid(sess.orig.width + dx))
+      if (sess.dir.includes('s')) nextH = Math.max(minH, snapToGrid(sess.orig.height + dy))
       if (sess.dir.includes('w')) {
-        const proposedW = Math.max(80, snapToGrid(sess.origW - dx))
-        nextX = sess.origX + (sess.origW - proposedW)
-        nextW = proposedW
+        const pw = Math.max(minW, snapToGrid(sess.orig.width - dx))
+        nextX = sess.orig.x + (sess.orig.width - pw)
+        nextW = pw
       }
       if (sess.dir.includes('n')) {
-        const proposedH = Math.max(48, snapToGrid(sess.origH - dy))
-        nextY = sess.origY + (sess.origH - proposedH)
-        nextH = proposedH
+        const ph = Math.max(minH, snapToGrid(sess.orig.height - dy))
+        nextY = sess.orig.y + (sess.orig.height - ph)
+        nextH = ph
       }
 
-      sess.curX = nextX
-      sess.curY = nextY
-      sess.curW = nextW
-      sess.curH = nextH
-      setLiveOverrides((prev) => ({
-        ...prev,
-        [`block:${sess.id}`]: { x: nextX, y: nextY, width: nextW, height: nextH },
-      }))
+      sess.cur = { ...sess.orig, x: nextX, y: nextY, width: nextW, height: nextH }
+      setLiveOverrides((prev) => ({ ...prev, [sess.targetKey]: sess.cur }))
     }
+  }
+
+  const commitGeometryMap = async (
+    beforeSnapPromise: Promise<CanvasSnapshot>,
+    map: Map<SelectionKey, LiveGeom>,
+    summary: string,
+  ) => {
+    const before = await beforeSnapPromise
+    await pushUndoSnapshot(before)
+    const tablesPatch: NonNullable<Parameters<typeof applyCanvasGeometryPatch>[0]['tables']> = []
+    const chairsPatch: NonNullable<Parameters<typeof applyCanvasGeometryPatch>[0]['chairs']> = []
+    const blocksPatch: NonNullable<Parameters<typeof applyCanvasGeometryPatch>[0]['blocks']> = []
+
+    for (const [k, g] of map.entries()) {
+      const [kind, id] = k.split(':')
+      const item = { id, x: g.x, y: g.y, width: g.width, height: g.height, rotation: g.rotation }
+      if (kind === 'table') tablesPatch.push(item)
+      else if (kind === 'chair') chairsPatch.push(item)
+      else blocksPatch.push(item)
+    }
+    await applyCanvasGeometryPatch({ tables: tablesPatch, chairs: chairsPatch, blocks: blocksPatch }, summary)
   }
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -699,190 +1399,789 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
     }
 
     if (sess.kind === 'pan') {
-      if (!sess.moved) {
-        setSelected(null)
+      if (!sess.moved) setSelectedKeys(new Set())
+      return
+    }
+
+    if (sess.kind === 'marquee') {
+      const w = clientToWorld(e.clientX, e.clientY)
+      const minX = Math.min(sess.startWorldX, w.x)
+      const maxX = Math.max(sess.startWorldX, w.x)
+      const minY = Math.min(sess.startWorldY, w.y)
+      const maxY = Math.max(sess.startWorldY, w.y)
+      setMarquee(null)
+
+      if (maxX - minX < 6 && maxY - minY < 6) {
+        if (!sess.additive) setSelectedKeys(new Set())
+        return
       }
+      const next = sess.additive ? new Set(selectedKeys) : new Set<SelectionKey>()
+      const hits = (x: number, y: number, bw: number, bh: number) =>
+        x + bw >= minX && x <= maxX && y + bh >= minY && y <= maxY
+
+      for (const t of resolvedTables) if (hits(t.x, t.y, t.w, t.h)) next.add(`table:${t.table.id}`)
+      for (const b of resolvedBlocks) if (hits(b.x, b.y, b.w, b.h)) next.add(`block:${b.block.id}`)
+      for (const c of resolvedChairs) {
+        if (!c.chair.tableId && hits(c.x, c.y, c.w, c.h)) next.add(`chair:${c.chair.id}`)
+      }
+      setSelectedKeys(next)
       return
     }
 
     if (sess.kind === 'move' && sess.moved) {
+      const attachTid = attachHoverTableId
+      setAttachHoverTableId(null)
       suppressClickRef.current = true
       setTimeout(() => {
         suppressClickRef.current = false
       }, 60)
 
-      if (sess.itemType === 'table') {
-        void updateTablePosition(sess.id, sess.curX, sess.curY)
-      } else {
-        void updateFloorBlock(sess.id, { x: sess.curX, y: sess.curY })
+      // Bila kursi mandiri dilepas tepat di atas sebuah meja -> otomatis pasang ke meja tersebut & auto-layout!
+      if (attachTid) {
+        const draggedLooseIds: string[] = []
+        for (const k of sess.items.keys()) {
+          if (k.startsWith('chair:')) {
+            const ch = chairs.find((c) => c.id === k.slice(6))
+            if (ch && !ch.tableId) draggedLooseIds.push(ch.id)
+          }
+        }
+        if (draggedLooseIds.length > 0) {
+          void (async () => {
+            const before = await sess.beforeSnapPromise
+            await pushUndoSnapshot(before)
+            setLiveOverrides({})
+            await attachChairsToTable(draggedLooseIds, attachTid, true)
+            const tb = tables.find((t) => t.id === attachTid)
+            setSelectedKeys(new Set<SelectionKey>([`table:${attachTid}`]))
+            flashCanvasFeedback(`${draggedLooseIds.length} kursi dipasang ke ${tb?.name ?? 'meja'}`)
+          })()
+          return
+        }
       }
+
+      void commitGeometryMap(sess.beforeSnapPromise, sess.latest, 'Menggeser objek di denah')
+      return
+    }
+    setAttachHoverTableId(null)
+
+    if (sess.kind === 'rotate' && sess.moved) {
+      suppressClickRef.current = true
+      setTimeout(() => {
+        suppressClickRef.current = false
+      }, 60)
+      void commitGeometryMap(sess.beforeSnapPromise, sess.latest, 'Memutar objek di denah')
       return
     }
 
-    if (sess.kind === 'resize') {
+    if (sess.kind === 'resize' && sess.moved) {
       suppressClickRef.current = true
       setTimeout(() => {
         suppressClickRef.current = false
       }, 60)
-      void updateFloorBlock(sess.id, {
-        x: sess.curX,
-        y: sess.curY,
-        width: sess.curW,
-        height: sess.curH,
-      })
+      void commitGeometryMap(sess.beforeSnapPromise, new Map([[sess.targetKey, sess.cur]]), 'Mengubah ukuran objek')
     }
   }
 
-  // Hitung pusat pandangan saat ini dalam koordinat kanvas untuk meletakkan item baru tepat di depan mata
   const getViewportWorldCenter = () => {
     const el = canvasRef.current
-    if (!el) return { x: 320, y: 240 }
-    const cx = (el.clientWidth / 2 - pan.x) / zoom
-    const cy = (el.clientHeight / 2 - pan.y) / zoom
-    return { x: snapToGrid(cx), y: snapToGrid(cy) }
+    if (!el) return { x: 400, y: 280 }
+    return {
+      x: snapToGrid((el.clientWidth / 2 - pan.x) / zoom),
+      y: snapToGrid((el.clientHeight / 2 - pan.y) / zoom),
+    }
   }
 
-  const handleQuickAddTable = async () => {
+  const handleRunBulkAdd = async (spec: Omit<BulkFloorAddSpec, 'originX' | 'originY'>) => {
+    await pushUndoSnapshot()
     const center = getViewportWorldCenter()
-    let nextNum = tables.length + 1
-    const existingNames = new Set(tables.map((t) => t.name.toLowerCase()))
-    while (existingNames.has(`meja ${nextNum}`)) nextNum++
-    const name = `Meja ${nextNum}`
-    const id = await saveTable({
-      name,
-      capacity: 10,
-      shape: 'round',
-      x: center.x - 92,
-      y: center.y - 92,
+    const res = await bulkAddSeatingElements({
+      ...spec,
+      roomId: activeRoomId,
+      originX: center.x,
+      originY: center.y,
     })
-    setTool('select')
-    setSelected({ type: 'table', id })
-    toast(`${name} ditambahkan ke denah`)
+    setUserModeOverride('atur')
+    if (res.tableId) {
+      setSelectedKeys(new Set<SelectionKey>([`table:${res.tableId}`]))
+    } else if (res.chairIds.length) {
+      setSelectedKeys(new Set(res.chairIds.map((id) => `chair:${id}` as SelectionKey)))
+    }
   }
 
-  const handleAddPresetBlock = async (preset: (typeof BLOCK_PRESETS)[number]) => {
-    setBlockMenuOpen(false)
+  const handleAddBlockElement = async (input: {
+    label: string
+    elementType: FloorElementType
+    kind: FloorBlockKind
+    width: number
+    height: number
+  }) => {
+    await pushUndoSnapshot()
     const center = getViewportWorldCenter()
     const id = await addFloorBlock({
-      label: preset.label,
-      kind: preset.kind,
-      x: center.x - preset.width / 2,
-      y: center.y - preset.height / 2,
-      width: preset.width,
-      height: preset.height,
+      ...input,
+      roomId: activeRoomId,
+      x: center.x - input.width / 2,
+      y: center.y - input.height / 2,
     })
-    setTool('select')
-    setSelected({ type: 'block', id })
-    toast(`Area "${preset.label}" ditambahkan`)
+    setUserModeOverride('atur')
+    setSelectedKeys(new Set<SelectionKey>([`block:${id}`]))
+  }
+
+  const handleToggleLockSelected = async () => {
+    if (selectedKeys.size === 0) return
+    const nextLocked = !selectionLocked
+    await pushUndoSnapshot()
+    const items = [...selectedKeys].map((k) => {
+      const [kind, id] = k.split(':') as ['table' | 'chair' | 'block', string]
+      return { kind, id }
+    })
+    await setElementsLocked(items, nextLocked)
+    flashCanvasFeedback(nextLocked ? 'Posisi objek dikunci' : 'Kunci posisi dibuka')
+  }
+
+  /**
+   * Fitur Perataan (Align), Bagi Jarak (Distribute), & Susun Grid ala Figma untuk objek terpilih.
+   * Unit meja bergerak utuh bersama kursi-kursi anaknya.
+   */
+  const handleAlignSelected = async (action: AlignAction) => {
+    if (selectedKeys.size < 2 || selectionLocked) return
+    const before = captureCanvasSnapshot()
+
+    interface UnitBox {
+      key: SelectionKey
+      minX: number
+      minY: number
+      width: number
+      height: number
+      cx: number
+      cy: number
+    }
+
+    const units: UnitBox[] = []
+    for (const k of selectedKeys) {
+      if (isKeyLocked(k)) continue
+      if (k.startsWith('table:')) {
+        const tid = k.slice(6)
+        const rt = resolvedTables.find((x) => x.table.id === tid)
+        if (!rt) continue
+        const childGeoms = resolvedChairs
+          .filter((rc) => rc.chair.tableId === tid)
+          .map((rc) => ({ x: rc.x, y: rc.y, width: rc.w, height: rc.h, rotation: rc.rot }))
+        const b = computeTableUnitBounds(
+          { x: rt.x, y: rt.y, width: rt.w, height: rt.h, rotation: rt.rot },
+          childGeoms,
+          0,
+        )
+        units.push({
+          key: k,
+          minX: b.x,
+          minY: b.y,
+          width: b.width,
+          height: b.height,
+          cx: b.x + b.width / 2,
+          cy: b.y + b.height / 2,
+        })
+      } else {
+        const g = getLiveGeomForKey(k)
+        if (!g) continue
+        units.push({
+          key: k,
+          minX: g.x,
+          minY: g.y,
+          width: g.width,
+          height: g.height,
+          cx: g.x + g.width / 2,
+          cy: g.y + g.height / 2,
+        })
+      }
+    }
+
+    if (units.length < 2) return
+
+    const groupMinX = Math.min(...units.map((u) => u.minX))
+    const groupMaxX = Math.max(...units.map((u) => u.minX + u.width))
+    const groupMinY = Math.min(...units.map((u) => u.minY))
+    const groupMaxY = Math.max(...units.map((u) => u.minY + u.height))
+    const groupCenterX = (groupMinX + groupMaxX) / 2
+    const groupCenterY = (groupMinY + groupMaxY) / 2
+
+    const deltas = new Map<SelectionKey, { dx: number; dy: number }>()
+
+    if (action === 'left') {
+      for (const u of units) deltas.set(u.key, { dx: snap8(groupMinX - u.minX), dy: 0 })
+    } else if (action === 'center_x') {
+      for (const u of units) deltas.set(u.key, { dx: snap8(groupCenterX - u.cx), dy: 0 })
+    } else if (action === 'right') {
+      for (const u of units) deltas.set(u.key, { dx: snap8(groupMaxX - (u.minX + u.width)), dy: 0 })
+    } else if (action === 'top') {
+      for (const u of units) deltas.set(u.key, { dx: 0, dy: snap8(groupMinY - u.minY) })
+    } else if (action === 'center_y') {
+      for (const u of units) deltas.set(u.key, { dx: 0, dy: snap8(groupCenterY - u.cy) })
+    } else if (action === 'bottom') {
+      for (const u of units) deltas.set(u.key, { dx: 0, dy: snap8(groupMaxY - (u.minY + u.height)) })
+    } else if (action === 'distribute_x' && units.length >= 3) {
+      const sorted = [...units].sort((a, b) => a.cx - b.cx)
+      const firstCx = sorted[0].cx
+      const lastCx = sorted[sorted.length - 1].cx
+      const step = (lastCx - firstCx) / (sorted.length - 1)
+      sorted.forEach((u, i) => {
+        deltas.set(u.key, { dx: snap8(firstCx + step * i - u.cx), dy: 0 })
+      })
+    } else if (action === 'distribute_y' && units.length >= 3) {
+      const sorted = [...units].sort((a, b) => a.cy - b.cy)
+      const firstCy = sorted[0].cy
+      const lastCy = sorted[sorted.length - 1].cy
+      const step = (lastCy - firstCy) / (sorted.length - 1)
+      sorted.forEach((u, i) => {
+        deltas.set(u.key, { dx: 0, dy: snap8(firstCy + step * i - u.cy) })
+      })
+    } else if (action === 'tidy_grid') {
+      const cols = Math.ceil(Math.sqrt(units.length))
+      const maxW = Math.max(...units.map((u) => u.width))
+      const maxH = Math.max(...units.map((u) => u.height))
+      const gap = 32
+      const sorted = [...units].sort((a, b) =>
+        Math.abs(a.minY - b.minY) > maxH * 0.6 ? a.minY - b.minY : a.minX - b.minX,
+      )
+      sorted.forEach((u, idx) => {
+        const col = idx % cols
+        const row = Math.floor(idx / cols)
+        const targetCx = groupMinX + col * (maxW + gap) + maxW / 2
+        const targetCy = groupMinY + row * (maxH + gap) + maxH / 2
+        deltas.set(u.key, { dx: snap8(targetCx - u.cx), dy: snap8(targetCy - u.cy) })
+      })
+    }
+
+    const patchMap = new Map<SelectionKey, LiveGeom>()
+    for (const [k, { dx, dy }] of deltas.entries()) {
+      if (dx === 0 && dy === 0) continue
+      const g = getLiveGeomForKey(k)
+      if (!g) continue
+      patchMap.set(k, { ...g, x: Math.round((g.x + dx) * 10) / 10, y: Math.round((g.y + dy) * 10) / 10 })
+      if (k.startsWith('table:')) {
+        const tid = k.slice(6)
+        for (const rc of resolvedChairs) {
+          if (rc.chair.tableId === tid) {
+            patchMap.set(`chair:${rc.chair.id}`, {
+              x: Math.round((rc.x + dx) * 10) / 10,
+              y: Math.round((rc.y + dy) * 10) / 10,
+              width: rc.w,
+              height: rc.h,
+              rotation: rc.rot,
+            })
+          }
+        }
+      }
+    }
+
+    if (patchMap.size > 0) {
+      await commitGeometryMap(before, patchMap, 'Meratakan posisi objek denah')
+    }
+  }
+
+  const handleToggleOrientation90 = async () => {
+    if (selectedKeys.size === 0 || selectionLocked) return
+    const before = captureCanvasSnapshot()
+    const map = new Map<SelectionKey, LiveGeom>()
+
+    for (const k of selectedKeys) {
+      if (isKeyLocked(k)) continue
+      const g = getLiveGeomForKey(k)
+      if (!g) continue
+
+      const [kind, id] = k.split(':')
+      const cx = g.x + g.width / 2
+      const cy = g.y + g.height / 2
+
+      if (kind === 'block') {
+        const nextW = g.height
+        const nextH = g.width
+        map.set(k, {
+          x: snapToGrid(cx - nextW / 2),
+          y: snapToGrid(cy - nextH / 2),
+          width: nextW,
+          height: nextH,
+          rotation: g.rotation,
+        })
+      } else if (kind === 'table') {
+        const nextRot = normalizeAngle(Math.round((g.rotation + 90) / 90) * 90)
+        const delta = nextRot - g.rotation
+        map.set(k, { ...g, rotation: nextRot })
+        for (const rc of resolvedChairs) {
+          if (rc.chair.tableId === id) {
+            const canon = canonicalizeChairGeometry({
+              x: rc.x,
+              y: rc.y,
+              width: rc.w,
+              height: rc.h,
+              rotation: rc.rot,
+            })
+            const rotC = rotateChildChairWithTable(canon, cx, cy, delta)
+            map.set(`chair:${rc.chair.id}`, {
+              x: rotC.x,
+              y: rotC.y,
+              width: canon.width,
+              height: canon.height,
+              rotation: rotC.rotation,
+            })
+          }
+        }
+      } else if (kind === 'chair') {
+        const canon = canonicalizeChairGeometry(g)
+        const ccx = canon.x + canon.width / 2
+        const ccy = canon.y + canon.height / 2
+        map.set(k, {
+          x: Math.round((ccx - canon.width / 2) * 10) / 10,
+          y: Math.round((ccy - canon.height / 2) * 10) / 10,
+          width: canon.width,
+          height: canon.height,
+          rotation: normalizeAngle(Math.round((canon.rotation + 90) / 90) * 90),
+        })
+      }
+    }
+
+    if (map.size > 0) {
+      await commitGeometryMap(before, map, 'Putar orientasi 90°')
+      flashCanvasFeedback('Diputar 90°')
+    }
+  }
+
+  /**
+   * Pembalikan Cermin (Flip Horizontal Kiri <-> Kanan & Flip Vertikal Atas <-> Bawah)
+   * Bekerja mulus untuk Kursi Panjang, Kursi Biasa, Meja beserta Kursinya, Fasilitas, maupun Multi-Select!
+   */
+  const handleFlipSelected = async (axis: 'horizontal' | 'vertical') => {
+    const unlockedKeys = [...selectedKeys].filter((k) => !isKeyLocked(k))
+    if (unlockedKeys.length === 0) return
+
+    const before = captureCanvasSnapshot()
+    const map = new Map<SelectionKey, LiveGeom>()
+    const selectedTableSet = new Set(
+      unlockedKeys.filter((k) => k.startsWith('table:')).map((k) => k.slice(6)),
+    )
+
+    // Hitung titik pusat pencerminan grup saat multi-select
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    for (const k of unlockedKeys) {
+      if (k.startsWith('table:')) {
+        const tid = k.slice(6)
+        const rt = resolvedTables.find((x) => x.table.id === tid)
+        if (!rt) continue
+        const childGeoms = resolvedChairs
+          .filter((rc) => rc.chair.tableId === tid)
+          .map((rc) => ({ x: rc.x, y: rc.y, width: rc.w, height: rc.h, rotation: rc.rot }))
+        const b = computeTableUnitBounds(
+          { x: rt.x, y: rt.y, width: rt.w, height: rt.h, rotation: rt.rot },
+          childGeoms,
+          0,
+        )
+        minX = Math.min(minX, b.x)
+        minY = Math.min(minY, b.y)
+        maxX = Math.max(maxX, b.x + b.width)
+        maxY = Math.max(maxY, b.y + b.height)
+      } else {
+        const g = getLiveGeomForKey(k)
+        if (!g) continue
+        minX = Math.min(minX, g.x)
+        minY = Math.min(minY, g.y)
+        maxX = Math.max(maxX, g.x + g.width)
+        maxY = Math.max(maxY, g.y + g.height)
+      }
+    }
+    const groupCx = (minX + maxX) / 2
+    const groupCy = (minY + maxY) / 2
+    const isMulti = unlockedKeys.length > 1
+
+    for (const k of unlockedKeys) {
+      const g = getLiveGeomForKey(k)
+      if (!g) continue
+      const [kind, id] = k.split(':')
+
+      if (kind === 'chair') {
+        const chObj = chairs.find((c) => c.id === id)
+        if (chObj?.tableId && selectedTableSet.has(chObj.tableId)) continue
+        const canon = canonicalizeChairGeometry(g)
+        const ccx = canon.x + canon.width / 2
+        const ccy = canon.y + canon.height / 2
+        const nextCx = isMulti && axis === 'horizontal' ? 2 * groupCx - ccx : ccx
+        const nextCy = isMulti && axis === 'vertical' ? 2 * groupCy - ccy : ccy
+        const nextRot = flipAngle(canon.rotation, axis, !isMulti)
+        map.set(k, {
+          x: Math.round((nextCx - canon.width / 2) * 10) / 10,
+          y: Math.round((nextCy - canon.height / 2) * 10) / 10,
+          width: canon.width,
+          height: canon.height,
+          rotation: nextRot,
+        })
+      } else if (kind === 'table') {
+        const tcx = g.x + g.width / 2
+        const tcy = g.y + g.height / 2
+        const pivotX = isMulti ? groupCx : tcx
+        const pivotY = isMulti ? groupCy : tcy
+        const nextTcx = axis === 'horizontal' ? 2 * pivotX - tcx : tcx
+        const nextTcy = axis === 'vertical' ? 2 * pivotY - tcy : tcy
+        const nextTableRot = flipAngle(g.rotation, axis, false)
+        map.set(k, {
+          x: Math.round((nextTcx - g.width / 2) * 10) / 10,
+          y: Math.round((nextTcy - g.height / 2) * 10) / 10,
+          width: g.width,
+          height: g.height,
+          rotation: nextTableRot,
+        })
+
+        for (const rc of resolvedChairs) {
+          if (rc.chair.tableId !== id) continue
+          const canon = canonicalizeChairGeometry({
+            x: rc.x,
+            y: rc.y,
+            width: rc.w,
+            height: rc.h,
+            rotation: rc.rot,
+          })
+          const ccx = canon.x + canon.width / 2
+          const ccy = canon.y + canon.height / 2
+          const nextCcx = axis === 'horizontal' ? 2 * pivotX - ccx : ccx
+          const nextCcy = axis === 'vertical' ? 2 * pivotY - ccy : ccy
+          const nextChairRot = flipAngle(canon.rotation, axis, false)
+          map.set(`chair:${rc.chair.id}`, {
+            x: Math.round((nextCcx - canon.width / 2) * 10) / 10,
+            y: Math.round((nextCcy - canon.height / 2) * 10) / 10,
+            width: canon.width,
+            height: canon.height,
+            rotation: nextChairRot,
+          })
+        }
+      } else if (kind === 'block') {
+        const bcx = g.x + g.width / 2
+        const bcy = g.y + g.height / 2
+        const nextBcx = isMulti && axis === 'horizontal' ? 2 * groupCx - bcx : bcx
+        const nextBcy = isMulti && axis === 'vertical' ? 2 * groupCy - bcy : bcy
+        const nextBlockRot = flipAngle(g.rotation, axis, !isMulti && g.rotation % 180 !== 0)
+        map.set(k, {
+          x: Math.round((nextBcx - g.width / 2) * 10) / 10,
+          y: Math.round((nextBcy - g.height / 2) * 10) / 10,
+          width: g.width,
+          height: g.height,
+          rotation: nextBlockRot,
+        })
+      }
+    }
+
+    if (map.size > 0) {
+      const label = axis === 'horizontal' ? 'Dibalik secara horizontal (Kiri ↔ Kanan)' : 'Dibalik secara vertikal (Atas ↕ Bawah)'
+      await commitGeometryMap(before, map, label)
+      flashCanvasFeedback(label)
+    }
+  }
+
+  const handleDeleteSelected = async () => {
+    if (selectedKeys.size === 0 || selectionLocked) return
+    await pushUndoSnapshot()
+    const keys = [...selectedKeys].filter((k) => !isKeyLocked(k))
+    setSelectedKeys(new Set())
+    for (const k of keys) {
+      const [kind, id] = k.split(':')
+      if (kind === 'table') await deleteTable(id)
+      else if (kind === 'chair') await deleteChair(id)
+      else if (kind === 'block') await deleteFloorBlock(id)
+    }
   }
 
   const handleDuplicateTable = async (t: SeatTable) => {
-    const resolved = resolvedTables.find((r) => r.table.id === t.id)
-    const id = await saveTable({
-      name: `${t.name} (Salinan)`,
-      capacity: t.capacity,
-      shape: t.shape ?? 'round',
-      x: (resolved?.x ?? 160) + 48,
-      y: (resolved?.y ?? 160) + 48,
+    await pushUndoSnapshot()
+    const res = await bulkAddSeatingElements({
+      includeTable: true,
+      tableName: `${t.name} (2)`,
+      tableShape: t.shape,
+      chairCount: t.capacity,
+      roomId: activeRoomId,
+      originX: t.x + t.width / 2 + 48,
+      originY: t.y + t.height / 2 + 48,
+      rotation: t.rotation,
     })
-    setSelected({ type: 'table', id })
-    toast(`Meja "${t.name}" diduplikasi`)
+    if (res.tableId) setSelectedKeys(new Set<SelectionKey>([`table:${res.tableId}`]))
   }
 
   const handleDuplicateBlock = async (b: FloorBlock) => {
+    await pushUndoSnapshot()
     const id = await addFloorBlock({
       label: b.label,
+      elementType: b.elementType,
       kind: b.kind,
+      roomId: activeRoomId,
       x: b.x + 32,
       y: b.y + 32,
       width: b.width,
       height: b.height,
+      rotation: b.rotation,
     })
-    setSelected({ type: 'block', id })
-    toast(`Area "${b.label}" diduplikasi`)
+    setSelectedKeys(new Set<SelectionKey>([`block:${id}`]))
   }
 
-  const handleDeleteBlock = async (b: FloorBlock) => {
-    setSelected(null)
-    await deleteFloorBlock(b.id)
-    toast(`Area "${b.label}" dihapus`, {
-      label: 'Batalkan',
-      run: async () => {
-        const restoredId = await addFloorBlock({
-          label: b.label,
-          kind: b.kind,
-          x: b.x,
-          y: b.y,
-          width: b.width,
-          height: b.height,
+  const handleDropGuestOnTable = useCallback(
+    async (guest: Guest, tableId: string) => {
+      const tb = tables.find((t) => t.id === tableId)
+      const m = tableMetrics.get(tableId)
+      if (m && m.freeChairCount === 0 && guest.tableId !== tableId) {
+        flashCanvasFeedback(`${tb?.name ?? 'Meja'} sudah penuh — pilih kursi merah atau tukar kursi`)
+        return
+      }
+      await pushUndoSnapshot()
+      await assignGuest(guest.id, tableId)
+      setSelectedKeys(new Set<SelectionKey>([`table:${tableId}`]))
+      flashCanvasFeedback(`${fullName(guest)} ditempatkan di ${tb?.name ?? 'meja'}`)
+    },
+    [tables, tableMetrics, pushUndoSnapshot, flashCanvasFeedback],
+  )
+
+  const handleDropGuestOnChair = useCallback(
+    async (guest: Guest, chairId: string, fromChairId?: string) => {
+      await pushUndoSnapshot()
+      const res = fromChairId
+        ? await moveSingleGuestSeat(guest.id, fromChairId, chairId)
+        : await moveOrSwapGuestChair(guest.id, chairId)
+      if (res.status === 'occupied') {
+        undoStackRef.current.past.pop()
+        syncHistoryCounts()
+        flashCanvasFeedback(`Kursi sudah ditempati oleh ${res.occupiedBy}`)
+        return
+      }
+      if (res.status === 'placed_table') {
+        const tb = tables.find((t) => t.id === res.tableId)
+        setSelectedKeys(new Set<SelectionKey>([`table:${res.tableId}`]))
+        flashCanvasFeedback(`${fullName(guest)} ditempatkan di kursi kosong ${tb?.name ?? 'meja'}`)
+        return
+      }
+      const ch = chairs.find((c) => c.id === chairId)
+      setSelectedKeys(new Set<SelectionKey>([`chair:${chairId}`]))
+      if (res.status === 'swapped') {
+        flashCanvasFeedback(`Kursi ${fullName(guest)} ditukar dengan ${res.swappedWith}`)
+      } else if (res.status === 'reassigned_red') {
+        flashCanvasFeedback(`Kursi merah ${ch?.label ?? ''} dialihkan ke ${fullName(guest)}`)
+      } else {
+        flashCanvasFeedback(`${fullName(guest)} ditempatkan di ${ch?.label ?? 'kursi'}`)
+      }
+    },
+    [chairs, tables, pushUndoSnapshot, flashCanvasFeedback],
+  )
+
+  /**
+   * Resolusi target drop tamu yang akurat & jujur terhadap kondisi kursi/meja di titik kursor/jari.
+   * Bila menyeret 1 kursi dari rombongan (`fromChairId`), melepaskan di kursi lain memindahkan 1 kursi itu saja,
+   * sedangkan melepaskan di permukaan meja memindahkan seluruh rombongan ke meja tersebut.
+   */
+  const resolveGuestDropTarget = useCallback(
+    (clientX: number, clientY: number, guest: Guest, fromChairId?: string): DraggingGuestState['target'] => {
+      const els = document.elementsFromPoint(clientX, clientY)
+      const seatMeta = fromChairId ? partySeatMetaByChair.get(fromChairId) : undefined
+      const singlePrefix =
+        seatMeta && seatMeta.total > 1 ? `Kursi #${seatMeta.index} → ` : ''
+
+      for (const el of els) {
+        if ((el as HTMLElement).closest?.('aside')) return null
+
+        const chairNode = (el as HTMLElement).closest?.('[data-chair-id]') as HTMLElement | null
+        if (chairNode?.dataset.chairId) {
+          const ch = chairs.find((c) => c.id === chairNode.dataset.chairId)
+          if (!ch) continue
+          if (fromChairId && ch.id === fromChairId) return null
+          if (!ch.guestId || ch.guestId === guest.id) {
+            return { kind: 'chair_place', chairId: ch.id, label: `${singlePrefix}${ch.label}` }
+          }
+          const owner = guestById.get(ch.guestId)
+          if (!owner || owner.attendanceStatus === 'tidak_hadir') {
+            return { kind: 'chair_red', chairId: ch.id, label: `${singlePrefix}Alihkan Kursi Merah ${ch.label}` }
+          }
+          if (guest.chairIds.length > 0 || fromChairId) {
+            return { kind: 'chair_swap', chairId: ch.id, label: `${singlePrefix}Tukar dgn ${owner.name}` }
+          }
+          if (ch.tableId) {
+            const tm = tableMetrics.get(ch.tableId)
+            const tb = tables.find((t) => t.id === ch.tableId)
+            if (tm && tm.freeChairCount > 0) {
+              return {
+                kind: 'table_place',
+                tableId: ch.tableId,
+                label: `${tb?.name ?? 'Meja'} (sisa ${tm.freeChairCount} kursi)`,
+              }
+            }
+          }
+          return { kind: 'blocked', chairId: ch.id, label: `${ch.label} terisi (${owner.name})` }
+        }
+
+        const tableNode = (el as HTMLElement).closest?.('[data-table-id]') as HTMLElement | null
+        if (tableNode?.dataset.tableId) {
+          const tid = tableNode.dataset.tableId
+          const tb = tables.find((t) => t.id === tid)
+          const tm = tableMetrics.get(tid)
+          const free = tm?.freeChairCount ?? 0
+          if (free > 0 || guest.tableId === tid) {
+            const bundleNote = guest.peopleInvited > 1 ? `Rombongan (${guest.peopleInvited}) → ` : ''
+            return {
+              kind: 'table_place',
+              tableId: tid,
+              label: `${bundleNote}${tb?.name ?? 'Meja'} (${free} kosong)`,
+            }
+          }
+          return { kind: 'blocked', tableId: tid, label: `${tb?.name ?? 'Meja'} sudah penuh` }
+        }
+      }
+      return null
+    },
+    [chairs, tables, guestById, tableMetrics, partySeatMetaByChair],
+  )
+
+  const startGuestDrag = useCallback(
+    (guest: Guest, startClientX: number, startClientY: number) => {
+      setMovingGuest(null)
+      setDraggingGuest({
+        guest,
+        clientX: startClientX,
+        clientY: startClientY,
+        target: resolveGuestDropTarget(startClientX, startClientY, guest),
+      })
+    },
+    [resolveGuestDropTarget],
+  )
+
+  const startSeatDrag = useCallback(
+    (guest: Guest, fromChairId: string, startClientX: number, startClientY: number) => {
+      setMovingGuest(null)
+      setDraggingGuest({
+        guest,
+        fromChairId,
+        clientX: startClientX,
+        clientY: startClientY,
+        target: resolveGuestDropTarget(startClientX, startClientY, guest, fromChairId),
+      })
+    },
+    [resolveGuestDropTarget],
+  )
+
+  useEffect(() => {
+    if (!draggingGuest) return
+    const activeGuest = draggingGuest.guest
+    const activeFromChair = draggingGuest.fromChairId
+
+    const onMove = (ev: PointerEvent) => {
+      setDraggingGuest({
+        guest: activeGuest,
+        fromChairId: activeFromChair,
+        clientX: ev.clientX,
+        clientY: ev.clientY,
+        target: resolveGuestDropTarget(ev.clientX, ev.clientY, activeGuest, activeFromChair),
+      })
+    }
+
+    const onUp = (ev: PointerEvent) => {
+      const target = resolveGuestDropTarget(ev.clientX, ev.clientY, activeGuest, activeFromChair)
+      setDraggingGuest(null)
+      if (!target || target.kind === 'blocked') {
+        if (target?.kind === 'blocked') flashCanvasFeedback(target.label)
+        return
+      }
+      if (target.kind === 'table_place') {
+        void handleDropGuestOnTable(activeGuest, target.tableId)
+      } else {
+        void handleDropGuestOnChair(activeGuest, target.chairId, activeFromChair)
+      }
+    }
+
+    const onCancel = () => setDraggingGuest(null)
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+    }
+  }, [draggingGuest, resolveGuestDropTarget, handleDropGuestOnTable, handleDropGuestOnChair, flashCanvasFeedback])
+
+  const handleChairClick = async (chair: Chair) => {
+    if (movingGuest) {
+      const scope = movingGuest
+      setMovingGuest(null)
+      if (scope.scope === 'single_seat') {
+        await handleDropGuestOnChair(scope.guest, chair.id, scope.fromChairId)
+      } else {
+        await handleDropGuestOnChair(scope.guest, chair.id)
+      }
+      return
+    }
+    if (pantauMode) {
+      setSelectedKeys(new Set<SelectionKey>([`chair:${chair.id}`]))
+      return
+    }
+
+    if (chair.tableId) {
+      setSelectedKeys(new Set<SelectionKey>([`table:${chair.tableId}`]))
+    } else {
+      setSelectedKeys(new Set<SelectionKey>([`chair:${chair.id}`]))
+    }
+  }
+
+  const focusGuestOnCanvas = useCallback(
+    (g: Guest) => {
+      const el = canvasRef.current
+      const cid = g.chairIds[0]
+      const ch = cid ? allChairs.find((c) => c.id === cid) : undefined
+      const tb = g.tableId ? allTables.find((t) => t.id === g.tableId) : undefined
+      const targetRoom = ch?.roomId || tb?.roomId || DEFAULT_ROOM_ID
+      if (targetRoom !== activeRoomId) {
+        setSelectedRoomId(targetRoom)
+      }
+      const tx = ch ? ch.x + ch.width / 2 : tb ? tb.x + tb.width / 2 : null
+      const ty = ch ? ch.y + ch.height / 2 : tb ? tb.y + tb.height / 2 : null
+      if (ch) setSelectedKeys(new Set<SelectionKey>([`chair:${ch.id}`]))
+      else if (tb) setSelectedKeys(new Set<SelectionKey>([`table:${tb.id}`]))
+      if (el && tx !== null && ty !== null) {
+        const leftW = guestDrawerOpen ? 316 : 0
+        const availW = Math.max(260, el.clientWidth - leftW - 332)
+        const nextZoom = Math.max(zoom, 1.05)
+        setZoom(nextZoom)
+        setPan({
+          x: Math.round(leftW + availW / 2 - tx * nextZoom),
+          y: Math.round(el.clientHeight / 2 - ty * nextZoom),
         })
-        setSelected({ type: 'block', id: restoredId })
-      },
-    })
-  }
-
-  const handleDropGuestOnTable = async (guest: Guest, tableId: string) => {
-    const target = tables.find((t) => t.id === tableId)
-    if (!target) return
-    const prev = guest.tableId
-    const m = tableMetrics.get(tableId)
-    const afterOver = (m?.planned ?? 0) + guest.peopleInvited - target.capacity
-    await assignGuest(guest.id, tableId)
-    toast(
-      afterOver > 0
-        ? `${fullName(guest)} masuk ke ${target.name} (Kelebihan +${afterOver} kursi)`
-        : `${fullName(guest)} ditempatkan di ${target.name}`,
-      {
-        label: 'Batalkan',
-        run: () => assignGuest(guest.id, prev),
-      },
-    )
-  }
-
-  const selectedTable = selected?.type === 'table' ? tables.find((t) => t.id === selected.id) ?? null : null
-  const selectedBlock = selected?.type === 'block' ? blocks.find((b) => b.id === selected.id) ?? null : null
-
-  const inspectTarget: InspectTarget | null = useMemo(() => {
-    if (!inspectingTableId) return null
-    if (inspectingTableId === 'unassigned') {
-      let uArr = 0
-      let uExp = 0
-      for (const g of unassignedGuests) {
-        const a = stats.arrivedByGuest.get(g.id) ?? 0
-        uArr += a
-        uExp += Math.max(0, g.peopleInvited - a)
       }
-      return {
-        table: null,
-        guests: unassignedGuests,
-        plannedPeople: unassignedPeople,
-        arrivedPeople: uArr,
-        stillExpected: uExp,
-      }
-    }
-    const tb = tables.find((t) => t.id === inspectingTableId)
-    if (!tb) return null
-    const m = tableMetrics.get(tb.id)
-    return {
-      table: tb,
-      guests: m?.guests ?? [],
-      plannedPeople: m?.planned ?? 0,
-      arrivedPeople: m?.arrived ?? 0,
-      stillExpected: m?.stillExpected ?? 0,
-    }
-  }, [inspectingTableId, tables, tableMetrics, unassignedGuests, unassignedPeople, stats.arrivedByGuest])
+    },
+    [allChairs, allTables, activeRoomId, guestDrawerOpen, zoom],
+  )
 
-  // Skala otomatis untuk pencetakan satu lembar utuh
+  const singleKey = selectedKeys.size === 1 ? [...selectedKeys][0] : null
+  const selectedTable =
+    singleKey?.startsWith('table:') ? (tables.find((t) => t.id === singleKey.slice(6)) ?? null) : null
+  const selectedChair =
+    singleKey?.startsWith('chair:') ? (chairs.find((c) => c.id === singleKey.slice(6)) ?? null) : null
+  const selectedChairGuest = selectedChair?.guestId ? guestById.get(selectedChair.guestId) : undefined
+  const selectedBlock =
+    singleKey?.startsWith('block:') ? (blocks.find((b) => b.id === singleKey.slice(6)) ?? null) : null
+
+  // Rombongan aktif yang sedang disorot bersama-sama (HANYA bila sakelar Relasi Rombongan dinyalakan; default: mati)
+  const activePartyGuestId = showPartyRelations ? (hoveredPartyGuestId ?? selectedChairGuest?.id ?? null) : null
+  const activePartyConnectorPoints = useMemo(() => {
+    if (!pantauMode || !showPartyRelations || !activePartyGuestId) return []
+    const g = guestById.get(activePartyGuestId)
+    if (!g || g.chairIds.length < 2) return []
+    const pts: { x: number; y: number }[] = []
+    for (const cid of g.chairIds) {
+      const rc = resolvedChairs.find((c) => c.chair.id === cid)
+      if (rc) pts.push({ x: rc.x + rc.w / 2, y: rc.y + rc.h / 2 })
+    }
+    return pts.length >= 2 ? pts : []
+  }, [pantauMode, showPartyRelations, activePartyGuestId, guestById, resolvedChairs])
+
   const printScale = Math.min(1, 960 / Math.max(1, roomBounds.width), 620 / Math.max(1, roomBounds.height))
   const printVars = {
     '--print-tx': `${-roomBounds.minX * printScale}px`,
     '--print-ty': `${-roomBounds.minY * printScale}px`,
     '--print-scale': String(printScale),
   } as React.CSSProperties
-
-  const hoveredDropTable = draggingGuest?.hoverTableId
-    ? tables.find((t) => t.id === draggingGuest.hoverTableId)
-    : undefined
 
   return (
     <div className="print-unlock flex h-full min-h-0 flex-col gap-2">
@@ -891,175 +2190,716 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
         <div className="flex items-baseline justify-between gap-4">
           <div>
             <h1 className="font-display text-2xl font-bold text-ink">{wedding?.name ?? DEFAULT_WEDDING_NAME}</h1>
-            <p className="text-sm text-mute">{wedding ? formatDate(wedding.date) : ''}</p>
+            <p className="text-sm text-mute">{wedding?.date ? formatDate(wedding.date) : ''}</p>
           </div>
           <p className="text-right text-xs font-semibold tabular-nums text-ink">
-            Denah Ruangan ({boardMode === 'rencana' ? 'Mode Rencana' : 'Mode Kehadiran'}) · Dicetak{' '}
-            {new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}
+            Denah Ruangan · Dicetak {new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}
           </p>
         </div>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs font-semibold tabular-nums text-ink">
-            Meja: {tables.length} ({seatedPeople} / {totalCapacity} kursi terjadwal) · Hadir: {stats.totalArrived} / {stats.totalInvited} orang
+            Meja: {tables.length} · Kursi: {occupiedSeatUnits} / {totalSeatUnits}
           </p>
-          <SeatLegend mode={boardMode} />
+          <SeatLegend mode={boardMode} seatedTrackingEnabled={seatedTrackingEnabled} />
         </div>
       </div>
 
-      {/* KANVAS INFINITE ALA FIGMA */}
+      {/* BILAH KONTROL DENAH ALA FIGMA (Grid 3 Kolom Stabil: TIDAK PERNAH BERGESER 1 PIKSEL PUN) */}
+      <div className="no-print grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-2xl border border-line bg-surface px-2.5 shadow-soft">
+        {/* Kolom Kiri: Pemilih Lantai / Ruangan ala Figma Pages (Dropdown Kompak — Tidak Pernah Tumpang Tindih walau >10 Lantai!) */}
+        <div className="relative flex min-w-0 items-center gap-1.5 justify-self-start">
+          {/* Pemilih Lantai / Ruangan ala Figma Pages */}
+          <div className="relative">
+            <button
+              type="button"
+              aria-expanded={roomMenuOpen}
+              onClick={() => {
+                setRoomMenuOpen((v) => !v)
+                setOverflowOpen(false)
+              }}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
+                roomMenuOpen
+                  ? 'border-primary-solid bg-primary-bg text-primary-text'
+                  : 'border-line bg-canvas text-ink hover:bg-subtle'
+              }`}
+            >
+              <Layers size={14} className="shrink-0 text-primary-text" aria-hidden />
+              <span className="max-w-[7.5rem] truncate">{activeRoom?.name ?? 'Lantai 1'}</span>
+              {rooms.length > 1 && (
+                <span className="rounded-full bg-subtle px-1.5 py-0.2 text-[10px] font-extrabold tabular-nums text-mute">
+                  {rooms.findIndex((r) => r.id === activeRoomId) + 1}/{rooms.length}
+                </span>
+              )}
+              <ChevronDown size={13} className="shrink-0 text-mute" aria-hidden />
+            </button>
+
+            {/* Popover Vertikal Daftar Lantai / Ruangan ala Figma Pages */}
+            {roomMenuOpen && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                onWheel={(e) => e.stopPropagation()}
+                className="animate-pop absolute left-0 top-11 z-50 flex w-72 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-soft"
+              >
+                <div className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
+                  <span className="text-xs font-extrabold text-ink">
+                    Lantai & Ruangan ({rooms.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setRoomMenuOpen(false)}
+                    className="rounded-lg p-1 text-mute hover:bg-subtle hover:text-ink"
+                    aria-label="Tutup daftar ruangan"
+                  >
+                    <X size={14} aria-hidden />
+                  </button>
+                </div>
+
+                <div className="max-h-64 space-y-1 overflow-y-auto p-2 [overscroll-behavior:contain]">
+                  {rooms.map((rm) => {
+                    const isCurrent = rm.id === activeRoomId
+                    const isRenaming = renamingRoomId === rm.id
+                    const isConfirmDeleting = confirmDeleteRoomId === rm.id
+                    const rTableCount = allTables.filter((t) => (t.roomId || DEFAULT_ROOM_ID) === rm.id).length
+                    const rChairCount = allChairs.filter((c) => (c.roomId || DEFAULT_ROOM_ID) === rm.id).length
+
+                    if (isRenaming) {
+                      return (
+                        <form
+                          key={rm.id}
+                          onSubmit={async (e) => {
+                            e.preventDefault()
+                            if (roomNameDraft.trim()) await renameFloorRoom(rm.id, roomNameDraft)
+                            setRenamingRoomId(null)
+                          }}
+                          className="flex items-center gap-1.5 rounded-xl border border-primary-solid bg-primary-bg/25 p-1.5"
+                        >
+                          <input
+                            type="text"
+                            autoFocus
+                            value={roomNameDraft}
+                            onChange={(e) => setRoomNameDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') setRenamingRoomId(null)
+                            }}
+                            aria-label="Nama lantai atau ruangan"
+                            className="h-7 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 text-xs font-bold text-ink outline-none"
+                          />
+                          <button
+                            type="submit"
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary-solid text-white"
+                            aria-label="Simpan nama ruangan"
+                          >
+                            <Check size={13} aria-hidden />
+                          </button>
+                        </form>
+                      )
+                    }
+
+                    if (isConfirmDeleting) {
+                      return (
+                        <div
+                          key={rm.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-warn-text/45 bg-warn-bg px-2.5 py-2 text-xs font-bold text-warn-text"
+                        >
+                          <span className="truncate">Hapus {rm.name}?</span>
+                          <div className="flex shrink-0 gap-1">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setConfirmDeleteRoomId(null)
+                                await pushUndoSnapshot()
+                                const nextId = await deleteFloorRoom(rm.id)
+                                setSelectedRoomId(nextId)
+                                setSelectedKeys(new Set())
+                              }}
+                              className="rounded-lg bg-warn-text px-2 py-1 text-[11px] text-white"
+                            >
+                              Ya
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteRoomId(null)}
+                              className="rounded-lg bg-surface px-2 py-1 text-[11px] text-ink"
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    }
+
+                    return (
+                      <div
+                        key={rm.id}
+                        className={`flex items-center justify-between gap-1 rounded-xl px-2.5 py-1.5 transition-colors ${
+                          isCurrent
+                            ? 'bg-primary-bg text-primary-text'
+                            : 'text-ink hover:bg-subtle'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedRoomId(rm.id)
+                            setSelectedKeys(new Set())
+                            setConfirmDeleteRoomId(null)
+                            setRoomMenuOpen(false)
+                          }}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <p className="truncate text-xs font-extrabold">{rm.name}</p>
+                          <p className="text-[10px] font-semibold text-mute tabular-nums">
+                            {rTableCount} meja · {rChairCount} kursi
+                          </p>
+                        </button>
+
+                        {!pantauMode && (
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRoomNameDraft(rm.name)
+                                setRenamingRoomId(rm.id)
+                              }}
+                              title="Ubah nama"
+                              aria-label={`Ubah nama ${rm.name}`}
+                              className="flex h-7 w-7 items-center justify-center rounded-lg text-mute hover:bg-surface hover:text-ink"
+                            >
+                              <Pencil size={12} aria-hidden />
+                            </button>
+                            {rooms.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteRoomId(rm.id)}
+                                title="Hapus ruangan"
+                                aria-label={`Hapus ${rm.name}`}
+                                className="flex h-7 w-7 items-center justify-center rounded-lg text-mute hover:bg-warn-bg hover:text-warn-text"
+                              >
+                                <Trash2 size={12} aria-hidden />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+
+                {!pantauMode && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault()
+                      await pushUndoSnapshot()
+                      const id = await addFloorRoom(newRoomNameDraft.trim() || undefined)
+                      setNewRoomNameDraft('')
+                      setSelectedRoomId(id)
+                      setSelectedKeys(new Set())
+                      setRoomMenuOpen(false)
+                    }}
+                    className="flex items-center gap-1.5 border-t border-line bg-subtle/50 p-2.5"
+                  >
+                    <input
+                      type="text"
+                      value={newRoomNameDraft}
+                      onChange={(e) => setNewRoomNameDraft(e.target.value)}
+                      placeholder="Nama baru (mis. Lantai 2, VIP)…"
+                      className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2.5 text-xs font-semibold text-ink outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-primary-solid px-2.5 text-xs font-bold text-white"
+                    >
+                      <Plus size={13} aria-hidden /> Tambah
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+          </div>
+
+          {pantauMode && (
+            <>
+              <button
+                type="button"
+                aria-pressed={guestDrawerOpen}
+                onClick={() => setGuestDrawerOpen((o) => !o)}
+                className={`inline-flex h-9 shrink-0 select-none items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition-colors ${
+                  guestDrawerOpen
+                    ? 'border-primary-solid bg-primary-bg text-primary-text'
+                    : 'border-line bg-canvas text-ink hover:bg-subtle'
+                }`}
+              >
+                <Users size={13} aria-hidden />
+                <span>Tamu</span>
+                {arrivedUnseatedGuestsCount > 0 && (
+                  <span className="rounded-full bg-warn-bg px-1.5 py-0.5 text-[10px] font-extrabold leading-none tabular-nums text-warn-text">
+                    {arrivedUnseatedGuestsCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={showPartyRelations}
+                onClick={() => {
+                  setShowPartyRelations((v) => !v)
+                  setHoveredPartyGuestId(null)
+                }}
+                title="Tampilkan / sembunyikan nomor urutan & garis penghubung anggota rombongan (default: mati)"
+                className={`inline-flex h-9 shrink-0 select-none items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition-colors ${
+                  showPartyRelations
+                    ? 'border-primary-solid bg-primary-solid text-white'
+                    : 'border-line bg-canvas text-mute hover:bg-subtle hover:text-ink'
+                }`}
+              >
+                <Sparkles size={12} aria-hidden />
+                <span className="hidden sm:inline">Relasi Grup</span>
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* Kolom Tengah (TERKUNCI MATI DI TENGAH) */}
+        <div
+          className="inline-flex shrink-0 items-center gap-0.5 justify-self-center rounded-xl bg-subtle p-1"
+          role="tablist"
+          aria-label="Mode denah"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={denahMode === 'atur'}
+            onClick={() => {
+              setUserModeOverride('atur')
+              setMovingGuest(null)
+            }}
+            className={`min-h-[34px] select-none rounded-lg px-3.5 text-xs font-bold transition-colors ${
+              denahMode === 'atur' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
+            }`}
+          >
+            Atur Denah
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={denahMode === 'pantau'}
+            onClick={() => {
+              setUserModeOverride('pantau')
+            }}
+            className={`inline-flex min-h-[34px] select-none items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold transition-colors ${
+              denahMode === 'pantau' ? 'bg-primary-text text-white shadow-soft' : 'text-mute hover:text-ink'
+            }`}
+          >
+            <span>Pantau Acara</span>
+            {denahMode !== 'pantau' && arrivedUnseatedGuestsCount > 0 && (
+              <span className="rounded-full bg-warn-bg px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums text-warn-text">
+                {arrivedUnseatedGuestsCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* Kolom Kanan: Kunci Kanvas + Undo/Redo + Cari + Menu Lainnya */}
+        <div className="relative flex shrink-0 items-center gap-1.5 justify-self-end">
+          <button
+            type="button"
+            aria-pressed={canvasLocked}
+            onClick={() => setCanvasLocked((v) => !v)}
+            title={
+              canvasLocked
+                ? 'Kanvas dikunci agar tidak ikut bergeser (klik untuk buka kunci)'
+                : 'Kunci kanvas di tempat agar tidak bergeser saat fokus mengedit'
+            }
+            className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition-colors ${
+              canvasLocked
+                ? 'border-warn-text/50 bg-warn-bg text-warn-text'
+                : 'border-line bg-surface text-ink hover:bg-subtle'
+            }`}
+          >
+            {canvasLocked ? <Lock size={14} aria-hidden /> : <Unlock size={14} aria-hidden />}
+            <span className="hidden xl:inline">{canvasLocked ? 'Kanvas Terkunci' : 'Kunci Kanvas'}</span>
+          </button>
+
+          <div className="flex items-center gap-0.5 rounded-xl border border-line bg-canvas p-0.5">
+            <button
+              type="button"
+              disabled={historyCounts.undo === 0}
+              onClick={() => void handleUndo()}
+              title="Undo (Ctrl+Z)"
+              aria-label="Undo"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-ink hover:bg-subtle disabled:opacity-30"
+            >
+              <Undo2 size={15} aria-hidden />
+            </button>
+            <button
+              type="button"
+              disabled={historyCounts.redo === 0}
+              onClick={() => void handleRedo()}
+              title="Redo (Ctrl+Y)"
+              aria-label="Redo"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-ink hover:bg-subtle disabled:opacity-30"
+            >
+              <Redo2 size={15} aria-hidden />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            aria-label="Cari di denah"
+            aria-pressed={searchOpen || Boolean(searchQuery)}
+            onClick={() => setSearchOpen((o) => !o)}
+            className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-colors ${
+              searchOpen || searchQuery
+                ? 'border-primary-solid bg-primary-bg text-primary-text'
+                : 'border-line bg-surface text-ink hover:bg-subtle'
+            }`}
+          >
+            <Search size={15} aria-hidden />
+          </button>
+
+          <FullScreenToggleButton iconOnly />
+
+          <button
+            type="button"
+            aria-label="Menu tampilan dan cetak"
+            aria-expanded={overflowOpen}
+            onClick={() => setOverflowOpen((o) => !o)}
+            className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-colors ${
+              overflowOpen
+                ? 'border-primary-solid bg-primary-bg text-primary-text'
+                : 'border-line bg-surface text-ink hover:bg-subtle'
+            }`}
+          >
+            <MoreHorizontal size={18} aria-hidden />
+          </button>
+
+          {overflowOpen && (
+            <div className="animate-pop absolute right-0 top-11 z-50 max-h-[min(70dvh,420px)] w-72 origin-top-right space-y-2 overflow-y-auto rounded-2xl border border-line bg-surface p-3 shadow-soft [overscroll-behavior:contain]">
+              {seatedStats.arrivedPeople > 0 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!seatedTrackingEnabled) await setSeatedTrackingEnabled(true)
+                    await markAllArrivedGuestsSeated()
+                    setOverflowOpen(false)
+                    flashCanvasFeedback('Semua tamu hadir ditandai Sudah Duduk')
+                  }}
+                  className="btn-tint !min-h-[36px] w-full !px-2.5 text-xs"
+                >
+                  <CheckCheck size={14} aria-hidden /> Tandai Semua Hadir Sudah Duduk
+                </button>
+              )}
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-ink">Tampilkan Duduk di Ringkasan</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={seatedTrackingEnabled}
+                  onClick={() => void setSeatedTrackingEnabled(!seatedTrackingEnabled)}
+                  className={`min-h-[32px] rounded-xl px-3 text-xs font-bold ${
+                    seatedTrackingEnabled ? 'bg-primary-solid text-white' : 'bg-subtle text-mute'
+                  }`}
+                >
+                  {seatedTrackingEnabled ? 'Aktif' : 'Mati'}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-1 border-t border-line pt-2">
+                <button
+                  type="button"
+                  onClick={() => stepZoom(-0.15)}
+                  disabled={canvasLocked || zoom <= MIN_ZOOM}
+                  className="btn-soft !min-h-[36px] !px-2.5 text-xs disabled:opacity-40"
+                  aria-label="Perkecil"
+                >
+                  <ZoomOut size={14} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  disabled={canvasLocked}
+                  onClick={() => setZoom(1)}
+                  className="min-h-[36px] rounded-xl px-2 text-xs font-bold tabular-nums text-ink hover:bg-subtle disabled:opacity-40"
+                >
+                  {Math.round(zoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stepZoom(0.15)}
+                  disabled={canvasLocked || zoom >= MAX_ZOOM}
+                  className="btn-soft !min-h-[36px] !px-2.5 text-xs disabled:opacity-40"
+                  aria-label="Perbesar"
+                >
+                  <ZoomIn size={14} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  disabled={canvasLocked}
+                  onClick={() => {
+                    fitToScreen()
+                    setOverflowOpen(false)
+                  }}
+                  className="btn-soft !min-h-[36px] !px-2.5 text-xs disabled:opacity-40"
+                >
+                  <Maximize2 size={13} aria-hidden /> Pas
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setOverflowOpen(false)
+                  window.print()
+                }}
+                className="btn-soft !min-h-[38px] w-full text-xs"
+              >
+                <Printer size={14} aria-hidden /> Cetak Denah ({activeRoom?.name ?? 'Ruangan'})
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* KANVAS DENAH KONTRAS TINGGI */}
       <div
         ref={canvasRef}
-        onWheel={handleWheel}
         onPointerDown={handleCanvasPointerDown}
         onPointerMove={handleCanvasPointerMove}
         onPointerUp={handleCanvasPointerUp}
         onPointerCancel={handleCanvasPointerUp}
-        style={printVars}
-        className={`floor-viewport relative min-h-0 flex-1 select-none overflow-hidden rounded-2xl border border-line bg-[#EFE8E0] shadow-inner [touch-action:none] ${
-          tool === 'hand' ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
+        style={{ ...printVars, backgroundColor: 'var(--floor-viewport-bg)' }}
+        className={`floor-viewport relative min-h-0 flex-1 select-none overflow-hidden rounded-2xl border border-ink/20 shadow-inner [touch-action:none] ${
+          canvasLocked
+            ? 'cursor-crosshair'
+            : pantauMode || pointerTool === 'pan'
+              ? 'cursor-grab active:cursor-grabbing'
+              : 'cursor-default'
         }`}
       >
-        {/* HUD Kiri Atas: Rencana/Kehadiran + Pencarian Meja/Tamu */}
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="no-print absolute left-3 top-3 z-30 flex flex-wrap items-center gap-2"
-        >
-          <div className="flex items-center gap-1 rounded-2xl border border-line bg-surface/95 p-1 shadow-soft backdrop-blur-md">
-            <button
-              type="button"
-              aria-pressed={boardMode === 'rencana'}
-              onClick={() => setBoardMode('rencana')}
-              className={`min-h-[36px] select-none rounded-xl px-3 text-xs font-bold transition-colors ${
-                boardMode === 'rencana' ? 'bg-primary-solid text-white' : 'text-mute hover:text-ink'
-              }`}
-            >
-              Rencana
-            </button>
-            <button
-              type="button"
-              aria-pressed={boardMode === 'kehadiran'}
-              onClick={() => setBoardMode('kehadiran')}
-              className={`min-h-[36px] select-none rounded-xl px-3 text-xs font-bold transition-colors ${
-                boardMode === 'kehadiran' ? 'bg-primary-solid text-white' : 'text-mute hover:text-ink'
-              }`}
-            >
-              Kehadiran
-            </button>
-            <div className="hidden border-l border-line pl-2.5 pr-2 xl:block">
-              <SeatLegend mode={boardMode} />
-            </div>
-          </div>
-
-          {/* Pencarian cepat untuk menyorot meja */}
-          <div className="relative flex items-center rounded-2xl border border-line bg-surface/95 shadow-soft backdrop-blur-md">
-            <Search size={14} className="pointer-events-none absolute left-3 text-mute" aria-hidden />
+        {/* Kotak pencarian kontekstual kecil */}
+        {searchOpen && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="no-print absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-line bg-surface px-3 py-1 shadow-soft"
+          >
+            <Search size={14} className="text-mute" aria-hidden />
             <input
               type="search"
+              autoFocus
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Sorot tamu / meja…"
-              aria-label="Sorot tamu atau meja di denah"
-              className="h-[44px] w-44 rounded-2xl bg-transparent pl-8 pr-7 text-xs font-medium text-ink placeholder:text-mute/75 focus:w-56 transition-[width] [&::-webkit-search-cancel-button]:hidden"
+              placeholder="Sorot tamu / meja / kursi…"
+              className="h-8 w-56 bg-transparent text-xs font-semibold text-ink outline-none [&::-webkit-search-cancel-button]:hidden"
             />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Hapus pencarian denah"
-                className="absolute right-2 rounded-md p-1 text-mute hover:text-ink"
-              >
-                <X size={13} aria-hidden />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* HUD Kanan Atas: Rapikan, Zoom, Pas Layar, Cetak */}
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="no-print absolute right-3 top-3 z-30 flex items-center gap-2"
-        >
-          {tables.length > 1 && tool === 'select' && (
             <button
               type="button"
-              onClick={() => setConfirmArrange(true)}
-              title="Susun rapi seluruh meja ke dalam baris"
-              className="inline-flex h-[44px] select-none items-center gap-1.5 rounded-2xl border border-line bg-surface/95 px-3.5 text-xs font-bold text-ink shadow-soft backdrop-blur-md hover:bg-subtle active:scale-95"
+              onClick={() => {
+                setSearchQuery('')
+                setSearchOpen(false)
+              }}
+              aria-label="Tutup pencarian"
+              className="rounded-lg p-1 text-mute hover:text-ink"
             >
-              <LayoutGrid size={15} aria-hidden /> Rapikan Grid
+              <X size={14} aria-hidden />
             </button>
-          )}
+          </div>
+        )}
 
-          <div className="flex h-[44px] items-center gap-0.5 rounded-2xl border border-line bg-surface/95 p-1 shadow-soft backdrop-blur-md">
+        {/* Pita Mode Pindah Kursi / Status Aksi Kanvas Tenang */}
+        {(movingGuest || canvasFeedback) && !searchOpen && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="no-print absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-primary-solid bg-surface px-4 py-2 text-xs font-bold text-ink shadow-soft"
+          >
+            {movingGuest ? (
+              <>
+                <span>
+                  {movingGuest.scope === 'single_seat' ? (
+                    <>
+                      Memindahkan <strong className="text-primary-text">{fullName(movingGuest.guest)} #{movingGuest.seatIndex}/{movingGuest.seatTotal}</strong> — ketuk kursi tujuan
+                    </>
+                  ) : (
+                    <>
+                      Memindahkan rombongan <strong className="text-primary-text">{fullName(movingGuest.guest)}</strong> — ketuk meja atau kursi tujuan
+                    </>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMovingGuest(null)}
+                  className="rounded-lg bg-subtle px-2 py-0.5 text-xs font-extrabold text-ink hover:bg-line"
+                >
+                  Batal
+                </button>
+              </>
+            ) : (
+              <span className="text-primary-text">{canvasFeedback}</span>
+            )}
+          </div>
+        )}
+
+        {/* PANEL KIRI (KHUSUS PANTAU ACARA): Tamu Hadir Blm Duduk / Belum Kursi / Sudah di Kursi */}
+        <UnassignedGuestDrawer
+          open={pantauMode && guestDrawerOpen}
+          allGuests={guests}
+          chairs={allChairs}
+          tables={allTables}
+          rooms={rooms}
+          activeRoomId={activeRoomId}
+          onSelectRoom={(rid) => {
+            setSelectedRoomId(rid)
+            setSelectedKeys(new Set())
+          }}
+          arrivedByGuest={stats.arrivedByGuest}
+          seatedTrackingEnabled={seatedTrackingEnabled}
+          selectedTable={selectedTable}
+          selectedChair={selectedChair}
+          onClose={() => setGuestDrawerOpen(false)}
+          onStartGuestDrag={startGuestDrag}
+          onQuickPlaceGuest={(g) => {
+            if (selectedChair) void handleDropGuestOnChair(g, selectedChair.id)
+            else if (selectedTable) void handleDropGuestOnTable(g, selectedTable.id)
+          }}
+          onStartTapPlaceGuest={(g) => {
+            setMovingGuest((cur) => (cur?.guest.id === g.id ? null : { scope: 'bundle', guest: g }))
+          }}
+          activePlacingGuestId={movingGuest?.guest.id ?? null}
+          onFocusGuestSeat={focusGuestOnCanvas}
+        />
+
+        {/* KONTROL ZOOM & PAS LAYAR TETAP DI KANAN BAWAH KANVAS (TIDAK PERNAH BERGESER) */}
+        {!isEmptyDenah && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="no-print absolute bottom-3 right-3 z-30 flex items-center gap-0.5 rounded-xl border border-line bg-surface/95 p-1 shadow-soft backdrop-blur-sm"
+          >
             <button
               type="button"
               onClick={() => stepZoom(-0.15)}
-              disabled={zoom <= MIN_ZOOM}
-              aria-label="Perkecil"
-              className="flex h-9 w-9 items-center justify-center rounded-xl text-ink hover:bg-subtle disabled:opacity-35"
+              disabled={canvasLocked || zoom <= MIN_ZOOM}
+              aria-label="Perkecil denah"
+              title="Perkecil"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-ink hover:bg-subtle disabled:opacity-35"
             >
-              <ZoomOut size={16} aria-hidden />
+              <ZoomOut size={14} aria-hidden />
             </button>
             <button
               type="button"
+              disabled={canvasLocked}
               onClick={() => setZoom(1)}
-              aria-label="Zoom 100 persen"
-              className="min-w-[3.2rem] rounded-xl px-1.5 py-1 text-center text-xs font-bold tabular-nums text-ink hover:bg-subtle"
+              title="Kembalikan ke 100%"
+              className="h-7 rounded-lg px-1.5 text-[11px] font-extrabold tabular-nums text-ink hover:bg-subtle disabled:opacity-35"
             >
               {Math.round(zoom * 100)}%
             </button>
             <button
               type="button"
               onClick={() => stepZoom(0.15)}
-              disabled={zoom >= MAX_ZOOM}
-              aria-label="Perbesar"
-              className="flex h-9 w-9 items-center justify-center rounded-xl text-ink hover:bg-subtle disabled:opacity-35"
+              disabled={canvasLocked || zoom >= MAX_ZOOM}
+              aria-label="Perbesar denah"
+              title="Perbesar"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-ink hover:bg-subtle disabled:opacity-35"
             >
-              <ZoomIn size={16} aria-hidden />
+              <ZoomIn size={14} aria-hidden />
             </button>
-            <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />
             <button
               type="button"
-              onClick={fitToScreen}
-              title="Paskan seluruh denah ke layar"
-              className="inline-flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-bold text-ink hover:bg-subtle"
+              disabled={canvasLocked}
+              onClick={() => fitToScreen()}
+              title="Paskan seluruh ruangan ke layar (0)"
+              className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-bold text-primary-text hover:bg-primary-bg/50 disabled:opacity-35"
             >
-              <Maximize2 size={14} aria-hidden /> Pas Layar
+              <Maximize2 size={12} aria-hidden />
+              <span className="hidden sm:inline">Pas</span>
             </button>
           </div>
-
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex h-[44px] select-none items-center gap-1.5 rounded-2xl border border-line bg-surface/95 px-3.5 text-xs font-bold text-ink shadow-soft backdrop-blur-md hover:bg-subtle active:scale-95"
-          >
-            <Printer size={15} aria-hidden /> Cetak
-          </button>
-        </div>
-
-        {/* Toolbar Kontekstual Mengambang saat Meja atau Blok Terpilih */}
-        {tool === 'select' && (
-          <SelectionToolbar
-            selectedTable={selectedTable}
-            selectedTableGuestCount={selectedTable ? (tableMetrics.get(selectedTable.id)?.guests.length ?? 0) : 0}
-            selectedBlock={selectedBlock}
-            onInspectTable={(tid) => setInspectingTableId(tid)}
-            onDuplicateTable={handleDuplicateTable}
-            onDeleteTable={(tb) => setDeletingTable(tb)}
-            onDuplicateBlock={handleDuplicateBlock}
-            onDeleteBlock={handleDeleteBlock}
-            onClose={() => setSelected(null)}
-          />
         )}
 
-        {/* Panel Kiri: Seret & Lepas Tamu Belum Duduk langsung ke Meja */}
-        <UnassignedGuestDrawer
-          open={guestDrawerOpen}
-          unassignedGuests={unassignedGuests}
-          selectedTable={tool === 'select' ? selectedTable : null}
-          onClose={() => setGuestDrawerOpen(false)}
-          onDragStateChange={setDraggingGuest}
-          onDropGuestOnTable={handleDropGuestOnTable}
+        {/* PANEL INSPEKTOR OBJEK TERPILIH (KANAN) */}
+        <SelectionToolbar
+          pantauMode={pantauMode}
+          seatedTrackingEnabled={seatedTrackingEnabled}
+          multiCount={selectedKeys.size}
+          selectionLocked={selectionLocked}
+          multiAttachCandidate={multiAttachCandidate}
+          roomTables={tables}
+          looseChairsInRoom={looseChairsInRoom}
+          selectedTable={selectedTable}
+          selectedTableChairs={selectedTable ? (tableMetrics.get(selectedTable.id)?.chairs ?? []) : []}
+          selectedChair={selectedChair}
+          selectedChairGuest={selectedChairGuest}
+          allChairsById={allChairsById}
+          allGuests={guests}
+          arrivedByGuest={stats.arrivedByGuest}
+          latestRequestByGuest={latestRequestByGuest}
+          selectedBlock={selectedBlock}
+          onToggleLockSelected={() => void handleToggleLockSelected()}
+          onAlignSelected={(act) => void handleAlignSelected(act)}
+          onAttachMultiToTable={async (tid, cids) => {
+            await pushUndoSnapshot()
+            await attachChairsToTable(cids, tid, true)
+            setSelectedKeys(new Set<SelectionKey>([`table:${tid}`]))
+            flashCanvasFeedback(`${cids.length} kursi dipasang & ukuran meja disesuaikan`)
+          }}
+          onSelectChair={(cid) => {
+            const ch = allChairsById.get(cid)
+            if (ch?.roomId && ch.roomId !== activeRoomId) setSelectedRoomId(ch.roomId)
+            setSelectedKeys(new Set<SelectionKey>([`chair:${cid}`]))
+          }}
+          onSelectParentTable={(tid) => setSelectedKeys(new Set<SelectionKey>([`table:${tid}`]))}
+          onStartMoveGuestMode={(mode) => setMovingGuest(mode)}
+          onStartSeatDrag={startSeatDrag}
+          onPushUndo={() => pushUndoSnapshot()}
+          onRenameTable={async (tb, nextName) => {
+            if (!nextName.trim()) return
+            await saveTable({ name: nextName, capacity: tb.capacity }, tb.id)
+          }}
+          onChangeTableShape={async (tb, shape: TableShape) => {
+            await pushUndoSnapshot()
+            await updateTableShape(tb.id, shape)
+          }}
+          onChangeTableCapacity={async (tb, cap) => {
+            await pushUndoSnapshot()
+            await saveTable({ name: tb.name, capacity: cap }, tb.id)
+          }}
+          onChangeSofaSeats={async (ch, count) => {
+            await pushUndoSnapshot()
+            await updateChairSeatCount(ch.id, count)
+          }}
+          onToggleOrientation90={() => void handleToggleOrientation90()}
+          onFlipHorizontal={() => void handleFlipSelected('horizontal')}
+          onFlipVertical={() => void handleFlipSelected('vertical')}
+          onDuplicateTable={(tb) => void handleDuplicateTable(tb)}
+          onDeleteTable={async (tb) => {
+            await pushUndoSnapshot()
+            setSelectedKeys(new Set())
+            await deleteTable(tb.id)
+          }}
+          onRenameBlock={(blk, label) => void updateFloorBlock(blk.id, { label })}
+          onChangeBlockType={async (blk, elementType) => {
+            await pushUndoSnapshot()
+            await updateFloorBlock(blk.id, {
+              elementType,
+              kind: elementType === 'area' ? 'label' : blk.kind === 'label' ? 'custom' : blk.kind,
+            })
+          }}
+          onChangeBlockKind={async (blk, kind) => {
+            await pushUndoSnapshot()
+            await updateFloorBlock(blk.id, { kind })
+          }}
+          onDuplicateBlock={(blk) => void handleDuplicateBlock(blk)}
+          onDeleteBlock={async (blk) => {
+            await pushUndoSnapshot()
+            setSelectedKeys(new Set())
+            await deleteFloorBlock(blk.id)
+          }}
+          onDeleteChair={async (ch) => {
+            await pushUndoSnapshot()
+            setSelectedKeys(new Set())
+            await deleteChair(ch.id)
+          }}
+          onDeleteMulti={() => void handleDeleteSelected()}
+          onClose={() => setSelectedKeys(new Set())}
         />
 
         {/* KAMERA & ARTBOARD RUANGAN */}
@@ -1070,25 +2910,33 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
           }}
           className="floor-camera absolute left-0 top-0 will-change-transform"
         >
-          {/* Artboard Lantai Gedung Resepsi (putih gading dengan titik grid halus) */}
-          <div
-            style={{
-              left: roomBounds.minX,
-              top: roomBounds.minY,
-              width: roomBounds.width,
-              height: roomBounds.height,
-              backgroundImage:
-                tool === 'select' ? 'radial-gradient(circle, #D8CEC4 1.25px, transparent 1.25px)' : undefined,
-              backgroundSize: tool === 'select' ? '16px 16px' : undefined,
-            }}
-            className="floor-stage pointer-events-none absolute rounded-3xl border-2 border-line bg-canvas shadow-soft"
-          >
-            <span className="no-print absolute -top-7 left-2 select-none text-xs font-bold tracking-wide text-mute/80">
-              Area Gedung Resepsi · {tables.length} meja ({seatedPeople}/{totalCapacity} kursi)
-            </span>
-          </div>
+          {!isEmptyDenah && (
+            <div
+              style={{
+                left: roomBounds.minX,
+                top: roomBounds.minY,
+                width: roomBounds.width,
+                height: roomBounds.height,
+                backgroundColor: 'var(--floor-stage-bg)',
+                borderColor: 'var(--floor-outline-strong)',
+                backgroundImage: !pantauMode
+                  ? 'radial-gradient(circle, rgb(90 82 74 / 0.35) 1.25px, transparent 1.25px)'
+                  : undefined,
+                backgroundSize: !pantauMode ? '16px 16px' : undefined,
+              }}
+              className="floor-stage pointer-events-none absolute rounded-3xl border-2 shadow-soft"
+            />
+          )}
 
-          {/* Garis Bantu Penyelarasan Pintar (Smart Snap Guides ala Figma) */}
+          {/* SATU Garis Seleksi Gabungan untuk setiap Unit Meja + Kursi */}
+          {selectedTableUnitBounds.map((ub) => (
+            <div
+              key={`unit-outline-${ub.tableId}`}
+              style={{ left: ub.x, top: ub.y, width: ub.width, height: ub.height }}
+              className="no-print pointer-events-none absolute z-[28] rounded-3xl border-2 border-primary-solid bg-primary-bg/10"
+            />
+          ))}
+
           {guides.length > 0 && (
             <svg
               className="no-print pointer-events-none absolute left-0 top-0 z-50 overflow-visible"
@@ -1104,7 +2952,7 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
                     y1={g.from}
                     x2={g.pos}
                     y2={g.to}
-                    stroke="var(--accent-vip-text)"
+                    stroke="var(--accent-primary-solid)"
                     strokeWidth={1.6 / zoom}
                     strokeDasharray={`${5 / zoom} ${4 / zoom}`}
                   />
@@ -1115,7 +2963,7 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
                     y1={g.pos}
                     x2={g.to}
                     y2={g.pos}
-                    stroke="var(--accent-vip-text)"
+                    stroke="var(--accent-primary-solid)"
                     strokeWidth={1.6 / zoom}
                     strokeDasharray={`${5 / zoom} ${4 / zoom}`}
                   />
@@ -1124,33 +2972,83 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
             </svg>
           )}
 
-          {/* Blok Fasilitas Ruangan */}
-          {resolvedBlocks.map(({ block, x, y, w, h }) => (
-            <FloorBlockNode
-              key={block.id}
-              block={block}
-              x={x}
-              y={y}
-              width={w}
-              height={h}
-              interactiveDrag={tool === 'select'}
-              selected={tool === 'select' && selected?.type === 'block' && selected.id === block.id}
-              onPointerDown={startMoveItem('block', block.id, x, y, w, h)}
-              onResizeStart={startResizeBlock(block, x, y, w, h)}
-              onClick={(e) => {
-                e.stopPropagation()
-                if (suppressClickRef.current) return
-                if (tool === 'select') setSelected({ type: 'block', id: block.id })
+          {marquee && (
+            <div
+              style={{
+                left: Math.min(marquee.x1, marquee.x2),
+                top: Math.min(marquee.y1, marquee.y2),
+                width: Math.abs(marquee.x2 - marquee.x1),
+                height: Math.abs(marquee.y2 - marquee.y1),
               }}
+              className="no-print pointer-events-none absolute z-50 rounded-lg border-2 border-primary-solid bg-primary-bg/30"
             />
-          ))}
+          )}
 
-          {/* Node Meja & Kursi */}
-          {resolvedTables.map(({ table, x, y, w, h }) => {
+          {/* Garis Penghubung Grup Rombongan Tamu (mis. menghubungkan kursi Bpk. Hendri 1 -> 2 -> 3 -> 4 saat di-hover/dipilih) */}
+          {activePartyConnectorPoints.length >= 2 && activePartyGuestId && (
+            <svg
+              className="no-print pointer-events-none absolute left-0 top-0 z-[29] overflow-visible"
+              width={1}
+              height={1}
+              aria-hidden
+            >
+              <polyline
+                points={activePartyConnectorPoints.map((p) => `${p.x},${p.y}`).join(' ')}
+                fill="none"
+                stroke={partyGroupColor(activePartyGuestId)}
+                strokeWidth={2.4 / zoom}
+                strokeDasharray={`${6 / zoom} ${4 / zoom}`}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          )}
+
+          {/* Fasilitas & Area */}
+          {resolvedBlocks.map(({ block, x, y, w, h, rot }) => {
+            const key: SelectionKey = `block:${block.id}`
+            const isSel = selectedKeys.has(key)
+            return (
+              <FloorBlockNode
+                key={block.id}
+                block={block}
+                x={x}
+                y={y}
+                width={w}
+                height={h}
+                rotation={rot}
+                interactiveDrag={!pantauMode}
+                showFreeRotate={freeRotateEnabled}
+                selected={!pantauMode && isSel}
+                singleSelected={!pantauMode && isSel && selectedKeys.size === 1}
+                onPointerDown={startMoveNode(key)}
+                onResizeStart={startResizeNode(key)}
+                onRotateStart={startRotateNode(key)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (suppressClickRef.current || pantauMode) return
+                  if (!e.shiftKey) setSelectedKeys(new Set<SelectionKey>([key]))
+                }}
+              />
+            )
+          })}
+
+          {/* Meja */}
+          {resolvedTables.map(({ table, x, y, w, h, rot }) => {
+            const key: SelectionKey = `table:${table.id}`
             const m = tableMetrics.get(table.id)
             const isMatched = matchingTableIds ? matchingTableIds.has(table.id) : false
             const isDimmed = matchingTableIds ? !isMatched : false
-            const dropPeople = draggingGuest?.hoverTableId === table.id ? draggingGuest.guest.peopleInvited : null
+            const isSel = selectedKeys.has(key)
+
+            let dropHighlight: TableDropHighlight = null
+            if (attachHoverTableId === table.id) {
+              dropHighlight = 'attach_chair'
+            } else if (draggingGuest?.target?.kind === 'table_place' && draggingGuest.target.tableId === table.id) {
+              dropHighlight = 'valid'
+            } else if (draggingGuest?.target?.kind === 'blocked' && draggingGuest.target.tableId === table.id) {
+              dropHighlight = 'full'
+            }
 
             return (
               <FloorTableNode
@@ -1158,227 +3056,224 @@ export default function FloorPlanScreen({ onManageTable }: { onManageTable: (tab
                 table={table}
                 x={x}
                 y={y}
-                planned={m?.planned ?? 0}
-                arrived={m?.arrived ?? 0}
-                stillExpected={m?.stillExpected ?? 0}
-                guestGroupCount={m?.guests.length ?? 0}
+                width={w}
+                height={h}
+                rotation={rot}
+                blueprintMode={!pantauMode}
+                occupiedSeats={m?.occupiedSeats ?? 0}
+                totalSeats={m?.totalSeats ?? table.capacity}
+                absentSeats={m?.absentSeats ?? 0}
+                arrivedUnseatedCount={m?.arrivedUnseatedCount ?? 0}
                 hasVip={m?.hasVip ?? false}
-                mode={boardMode}
-                interactiveDrag={tool === 'select'}
-                selected={tool === 'select' && selected?.type === 'table' && selected.id === table.id}
+                interactiveDrag={!pantauMode}
+                showFreeRotate={freeRotateEnabled}
+                selected={isSel}
+                singleSelected={!pantauMode && isSel && selectedKeys.size === 1}
                 dimmed={isDimmed}
                 highlighted={isMatched}
-                dropPreviewPeople={dropPeople}
-                onPointerDown={startMoveItem('table', table.id, x, y, w, h)}
+                dropHighlight={dropHighlight}
+                onPointerDown={startMoveNode(key)}
+                onResizeStart={startResizeNode(key)}
+                onRotateStart={startRotateNode(key)}
                 onClick={(e) => {
                   e.stopPropagation()
                   if (suppressClickRef.current) return
-                  if (tool === 'hand') {
-                    setInspectingTableId(table.id)
-                  } else {
-                    setSelected({ type: 'table', id: table.id })
+                  if (movingGuest) {
+                    const scope = movingGuest
+                    setMovingGuest(null)
+                    void handleDropGuestOnTable(scope.guest, table.id)
+                    return
                   }
+                  if (!e.shiftKey) setSelectedKeys(new Set<SelectionKey>([key]))
                 }}
-                onDoubleClick={() => setInspectingTableId(table.id)}
+              />
+            )
+          })}
+
+          {/* Kursi & Sofa */}
+          {resolvedChairs.map(({ chair, x, y, w, h, rot }) => {
+            const key: SelectionKey = `chair:${chair.id}`
+            const owner = chair.guestId ? guestById.get(chair.guestId) : undefined
+            const arrivedCount = owner ? (stats.arrivedByGuest.get(owner.id) ?? 0) : 0
+            const seatMeta = partySeatMetaByChair.get(chair.id)
+
+            let visualState: ChairVisualState = !pantauMode ? 'blueprint' : 'empty'
+            if (pantauMode && owner) {
+              if (owner.attendanceStatus === 'tidak_hadir') {
+                visualState = 'absent_red'
+              } else if (chair.seatedState === 'duduk') {
+                visualState = 'seated_duduk'
+              } else if (chair.seatedState === 'sedang_pergi') {
+                visualState = 'seated_pergi'
+              } else if (arrivedCount > 0 || owner.attendanceStatus === 'hadir') {
+                visualState = 'arrived_unseated'
+              } else {
+                visualState = 'assigned'
+              }
+            }
+
+            const isMatched = matchingChairIds ? matchingChairIds.has(chair.id) : false
+            const isDimmed = matchingChairIds ? !isMatched : false
+            const individuallySelected = selectedKeys.has(key)
+            const parentTableSelected = Boolean(chair.tableId && selectedKeys.has(`table:${chair.tableId}`))
+            const partyGroupHighlighted = Boolean(
+              pantauMode && owner && activePartyGuestId === owner.id && (seatMeta?.total ?? 0) > 1,
+            )
+
+            let chairDropHighlight: ChairDropHighlight = null
+            const dt = draggingGuest?.target
+            if (dt && 'chairId' in dt && dt.chairId === chair.id) {
+              if (dt.kind === 'chair_place' || dt.kind === 'chair_red') chairDropHighlight = 'valid'
+              else if (dt.kind === 'chair_swap') chairDropHighlight = 'swap'
+              else if (dt.kind === 'blocked') chairDropHighlight = 'blocked'
+            }
+
+            return (
+              <FloorChairNode
+                key={chair.id}
+                chair={chair}
+                x={x}
+                y={y}
+                width={w}
+                height={h}
+                rotation={rot}
+                visualState={visualState}
+                guest={owner}
+                showPartyRelations={showPartyRelations}
+                partySeatIndex={seatMeta?.index}
+                partySeatTotal={seatMeta?.total}
+                partyGroupHighlighted={partyGroupHighlighted}
+                individuallySelected={individuallySelected}
+                parentTableSelected={parentTableSelected}
+                showFreeRotate={freeRotateEnabled}
+                liveMode={pantauMode}
+                dimmed={isDimmed}
+                highlighted={isMatched}
+                dropHighlight={chairDropHighlight}
+                onPointerDown={startMoveNode(key)}
+                onStartSeatDrag={startSeatDrag}
+                onHoverPartyGuest={setHoveredPartyGuestId}
+                onRotateStart={startRotateNode(key)}
+                onResizeStart={(dir, ev) => startResizeNode(key)(dir, ev)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (suppressClickRef.current) return
+                  void handleChairClick(chair)
+                }}
+                onSelectIndividual={() => {
+                  setSelectedKeys(new Set<SelectionKey>([key]))
+                }}
               />
             )
           })}
         </div>
 
-        {/* Petunjuk kosong bila belum ada meja & blok sama sekali */}
-        {tables.length === 0 && blocks.length === 0 && (
+        {/* Denah kosong: SATU baris tenang tanpa kartu ramai */}
+        {isEmptyDenah && (
           <div className="no-print pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-            <div className="pointer-events-auto card max-w-md p-6 text-center shadow-soft">
-              <h2 className="font-display text-2xl font-semibold text-ink">Kanvas Denah Siap Ditata</h2>
-              <p className="mt-1.5 text-sm text-mute">
-                Tambahkan meja atau blok Pelaminan langsung dari bilah alat di bawah, lalu geser sesuka hati seperti di Figma.
-              </p>
-              <div className="mt-4 flex justify-center gap-2.5">
-                <button type="button" className="btn-primary !min-h-[44px] text-sm" onClick={handleQuickAddTable}>
-                  <Plus size={18} aria-hidden /> Tambah Meja Pertama
-                </button>
-                <button
-                  type="button"
-                  className="btn-soft !min-h-[44px] text-sm"
-                  onClick={() => handleAddPresetBlock(BLOCK_PRESETS[0])}
-                >
-                  <Crown size={17} aria-hidden /> Tambah Pelaminan
-                </button>
-              </div>
-            </div>
+            <p className="rounded-2xl border border-ink/20 bg-surface/95 px-5 py-3 text-base font-semibold text-ink shadow-soft">
+              Tambah meja atau kursi untuk mulai
+            </p>
           </div>
         )}
 
-        {/* DOCK BAWAH MENGAMBANG ALA FIGMA / FIGJAM */}
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="no-print absolute bottom-3 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1.5 rounded-2xl border border-line bg-surface/95 p-1.5 shadow-soft backdrop-blur-md"
-        >
-          {/* Pilih & Tata vs Kunci & Lihat */}
-          <button
-            type="button"
-            aria-pressed={tool === 'select'}
-            title="Pilih, geser, dan atur meja/area (V)"
-            onClick={() => setTool('select')}
-            className={`inline-flex min-h-[44px] select-none items-center gap-1.5 rounded-xl px-3.5 text-sm font-bold transition-colors ${
-              tool === 'select' ? 'bg-primary-solid text-white shadow-soft' : 'text-mute hover:bg-subtle hover:text-ink'
-            }`}
-          >
-            <MousePointer2 size={17} aria-hidden /> Pilih & Tata
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={tool === 'hand'}
-            title="Kunci posisi & ketuk meja untuk lihat tamu (H)"
-            onClick={() => {
-              setTool('hand')
-              setSelected(null)
-              setBlockMenuOpen(false)
+        {/* DOCK BAWAH MODULAR ALA FIGMA (KHUSUS ATUR DENAH): Pilih/Geser + Meja + Kursi + Fasilitas + Putar/Balik H/Balik V */}
+        {!pantauMode ? (
+          <ModularCreationDock
+            pointerTool={pointerTool}
+            canvasLocked={canvasLocked}
+            selectedCount={selectedKeys.size}
+            selectionLocked={selectionLocked}
+            freeRotateEnabled={freeRotateEnabled}
+            canAutoArrange={tables.length > 1}
+            onSelectTool={setPointerTool}
+            onRunBulkAdd={handleRunBulkAdd}
+            onAddBlockElement={handleAddBlockElement}
+            onRotate90={() => void handleToggleOrientation90()}
+            onFlipHorizontal={() => void handleFlipSelected('horizontal')}
+            onFlipVertical={() => void handleFlipSelected('vertical')}
+            onToggleLockSelected={() => void handleToggleLockSelected()}
+            onDeleteSelected={() => void handleDeleteSelected()}
+            onToggleFreeRotate={() => setFreeRotateEnabled((v) => !v)}
+            onAutoArrangeTables={async () => {
+              await pushUndoSnapshot()
+              await autoArrangeTables(activeRoomId)
+              requestAnimationFrame(() => fitToScreen())
             }}
-            className={`inline-flex min-h-[44px] select-none items-center gap-1.5 rounded-xl px-3.5 text-sm font-bold transition-colors ${
-              tool === 'hand' ? 'bg-primary-solid text-white shadow-soft' : 'text-mute hover:bg-subtle hover:text-ink'
-            }`}
+          />
+        ) : null}
+
+        {/* Legenda warna jelas di bawah tengah ruang kanvas yang bebas dari panel kiri & kontrol zoom kanan */}
+        {pantauMode && !isEmptyDenah && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className={`no-print pointer-events-none absolute bottom-3 z-20 flex justify-center transition-[left,right] duration-150 ${
+              guestDrawerOpen ? 'left-[328px]' : 'left-3'
+            } ${hasRightPanel ? 'right-[344px]' : 'right-[196px]'}`}
           >
-            <Hand size={17} aria-hidden /> Kunci & Lihat
-          </button>
-
-          <span className="mx-0.5 h-6 w-px bg-line" aria-hidden />
-
-          {/* Tambah Meja Baru langsung ke kanvas */}
-          <button
-            type="button"
-            onClick={handleQuickAddTable}
-            className="inline-flex min-h-[44px] select-none items-center gap-1.5 rounded-xl px-3 text-sm font-bold text-ink hover:bg-subtle active:scale-95"
-          >
-            <Plus size={17} className="text-primary-text" aria-hidden /> Meja Baru
-          </button>
-
-          {/* Popover Tambah Area Ruangan (Pelaminan, Pintu, Prasmanan, dll.) */}
-          <div className="relative">
-            <button
-              type="button"
-              aria-expanded={blockMenuOpen}
-              onClick={() => setBlockMenuOpen((o) => !o)}
-              className={`inline-flex min-h-[44px] select-none items-center gap-1.5 rounded-xl px-3 text-sm font-bold transition-colors ${
-                blockMenuOpen ? 'bg-subtle text-primary-text' : 'text-ink hover:bg-subtle'
-              }`}
-            >
-              <Shapes size={17} className="text-primary-text" aria-hidden /> Area Ruangan
-            </button>
-
-            {blockMenuOpen && (
-              <div className="animate-pop absolute bottom-14 left-1/2 z-50 w-52 -translate-x-1/2 origin-bottom rounded-2xl border border-line bg-surface p-1.5 shadow-soft">
-                <p className="px-2.5 py-1 text-[11px] font-bold text-mute">Tambah ke Denah</p>
-                {BLOCK_PRESETS.map((p) => {
-                  const Icon = p.Icon
-                  return (
-                    <button
-                      key={p.label}
-                      type="button"
-                      onClick={() => handleAddPresetBlock(p)}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm font-semibold text-ink hover:bg-subtle"
-                    >
-                      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-subtle text-primary-text">
-                        <Icon size={15} />
-                      </span>
-                      {p.label}
-                    </button>
-                  )
-                })}
-              </div>
-            )}
+            <div className="flex max-w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-2xl border border-line bg-surface/95 px-3 py-1.5 text-[11px] font-semibold text-ink shadow-soft backdrop-blur-sm">
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span className="h-3 w-3 shrink-0 rounded-sm border border-[#6A6158] bg-surface" /> Kosong
+              </span>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span className="h-3 w-3 shrink-0 rounded-sm border border-[#6A6158] bg-[#DDD4C8]" /> Belum Hadir
+              </span>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-bold text-warn-text">
+                <span className="relative h-3 w-3 shrink-0 rounded-sm border-2 border-primary-text bg-primary-bg">
+                  <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-[#D97706]" />
+                </span>
+                Hadir · Blm Duduk
+              </span>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-bold text-primary-text">
+                <span className="h-3 w-3 shrink-0 rounded-sm bg-primary-text" /> Sudah Duduk
+              </span>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span className="h-3 w-3 shrink-0 rounded-sm border-2 border-dashed border-primary-text bg-surface" /> Pergi
+              </span>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-bold text-absent-text">
+                <span className="h-3 w-3 shrink-0 rounded-sm bg-absent-solid" /> Tidak Hadir
+              </span>
+            </div>
           </div>
-
-          <span className="mx-0.5 h-6 w-px bg-line" aria-hidden />
-
-          {/* Panel Seret & Lepas Tamu Belum Duduk */}
-          <button
-            type="button"
-            aria-pressed={guestDrawerOpen}
-            onClick={() => setGuestDrawerOpen((o) => !o)}
-            className={`inline-flex min-h-[44px] select-none items-center gap-2 rounded-xl px-3.5 text-sm font-bold transition-colors ${
-              guestDrawerOpen
-                ? 'bg-primary-bg text-primary-text'
-                : unassignedGuests.length > 0
-                  ? 'bg-warn-bg/80 text-warn-text hover:bg-warn-bg'
-                  : 'text-ink hover:bg-subtle'
-            }`}
-          >
-            <Users size={17} aria-hidden />
-            <span>Tamu Belum Duduk</span>
-            <span className="rounded-full bg-surface/90 px-2 py-0.5 text-xs font-extrabold tabular-nums text-ink">
-              {unassignedGuests.length}
-            </span>
-          </button>
-        </div>
+        )}
       </div>
 
-      {/* Kartu Layang (Ghost Chip) saat menyeret tamu dari panel kiri ke meja */}
+      {/* Kartu Layang dengan Indikator Jujur saat menyeret tamu ke kursi / meja */}
       {draggingGuest && (
         <div
           style={{
             transform: `translate3d(${draggingGuest.clientX + 14}px, ${draggingGuest.clientY - 22}px, 0)`,
           }}
-          className="no-print pointer-events-none fixed left-0 top-0 z-[80] flex items-center gap-2 rounded-2xl border-2 border-primary-solid bg-surface px-3.5 py-2 shadow-soft"
+          className={`no-print pointer-events-none fixed left-0 top-0 z-[80] flex items-center gap-2 rounded-2xl border-2 bg-surface px-3.5 py-2 shadow-soft ${
+            draggingGuest.target?.kind === 'blocked'
+              ? 'border-warn-text'
+              : draggingGuest.target?.kind === 'chair_swap'
+                ? 'border-vip-text'
+                : 'border-primary-solid'
+          }`}
         >
-          <span className="text-sm font-bold text-ink">{fullName(draggingGuest.guest)}</span>
+          <span className="text-sm font-bold text-ink">
+            {draggingGuest.fromChairId && (partySeatMetaByChair.get(draggingGuest.fromChairId)?.total ?? 0) > 1
+              ? `${shortGuestCallName(draggingGuest.guest)} #${partySeatMetaByChair.get(draggingGuest.fromChairId)!.index}/${partySeatMetaByChair.get(draggingGuest.fromChairId)!.total}`
+              : fullName(draggingGuest.guest)}
+          </span>
           <span className="rounded-full bg-primary-bg px-2 py-0.5 text-xs font-extrabold tabular-nums text-primary-text">
-            {draggingGuest.guest.peopleInvited} org
+            {draggingGuest.fromChairId ? '1 kursi' : `${draggingGuest.guest.peopleInvited} org`}
           </span>
           <span
             className={`rounded-full px-2 py-0.5 text-xs font-bold ${
-              hoveredDropTable ? 'bg-primary-solid text-white' : 'bg-subtle text-mute'
+              !draggingGuest.target
+                ? 'bg-subtle text-mute'
+                : draggingGuest.target.kind === 'blocked'
+                  ? 'bg-warn-bg text-warn-text'
+                  : draggingGuest.target.kind === 'chair_swap'
+                    ? 'bg-vip-bg text-vip-text'
+                    : 'bg-primary-solid text-white'
             }`}
           >
-            {hoveredDropTable ? `Lepas ke ${hoveredDropTable.name}` : 'Arahkan ke meja'}
+            {draggingGuest.target ? draggingGuest.target.label : 'Arahkan ke kursi atau meja'}
           </span>
         </div>
-      )}
-
-      {/* Drawer Rincian Tamu di Meja */}
-      {inspectTarget && (
-        <TableInspectModal
-          target={inspectTarget}
-          mode={boardMode}
-          arrivalsByGuest={stats.arrivalsByGuest}
-          arrivedByGuest={stats.arrivedByGuest}
-          onClose={() => setInspectingTableId(null)}
-          onManageTable={(tableId) => {
-            setInspectingTableId(null)
-            onManageTable(tableId)
-          }}
-        />
-      )}
-
-      {/* Konfirmasi Rapikan Grid */}
-      {confirmArrange && (
-        <ConfirmDialog
-          title="Rapikan posisi meja ke grid?"
-          confirmLabel="Ya, Rapikan Meja"
-          message="Seluruh meja akan disusun ulang menjadi baris-baris yang sejajar rapi, kemudian dipaskan ke layar. Area seperti Pelaminan atau Pintu Masuk tetap di posisinya."
-          onClose={() => setConfirmArrange(false)}
-          onConfirm={async () => {
-            await autoArrangeTables()
-            requestAnimationFrame(() => fitToScreen())
-            toast('Meja berhasil dirapikan')
-          }}
-        />
-      )}
-
-      {/* Konfirmasi Hapus Meja dari Denah */}
-      {deletingTable && (
-        <ConfirmDialog
-          title="Hapus meja dari denah?"
-          confirmLabel="Ya, Hapus Meja"
-          message={`${deletingTable.name} akan dihapus. Tamu yang duduk di meja ini tidak terhapus dan otomatis kembali ke daftar Tamu Belum Duduk.`}
-          onClose={() => setDeletingTable(null)}
-          onConfirm={async () => {
-            if (selected?.type === 'table' && selected.id === deletingTable.id) setSelected(null)
-            await deleteTable(deletingTable.id)
-            toast(`Meja "${deletingTable.name}" dihapus`)
-          }}
-        />
       )}
     </div>
   )
