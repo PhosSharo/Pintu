@@ -1,0 +1,327 @@
+/**
+ * Pemetaan baris Postgres (snake_case) ke tipe aplikasi (camelCase), sekaligus
+ * pemuatan satu potret lengkap keadaan acara.
+ */
+import { getSupabase } from '../lib/supabase'
+import type {
+  Arrival,
+  AuditLogEntry,
+  Chair,
+  ChairOccupancy,
+  EventRecord,
+  FloorBlock,
+  Guest,
+  GuestCategory,
+  Room,
+  RundownItem,
+  SeatTable,
+  SeatedState,
+  StaffMember,
+} from './types'
+
+type Raw = Record<string, unknown>
+
+const num = (v: unknown, fallback = 0): number =>
+  typeof v === 'number' ? v : Number(v ?? fallback) || fallback
+
+const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback)
+
+export const mapEvent = (r: Raw): EventRecord => ({
+  id: String(r.id),
+  tenantId: String(r.tenant_id),
+  name: str(r.name),
+  date: (r.date as string | null) ?? null,
+  type: r.type === 'acara_umum' ? 'acara_umum' : 'pernikahan',
+  status: r.status === 'arsip' ? 'arsip' : 'aktif',
+  moduleFlags: {
+    invitation: Boolean((r.module_flags as Raw | null)?.invitation),
+    album: Boolean((r.module_flags as Raw | null)?.album),
+    tips: Boolean((r.module_flags as Raw | null)?.tips),
+  },
+  seatedTrackingEnabled: Boolean(r.seated_tracking_enabled),
+  createdAt: String(r.created_at),
+  updatedAt: String(r.updated_at),
+})
+
+export const mapCategory = (r: Raw): GuestCategory => ({
+  id: String(r.id),
+  eventId: String(r.event_id),
+  name: str(r.name),
+  color: str(r.color, '#2F6F55'),
+  sortOrder: num(r.sort_order),
+  isVip: Boolean(r.is_vip),
+})
+
+export const mapRoom = (r: Raw): Room => ({
+  id: String(r.id),
+  eventId: String(r.event_id),
+  name: str(r.name),
+  sortOrder: num(r.sort_order),
+})
+
+export const mapTable = (r: Raw): SeatTable => ({
+  id: String(r.id),
+  eventId: String(r.event_id),
+  roomId: (r.room_id as string | null) ?? null,
+  name: str(r.name),
+  capacity: num(r.capacity),
+  shape: r.shape === 'rect' || r.shape === 'long' ? r.shape : 'round',
+  x: num(r.x),
+  y: num(r.y),
+  width: num(r.width, 108),
+  height: num(r.height, 108),
+  rotation: num(r.rotation),
+  locked: Boolean(r.locked),
+  createdAt: String(r.created_at),
+  updatedAt: String(r.updated_at),
+})
+
+export const mapBlock = (r: Raw): FloorBlock => ({
+  id: String(r.id),
+  eventId: String(r.event_id),
+  roomId: (r.room_id as string | null) ?? null,
+  label: str(r.label),
+  elementType: r.element_type === 'fasilitas' ? 'fasilitas' : 'area',
+  kind: (r.kind as FloorBlock['kind']) ?? 'label',
+  x: num(r.x),
+  y: num(r.y),
+  width: num(r.width, 200),
+  height: num(r.height, 64),
+  rotation: num(r.rotation),
+  locked: Boolean(r.locked),
+  createdAt: String(r.created_at),
+  updatedAt: String(r.updated_at),
+})
+
+export const mapOccupancy = (r: Raw): ChairOccupancy => ({
+  id: String(r.id),
+  eventId: String(r.event_id),
+  chairId: String(r.chair_id),
+  slotIndex: num(r.slot_index),
+  guestId: String(r.guest_id),
+  seatedState:
+    r.seated_state === 'duduk' || r.seated_state === 'sedang_pergi' ? r.seated_state : 'untracked',
+  seatedUpdatedAt: (r.seated_updated_at as string | null) ?? null,
+})
+
+export const mapChair = (r: Raw, occupancy: ChairOccupancy[]): Chair => {
+  const seatCount = Math.max(1, num(r.seat_count, 1))
+  const slots: { guestId: string | null; seatedState: SeatedState; seatedUpdatedAt?: string }[] = Array.from(
+    { length: seatCount },
+    () => ({ guestId: null, seatedState: 'untracked', seatedUpdatedAt: undefined }),
+  )
+  for (const o of occupancy) {
+    if (o.slotIndex < seatCount) {
+      slots[o.slotIndex] = {
+        guestId: o.guestId,
+        seatedState: o.seatedState,
+        seatedUpdatedAt: o.seatedUpdatedAt ?? undefined,
+      }
+    }
+  }
+  const firstFilled = slots.find((slot) => Boolean(slot.guestId))
+  return {
+    id: String(r.id),
+    eventId: String(r.event_id),
+    roomId: (r.room_id as string | null) ?? null,
+    tableId: (r.table_id as string | null) ?? null,
+    label: str(r.label),
+    kind: r.kind === 'sofa' ? 'sofa' : 'single',
+    seatCount,
+    guestId: firstFilled?.guestId ?? null,
+    seatedState: firstFilled?.seatedState ?? 'untracked',
+    seatedUpdatedAt: firstFilled?.seatedUpdatedAt,
+    x: num(r.x),
+    y: num(r.y),
+    width: num(r.width, 28),
+    height: num(r.height, 28),
+    rotation: num(r.rotation),
+    locked: Boolean(r.locked),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+    slots,
+  }
+}
+
+export const mapArrival = (r: Raw): Arrival => ({
+  id: String(r.id),
+  eventId: String(r.event_id),
+  guestId: String(r.guest_id),
+  peopleArrived: num(r.people_arrived, 1),
+  arrivedAt: String(r.arrived_at),
+  createdByName: str(r.created_by_name),
+})
+
+export const mapRundown = (r: Raw): RundownItem => ({
+  id: String(r.id),
+  eventId: String(r.event_id),
+  startTime: str(r.start_time, '18:00'),
+  endTime: str(r.end_time),
+  title: str(r.title),
+  pic: str(r.pic),
+  location: str(r.location),
+  roleTarget:
+    r.role_target === 'registration' || r.role_target === 'usher' ? r.role_target : 'semua',
+  notes: str(r.notes),
+  status: r.status === 'berlangsung' || r.status === 'selesai' ? r.status : 'belum',
+  isImportant: Boolean(r.is_important),
+  sortOrder: num(r.sort_order),
+  createdAt: String(r.created_at),
+  updatedAt: String(r.updated_at),
+})
+
+export const mapStaff = (r: Raw): StaffMember => ({
+  id: String(r.id),
+  eventId: String(r.event_id),
+  name: str(r.name),
+  role: r.role === 'usher' ? 'usher' : 'registration',
+  active: Boolean(r.active),
+  createdAt: String(r.created_at),
+})
+
+export const mapAuditLog = (r: Raw): AuditLogEntry => ({
+  id: String(r.id),
+  eventId: String(r.event_id),
+  actorId: (r.actor_id as string | null) ?? null,
+  actorName: str(r.actor_name),
+  actorRole: str(r.actor_role),
+  action: str(r.action),
+  targetType: str(r.target_type, 'system'),
+  targetId: (r.target_id as string | null) ?? null,
+  summary: str(r.summary),
+  createdAt: String(r.created_at),
+})
+
+/** Gabungkan baris tamu dengan dudukan kursinya dan warna kategorinya. */
+export const buildGuests = (
+  rows: Raw[],
+  occupancy: ChairOccupancy[],
+  chairById: Map<string, Chair>,
+  categoryById: Map<string, GuestCategory>,
+): Guest[] => {
+  const byGuest = new Map<string, ChairOccupancy[]>()
+  for (const occ of occupancy) {
+    const list = byGuest.get(occ.guestId)
+    if (list) list.push(occ)
+    else byGuest.set(occ.guestId, [occ])
+  }
+
+  const labelOf = (o: ChairOccupancy) => chairById.get(o.chairId)?.label ?? ''
+
+  return rows.map((r) => {
+    const mine = (byGuest.get(String(r.id)) ?? []).slice().sort((a, b) => labelOf(a).localeCompare(labelOf(b), 'id', { numeric: true }))
+    const chairIds = Array.from(new Set(mine.map((o) => o.chairId)))
+    const seatedState = mine.some((o) => o.seatedState === 'duduk')
+      ? ('duduk' as const)
+      : mine.some((o) => o.seatedState === 'sedang_pergi')
+        ? ('sedang_pergi' as const)
+        : ('untracked' as const)
+    const category = r.category_id ? categoryById.get(String(r.category_id)) : undefined
+    return {
+      id: String(r.id),
+      eventId: String(r.event_id),
+      title: (r.title as string | null) ?? null,
+      name: str(r.name),
+      peopleInvited: Math.max(1, num(r.people_invited, 1)),
+      categoryId: (r.category_id as string | null) ?? null,
+      category: category?.name,
+      categoryColor: category?.color,
+      tableId: (r.table_id as string | null) ?? null,
+      areaId: (r.area_id as string | null) ?? null,
+      isVip: Boolean(category?.isVip),
+      attendanceStatus:
+        r.attendance_status === 'hadir' || r.attendance_status === 'tidak_hadir'
+          ? r.attendance_status
+          : ('belum_hadir' as const),
+      note: str(r.note),
+      isWalkIn: Boolean(r.is_walk_in),
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+      chairIds,
+      seatedState,
+    } satisfies Guest
+  })
+}
+
+export interface EventSnapshot {
+  event: EventRecord
+  categories: GuestCategory[]
+  rooms: Room[]
+  tables: SeatTable[]
+  chairs: Chair[]
+  blocks: FloorBlock[]
+  guests: Guest[]
+  arrivals: Arrival[]
+  rundown: RundownItem[]
+  occupancy: ChairOccupancy[]
+  staff: StaffMember[]
+  auditLogs: AuditLogEntry[]
+}
+
+/**
+ * Muat seluruh keadaan satu acara. Dipakai saat layar dibuka pertama kali dan
+ * setiap kali perangkat tersambung kembali, sehingga tidak ada tablet yang
+ * bekerja di atas data basi.
+ */
+export async function fetchEventSnapshot(
+  eventId: string,
+  opts?: { includeStaff?: boolean; includeAudit?: boolean },
+): Promise<EventSnapshot> {
+  const supabase = getSupabase()
+
+  const responses = await Promise.all([
+    supabase.from('events').select('*').eq('id', eventId).single(),
+    supabase.from('guest_categories').select('*').eq('event_id', eventId).order('sort_order'),
+    supabase.from('rooms').select('*').eq('event_id', eventId).order('sort_order'),
+    supabase.from('seat_tables').select('*').eq('event_id', eventId),
+    supabase.from('chairs').select('*').eq('event_id', eventId),
+    supabase.from('floor_blocks').select('*').eq('event_id', eventId),
+    supabase.from('guests').select('*').eq('event_id', eventId).order('name'),
+    supabase.from('arrivals').select('*').eq('event_id', eventId).order('arrived_at', { ascending: false }),
+    supabase.from('rundown_items').select('*').eq('event_id', eventId).order('sort_order'),
+    supabase.from('chair_occupancy').select('*').eq('event_id', eventId),
+  ])
+
+  const failed = responses.find((res) => res.error)
+  if (failed?.error) throw new Error(failed.error.message)
+
+  const [eventRes, categoriesRes, roomsRes, tablesRes, chairsRes, blocksRes, guestsRes, arrivalsRes, rundownRes, occupancyRes] =
+    responses
+
+  const occupancy = (occupancyRes.data ?? []).map(mapOccupancy)
+  const categories = (categoriesRes.data ?? []).map(mapCategory)
+  const categoryById = new Map(categories.map((c) => [c.id, c]))
+  const chairs = (chairsRes.data ?? []).map((r) => mapChair(r, occupancy))
+  const chairById = new Map(chairs.map((c) => [c.id, c]))
+
+  let staff: StaffMember[] = []
+  let auditLogs: AuditLogEntry[] = []
+  if (opts?.includeStaff) {
+    const res = await supabase.from('staff_members').select('*').eq('event_id', eventId).order('name')
+    if (!res.error) staff = (res.data ?? []).map(mapStaff)
+  }
+  if (opts?.includeAudit) {
+    const res = await supabase
+      .from('audit_logs')
+      .select('*')
+      .eq('event_id', eventId)
+      .order('created_at', { ascending: false })
+      .limit(200)
+    if (!res.error) auditLogs = (res.data ?? []).map(mapAuditLog)
+  }
+
+  return {
+    event: mapEvent(eventRes.data as Raw),
+    categories,
+    rooms: (roomsRes.data ?? []).map(mapRoom),
+    tables: (tablesRes.data ?? []).map(mapTable),
+    chairs,
+    blocks: (blocksRes.data ?? []).map(mapBlock),
+    guests: buildGuests(guestsRes.data ?? [], occupancy, chairById, categoryById),
+    arrivals: (arrivalsRes.data ?? []).map(mapArrival),
+    rundown: (rundownRes.data ?? []).map(mapRundown),
+    occupancy,
+    staff,
+    auditLogs,
+  }
+}

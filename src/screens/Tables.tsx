@@ -18,24 +18,31 @@ import {
   X,
 } from 'lucide-react'
 import {
-  DEFAULT_ROOM_ID,
-  assignGuest,
-  assignGuestToChair,
-  assignGuestToLooseChairs,
-  deleteTable,
-  releaseAllGuestChairs,
-  restoreGuestChairs,
-  saveTable,
+  createChairs,
+  createTable,
+  deleteTable as deleteTableRecord,
+  updateTable,
+  useCategories,
   useChairs,
+  useEventId,
   useGuests,
   useRooms,
   useTables,
-  useWedding,
   type ChairKind,
   type Guest,
   type SeatTable,
   type TableShape,
 } from '../data/repository'
+import { seatGuestAtLooseChairs, seatGuestAtTable, unseatGuest, seatGuestOnChair } from '../data/actions'
+import { DEFAULT_ROOM_ID } from '../lib/constants'
+import {
+  computeSmartTableLayout,
+  defaultTableDimensions,
+  getChairFreeSlotCount,
+  getChairSlots,
+  sofaDimensionsForSeats,
+  DEFAULT_CHAIR_SIZE,
+} from '../data/geometry'
 import { computeTableLoads, fullName, matchesQuery } from '../lib/guests'
 import {
   EmptyState,
@@ -54,6 +61,13 @@ type TableCapacityFilter = 'all' | 'available' | 'full_or_over' | 'empty'
 
 const LOOSE_TARGET_ID = '__loose_chairs__'
 
+/** Posisi meja baru: grid rapi 4 kolom di bawah meja terpasang terakhir. */
+function nextTablePosition(tables: SeatTable[]): { x: number; y: number } {
+  const lastRow = tables.reduce((max, t) => Math.max(max, Math.floor((t.y - 208) / 240)), -1)
+  const index = (lastRow + 1) * 4 + (tables.length % 4)
+  return { x: 104 + (index % 4) * 256, y: 208 + Math.floor(index / 4) * 240 }
+}
+
 export default function Tables({
   focusRequest,
   onFocusHandled,
@@ -65,7 +79,7 @@ export default function Tables({
   const tables = useTables()
   const chairs = useChairs()
   const rooms = useRooms()
-  const wedding = useWedding()
+  const categories = useCategories()
 
   // Pencarian & filter tamu belum ada meja (kiri)
   const [guestQuery, setGuestQuery] = useState('')
@@ -124,10 +138,7 @@ export default function Tables({
     [guests],
   )
   const filteredUnassigned = useMemo(
-    () =>
-      unassigned.filter(
-        (g) => matchesQuery(g, deferredGuestQuery) && (!category || g.category === category),
-      ),
+    () => unassigned.filter((g) => matchesQuery(g, deferredGuestQuery) && (!category || g.categoryId === category)),
     [unassigned, deferredGuestQuery, category],
   )
   const unassignedPeople = useMemo(
@@ -146,7 +157,7 @@ export default function Tables({
         : allLooseChairs.filter((c) => (c.roomId || DEFAULT_ROOM_ID) === roomFilter)
 
     const freeLooseChairs = scopedLooseChairs
-      .filter((c) => !c.guestId)
+      .filter((c) => getChairFreeSlotCount(c) > 0)
       .sort((a, b) => a.label.localeCompare(b.label, 'id', { numeric: true }))
 
     let totalSeats = 0
@@ -154,16 +165,20 @@ export default function Tables({
     for (const c of scopedLooseChairs) {
       const w = Math.max(1, c.seatCount || 1)
       totalSeats += w
-      if (!c.guestId) freeSeats += w
+      freeSeats += getChairFreeSlotCount(c)
     }
     const occupiedSeats = totalSeats - freeSeats
 
     const looseChairIdsByGuest = new Map<string, string[]>()
     for (const c of allLooseChairs) {
-      if (!c.guestId) continue
-      const list = looseChairIdsByGuest.get(c.guestId)
-      if (list) list.push(c.id)
-      else looseChairIdsByGuest.set(c.guestId, [c.id])
+      const seen = new Set<string>()
+      for (const s of getChairSlots(c)) {
+        if (!s.guestId || seen.has(s.guestId)) continue
+        seen.add(s.guestId)
+        const list = looseChairIdsByGuest.get(s.guestId)
+        if (list) list.push(c.id)
+        else looseChairIdsByGuest.set(s.guestId, [c.id])
+      }
     }
 
     const entries: {
@@ -219,8 +234,8 @@ export default function Tables({
     else if (tableCapFilter === 'empty') matchesCap = scopedLooseChairs.length > 0 && entries.length === 0
 
     const groupMetaMatches = q
-      ? matchesQuery({ name: 'Kursi Tanpa Meja', tier: 'Reguler', note: 'kursi saja mandiri sofa' }, q) ||
-        freeLooseChairs.some((c) => matchesQuery({ name: c.label, tier: 'Reguler', note: '' }, q))
+      ? matchesQuery({ title: null, name: 'Kursi Tanpa Meja', category: 'Kursi', note: 'kursi saja mandiri sofa' }, q) ||
+        freeLooseChairs.some((c) => matchesQuery({ title: null, name: c.label, category: 'Kursi', note: '' }, q))
       : true
 
     const showCard = hasAnyLoose && matchesCap && (!q || visibleEntries.length > 0 || groupMetaMatches)
@@ -253,7 +268,7 @@ export default function Tables({
 
       if (!q) return true
       const rName = roomNameById.get(rId) ?? ''
-      const tableMatches = matchesQuery({ name: l.table.name, tier: 'Reguler', note: rName }, q)
+      const tableMatches = matchesQuery({ title: null, name: l.table.name, category: 'Meja', note: rName }, q)
       if (tableMatches) return true
       return l.guests.some((g) => matchesQuery(g, q))
     })
@@ -305,16 +320,13 @@ export default function Tables({
   const seat = async (g: Guest, tableId: string) => {
     const l = loads.find((x) => x.table.id === tableId)
     if (!l) return
-    const prevTableId = g.tableId
-    const prevChairIds = [...g.chairIds]
-    await assignGuest(g.id, tableId)
+    const res = await seatGuestAtTable({ chairs, guests, tables }, g.id, tableId)
+    if (!res.ok) {
+      flashNotice(res.message)
+      return
+    }
     const over = l.people + g.peopleInvited - l.table.capacity
-    flashNotice(
-      over > 0
-        ? `${fullName(g)} masuk ${l.table.name} (kelebihan +${over} kursi)`
-        : `${fullName(g)} masuk ${l.table.name}`,
-      () => restoreGuestChairs(g.id, prevChairIds, prevTableId),
-    )
+    flashNotice(over > 0 ? `${res.message} (kelebihan +${over} kursi)` : res.message)
   }
 
   const seatToLoose = async (g: Guest) => {
@@ -322,26 +334,21 @@ export default function Tables({
       flashNotice('Semua kursi tanpa meja penuh — tambah kursi di Denah atau lepas tamu lain')
       return
     }
-    const prevTableId = g.tableId
-    const prevChairIds = [...g.chairIds]
-    const assignedIds = await assignGuestToLooseChairs(g.id, roomFilter)
-    if (assignedIds.length === 0) {
-      flashNotice('Tidak ada kursi kosong tanpa meja di ruangan ini')
-      return
-    }
-    const labels = assignedIds.map((id) => chairById.get(id)?.label ?? '').filter(Boolean).join(', ')
-    flashNotice(
-      `${fullName(g)} duduk di kursi ${labels || 'tanpa meja'}`,
-      () => restoreGuestChairs(g.id, prevChairIds, prevTableId),
+    const res = await seatGuestAtLooseChairs(
+      { chairs, guests, tables },
+      g.id,
+      roomFilter === 'all' ? null : roomFilter,
     )
+    if (!res.ok) flashNotice(res.message)
+    else flashNotice(res.message)
   }
 
   const categoryOptions: SelectOption<string>[] = useMemo(
     () => [
-      { value: '', label: 'Semua Grup / Relasi' },
-      ...(wedding?.customCategories ?? []).map((c) => ({ value: c, label: c })),
+      { value: '', label: 'Semua Kategori' },
+      ...categories.map((c) => ({ value: c.id, label: c.name })),
     ],
-    [wedding?.customCategories],
+    [categories],
   )
 
   const tableCapOptions: SelectOption<TableCapacityFilter>[] = [
@@ -661,16 +668,15 @@ export default function Tables({
                   <div className="space-y-2.5 px-4 pb-3.5 pt-3">
                     {looseSummary.visibleEntries.length > 0 ? (
                       <ul className="space-y-2">
-                        {looseSummary.visibleEntries.map(({ guest: g, chairs: myChairs, chairSummary, roomLabels }) => {
+                        {looseSummary.visibleEntries.map(({ guest: g, chairSummary, roomLabels }) => {
                           const isMovingThis = movingGuestId === g.id
-                          const prevIds = myChairs.map((c) => c.id)
                           return (
                             <li key={g.id} className="space-y-2 rounded-xl border border-line bg-surface px-3 py-2">
                               <div className="flex min-h-[44px] items-center gap-2.5">
                                 <div className="min-w-0 flex-1">
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <p className="truncate text-sm font-bold text-ink xl:text-base">{fullName(g)}</p>
-                                    {g.tier === 'VIP' && (
+                                    {g.isVip && (
                                       <span className="inline-flex items-center gap-0.5 rounded-full bg-vip-bg px-1.5 py-0.5 text-[10px] font-bold text-vip-text">
                                         <Crown size={10} aria-hidden /> VIP
                                       </span>
@@ -704,11 +710,8 @@ export default function Tables({
                                   type="button"
                                   className="btn-soft !min-h-[38px] !px-3 text-xs"
                                   onClick={async () => {
-                                    await releaseAllGuestChairs(g.id)
-                                    flashNotice(
-                                      `${fullName(g)} dilepas dari kursi ${chairSummary}`,
-                                      () => restoreGuestChairs(g.id, prevIds, null),
-                                    )
+                                    const res = await unseatGuest({ chairs, guests, tables }, g.id)
+                                    flashNotice(res.message)
                                   }}
                                 >
                                   <UserMinus size={15} aria-hidden /> Lepas
@@ -763,11 +766,8 @@ export default function Tables({
                                             type="button"
                                             onClick={async () => {
                                               setMovingGuestId(null)
-                                              await assignGuestToChair(g.id, ch.id)
-                                              flashNotice(
-                                                `${fullName(g)} pindah ke kursi ${ch.label}`,
-                                                () => restoreGuestChairs(g.id, prevIds, null),
-                                              )
+                                              const res = await seatGuestOnChair({ chairs, guests, tables }, g.id, ch.id)
+                                              flashNotice(res.message)
                                             }}
                                             className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-dashed border-primary-solid/50 bg-surface px-2.5 py-1 text-xs font-bold text-primary-text hover:bg-primary-bg/40"
                                           >
@@ -939,11 +939,8 @@ export default function Tables({
                                 type="button"
                                 className="btn-soft !min-h-[38px] !px-3 text-xs"
                                 onClick={async () => {
-                                  const prevIds = [...g.chairIds]
-                                  await assignGuest(g.id, null)
-                                  flashNotice(`${fullName(g)} dilepas dari ${l.table.name}`, () =>
-                                    restoreGuestChairs(g.id, prevIds, l.table.id),
-                                  )
+                                  const res = await unseatGuest({ chairs, guests, tables }, g.id)
+                                  flashNotice(res.message)
                                 }}
                               >
                                 <UserMinus size={15} aria-hidden /> Lepas
@@ -1034,7 +1031,7 @@ export default function Tables({
                             onClick={async () => {
                               setConfirmDeleteTableId(null)
                               if (activeId === l.table.id) setActiveId(null)
-                              await deleteTable(l.table.id)
+                              await deleteTableRecord(l.table.id)
                               flashNotice(`Meja ${l.table.name} dihapus`)
                             }}
                             className="rounded-lg bg-warn-text px-2.5 py-1 text-xs font-bold text-white"
@@ -1100,6 +1097,10 @@ function TableFormModal({
   const [unitCount, setUnitCount] = useState(table?.capacity ?? 10)
   const [seatsPerLongChair, setSeatsPerLongChair] = useState(3)
   const [roomId, setRoomId] = useState(table?.roomId || defaultRoomId)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const tables = useTables()
+  const eventId = useEventId()
 
   const roomOpts: SelectOption<string>[] = useMemo(
     () => rooms.map((r) => ({ value: r.id, label: r.name })),
@@ -1122,19 +1123,70 @@ function TableFormModal({
       <form
         onSubmit={async (e) => {
           e.preventDefault()
-          if (!name.trim()) return
+          if (!name.trim() || !eventId || busy) return
+          setBusy(true)
+          setError(null)
+
           if (table) {
-            await saveTable({ name, capacity: unitCount, shape, roomId }, table.id)
+            const res = await updateTable(table.id, { name, capacity: unitCount, shape, roomId })
+            setBusy(false)
+            if (!res.ok) {
+              setError(res.message)
+              return
+            }
           } else {
-            await saveTable({
+            const dims = defaultTableDimensions(shape)
+            const pos = nextTablePosition(tables)
+            const chairSize =
+              chairKind === 'sofa' ? sofaDimensionsForSeats(seatsPerLongChair) : DEFAULT_CHAIR_SIZE
+            const chairSizes = Array.from({ length: unitCount }, () => ({
+              width: chairSize.width,
+              height: chairSize.height,
+            }))
+            const layout = computeSmartTableLayout({
+              tableX: pos.x,
+              tableY: pos.y,
+              tableWidth: dims.width,
+              tableHeight: dims.height,
+              shape,
+              chairSizes,
+              allowShrinkToDefault: true,
+            })
+            const tableRes = await createTable({
+              eventId,
+              roomId,
               name,
               capacity: computedTotalSeats,
               shape,
-              chairKind,
-              seatCountPerChair: chairKind === 'sofa' ? seatsPerLongChair : 1,
-              chairUnitCount: unitCount,
-              roomId,
+              x: layout.tableX,
+              y: layout.tableY,
+              width: layout.tableWidth,
+              height: layout.tableHeight,
             })
+            if (!tableRes.ok) {
+              setBusy(false)
+              setError(tableRes.message)
+              return
+            }
+            if (unitCount > 0) {
+              const chairsRes = await createChairs(
+                layout.placements.map((pl, idx) => ({
+                  eventId,
+                  roomId,
+                  tableId: tableRes.data.id,
+                  label: `${name.trim()}-${idx + 1}`,
+                  kind: chairKind,
+                  seatCount: chairKind === 'sofa' ? seatsPerLongChair : 1,
+                  ...pl,
+                })),
+              )
+              if (!chairsRes.ok) {
+                setBusy(false)
+                setError(chairsRes.message)
+                return
+              }
+            }
+            setBusy(false)
           }
           onSaved(table ? `Meja ${name.trim()} diperbarui` : `Meja ${name.trim()} (${computedTotalSeats} dudukan) ditambahkan`)
         }}
@@ -1282,12 +1334,18 @@ function TableFormModal({
           )}
         </div>
 
+        {error && (
+          <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2 text-sm font-semibold text-warn-text">
+            {error}
+          </p>
+        )}
+
         <div className="flex justify-end gap-2 border-t border-line pt-3.5">
           <button type="button" className="btn-soft !min-h-[42px] !px-4 text-sm" onClick={onClose}>
             Batal
           </button>
-          <button type="submit" className="btn-primary !min-h-[42px] !px-5 text-sm" disabled={!name.trim()}>
-            <Check size={16} aria-hidden /> {table ? 'Simpan Perubahan' : 'Simpan Meja'}
+          <button type="submit" className="btn-primary !min-h-[42px] !px-5 text-sm" disabled={!name.trim() || busy}>
+            <Check size={16} aria-hidden /> {busy ? 'Menyimpan…' : table ? 'Simpan Perubahan' : 'Simpan Meja'}
           </button>
         </div>
       </form>

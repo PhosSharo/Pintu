@@ -1,0 +1,478 @@
+/**
+ * Tindakan operasional tingkat layar: menggabungkan perencanaan kursi lokal
+ * dengan pemanggilan tulis ke database, lalu memberi hasil yang dapat langsung
+ * ditampilkan (berhasil / bentrok / ditolak peran).
+ */
+import { getSupabase } from '../lib/supabase'
+import {
+  checkInGuest,
+  createChairs,
+  updateTable,
+  assignGuestSeats,
+  releaseGuestSeats,
+  saveGuest,
+  swapGuestSeats,
+  updateEvent,
+  addWalkIn,
+  undoArrival,
+  markGuestTidakHadir,
+  restoreGuestFromTidakHadir,
+  setChairSeatedState,
+  type ActionResult,
+  type SeatEntry,
+} from './mutations'
+import { planLooseSeating, planTableSeating, slotsOfGuest } from './seating'
+import { DEFAULT_CHAIR_SIZE, getChairFreeSlotCount, getChairSlots, sofaDimensionsForSeats } from './geometry'
+import type { ActiveSession } from './types'
+
+export interface EventContext {
+  eventId: string
+  tenantId: string
+}
+
+export interface SeatingSnapshot {
+  chairs: import('./types').Chair[]
+  guests: import('./types').Guest[]
+  tables: import('./types').SeatTable[]
+}
+
+export type SeatOutcome =
+  | { ok: true; message: string; chairIds: string[] }
+  | { ok: false; message: string; code?: string }
+
+const CHAIR_TAKEN = 'Kursi sudah terisi oleh tamu lain. Silakan pilih kursi lain.'
+
+function labelOf(chairs: import('./types').Chair[], ids: string[]): string {
+  const labels = ids
+    .map((id) => chairs.find((c) => c.id === id)?.label)
+    .filter((v): v is string => Boolean(v))
+  return labels.join(', ')
+}
+
+/**
+ * Tempatkan tamu ke meja: pilih dudukan kosong di meja itu.
+ * Konflik kursi (tablet lain menang lebih dulu) dipetakan ke pesan yang ramah.
+ */
+export async function seatGuestAtTable(
+  data: SeatingSnapshot,
+  guestId: string,
+  tableId: string,
+): Promise<SeatOutcome> {
+  const guest = data.guests.find((g) => g.id === guestId)
+  if (!guest) return { ok: false, message: 'Tamu tidak ditemukan.' }
+
+  const chairsOfTable = data.chairs.filter((c) => c.tableId === tableId)
+  const plan = planTableSeating(chairsOfTable, guestId, guest.peopleInvited)
+  if (plan.choices.length === 0) {
+    return { ok: false, message: 'Tidak ada kursi kosong di meja ini. Tambah kursi di Denah terlebih dahulu.' }
+  }
+
+  const entries: SeatEntry[] = plan.choices.map((c) => ({
+    chairId: c.chairId,
+    slotIndex: c.slotIndex,
+    seatedState: plan.seatedState,
+  }))
+
+  const res = await assignGuestSeats(guestId, entries, tableId)
+  if (!res.ok) {
+    return { ok: false, message: res.code === 'SEAT_TAKEN' ? CHAIR_TAKEN : res.message, code: res.code }
+  }
+  const labels = labelOf(data.chairs, res.data.chairIds)
+  return { ok: true, chairIds: res.data.chairIds, message: `${guest.name} masuk ${labels || 'kursi ini'}` }
+}
+
+/** Tempatkan tamu ke kursi/sofa tanpa meja yang paling sesuai. */
+export async function seatGuestAtLooseChairs(
+  data: SeatingSnapshot,
+  guestId: string,
+  roomId?: string | null,
+): Promise<SeatOutcome> {
+  const guest = data.guests.find((g) => g.id === guestId)
+  if (!guest) return { ok: false, message: 'Tamu tidak ditemukan.' }
+
+  const loose = data.chairs.filter((c) => !c.tableId)
+  const plan = planLooseSeating(loose, guestId, guest.peopleInvited, roomId)
+  if (plan.choices.length === 0) {
+    return { ok: false, message: 'Tidak ada kursi kosong tanpa meja di ruangan ini.' }
+  }
+
+  const res = await assignGuestSeats(
+    guestId,
+    plan.choices.map((c) => ({ chairId: c.chairId, slotIndex: c.slotIndex, seatedState: plan.seatedState })),
+    null,
+  )
+  if (!res.ok) {
+    return { ok: false, message: res.code === 'SEAT_TAKEN' ? CHAIR_TAKEN : res.message, code: res.code }
+  }
+  const labels = labelOf(data.chairs, res.data.chairIds)
+  return { ok: true, chairIds: res.data.chairIds, message: `${guest.name} duduk di ${labels || 'kursi tanpa meja'}` }
+}
+
+/**
+ * Tempatkan tamu ke satu kursi spesifik. Kursi yang masih memiliki dudukan
+ * kosong dipakai; kursi yang penuh oleh tamu aktif ditolak.
+ */
+export async function seatGuestOnChair(
+  data: SeatingSnapshot,
+  guestId: string,
+  targetChairId: string,
+  slotIndex?: number,
+): Promise<SeatOutcome> {
+  const guest = data.guests.find((g) => g.id === guestId)
+  const chair = data.chairs.find((c) => c.id === targetChairId)
+  if (!guest || !chair) return { ok: false, message: 'Kursi atau tamu tidak ditemukan.' }
+
+  const slots = getChairSlots(chair)
+  const mine = slots.filter((s) => s.guestId === guestId).length
+
+  // Dudukan spesifik (mis. satu slot sofa)
+  if (slotIndex !== undefined) {
+    const occupant = slots[slotIndex]?.guestId
+    if (occupant && occupant !== guestId) {
+      const other = data.guests.find((g) => g.id === occupant)
+      if (other && other.attendanceStatus !== 'tidak_hadir') {
+        return { ok: false, message: `Dudukan #${slotIndex + 1} sudah ditempati oleh ${other.name}.`, code: 'SEAT_TAKEN' }
+      }
+    }
+    const res = await assignGuestSeats(
+      guestId,
+      [{ chairId: chair.id, slotIndex, seatedState: 'duduk' }],
+      chair.tableId,
+      { releaseGuest: false },
+    )
+    if (!res.ok) {
+      return { ok: false, message: res.code === 'SEAT_TAKEN' ? CHAIR_TAKEN : res.message, code: res.code }
+    }
+    return { ok: true, chairIds: [chair.id], message: `${guest.name} duduk di ${chair.label} dudukan #${slotIndex + 1}` }
+  }
+
+  const free = getChairFreeSlotCount(chair)
+  if (free === 0 && mine === 0) {
+    const activeOther = slots
+      .map((s) => (s.guestId && s.guestId !== guestId ? data.guests.find((g) => g.id === s.guestId) : undefined))
+      .find((g) => g && g.attendanceStatus !== 'tidak_hadir')
+    return { ok: false, message: `Kursi ${chair.label} sudah ditempati oleh ${activeOther?.name ?? 'tamu lain'}.`, code: 'SEAT_TAKEN' }
+  }
+
+  // Isi dudukan kosong pada kursi ini, lalu sambung ke kursi lain di meja yang sama bila rombongan lebih besar.
+  const entries: SeatEntry[] = []
+  let remaining = Math.max(1, guest.peopleInvited - mine)
+  for (let i = 0; i < slots.length && remaining > 0; i++) {
+    if (!slots[i].guestId) {
+      entries.push({ chairId: chair.id, slotIndex: i, seatedState: 'duduk' })
+      remaining--
+    }
+  }
+  const chosenIds = [chair.id]
+  if (remaining > 0 && chair.tableId) {
+    const siblings = data.chairs
+      .filter((c) => c.tableId === chair.tableId && c.id !== chair.id)
+      .filter((c) => getChairFreeSlotCount(c) > 0)
+      .sort((a, b) => a.label.localeCompare(b.label, 'id', { numeric: true }))
+    for (const sibling of siblings) {
+      if (remaining <= 0) break
+      const siblingSlots = getChairSlots(sibling)
+      for (let i = 0; i < siblingSlots.length && remaining > 0; i++) {
+        if (!siblingSlots[i].guestId) {
+          entries.push({ chairId: sibling.id, slotIndex: i, seatedState: 'duduk' })
+          remaining--
+        }
+      }
+      chosenIds.push(sibling.id)
+    }
+  }
+
+  if (entries.length === 0) {
+    return { ok: false, message: `Kursi ${chair.label} sudah ditempati.`, code: 'SEAT_TAKEN' }
+  }
+
+  const res = await assignGuestSeats(guestId, entries, chair.tableId)
+  if (!res.ok) {
+    return { ok: false, message: res.code === 'SEAT_TAKEN' ? CHAIR_TAKEN : res.message, code: res.code }
+  }
+  return {
+    ok: true,
+    chairIds: res.data.chairIds,
+    message: `${guest.name} ditempatkan ke ${labelOf(data.chairs, res.data.chairIds) || chair.label}`,
+  }
+}
+
+/** Pindahkan SATU dudukan milik tamu ke kursi/dudukan lain, atau tukar dengan tamu lain. */
+export async function moveGuestSeat(
+  data: SeatingSnapshot,
+  guestId: string,
+  fromChairId: string,
+  toChairId: string,
+  fromSlotIndex?: number,
+): Promise<SeatOutcome> {
+  const guest = data.guests.find((g) => g.id === guestId)
+  const fromChair = data.chairs.find((c) => c.id === fromChairId)
+  const toChair = data.chairs.find((c) => c.id === toChairId)
+  if (!guest || !fromChair || !toChair) return { ok: false, message: 'Kursi tidak ditemukan.' }
+  if (fromChairId === toChairId) return { ok: true, chairIds: [toChairId], message: 'Posisi kursi tidak berubah.' }
+
+  const fromSlots = getChairSlots(fromChair)
+  const resolvedFrom =
+    fromSlotIndex !== undefined && fromSlots[fromSlotIndex]?.guestId === guestId
+      ? fromSlotIndex
+      : fromSlots.findIndex((s) => s.guestId === guestId)
+  if (resolvedFrom < 0) return { ok: false, message: 'Dudukan asal tidak ditemukan.' }
+
+  const toSlots = getChairSlots(toChair)
+  const emptyIdx = toSlots.findIndex((s) => !s.guestId)
+
+  // Dudukan kosong tersedia: pindahkan satu orang ke sana.
+  if (emptyIdx >= 0) {
+    const remainingMine = fromSlots.filter((s) => s.guestId === guestId).length - 1
+    const entries: SeatEntry[] = toSlots
+      .map((s, i) =>
+        s.guestId === guestId || i === emptyIdx
+          ? ({ chairId: toChair.id, slotIndex: i, seatedState: 'duduk' } as SeatEntry)
+          : null,
+      )
+      .filter((e): e is SeatEntry => e !== null)
+    // Sertakan dudukan lain milik tamu agar tidak tercabut.
+    const otherSlots = slotsOfGuest(data.chairs, guestId).filter(
+      (s) => !(s.chair.id === fromChair.id && s.slotIndex === resolvedFrom),
+    )
+    const all: SeatEntry[] = [
+      ...otherSlots.map((s) => ({ chairId: s.chair.id, slotIndex: s.slotIndex, seatedState: s.slot.seatedState })),
+      ...entries,
+    ]
+    if (remainingMine < 0) all.length = Math.max(0, all.length)
+    const res = await assignGuestSeats(guestId, all, toChair.tableId ?? fromChair.tableId)
+    if (!res.ok) return { ok: false, message: res.code === 'SEAT_TAKEN' ? CHAIR_TAKEN : res.message, code: res.code }
+    return { ok: true, chairIds: res.data.chairIds, message: `${guest.name} dipindah ke ${toChair.label}` }
+  }
+
+  // Kursi tujuan penuh: cari tamu lain untuk ditukar.
+  const occupiedIdx = toSlots.findIndex((s) => s.guestId && s.guestId !== guestId)
+  if (occupiedIdx < 0) {
+    return { ok: false, message: `Kursi ${toChair.label} sudah ditempati oleh ${guest.name}.`, code: 'SEAT_SAME_GUEST' }
+  }
+  const otherGuestId = toSlots[occupiedIdx].guestId as string
+  const otherGuest = data.guests.find((g) => g.id === otherGuestId)
+  if (!otherGuest) return { ok: false, message: 'Tamu pada kursi tujuan tidak ditemukan.' }
+
+  const mineSlots = slotsOfGuest(data.chairs, guestId).map((s) =>
+    s.chair.id === fromChair.id && s.slotIndex === resolvedFrom
+      ? { chairId: toChair.id, slotIndex: occupiedIdx, seatedState: s.slot.seatedState }
+      : { chairId: s.chair.id, slotIndex: s.slotIndex, seatedState: s.slot.seatedState },
+  )
+  const theirsSlots = slotsOfGuest(data.chairs, otherGuestId).map((s) =>
+    s.chair.id === toChair.id && s.slotIndex === occupiedIdx
+      ? { chairId: fromChair.id, slotIndex: resolvedFrom, seatedState: s.slot.seatedState }
+      : { chairId: s.chair.id, slotIndex: s.slotIndex, seatedState: s.slot.seatedState },
+  )
+
+  const res = await swapGuestSeats(
+    { guestId, entries: mineSlots },
+    { guestId: otherGuestId, entries: theirsSlots },
+  )
+  if (!res.ok) return { ok: false, message: res.message, code: res.code }
+  return { ok: true, chairIds: [toChair.id], message: `Kursi ${guest.name} ditukar dengan ${otherGuest.name}` }
+}
+
+/** Lepas seluruh kursi tamu. */
+export async function unseatGuest(data: SeatingSnapshot, guestId: string): Promise<SeatOutcome> {
+  const guest = data.guests.find((g) => g.id === guestId)
+  const res = await releaseGuestSeats(guestId)
+  if (!res.ok) return { ok: false, message: res.message, code: res.code }
+  return { ok: true, chairIds: [], message: `Kursi ${guest?.name ?? 'tamu'} dikosongkan` }
+}
+
+/* ------------------------------- Kehadiran ------------------------------- */
+
+export interface CheckInOutcome {
+  ok: boolean
+  message: string
+  arrivalId?: string
+  /** Terisi bila perangkat lain lebih dulu mencatat kehadiran tamu ini. */
+  conflict?: { confirmedBy: string; confirmedAt: string; people: number }
+}
+
+export async function checkIn(data: { guests: import('./types').Guest[]; arrivals: import('./types').Arrival[] }, guestId: string, people: number): Promise<CheckInOutcome> {
+  const guest = data.guests.find((g) => g.id === guestId)
+  const res = await checkInGuest(guestId, people)
+  if (!res.ok) return { ok: false, message: res.message }
+
+  if (res.data.status === 'already_checked_in') {
+    return {
+      ok: true,
+      message: `${guest?.name ?? res.data.guestName} sudah dicatat hadir oleh ${res.data.confirmedBy || 'perangkat lain'}.`,
+      conflict: {
+        confirmedBy: res.data.confirmedBy,
+        confirmedAt: res.data.confirmedAt,
+        people: res.data.people,
+      },
+    }
+  }
+  return {
+    ok: true,
+    message: `${guest?.name ?? res.data.guestName} hadir (${res.data.people} orang)`,
+    arrivalId: res.data.arrivalId,
+  }
+}
+
+export async function undoCheckIn(arrivalId: string): Promise<SeatOutcome> {
+  const res = await undoArrival(arrivalId)
+  if (!res.ok) return { ok: false, message: res.message, code: res.code }
+  return { ok: true, chairIds: [], message: 'Check-in dibatalkan' }
+}
+
+export async function setGuestAttendance(
+  guestId: string,
+  status: 'tidak_hadir' | 'belum_hadir',
+): Promise<SeatOutcome> {
+  const res =
+    status === 'tidak_hadir' ? await markGuestTidakHadir(guestId) : await restoreGuestFromTidakHadir(guestId)
+  if (!res.ok) return { ok: false, message: res.message, code: res.code }
+  return {
+    ok: true,
+    chairIds: [],
+    message:
+      status === 'tidak_hadir'
+        ? 'Tamu ditandai tidak hadir. Kursinya tetap disimpan (merah di Denah).'
+        : 'Tamu dipulihkan ke belum hadir',
+  }
+}
+
+/** Tandai semua tamu hadir yang duduknya belum ditandai sebagai sudah duduk. */
+export async function markAllArrivedGuestsSeated(data: SeatingSnapshot, arrivedByGuest: Map<string, number>): Promise<number> {
+  const chairIds = new Set<string>()
+  for (const chair of data.chairs) {
+    const slots = getChairSlots(chair)
+    for (let i = 0; i < slots.length; i++) {
+      const guestId = slots[i].guestId
+      if (!guestId || slots[i].seatedState === 'duduk') continue
+      const guest = data.guests.find((g) => g.id === guestId)
+      if (!guest || guest.attendanceStatus === 'tidak_hadir') continue
+      if ((arrivedByGuest.get(guestId) ?? 0) <= 0 && guest.attendanceStatus !== 'hadir') continue
+      chairIds.add(chair.id)
+      break
+    }
+  }
+  let updated = 0
+  for (const chairId of chairIds) {
+    const res = await setChairSeatedState(chairId, 'duduk')
+    if (res.ok) updated++
+  }
+  return updated
+}
+
+export async function setSeatedTracking(ctx: EventContext, enabled: boolean): Promise<ActionResult> {
+  return updateEvent(ctx.eventId, { seatedTrackingEnabled: enabled })
+}
+
+export async function markChairSeated(chairId: string, state: 'duduk' | 'sedang_pergi' | 'untracked', slotIndex?: number): Promise<SeatOutcome> {
+  const res = await setChairSeatedState(chairId, state, slotIndex)
+  if (!res.ok) return { ok: false, message: res.message, code: res.code }
+  return {
+    ok: true,
+    chairIds: [chairId],
+    message: state === 'duduk' ? 'Ditandai sudah duduk' : state === 'sedang_pergi' ? 'Ditandai sedang pergi' : 'Penanda duduk dibersihkan',
+  }
+}
+
+/* -------------------------------- Walk-in & tamu -------------------------------- */
+
+export async function createWalkIn(input: {
+  eventId: string
+  name: string
+  people: number
+  categoryId?: string | null
+  tableId?: string | null
+}): Promise<ActionResult<{ id: string }>> {
+  return addWalkIn({
+    eventId: input.eventId,
+    name: input.name,
+    people: input.people,
+    categoryId: input.categoryId,
+    tableId: input.tableId,
+  })
+}
+
+export async function saveGuestRecord(input: {
+  eventId: string
+  guest: import('./types').GuestInput
+  id?: string
+}): Promise<ActionResult<{ id: string }>> {
+  return saveGuest(input.eventId, input.guest, input.id)
+}
+
+/**
+ * Kosongkan satu dudukan kursi, atau seluruh kursi bila indeks tidak diberikan.
+ * Tamu yang dilepas tidak dihapus — hanya kehilangan dudukannya.
+ */
+export async function releaseChairSeat(chairId: string, slotIndex?: number): Promise<SeatOutcome> {
+  const supabase = getSupabase()
+  let query = supabase.from('chair_occupancy').delete().eq('chair_id', chairId)
+  if (slotIndex !== undefined) query = query.eq('slot_index', slotIndex)
+  const { error } = await query
+  if (error) return { ok: false, message: error.message, code: 'UNKNOWN' }
+  return {
+    ok: true,
+    chairIds: [chairId],
+    message: slotIndex !== undefined ? `Dudukan #${slotIndex + 1} dikosongkan` : 'Kursi dikosongkan',
+  }
+}
+
+/**
+ * Tambah kursi baru ke meja yang sudah ada, lalu rapikan tata letaknya.
+ * Dipakai panel inspektur Denah saat menambah kursi langsung dari meja terpilih.
+ */
+export async function addChairsToTable(params: {
+  eventId: string
+  tableId: string
+  chairKind: 'single' | 'sofa'
+  count: number
+  seatCountPerChair?: number
+  roomId?: string | null
+}): Promise<ActionResult<{ ids: string[] }>> {
+  const size = params.chairKind === 'sofa' ? sofaDimensionsForSeats(params.seatCountPerChair ?? 3) : DEFAULT_CHAIR_SIZE
+  const count = Math.max(1, Math.min(30, Math.round(params.count || 1)))
+  const seats = params.chairKind === 'sofa' ? Math.max(2, Math.round(params.seatCountPerChair ?? 3)) : 1
+  const res = await createChairs(
+    Array.from({ length: count }, (_, index) => ({
+      eventId: params.eventId,
+      roomId: params.roomId ?? null,
+      tableId: params.tableId,
+      label: `Kursi baru ${index + 1}`,
+      kind: params.chairKind,
+      seatCount: seats,
+      x: 0,
+      y: 0,
+      width: size.width,
+      height: size.height,
+    })),
+  )
+  if (!res.ok) return res
+  await updateTable(params.tableId, {})
+  return res
+}
+
+/** Versi ringkas untuk Denah: menempatkan tamu pada kursi tertentu. */
+export async function seatGuestAtChairForDenah(
+  data: SeatingSnapshot,
+  guestId: string,
+  targetChairId: string,
+  slotIndex?: number,
+): Promise<SeatOutcome> {
+  return seatGuestOnChair(data, guestId, targetChairId, slotIndex)
+}
+
+/** Versi ringkas untuk Denah: memindahkan satu dudukan ke kursi lain. */
+export async function relocateGuestToChair(
+  data: SeatingSnapshot,
+  guestId: string,
+  fromChairId: string,
+  toChairId: string,
+  fromSlotIndex?: number,
+): Promise<SeatOutcome> {
+  return moveGuestSeat(data, guestId, fromChairId, toChairId, fromSlotIndex)
+}
+
+/** Apakah perangkat ini sedang boleh melakukan editan. */
+export function canEdit(session: ActiveSession | null): boolean {
+  return Boolean(session)
+}

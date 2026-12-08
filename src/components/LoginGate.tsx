@@ -1,39 +1,31 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowLeft, ClipboardCheck, Compass, Lock, ShieldCheck } from 'lucide-react'
-import {
-  DEFAULT_EVENT_ID,
-  DEFAULT_WEDDING_NAME,
-  useStaff,
-  useWedding,
-  type StaffRole,
-} from '../data/repository'
-import {
-  getLockoutState,
-  isOnAdminRoute,
-  loginWithPin,
-  roleLabel,
-  unlockTabletRoleChange,
-  useSession,
-  useTabletRole,
-} from '../lib/auth'
-import { RingsIcon } from '../icons'
+import { ArrowLeft, Check, ClipboardCheck, Compass, MapPin, WifiOff } from 'lucide-react'
+import { useEventSnapshot } from '../data/hooks'
+import { usePairedDevice } from '../data/device'
+import { useSession, signOut, roleLabel } from '../lib/session'
+import { loginStaffWithPin } from '../lib/staffAuth'
+import { takePairNotice } from '../lib/pairing'
+import { useConnection } from '../lib/connection'
 import AdminScreen from '../screens/AdminScreen'
+import OnboardingFlow from './OnboardingFlow'
 import PinPad from './PinPad'
+import { useToast } from './ui'
+import { RingsIcon } from '../icons'
 
 /**
- * Gerbang masuk aplikasi:
- * - Jika URL adalah `/admin` (atau `#/admin`), langsung buka layar EO Admin (tidak tampil di pemilih peran utama).
- * - Jika belum masuk:
- *   1. Pemilih 2 tombol besar: Meja Registrasi & Usher (kecuali tablet sudah mengingat perannya).
- *   2. Papan PIN 4-6 digit tanpa kolom nama (PIN langsung mengidentifikasi staf).
- *   3. Mengubah peran tablet yang sudah terkunci wajib memasukkan PIN Admin EO.
+ * Gerbang masuk aplikasi.
+ * - Layar `/admin` (atau `#/admin`) khusus sesi admin.
+ * - Perangkat yang sudah dipasangkan ke acara: pilih peran lalu masukkan PIN staf.
+ * - Perangkat yang belum dipasangkan: arahkan ke aktivasi (M2) atau masuk admin.
  */
 export default function LoginGate({ children }: { children: ReactNode }) {
   const session = useSession()
-  const [adminRoute, setAdminRoute] = useState(isOnAdminRoute)
+  const paired = usePairedDevice()
+  const [adminRoute, setAdminRoute] = useState(isAdminRoute)
+  const [pairNotice, setPairNotice] = useState<string | null>(() => takePairNotice())
 
   useEffect(() => {
-    const sync = () => setAdminRoute(isOnAdminRoute())
+    const sync = () => setAdminRoute(isAdminRoute())
     window.addEventListener('hashchange', sync)
     window.addEventListener('popstate', sync)
     return () => {
@@ -42,137 +34,129 @@ export default function LoginGate({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  if (adminRoute) {
-    return <AdminScreen />
+  // Jalur khusus onboarding dapat dibuka meski perangkat sudah dipasangkan.
+  const route = hashRoute()
+  if (route === 'aktivasi' || route === 'onboarding') return <OnboardingFlow />
+
+  if (adminRoute) return <AdminScreen />
+
+  // Admin tidak memakai layar PIN staf; ia mengelola acara dari panel admin.
+  if (session?.role === 'customer_admin') {
+    return <AdminRouteRedirect />
   }
 
-  return session ? <>{children}</> : <EntryFlowScreen />
+  if (session) return <>{children}</>
+
+  if (!paired) return <OnboardingFlow />
+
+  if (pairNotice) return <PairSuccessScreen eventName={paired.eventName} onContinue={() => setPairNotice(null)} />
+
+  return <StaffPinEntry eventId={paired.eventId} eventName={paired.eventName} />
 }
 
-function EntryFlowScreen() {
-  const wedding = useWedding()
-  const staffList = useStaff()
-  const rememberedRole = useTabletRole()
+/** Layar sekali tampil setelah tablet berhasil dipasangkan. */
+function PairSuccessScreen({ eventName, onContinue }: { eventName: string; onContinue: () => void }) {
+  return (
+    <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
+      <div className="card w-full max-w-md space-y-4 p-8 text-center">
+        <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
+          <Check size={30} aria-hidden />
+        </span>
+        <h1 className="font-display text-2xl font-semibold text-ink">Tablet berhasil dipasangkan</h1>
+        <p className="text-base text-mute">
+          Tablet ini kini membuka acara <strong className="text-ink">{eventName}</strong>. Anda sudah keluar dari sesi
+          admin; petugas dapat masuk dengan PIN mereka.
+        </p>
+        <button type="button" className="btn-primary w-full" onClick={onContinue}>
+          Buka layar PIN petugas
+        </button>
+      </div>
+    </main>
+  )
+}
 
-  const [pickedRole, setPickedRole] = useState<StaffRole | null>(rememberedRole)
+export function hashRoute(): string {
+  if (typeof location === 'undefined') return ''
+  return location.hash.replace(/^#\/?/, '').split('?')[0]
+}
+
+export function isAdminRoute(): boolean {
+  if (typeof location === 'undefined') return false
+  const path = location.pathname.replace(/\/+$/, '')
+  const hash = location.hash.replace(/^#\/?/, '').split('?')[0]
+  return path === '/admin' || hash === 'admin'
+}
+
+/** Admin yang membuka jalur staf diarahkan ke panel admin. */
+function AdminRouteRedirect() {
+  useEffect(() => {
+    location.hash = '/admin'
+  }, [])
+  return null
+}
+
+/** Perangkat terpasang: pilih peran lalu masukkan PIN pribadi staf. */
+function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: string }) {
+  const toast = useToast()
+  const connection = useConnection()
+  const { snapshot } = useEventSnapshot()
+  const [role, setRole] = useState<'registration' | 'usher' | null>(null)
   const [pin, setPin] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [changingTabletRole, setChangingTabletRole] = useState(false)
-  const [adminPin, setAdminPin] = useState('')
-  const [adminError, setAdminError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   const [lockSeconds, setLockSeconds] = useState(0)
 
-  const activeRole = rememberedRole ?? pickedRole
-  const eventId = wedding?.eventId ?? DEFAULT_EVENT_ID
+  const offline = connection.network === 'offline'
+  const resolvedName = snapshot?.event.name ?? eventName
 
   useEffect(() => {
-    const tick = () => {
-      const st = getLockoutState()
-      const rem = st.lockedUntil > Date.now() ? Math.ceil((st.lockedUntil - Date.now()) / 1000) : 0
-      setLockSeconds(rem)
-    }
-    tick()
-    const id = window.setInterval(tick, 500)
-    return () => window.clearInterval(id)
-  }, [error, adminError])
+    if (lockSeconds <= 0) return
+    const id = window.setTimeout(() => setLockSeconds((s) => Math.max(0, s - 1)), 1000)
+    return () => window.clearTimeout(id)
+  }, [lockSeconds])
 
-  const submitStaffPin = () => {
-    if (!activeRole) return
-    const res = loginWithPin({
-      pin,
-      expectedRole: activeRole,
-      staffList,
-      eventId,
-    })
+  const submit = async () => {
+    if (!role || busy) return
+    setBusy(true)
+    setError(null)
+    const res = await loginStaffWithPin({ eventId, role, pin })
+    setBusy(false)
     if (!res.ok) {
-      setError(res.message)
+      setError(res.message ?? 'Gagal masuk.')
+      if (res.lockedForSeconds) setLockSeconds(res.lockedForSeconds)
       setPin('')
-    }
-  }
-
-  const submitAdminUnlock = () => {
-    const res = unlockTabletRoleChange({
-      adminPin,
-      adminPinHash: wedding?.adminPinHash,
-      eventId,
-      nextRole: null,
-    })
-    if (!res.ok) {
-      setAdminError(res.message)
-      setAdminPin('')
       return
     }
-    setChangingTabletRole(false)
-    setPickedRole(null)
-    setPin('')
-    setError(null)
-    setAdminPin('')
-    setAdminError(null)
+    toast(`Selamat bertugas, ${roleLabel(role)}`)
   }
 
   return (
-    <main className="flex h-dvh items-center justify-center overflow-y-auto bg-canvas p-6 [overscroll-behavior:contain]">
+    <main className="flex min-h-dvh items-center justify-center overflow-y-auto bg-canvas p-6 [overscroll-behavior:contain]">
       <div className="w-full max-w-2xl">
-        {/* Identitas Acara */}
         <div className="mb-6 text-center">
           <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
             <RingsIcon size={32} />
           </span>
           <h1 className="font-display text-3xl font-semibold text-ink xl:text-4xl" translate="no">
-            {wedding?.name ?? DEFAULT_WEDDING_NAME}
+            {resolvedName}
           </h1>
-          <p className="mt-1 text-base text-mute">
-            {changingTabletRole
-              ? 'Masukkan PIN Admin EO untuk membuka kunci peran tablet ini'
-              : activeRole
-                ? `Masukkan PIN ${roleLabel(activeRole)} Anda (4–6 angka)`
-                : 'Pilih tugas perangkat tablet ini untuk memulai'}
+          <p className="mt-1 flex items-center justify-center gap-1.5 text-base text-mute">
+            <MapPin size={15} aria-hidden />
+            {role ? `Masukkan PIN ${roleLabel(role)} Anda (4–6 angka)` : 'Pilih peran Anda untuk memulai'}
           </p>
+          {offline && (
+            <p className="mx-auto mt-3 inline-flex items-center gap-2 rounded-full bg-warn-bg px-3 py-1 text-sm font-semibold text-warn-text">
+              <WifiOff size={15} aria-hidden /> Tidak ada koneksi. Sambungkan tablet untuk masuk.
+            </p>
+          )}
         </div>
 
-        {/* Mode 1: Verifikasi PIN Admin untuk Ganti Peran Tablet */}
-        {changingTabletRole ? (
-          <div className="card mx-auto max-w-md space-y-4 p-6">
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setChangingTabletRole(false)
-                  setAdminPin('')
-                  setAdminError(null)
-                }}
-                className="btn-soft !min-h-[44px] !px-3.5 text-sm"
-              >
-                <ArrowLeft size={18} aria-hidden /> Kembali
-              </button>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1 text-xs font-bold text-ink">
-                <ShieldCheck size={15} aria-hidden /> Izin Admin EO
-              </span>
-            </div>
-
-            <p className="text-sm text-mute">
-              Tablet ini dikunci sebagai <strong className="text-ink">{rememberedRole ? roleLabel(rememberedRole) : ''}</strong>. Masukkan PIN Admin EO untuk melepas kunci peran.
-            </p>
-
-            <PinPad
-              pin={adminPin}
-              onChange={(v) => {
-                setAdminPin(v)
-                setAdminError(null)
-              }}
-              onSubmit={submitAdminUnlock}
-              disabled={lockSeconds > 0}
-              submitLabel={lockSeconds > 0 ? `Terkunci (${lockSeconds} dtk)` : 'Buka Kunci Peran Tablet'}
-              error={lockSeconds > 0 ? `Terkunci sementara. Tunggu ${lockSeconds} detik.` : adminError}
-            />
-          </div>
-        ) : !activeRole ? (
-          /* Mode 2: Dua Tombol Besar Pemilih Peran (tanpa Superadmin / Admin EO) */
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2" role="group" aria-label="Pilih peran tablet">
+        {!role ? (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2" role="group" aria-label="Pilih peran">
             <button
               type="button"
               onClick={() => {
-                setPickedRole('registrasi')
+                setRole('registration')
                 setPin('')
                 setError(null)
               }}
@@ -192,7 +176,7 @@ function EntryFlowScreen() {
             <button
               type="button"
               onClick={() => {
-                setPickedRole('usher')
+                setRole('usher')
                 setPin('')
                 setError(null)
               }}
@@ -204,50 +188,47 @@ function EntryFlowScreen() {
               <div className="mt-5">
                 <h2 className="font-display text-2xl font-semibold text-ink">Usher</h2>
                 <p className="mt-1.5 text-base leading-snug text-mute">
-                  Antar tamu ke kursi, kelola denah & tempat duduk, tandai tidak hadir, dan lacak kursi.
+                  Pintu & check-in, kelola tamu, atur denah & tempat duduk, tandai tidak hadir, dan lacak kursi.
                 </p>
               </div>
             </button>
           </div>
         ) : (
-          /* Mode 3: Masukkan PIN Pribadi Staf */
           <div className="card mx-auto max-w-md space-y-4 p-6">
             <div className="flex items-center justify-between gap-2">
-              {rememberedRole ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-bg px-3.5 py-1.5 text-xs font-bold text-primary-text">
-                  <Lock size={13} aria-hidden /> Tablet {roleLabel(rememberedRole)}
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPickedRole(null)
-                    setPin('')
-                    setError(null)
-                  }}
-                  className="btn-soft !min-h-[44px] !px-3.5 text-sm"
-                >
-                  <ArrowLeft size={18} aria-hidden /> Pilih Peran Lain
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setRole(null)
+                  setPin('')
+                  setError(null)
+                }}
+                className="btn-soft !min-h-[40px] !px-3 text-xs"
+              >
+                <ArrowLeft size={16} aria-hidden /> Semua Peran
+              </button>
 
-              {rememberedRole ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setChangingTabletRole(true)
-                    setAdminPin('')
-                    setAdminError(null)
-                  }}
-                  className="min-h-[44px] rounded-xl px-3 text-xs font-bold text-mute underline underline-offset-4 hover:text-ink"
-                >
-                  Ubah Peran Tablet
-                </button>
-              ) : (
-                <span className="rounded-full bg-subtle px-3 py-1 text-xs font-bold text-ink">
-                  {roleLabel(activeRole)}
-                </span>
-              )}
+              <div className="inline-flex rounded-xl bg-subtle p-1" role="group" aria-label="Ganti peran masuk">
+                {(['registration', 'usher'] as const).map((r) => {
+                  const active = role === r
+                  return (
+                    <button
+                      key={r}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setRole(r)
+                        setError(null)
+                      }}
+                      className={`min-h-[34px] rounded-lg px-2.5 text-xs font-bold transition-colors ${
+                        active ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
+                      }`}
+                    >
+                      {r === 'registration' ? 'Registrasi' : 'Usher'}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
 
             <PinPad
@@ -256,17 +237,26 @@ function EntryFlowScreen() {
                 setPin(v)
                 setError(null)
               }}
-              onSubmit={submitStaffPin}
-              disabled={lockSeconds > 0}
-              submitLabel={lockSeconds > 0 ? `Terkunci (${lockSeconds} dtk)` : `Masuk sebagai ${roleLabel(activeRole)}`}
+              onSubmit={() => void submit()}
+              disabled={busy || offline || lockSeconds > 0}
+              submitLabel={
+                lockSeconds > 0
+                  ? `Terkunci (${lockSeconds} dtk)`
+                  : busy
+                    ? 'Memeriksa…'
+                    : `Masuk sebagai ${roleLabel(role)}`
+              }
               error={lockSeconds > 0 ? `Terlalu banyak percobaan salah. Coba lagi dalam ${lockSeconds} detik.` : error}
             />
           </div>
         )}
 
-        <p className="mt-4 text-center text-xs text-mute">
-          Sesi tetap aktif saat tablet offline maupun dimuat ulang.
-        </p>
+        <div className="mt-4 flex items-center justify-center gap-4 text-xs text-mute">
+          <span>Sesi tetap aktif saat tablet dimuat ulang.</span>
+          <button type="button" className="font-semibold text-primary-text underline underline-offset-2" onClick={() => void signOut()}>
+            Lepas perangkat
+          </button>
+        </div>
       </div>
     </main>
   )

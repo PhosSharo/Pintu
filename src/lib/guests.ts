@@ -1,4 +1,5 @@
 import type { Arrival, AttendanceStatus, Chair, Guest, SeatTable } from '../data/repository'
+import { getChairSlots } from '../data/geometry'
 
 export const fullName = (g: Pick<Guest, 'title' | 'name'>) => (g.title ? `${g.title} ${g.name}` : g.name)
 
@@ -9,10 +10,10 @@ const fold = (s: string) =>
     .replace(/[\u0300-\u036f]/g, '')
 
 /** Cari per kata, urutan bebas, di gelar + nama + tingkat + kategori + catatan (+ info tambahan opsional seperti nama meja/area). */
-export function matchesQuery(g: Pick<Guest, 'title' | 'name' | 'tier' | 'category' | 'note'>, query: string, extra?: string): boolean {
+export function matchesQuery(g: Pick<Guest, 'title' | 'name' | 'category' | 'note'>, query: string, extra?: string): boolean {
   const tokens = fold(query).split(/\s+/).filter(Boolean)
   if (!tokens.length) return true
-  const hay = fold([g.title, g.name, g.tier, g.category, g.note, extra].filter(Boolean).join(' '))
+  const hay = fold([g.title, g.name, g.category, g.note, extra].filter(Boolean).join(' '))
   return tokens.every((t) => hay.includes(t))
 }
 
@@ -114,12 +115,14 @@ export function computeSeatedStats(chairs: Chair[], guests: Guest[], arrivedByGu
   let seatedCount = 0
   let awayCount = 0
   for (const ch of chairs) {
-    if (!ch.guestId) continue
-    const g = guestById.get(ch.guestId)
-    if (!g || g.attendanceStatus === 'tidak_hadir') continue
-    const weight = Math.max(1, ch.seatCount || 1)
-    if (ch.seatedState === 'duduk') seatedCount += weight
-    else if (ch.seatedState === 'sedang_pergi') awayCount += weight
+    const slots = getChairSlots(ch)
+    for (const slot of slots) {
+      if (!slot.guestId) continue
+      const g = guestById.get(slot.guestId)
+      if (!g || g.attendanceStatus === 'tidak_hadir') continue
+      if (slot.seatedState === 'duduk') seatedCount += 1
+      else if (slot.seatedState === 'sedang_pergi') awayCount += 1
+    }
   }
   let arrivedPeople = 0
   for (const g of guests) {

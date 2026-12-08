@@ -14,19 +14,18 @@ import {
   Utensils,
 } from 'lucide-react'
 import {
-  DEFAULT_ROOM_ID,
-  DEFAULT_WEDDING_NAME,
   useArrivals,
+  useCategories,
   useChairs,
+  useEvent,
   useFloorBlocks,
   useGuests,
   useRooms,
   useTables,
-  useWedding,
   type FloorBlock,
   type FloorBlockKind,
 } from '../../data/repository'
-import { canPerform } from '../../lib/auth'
+import { useCan } from '../../lib/permissions'
 import { computeSeatedStats, computeStats, formatDate, matchesQuery } from '../../lib/guests'
 import { FilterPills, FullScreenToggleButton, SearchBar, SelectDropdown } from '../../components/ui'
 import TableBoardView from './TableBoardView'
@@ -35,14 +34,8 @@ import type { BoardMode } from './SeatDots'
 
 type OverviewView = 'papan' | 'tamu' | 'area'
 type StatusFilter = 'all' | 'arrived' | 'pending' | 'absent' | 'unassigned'
-type TierFilter = 'Semua' | 'VIP' | 'Reguler' | 'Umum'
 
-const TIER_FILTERS: { id: TierFilter; label: string }[] = [
-  { id: 'Semua', label: 'Semua' },
-  { id: 'VIP', label: 'VIP' },
-  { id: 'Reguler', label: 'Reguler' },
-  { id: 'Umum', label: 'Umum' },
-]
+const ALL_CATEGORIES = 'all'
 
 const FACILITY_ICON: Record<FloorBlockKind, React.ComponentType<{ size?: number; className?: string }>> = {
   stage: Crown,
@@ -61,7 +54,8 @@ export default function OverviewScreen({
   onOpenAreaGuests?: (areaId: string, destination: 'pintu' | 'tamu') => void
   onJumpToBlock?: (block: FloorBlock) => void
 }) {
-  const wedding = useWedding()
+  const event = useEvent()
+  const categories = useCategories()
   const rooms = useRooms()
   const guests = useGuests()
   const allTables = useTables()
@@ -69,8 +63,8 @@ export default function OverviewScreen({
   const arrivals = useArrivals()
   const allBlocks = useFloorBlocks()
 
-  const canManageSeating = canPerform('manage_seating')
-  const seatedTrackingEnabled = Boolean(wedding?.seatedTrackingEnabled)
+  const canManageSeating = useCan('manage_seating')
+  const seatedTrackingEnabled = Boolean(event?.seatedTrackingEnabled)
 
   const [view, setView] = useState<OverviewView>('papan')
   const [roomFilter, setRoomFilter] = useState<string>('all')
@@ -80,22 +74,16 @@ export default function OverviewScreen({
 
   const [query, setQuery] = useState('')
   const deferredQuery = useDeferredValue(query)
-  const [tierFilter, setTierFilter] = useState<TierFilter>('Semua')
+  const [categoryTab, setCategoryTab] = useState('all')
   const [category, setCategory] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
 
   const tables = useMemo(
-    () =>
-      roomFilter === 'all'
-        ? allTables
-        : allTables.filter((t) => (t.roomId || DEFAULT_ROOM_ID) === roomFilter),
+    () => (roomFilter === 'all' ? allTables : allTables.filter((t) => t.roomId === roomFilter)),
     [allTables, roomFilter],
   )
   const blocks = useMemo(
-    () =>
-      roomFilter === 'all'
-        ? allBlocks
-        : allBlocks.filter((b) => (b.roomId || DEFAULT_ROOM_ID) === roomFilter),
+    () => (roomFilter === 'all' ? allBlocks : allBlocks.filter((b) => b.roomId === roomFilter)),
     [allBlocks, roomFilter],
   )
 
@@ -104,19 +92,20 @@ export default function OverviewScreen({
     () => computeSeatedStats(chairs, guests, stats.arrivedByGuest),
     [chairs, guests, stats.arrivedByGuest],
   )
+  const firstRoomId = rooms[0]?.id ?? null
   const tableNameById = useMemo(() => new Map(allTables.map((t) => [t.id, t.name])), [allTables])
   const tableRoomById = useMemo(
-    () => new Map(allTables.map((t) => [t.id, t.roomId || DEFAULT_ROOM_ID])),
+    () => new Map(allTables.map((t) => [t.id, t.roomId])),
     [allTables],
   )
   const chairById = useMemo(() => new Map(chairs.map((c) => [c.id, c])), [chairs])
 
   const getGuestRoomId = useMemo(
     () => (g: (typeof guests)[number]) => {
-      if (g.tableId && tableRoomById.has(g.tableId)) return tableRoomById.get(g.tableId)!
+      if (g.tableId && tableRoomById.has(g.tableId)) return tableRoomById.get(g.tableId) ?? null
       for (const cid of g.chairIds) {
         const ch = chairById.get(cid)
-        if (ch) return ch.roomId || DEFAULT_ROOM_ID
+        if (ch) return ch.roomId ?? firstRoomId
       }
       return null
     },
@@ -137,8 +126,7 @@ export default function OverviewScreen({
 
   const filteredGuests = useMemo(() => {
     return guests.filter((g) => {
-      const gTier = g.tier ?? (g.isVip ? 'VIP' : 'Reguler')
-      if (tierFilter !== 'Semua' && gTier !== tierFilter) return false
+      if (categoryTab !== ALL_CATEGORIES && g.categoryId !== categoryTab) return false
       const tLabel = g.tableId ? (tableNameById.get(g.tableId) ?? '') : ''
       if (!matchesQuery(g, deferredQuery, tLabel)) return false
       if (category && g.category !== category) return false
@@ -150,14 +138,14 @@ export default function OverviewScreen({
       if (statusFilter === 'unassigned' && (g.tableId !== null || g.chairIds.length > 0)) return false
       return true
     })
-  }, [guests, deferredQuery, tierFilter, category, statusFilter, tableNameById, stats.arrivedByGuest])
+  }, [guests, deferredQuery, categoryTab, category, statusFilter, tableNameById, stats.arrivedByGuest])
 
   const roomFilteredDirectoryGuests = useMemo(() => {
     if (rooms.length <= 1 || roomFilter === 'all') return filteredGuests
     return filteredGuests.filter((g) => getGuestRoomId(g) === roomFilter)
   }, [filteredGuests, rooms.length, roomFilter, getGuestRoomId])
 
-  const hasNonQueryFilter = Boolean(tierFilter !== 'Semua' || category || statusFilter !== 'all')
+  const hasNonQueryFilter = Boolean(categoryTab !== ALL_CATEGORIES || category || statusFilter !== 'all')
   const hasActiveFilter = Boolean(deferredQuery.trim() || hasNonQueryFilter)
   const filteredPeople = useMemo(() => filteredGuests.reduce((s, g) => s + g.peopleInvited, 0), [filteredGuests])
 
@@ -169,10 +157,10 @@ export default function OverviewScreen({
     return rooms
       .map((room) => {
         const roomAreas = allBlocks.filter(
-          (b) => b.elementType === 'area' && (b.roomId || DEFAULT_ROOM_ID) === room.id,
+          (b) => b.elementType === 'area' && b.roomId === room.id,
         )
         const roomFacilities = allBlocks.filter(
-          (b) => b.elementType === 'fasilitas' && (b.roomId || DEFAULT_ROOM_ID) === room.id,
+          (b) => b.elementType === 'fasilitas' && b.roomId === room.id,
         )
         return { room, areas: roomAreas, facilities: roomFacilities }
       })
@@ -185,8 +173,8 @@ export default function OverviewScreen({
       <div className="print-only border-b-2 border-ink pb-3">
         <div className="flex items-baseline justify-between gap-4">
           <div>
-            <h1 className="font-display text-2xl font-bold text-ink">{wedding?.name ?? DEFAULT_WEDDING_NAME}</h1>
-            <p className="text-sm text-mute">{wedding?.date ? formatDate(wedding.date) : ''}</p>
+            <h1 className="font-display text-2xl font-bold text-ink">{event?.name ?? 'Acara'}</h1>
+            <p className="text-sm text-mute">{event?.date ? formatDate(event.date) : ''}</p>
           </div>
           <p className="text-right text-xs font-semibold tabular-nums text-ink">
             {view === 'papan' ? 'Papan Meja' : view === 'area' ? 'Area & Fasilitas' : 'Daftar Semua Tamu'} · Dicetak{' '}
@@ -306,7 +294,11 @@ export default function OverviewScreen({
 
           <div className="flex flex-wrap items-center gap-2">
             {view !== 'area' && (
-              <FilterPills<TierFilter> value={tierFilter} onChange={setTierFilter} options={TIER_FILTERS} />
+              <FilterPills<string>
+                value={categoryTab}
+                onChange={setCategoryTab}
+                options={[{ id: ALL_CATEGORIES, label: 'Semua' }, ...categories.map((c) => ({ id: c.id, label: c.name }))]}
+              />
             )}
             <button type="button" className="btn-soft !min-h-[42px] !px-4 text-sm" onClick={() => window.print()}>
               <Printer size={17} aria-hidden /> Cetak
@@ -325,7 +317,7 @@ export default function OverviewScreen({
               compact
               options={[
                 { value: '', label: 'Semua Grup / Relasi' },
-                ...(wedding?.customCategories ?? []).map((c) => ({ value: c, label: c })),
+                ...categories.map((c) => ({ value: c.id, label: c.name })),
               ]}
             />
             <SelectDropdown<StatusFilter>
@@ -347,7 +339,7 @@ export default function OverviewScreen({
                   type="button"
                   onClick={() => {
                     setQuery('')
-                    setTierFilter('Semua')
+                    setCategoryTab(ALL_CATEGORIES)
                     setCategory('')
                     setStatusFilter('all')
                   }}

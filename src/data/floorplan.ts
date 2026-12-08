@@ -1,0 +1,808 @@
+/**
+ * API tulis Denah (meja, kursi, blok, ruangan) beserta riwayat Undo/Redo
+ * yang tetap lokal di sesi tablet.
+ *
+ * Potret acara terbaru disimpan di sini (diperbarui oleh hook data) supaya
+ * fungsi penulisan dapat menghitung posisi & label tanpa membaca basis data
+ * lokal. Semua penulisan tetap menuju Postgres lewat `mutations.ts`.
+ */
+import {
+  addBlock,
+  addRoom,
+  applyGeometry,
+  createChairs,
+  createTable,
+  deleteBlock,
+  deleteChair as deleteChairRecord,
+  deleteRoom,
+  deleteTable as deleteTableRecord,
+  renameRoom,
+  updateBlock,
+  updateChair,
+  updateTable,
+} from './mutations'
+import {
+  relocateGuestToChair,
+  seatGuestAtChairForDenah,
+  seatGuestAtLooseChairs,
+  seatGuestAtTable,
+  unseatGuest,
+} from './actions'
+import type { EventSnapshot } from './queries'
+import {
+  computeLooseChairPlacements,
+  computeSmartTableLayout,
+  DEFAULT_CHAIR_SIZE,
+  defaultTableDimensions,
+  ensureUnclippedBlockSize,
+  normalizeAngle,
+  rotateChildChairWithTable,
+  snapToGrid,
+  sofaDimensionsForSeats,
+} from './geometry'
+import type {
+  AutoLayoutPreset,
+  Chair,
+  ChairKind,
+  FloorBlock,
+  FloorBlockKind,
+  FloorElementType,
+  Guest,
+  Room,
+  SeatTable,
+  TableShape,
+} from './types'
+
+interface Store {
+  snapshot: EventSnapshot | null
+}
+
+const store: Store = { snapshot: null }
+
+/** Dipanggil oleh lapisan hook setiap kali potret acara berubah. */
+export function setFloorplanSnapshot(snapshot: EventSnapshot | null): void {
+  store.snapshot = snapshot
+}
+
+export function getFloorplanSnapshot(): EventSnapshot | null {
+  return store.snapshot
+}
+
+function requireSnapshot(): EventSnapshot {
+  if (!store.snapshot) throw new Error('Data acara belum siap.')
+  return store.snapshot
+}
+
+/* ---------------------------------- Ruangan ---------------------------------- */
+
+export async function addFloorRoom(customName?: string): Promise<string | null> {
+  const snap = requireSnapshot()
+  const nextNumber = snap.rooms.length + 1
+  const name = customName?.trim() || `Lantai ${nextNumber}`
+  const res = await addRoom(snap.event.id, name)
+  return res.ok ? res.data.id : null
+}
+
+export async function renameFloorRoom(roomId: string, name: string): Promise<void> {
+  if (!name.trim()) return
+  await renameRoom(roomId, name)
+}
+
+/** Hapus ruangan. Meja, kursi, dan blok di dalamnya ikut terhapus lewat cascade. */
+export async function deleteFloorRoom(roomId: string): Promise<string | null> {
+  const snap = requireSnapshot()
+  const remaining = snap.rooms.filter((r) => r.id !== roomId)
+  if (remaining.length === 0) return null
+  const res = await deleteRoom(roomId)
+  return res.ok ? remaining[0].id : null
+}
+
+/* ----------------------------------- Meja ----------------------------------- */
+
+export interface SaveTableInput {
+  name: string
+  capacity: number
+  shape?: TableShape
+  chairKind?: ChairKind
+  seatCountPerChair?: number
+  chairUnitCount?: number
+  roomId?: string | null
+  x?: number
+  y?: number
+  width?: number
+  height?: number
+  rotation?: number
+}
+
+/** Posisi bebas untuk meja baru: grid rapi di bawah meja terpasang terakhir. */
+function findFreePosition(tables: SeatTable[], roomId: string | null): { x: number; y: number } {
+  const inRoom = tables.filter((t) => t.roomId === roomId)
+  const lastRow = inRoom.reduce((max, t) => Math.max(max, Math.floor((t.y - 208) / 240)), -1)
+  const index = (lastRow + 1) * 4 + (inRoom.length % 4)
+  return { x: 104 + (index % 4) * 256, y: 208 + Math.floor(index / 4) * 240 }
+}
+
+export async function saveTable(input: SaveTableInput, id?: string): Promise<string> {
+  const snap = requireSnapshot()
+  const eventId = snap.event.id
+  const name = input.name.trim()
+  const capacity = Math.max(0, Math.round(input.capacity || 0))
+
+  if (id) {
+    const existing = snap.tables.find((t) => t.id === id)
+    if (!existing) return id
+    const shape = input.shape ?? existing.shape
+    const dims = defaultTableDimensions(shape)
+    await updateTable(id, {
+      name: name || existing.name,
+      capacity,
+      shape,
+      roomId: input.roomId ?? existing.roomId,
+      x: input.x !== undefined ? snapToGrid(input.x) : undefined,
+      y: input.y !== undefined ? snapToGrid(input.y) : undefined,
+      width: shape !== existing.shape ? dims.width : (input.width ?? existing.width),
+      height: shape !== existing.shape ? dims.height : (input.height ?? existing.height),
+      rotation: input.rotation !== undefined ? normalizeAngle(input.rotation) : undefined,
+    })
+    return id
+  }
+
+  const roomId = input.roomId ?? snap.rooms[0]?.id ?? null
+  const shape = input.shape ?? 'round'
+  const chairKind: ChairKind = input.chairKind ?? 'single'
+  const seatPerChair = chairKind === 'sofa' ? Math.max(2, Math.round(input.seatCountPerChair ?? 3)) : 1
+  const unitCount =
+    input.chairUnitCount !== undefined
+      ? Math.max(0, Math.round(input.chairUnitCount))
+      : chairKind === 'sofa'
+        ? Math.max(0, Math.ceil(capacity / seatPerChair))
+        : capacity
+
+  const dims = defaultTableDimensions(shape)
+  const pos =
+    typeof input.x === 'number' && typeof input.y === 'number'
+      ? { x: snapToGrid(input.x), y: snapToGrid(input.y) }
+      : findFreePosition(snap.tables, roomId)
+
+  const chairSize = chairKind === 'sofa' ? sofaDimensionsForSeats(seatPerChair) : DEFAULT_CHAIR_SIZE
+  const layout = computeSmartTableLayout({
+    tableX: pos.x,
+    tableY: pos.y,
+    tableWidth: dims.width,
+    tableHeight: dims.height,
+    tableRotation: input.rotation ?? 0,
+    shape,
+    chairSizes: Array.from({ length: unitCount }, () => ({ width: chairSize.width, height: chairSize.height })),
+    allowShrinkToDefault: true,
+  })
+
+  const tableRes = await createTable({
+    eventId,
+    roomId,
+    name,
+    capacity: unitCount * seatPerChair,
+    shape,
+    x: layout.tableX,
+    y: layout.tableY,
+    width: layout.tableWidth,
+    height: layout.tableHeight,
+    rotation: input.rotation ?? 0,
+  })
+  if (!tableRes.ok) return ''
+
+  if (unitCount > 0) {
+    await createChairs(
+      layout.placements.map((pl, idx) => ({
+        eventId,
+        roomId,
+        tableId: tableRes.data.id,
+        label: `${name}-${idx + 1}`,
+        kind: chairKind,
+        seatCount: seatPerChair,
+        ...pl,
+      })),
+    )
+  }
+  return tableRes.data.id
+}
+
+export async function deleteTable(id: string): Promise<void> {
+  await deleteTableRecord(id)
+}
+
+export async function updateTableShape(id: string, shape: TableShape): Promise<void> {
+  const snap = requireSnapshot()
+  const table = snap.tables.find((t) => t.id === id)
+  if (!table) return
+  await saveTable({ name: table.name, capacity: table.capacity, shape, roomId: table.roomId }, id)
+}
+
+/** Susun ulang kursi satu meja mengelilingi mejanya. */
+export async function autoLayoutTableChairs(tableId: string, preset: AutoLayoutPreset = 'around'): Promise<void> {
+  const snap = requireSnapshot()
+  const table = snap.tables.find((t) => t.id === tableId)
+  if (!table) return
+  const childChairs = snap.chairs
+    .filter((c) => c.tableId === tableId)
+    .sort((a, b) => a.label.localeCompare(b.label, 'id', { numeric: true }))
+  if (childChairs.length === 0) return
+
+  const layout = computeSmartTableLayout({
+    tableX: table.x,
+    tableY: table.y,
+    tableWidth: table.width,
+    tableHeight: table.height,
+    tableRotation: table.rotation,
+    shape: table.shape,
+    chairSizes: childChairs.map((c) =>
+      c.kind === 'sofa' || c.seatCount >= 2 ? sofaDimensionsForSeats(c.seatCount) : DEFAULT_CHAIR_SIZE,
+    ),
+    preset,
+    allowShrinkToDefault: true,
+  })
+
+  await applyGeometry({
+    tables: [
+      {
+        id: tableId,
+        x: layout.tableX,
+        y: layout.tableY,
+        width: layout.tableWidth,
+        height: layout.tableHeight,
+        rotation: table.rotation,
+      },
+    ],
+    chairs: childChairs.map((c, i) => ({
+      id: c.id,
+      ...layout.placements[i],
+      label: `${table.name}-${i + 1}`,
+    })),
+  })
+}
+
+/* ----------------------------------- Kursi ----------------------------------- */
+
+export interface BulkFloorAddSpec {
+  includeTable: boolean
+  tableShape?: TableShape
+  tableName?: string
+  chairCount: number
+  chairKind?: ChairKind
+  seatCountPerChair?: number
+  preset?: AutoLayoutPreset
+  roomId?: string | null
+  originX: number
+  originY: number
+  rotation?: number
+}
+
+export interface BulkFloorAddResult {
+  tableId: string | null
+  chairIds: string[]
+}
+
+/**
+ * SATU mekanisme bersama untuk semua penambahan kursi & meja di Denah:
+ * "5 kursi + meja", barisan kursi, kursi tunggal, maupun sofa.
+ */
+export async function bulkAddSeatingElements(spec: BulkFloorAddSpec): Promise<BulkFloorAddResult> {
+  const snap = requireSnapshot()
+  const eventId = snap.event.id
+  const roomId = spec.roomId ?? snap.rooms[0]?.id ?? null
+  const chairCount = Math.max(0, Math.min(60, Math.round(spec.chairCount)))
+  const chairKind: ChairKind = spec.chairKind ?? 'single'
+  const seatCount = chairKind === 'sofa' ? Math.max(2, spec.seatCountPerChair ?? 2) : 1
+  const rotation = normalizeAngle(spec.rotation ?? 0)
+
+  if (spec.includeTable) {
+    const roomTables = snap.tables.filter((t) => t.roomId === roomId)
+    let nextNumber = roomTables.length + 1
+    const names = new Set(roomTables.map((t) => t.name.toLowerCase()))
+    while (names.has(`meja ${nextNumber}`)) nextNumber++
+    const name = spec.tableName?.trim() || `Meja ${nextNumber}`
+    const shape: TableShape = spec.tableShape ?? 'round'
+    const dims = defaultTableDimensions(shape)
+    const originX = snapToGrid(spec.originX - dims.width / 2)
+    const originY = snapToGrid(spec.originY - dims.height / 2)
+    const chairSize = chairKind === 'sofa' ? sofaDimensionsForSeats(seatCount) : DEFAULT_CHAIR_SIZE
+    const layout = computeSmartTableLayout({
+      tableX: originX,
+      tableY: originY,
+      tableWidth: dims.width,
+      tableHeight: dims.height,
+      tableRotation: rotation,
+      shape,
+      chairSizes: Array.from({ length: chairCount }, () => ({ width: chairSize.width, height: chairSize.height })),
+      preset: spec.preset ?? 'around',
+      allowShrinkToDefault: true,
+    })
+
+    const tableRes = await createTable({
+      eventId,
+      roomId,
+      name,
+      capacity: chairCount * seatCount,
+      shape,
+      x: layout.tableX,
+      y: layout.tableY,
+      width: layout.tableWidth,
+      height: layout.tableHeight,
+      rotation,
+    })
+    if (!tableRes.ok) return { tableId: null, chairIds: [] }
+
+    let chairIds: string[] = []
+    if (chairCount > 0) {
+      const chairsRes = await createChairs(
+        layout.placements.map((pl, idx) => ({
+          eventId,
+          roomId,
+          tableId: tableRes.data.id,
+          label: `${name}-${idx + 1}`,
+          kind: chairKind,
+          seatCount,
+          ...pl,
+        })),
+      )
+      if (chairsRes.ok) chairIds = chairsRes.data.ids
+    }
+    return { tableId: tableRes.data.id, chairIds }
+  }
+
+  if (chairCount <= 0) return { tableId: null, chairIds: [] }
+
+  const existingLoose = snap.chairs.filter((c) => !c.tableId).length
+  const prefix = chairKind === 'sofa' ? 'KP' : 'K'
+  const placements = computeLooseChairPlacements({
+    originX: snapToGrid(spec.originX),
+    originY: snapToGrid(spec.originY),
+    count: chairCount,
+    kind: chairKind,
+    seatCountPerChair: seatCount,
+    rotation,
+  })
+  const res = await createChairs(
+    placements.map((pl, idx) => ({
+      eventId,
+      roomId,
+      tableId: null,
+      label: `${prefix}-${existingLoose + idx + 1}`,
+      kind: chairKind,
+      seatCount,
+      ...pl,
+    })),
+  )
+  return { tableId: null, chairIds: res.ok ? res.data.ids : [] }
+}
+
+export async function deleteChair(chairId: string): Promise<void> {
+  await deleteChairRecord(chairId)
+}
+
+/** Ubah jumlah dudukan kursi panjang, lalu rapikan tata letak mejanya. */
+export async function updateChairSeatCount(chairId: string, seatCount: number): Promise<void> {
+  const snap = requireSnapshot()
+  const chair = snap.chairs.find((c) => c.id === chairId)
+  if (!chair) return
+  const nextSeats = Math.max(1, Math.min(12, Math.round(seatCount) || 1))
+  const isLong = nextSeats >= 2
+  const dims = isLong ? sofaDimensionsForSeats(nextSeats) : DEFAULT_CHAIR_SIZE
+  const cx = chair.x + chair.width / 2
+  const cy = chair.y + chair.height / 2
+  await updateChair(chairId, {
+    kind: isLong ? 'sofa' : 'single',
+    seatCount: nextSeats,
+    width: dims.width,
+    height: dims.height,
+    x: Math.round((cx - dims.width / 2) * 10) / 10,
+    y: Math.round((cy - dims.height / 2) * 10) / 10,
+  })
+  if (chair.tableId) await autoLayoutTableChairs(chair.tableId, 'around')
+}
+
+/** Pasang kursi mandiri ke sebuah meja lalu susun otomatis. */
+export async function attachChairsToTable(chairIds: string[], tableId: string, runAutoLayout = true): Promise<void> {
+  if (chairIds.length === 0) return
+  const snap = requireSnapshot()
+  const table = snap.tables.find((t) => t.id === tableId)
+  if (!table) return
+  await Promise.all(
+    chairIds.map((id) => updateChair(id, { tableId, roomId: table.roomId ?? null })),
+  )
+  const attached = snap.chairs.filter((c) => chairIds.includes(c.id))
+  const totalSeats =
+    snap.chairs.filter((c) => c.tableId === tableId).reduce((sum, c) => sum + c.seatCount, 0) +
+    attached.reduce((sum, c) => sum + c.seatCount, 0)
+  await updateTable(tableId, { capacity: totalSeats })
+  if (runAutoLayout) await autoLayoutTableChairs(tableId, 'around')
+}
+
+/** Lepas kursi dari meja menjadi kursi mandiri. */
+export async function detachChairsFromTable(chairIds: string[]): Promise<void> {
+  if (chairIds.length === 0) return
+  const snap = requireSnapshot()
+  let looseIdx = snap.chairs.filter((c) => !c.tableId).length
+  const affectedTables = new Set<string>()
+  for (const cid of chairIds) {
+    const chair = snap.chairs.find((c) => c.id === cid)
+    if (!chair || !chair.tableId) continue
+    affectedTables.add(chair.tableId)
+    looseIdx++
+    const prefix = chair.kind === 'sofa' ? 'KP' : 'K'
+    await updateChair(cid, { tableId: null, label: `${prefix}-${looseIdx}` })
+  }
+  for (const tableId of affectedTables) {
+    const remaining = snap.chairs.filter((c) => c.tableId === tableId && !chairIds.includes(c.id))
+    await updateTable(tableId, { capacity: remaining.reduce((sum, c) => sum + c.seatCount, 0) })
+  }
+}
+
+/** Kunci / buka kunci posisi elemen denah. */
+export async function setElementsLocked(
+  items: { kind: 'table' | 'chair' | 'block'; id: string }[],
+  locked: boolean,
+): Promise<void> {
+  const snap = requireSnapshot()
+  await Promise.all(
+    items.map(async (item) => {
+      if (item.kind === 'table') {
+        await updateTable(item.id, { locked })
+        const childChairs = snap.chairs.filter((c) => c.tableId === item.id)
+        await Promise.all(childChairs.map((c) => updateChair(c.id, { locked })))
+      } else if (item.kind === 'chair') {
+        await updateChair(item.id, { locked })
+      } else {
+        await updateBlock(item.id, { locked })
+      }
+    }),
+  )
+}
+
+/** Rapikan semua meja ke grid berjarak sama, termasuk kursi anaknya. */
+export async function autoArrangeTables(roomId?: string | null): Promise<void> {
+  const snap = requireSnapshot()
+  const tables = snap.tables
+    .filter((t) => !t.locked && (!roomId || t.roomId === roomId))
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name, 'id', { numeric: true }))
+  if (tables.length === 0) return
+
+  const cols = Math.min(4, Math.max(1, Math.ceil(Math.sqrt(tables.length))))
+  const gap = 48
+  const startX = 80
+  const startY = 176
+  const rows = Math.ceil(tables.length / cols)
+
+  const units = tables.map((t) => {
+    const chairsOfTable = snap.chairs.filter((c) => c.tableId === t.id)
+    const minX = Math.min(t.x, ...chairsOfTable.map((c) => c.x))
+    const minY = Math.min(t.y, ...chairsOfTable.map((c) => c.y))
+    const maxX = Math.max(t.x + t.width, ...chairsOfTable.map((c) => c.x + c.width))
+    const maxY = Math.max(t.y + t.height, ...chairsOfTable.map((c) => c.y + c.height))
+    return { table: t, chairs: chairsOfTable, bounds: { x: minX, y: minY, width: maxX - minX, height: maxY - minY } }
+  })
+
+  const colWidths = Array.from({ length: cols }, (_, c) =>
+    Math.max(...units.filter((_, i) => i % cols === c).map((u) => u.bounds.width), 0),
+  )
+  const rowHeights = Array.from({ length: rows }, (_, r) =>
+    Math.max(...units.filter((_, i) => Math.floor(i / cols) === r).map((u) => u.bounds.height), 0),
+  )
+  const colStartX: number[] = []
+  let cursorX = startX
+  for (let c = 0; c < cols; c++) {
+    colStartX.push(cursorX)
+    cursorX += colWidths[c] + gap
+  }
+  const rowStartY: number[] = []
+  let cursorY = startY
+  for (let r = 0; r < rows; r++) {
+    rowStartY.push(cursorY)
+    cursorY += rowHeights[r] + gap
+  }
+
+  const tablePatches: { id: string; x: number; y: number; width: number; height: number; rotation: number }[] = []
+  const chairPatches: { id: string; x: number; y: number; width: number; height: number; rotation: number }[] = []
+
+  units.forEach((unit, idx) => {
+    const c = idx % cols
+    const r = Math.floor(idx / cols)
+    const targetX = colStartX[c] + (colWidths[c] - unit.bounds.width) / 2
+    const targetY = rowStartY[r] + (rowHeights[r] - unit.bounds.height) / 2
+    const dx = targetX - unit.bounds.x
+    const dy = targetY - unit.bounds.y
+    tablePatches.push({
+      id: unit.table.id,
+      x: unit.table.x + dx,
+      y: unit.table.y + dy,
+      width: unit.table.width,
+      height: unit.table.height,
+      rotation: unit.table.rotation,
+    })
+    for (const chair of unit.chairs) {
+      chairPatches.push({
+        id: chair.id,
+        x: chair.x + dx,
+        y: chair.y + dy,
+        width: chair.width,
+        height: chair.height,
+        rotation: chair.rotation,
+      })
+    }
+  })
+
+  await applyGeometry({ tables: tablePatches, chairs: chairPatches })
+}
+
+/* ------------------------------- Blok & geometri ------------------------------- */
+
+export interface AddBlockInput {
+  label: string
+  elementType?: FloorElementType
+  kind: FloorBlockKind
+  roomId?: string | null
+  x?: number
+  y?: number
+  width: number
+  height: number
+  rotation?: number
+}
+
+export async function addFloorBlock(input: AddBlockInput): Promise<string> {
+  const snap = requireSnapshot()
+  const eventId = snap.event.id
+  const roomId = input.roomId ?? snap.rooms[0]?.id ?? null
+  const label = input.label.length > 0 ? input.label : input.elementType === 'fasilitas' ? 'Fasilitas' : 'Area'
+  const elementType: FloorElementType =
+    input.elementType ??
+    (input.kind === 'stage' || input.kind === 'entrance' || input.kind === 'catering' ? 'fasilitas' : 'area')
+  const fitted = ensureUnclippedBlockSize({ label, width: input.width, height: input.height, elementType })
+  const res = await addBlock({
+    eventId,
+    roomId,
+    label,
+    elementType,
+    kind: input.kind,
+    x: snapToGrid(input.x ?? 80),
+    y: snapToGrid(input.y ?? 48),
+    width: fitted.width,
+    height: fitted.height,
+    rotation: normalizeAngle(input.rotation ?? 0),
+  })
+  return res.ok ? res.data.id : ''
+}
+
+export async function updateFloorBlock(
+  id: string,
+  patch: Partial<Pick<FloorBlock, 'label' | 'elementType' | 'kind' | 'x' | 'y' | 'width' | 'height' | 'rotation'>>,
+): Promise<void> {
+  const fitted =
+    patch.label !== undefined || patch.width !== undefined || patch.height !== undefined
+      ? ensureUnclippedBlockSize({
+          label: patch.label ?? store.snapshot?.blocks.find((b) => b.id === id)?.label ?? 'Area',
+          width: patch.width ?? store.snapshot?.blocks.find((b) => b.id === id)?.width ?? 200,
+          height: patch.height ?? store.snapshot?.blocks.find((b) => b.id === id)?.height ?? 64,
+        })
+      : null
+  await updateBlock(id, {
+    ...patch,
+    ...(patch.x !== undefined ? { x: snapToGrid(patch.x) } : {}),
+    ...(patch.y !== undefined ? { y: snapToGrid(patch.y) } : {}),
+    ...(fitted ? { width: fitted.width, height: fitted.height } : {}),
+  })
+}
+
+export async function deleteFloorBlock(id: string): Promise<void> {
+  await deleteBlock(id)
+}
+
+export interface CanvasGeometryPatch {
+  tables?: { id: string; x: number; y: number; width: number; height: number; rotation: number }[]
+  chairs?: { id: string; x: number; y: number; width: number; height: number; rotation: number; label?: string }[]
+  blocks?: {
+    id: string
+    x: number
+    y: number
+    width: number
+    height: number
+    rotation: number
+    label?: string
+    kind?: FloorBlockKind
+  }[]
+}
+
+/** Terapkan batch perubahan geometri (seret, ubah ukuran, putar, multi-pilih). */
+export async function applyCanvasGeometryPatch(patch: CanvasGeometryPatch): Promise<void> {
+  await applyGeometry(patch)
+}
+
+export async function moveTableWithChairs(tableId: string, nextX: number, nextY: number): Promise<void> {
+  const snap = requireSnapshot()
+  const table = snap.tables.find((t) => t.id === tableId)
+  if (!table) return
+  const dx = nextX - table.x
+  const dy = nextY - table.y
+  await applyGeometry({
+    tables: [{ id: tableId, x: nextX, y: nextY, width: table.width, height: table.height, rotation: table.rotation }],
+    chairs: snap.chairs
+      .filter((c) => c.tableId === tableId)
+      .map((c) => ({
+        id: c.id,
+        x: Math.round((c.x + dx) * 10) / 10,
+        y: Math.round((c.y + dy) * 10) / 10,
+        width: c.width,
+        height: c.height,
+        rotation: c.rotation,
+      })),
+  })
+}
+
+export async function rotateTableWithChairs(tableId: string, nextRotation: number): Promise<void> {
+  const snap = requireSnapshot()
+  const table = snap.tables.find((t) => t.id === tableId)
+  if (!table) return
+  const delta = nextRotation - table.rotation
+  const cx = table.x + table.width / 2
+  const cy = table.y + table.height / 2
+  await applyGeometry({
+    tables: [
+      {
+        id: tableId,
+        x: table.x,
+        y: table.y,
+        width: table.width,
+        height: table.height,
+        rotation: normalizeAngle(nextRotation),
+      },
+    ],
+    chairs: snap.chairs
+      .filter((c) => c.tableId === tableId)
+      .map((c) => ({
+        id: c.id,
+        ...rotateChildChairWithTable(c, cx, cy, delta),
+        width: c.width,
+        height: c.height,
+      })),
+  })
+}
+
+/* ------------------------------- Undo/Redo lokal ------------------------------- */
+
+export interface CanvasSnapshot {
+  rooms: Room[]
+  tables: SeatTable[]
+  chairs: Chair[]
+  blocks: FloorBlock[]
+  guests: { id: string; chairIds: string[]; tableId: string | null }[]
+}
+
+/** Potret geometri dari data di layar — cukup untuk membatalkan perubahan tata letak. */
+export async function captureCanvasSnapshot(): Promise<CanvasSnapshot> {
+  const snap = requireSnapshot()
+  return {
+    rooms: structuredClone(snap.rooms),
+    tables: structuredClone(snap.tables),
+    chairs: structuredClone(snap.chairs),
+    blocks: structuredClone(snap.blocks),
+    guests: snap.guests.map((g) => ({ id: g.id, chairIds: [...g.chairIds], tableId: g.tableId })),
+  }
+}
+
+/** Pulihkan potret geometri (Undo/Redo tetap lokal di sesi tablet ini). */
+export async function restoreCanvasSnapshot(snapshot: CanvasSnapshot, _label: 'Undo' | 'Redo'): Promise<void> {
+  await applyGeometry({
+    tables: snapshot.tables.map((t) => ({ id: t.id, x: t.x, y: t.y, width: t.width, height: t.height, rotation: t.rotation })),
+    chairs: snapshot.chairs.map((c) => ({
+      id: c.id,
+      label: c.label,
+      x: c.x,
+      y: c.y,
+      width: c.width,
+      height: c.height,
+      rotation: c.rotation,
+    })),
+    blocks: snapshot.blocks.map((b) => ({
+      id: b.id,
+      label: b.label,
+      kind: b.kind,
+      x: b.x,
+      y: b.y,
+      width: b.width,
+      height: b.height,
+      rotation: b.rotation,
+    })),
+  })
+}
+
+/* ---------------------------- Penempatan tamu ---------------------------- */
+
+export type MoveChairResult =
+  | { status: 'placed'; chairId: string }
+  | { status: 'reassigned_red'; chairId: string }
+  | { status: 'placed_table'; tableId: string }
+  | { status: 'swapped'; chairId: string; swappedWith: string }
+  | { status: 'same_guest_overlap'; occupiedBy: string }
+  | { status: 'occupied'; occupiedBy: string }
+
+/** Letakkan tamu ke meja atau lepas (null) — dipakai seret-lepas ke meja. */
+export async function assignGuest(guestId: string, tableId: string | null): Promise<void> {
+  const snap = requireSnapshot()
+  const payload = { chairs: snap.chairs, guests: snap.guests, tables: snap.tables }
+  if (tableId === null) await unseatGuest(payload, guestId)
+  else await seatGuestAtTable(payload, guestId, tableId)
+}
+
+/** Letakkan tamu pada satu kursi / dudukan spesifik. */
+export async function assignGuestToChair(guestId: string, targetChairId: string): Promise<void> {
+  const snap = requireSnapshot()
+  await seatGuestAtChairForDenah({ chairs: snap.chairs, guests: snap.guests, tables: snap.tables }, guestId, targetChairId)
+}
+
+export async function assignGuestToChairSlot(guestId: string, targetChairId: string, slotIndex: number): Promise<void> {
+  const snap = requireSnapshot()
+  await seatGuestAtChairForDenah(
+    { chairs: snap.chairs, guests: snap.guests, tables: snap.tables },
+    guestId,
+    targetChairId,
+    slotIndex,
+  )
+}
+
+/** Pindahkan satu dudukan / tukar kursi dengan tamu lain. */
+export async function moveSingleGuestSeat(
+  guestId: string,
+  fromChairId: string,
+  targetChairId: string,
+  fromSlotIndex?: number,
+): Promise<MoveChairResult> {
+  const snap = requireSnapshot()
+  const res = await relocateGuestToChair(
+    { chairs: snap.chairs, guests: snap.guests, tables: snap.tables },
+    guestId,
+    fromChairId,
+    targetChairId,
+    fromSlotIndex,
+  )
+  return toMoveResult(res, targetChairId)
+}
+
+export async function moveOrSwapGuestChair(guestId: string, targetChairId: string): Promise<MoveChairResult> {
+  const snap = requireSnapshot()
+  const guest = snap.guests.find((g) => g.id === guestId)
+  const ownChair = guest?.chairIds[0]
+  const res = await relocateGuestToChair(
+    { chairs: snap.chairs, guests: snap.guests, tables: snap.tables },
+    guestId,
+    ownChair ?? targetChairId,
+    targetChairId,
+  )
+  return toMoveResult(res, targetChairId)
+}
+
+function toMoveResult(
+  res: { ok: boolean; message: string; code?: string },
+  targetChairId: string,
+): MoveChairResult {
+  if (res.ok) return { status: 'placed', chairId: targetChairId }
+  if (res.code === 'SEAT_SAME_GUEST') return { status: 'same_guest_overlap', occupiedBy: '' }
+  return { status: 'occupied', occupiedBy: res.message }
+}
+
+/** Lepas seluruh kursi tamu (tombol "Kosongkan Kursi"). */
+export async function releaseAllGuestChairs(guestId: string): Promise<void> {
+  const snap = requireSnapshot()
+  await unseatGuest({ chairs: snap.chairs, guests: snap.guests, tables: snap.tables }, guestId)
+}
+
+/** Tempatkan tamu ke kursi tanpa meja yang paling sesuai. */
+export async function assignGuestToLooseChairs(guestId: string, roomId?: string | null): Promise<string[]> {
+  const snap = requireSnapshot()
+  const res = await seatGuestAtLooseChairs(
+    { chairs: snap.chairs, guests: snap.guests, tables: snap.tables },
+    guestId,
+    roomId && roomId !== 'all' ? roomId : null,
+  )
+  return res.ok ? res.chairIds : []
+}
+
+export type { Guest, Room }

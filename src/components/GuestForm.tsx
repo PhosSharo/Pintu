@@ -2,22 +2,22 @@ import { useMemo, useState } from 'react'
 import { AlertTriangle, Check, Crown, Plus } from 'lucide-react'
 import {
   saveGuest,
+  useCategories,
+  useEventId,
   useFloorBlocks,
   useGuests,
   useTables,
-  useWedding,
   type Guest,
-  type GuestTier,
 } from '../data/repository'
-import { canPerform } from '../lib/auth'
+import { useCan } from '../lib/permissions'
 import { computeTableLoads, findSimilar, fullName } from '../lib/guests'
-import { Modal, SelectDropdown, Stepper } from './ui'
+import { Modal, SelectDropdown, Stepper, useToast } from './ui'
 
 const TITLES = ['Bpk.', 'Ibu', 'Bpk./Ibu', 'Dr.', 'H.', 'Hj.', 'Sdr.']
-const TIERS: GuestTier[] = ['VIP', 'Reguler', 'Umum']
 
 /**
  * Dialog Modal Tambah / Ubah Tamu yang lega, proporsional, dan mudah dibaca di tablet.
+ * Kategori tamu kini data per-acara (bukan pilihan tetap), lengkap dengan warna.
  */
 export default function GuestForm({
   guest,
@@ -28,50 +28,60 @@ export default function GuestForm({
   onClose: () => void
   onSaved?: (message: string) => void
 }) {
-  const wedding = useWedding()
+  const eventId = useEventId()
+  const categories = useCategories()
   const guests = useGuests()
   const tables = useTables()
   const blocks = useFloorBlocks()
+  const toast = useToast()
 
-  const canManageSeating = canPerform('manage_seating')
+  const canManageSeating = useCan('manage_seating')
 
   const [title, setTitle] = useState(guest?.title ?? '')
   const [name, setName] = useState(guest?.name ?? '')
   const [people, setPeople] = useState(guest?.peopleInvited ?? 2)
-  const [tier, setTier] = useState<GuestTier>(guest?.tier ?? (guest?.isVip ? 'VIP' : 'Reguler'))
-  const [category, setCategory] = useState(guest?.category ?? '')
+  const [categoryId, setCategoryId] = useState(guest?.categoryId ?? categories[0]?.id ?? '')
   const [tableId, setTableId] = useState(guest?.tableId ?? '')
   const [areaId, setAreaId] = useState(guest?.areaId ?? '')
   const [note, setNote] = useState(guest?.note ?? '')
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
 
-  // Hanya elemen bertipe 'area' (bukan 'fasilitas' seperti Pelaminan/Prasmanan/Pintu Masuk) yang dapat dipilih sebagai Area tamu
   const areaBlocks = useMemo(() => blocks.filter((b) => b.elementType === 'area'), [blocks])
   const loads = useMemo(() => computeTableLoads(tables, guests), [tables, guests])
   const similar = useMemo(() => findSimilar(guests, name, guest?.id), [guests, name, guest?.id])
-  const categories = wedding?.customCategories ?? []
 
   const chosen = loads.find((l) => l.table.id === tableId)
   const projected = chosen ? chosen.people + people - (guest?.tableId === chosen.table.id ? guest.peopleInvited : 0) : 0
   const overBy = chosen ? projected - chosen.table.capacity : 0
 
   const submit = async (keepOpenForNext = false) => {
-    if (!name.trim()) return
+    if (!name.trim() || !eventId || saving) return
+    setSaving(true)
+    setError(null)
     const savedName = name.trim()
-    await saveGuest(
+    const res = await saveGuest(
+      eventId,
       {
         title,
         name: savedName,
         peopleInvited: people,
-        tier,
-        category,
+        categoryId,
         tableId: canManageSeating ? tableId || null : (guest?.tableId ?? null),
         areaId: areaId || null,
-        isVip: tier === 'VIP',
         note,
       },
       guest?.id,
     )
+    setSaving(false)
+
+    if (!res.ok) {
+      setError(res.message)
+      return
+    }
+
     onSaved?.(guest ? `Data ${savedName} diperbarui` : `Tamu ${savedName} ditambahkan`)
+    if (!onSaved) toast(guest ? `Data ${savedName} diperbarui` : `Tamu ${savedName} ditambahkan`)
     if (keepOpenForNext && !guest) {
       setName('')
       setNote('')
@@ -81,12 +91,7 @@ export default function GuestForm({
   }
 
   return (
-    <Modal
-      wide
-      dismissOnBackdrop={false}
-      title={guest ? 'Ubah Data Tamu' : 'Tambah Tamu Baru'}
-      onClose={onClose}
-    >
+    <Modal wide dismissOnBackdrop={false} title={guest ? 'Ubah Data Tamu' : 'Tambah Tamu Baru'} onClose={onClose}>
       <form
         className="space-y-4"
         onSubmit={(e) => {
@@ -159,32 +164,36 @@ export default function GuestForm({
           )}
         </div>
 
-        {/* Baris 2: Kategori Undangan & Jumlah Orang */}
+        {/* Baris 2: Kategori Acara & Jumlah Orang */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1.2fr_0.8fr]">
           <div>
-            <span className="mb-1.5 block text-xs font-bold text-ink">Kategori Undangan</span>
-            <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Kategori undangan">
-              {TIERS.map((t) => {
-                const active = tier === t
+            <span className="mb-1.5 block text-xs font-bold text-ink">Kategori Tamu</span>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3" role="group" aria-label="Kategori tamu">
+              {categories.map((c) => {
+                const active = categoryId === c.id
                 return (
                   <button
-                    key={t}
+                    key={c.id}
                     type="button"
                     aria-pressed={active}
-                    onClick={() => setTier(t)}
-                    className={`flex min-h-[44px] select-none items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold sm:text-sm transition-colors ${
+                    onClick={() => setCategoryId(c.id)}
+                    className={`flex min-h-[44px] select-none items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors sm:text-sm ${
                       active
-                        ? t === 'VIP'
-                          ? 'border-vip-text bg-vip-bg text-vip-text'
-                          : 'border-primary-solid bg-primary-solid text-white'
+                        ? 'border-primary-solid bg-primary-solid text-white'
                         : 'border-line bg-surface text-ink hover:bg-subtle'
                     }`}
                   >
-                    {t === 'VIP' && <Crown size={15} aria-hidden />}
-                    {t}
+                    <span
+                      className="h-3 w-3 shrink-0 rounded-full border border-black/10"
+                      style={{ backgroundColor: c.color }}
+                      aria-hidden
+                    />
+                    <span className="truncate">{c.name}</span>
+                    {c.isVip && !active && <Crown size={13} className="shrink-0 text-vip-text" aria-hidden />}
                   </button>
                 )
               })}
+              {categories.length === 0 && <p className="text-xs text-mute">Belum ada kategori.</p>}
             </div>
           </div>
 
@@ -194,7 +203,7 @@ export default function GuestForm({
           </div>
         </div>
 
-        {/* Baris 3: Area Tempat Duduk & Meja (bila diizinkan) */}
+        {/* Baris 3: Area Tempat Duduk & Meja */}
         <div className={`grid grid-cols-1 gap-3 ${canManageSeating ? 'sm:grid-cols-2' : ''}`}>
           <div>
             <span className="mb-1.5 block text-xs font-bold text-ink">Area Tempat Duduk (opsional)</span>
@@ -221,8 +230,7 @@ export default function GuestForm({
                 options={[
                   { value: '', label: 'Belum Ada Meja' },
                   ...loads.map((l) => {
-                    const rem =
-                      l.table.capacity - (l.people - (guest?.tableId === l.table.id ? guest.peopleInvited : 0))
+                    const rem = l.table.capacity - (l.people - (guest?.tableId === l.table.id ? guest.peopleInvited : 0))
                     return {
                       value: l.table.id,
                       label: l.table.name,
@@ -240,57 +248,27 @@ export default function GuestForm({
           )}
         </div>
 
-        {/* Baris 4: Grup / Relasi & Catatan */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div>
-            <label className="mb-1.5 block text-xs font-bold text-ink" htmlFor="g-cat">
-              Grup / Relasi (opsional)
-            </label>
-            <input
-              id="g-cat"
-              name="kategori"
-              autoComplete="off"
-              className="field !min-h-[42px] text-sm"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              placeholder="Contoh: Keluarga Pria, Rekan Kerja…"
-            />
-            {categories.length > 0 && (
-              <div className="mt-1.5 flex flex-wrap gap-1">
-                {categories.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    aria-pressed={category === c}
-                    onClick={() => setCategory(category === c ? '' : c)}
-                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors ${
-                      category === c
-                        ? 'border-primary-solid bg-primary-solid text-white'
-                        : 'border-line bg-surface text-mute hover:bg-subtle hover:text-ink'
-                    }`}
-                  >
-                    {c}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div>
-            <label className="mb-1.5 block text-xs font-bold text-ink" htmlFor="g-note">
-              Catatan Khusus (opsional)
-            </label>
-            <input
-              id="g-note"
-              name="catatan"
-              autoComplete="off"
-              className="field !min-h-[42px] text-sm"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Contoh: lansia, butuh kursi dekat pintu…"
-            />
-          </div>
+        {/* Baris 4: Catatan Khusus */}
+        <div>
+          <label className="mb-1.5 block text-xs font-bold text-ink" htmlFor="g-note">
+            Catatan Khusus (opsional)
+          </label>
+          <input
+            id="g-note"
+            name="catatan"
+            autoComplete="off"
+            className="field !min-h-[42px] text-sm"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Contoh: lansia, butuh kursi dekat pintu…"
+          />
         </div>
+
+        {error && (
+          <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2 text-sm font-semibold text-warn-text">
+            {error}
+          </p>
+        )}
 
         <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-3.5">
           <button type="button" className="btn-soft !min-h-[42px] !px-4 text-sm" onClick={onClose}>
@@ -299,15 +277,15 @@ export default function GuestForm({
           {!guest && (
             <button
               type="button"
-              disabled={!name.trim()}
+              disabled={!name.trim() || saving}
               onClick={() => void submit(true)}
               className="btn-tint !min-h-[42px] !px-4 text-sm"
             >
               <Plus size={16} aria-hidden /> Simpan & Tambah Lagi
             </button>
           )}
-          <button type="submit" className="btn-primary !min-h-[42px] !px-5 text-sm" disabled={!name.trim()}>
-            <Check size={16} aria-hidden /> {guest ? 'Simpan Perubahan' : 'Simpan Tamu'}
+          <button type="submit" className="btn-primary !min-h-[42px] !px-5 text-sm" disabled={!name.trim() || saving}>
+            <Check size={16} aria-hidden /> {saving ? 'Menyimpan…' : guest ? 'Simpan Perubahan' : 'Simpan Tamu'}
           </button>
         </div>
       </form>

@@ -8,7 +8,13 @@
     "lint": "oxlint --deny-warnings src",
     "test": "vitest run",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "db:start": "supabase start",
+    "db:reset": "supabase db reset",
+    "db:test": "supabase test db",
+    "db:serve": "supabase functions serve --no-verify-jwt",
+    "tenant:create": "node scripts/create-tenant.mjs",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build"
   },
   "repository": {
     "type": "git",
@@ -18,6 +24,8 @@
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.3.0",
     "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
+    "@supabase/supabase-js": "^2.120.0",
+    "@tanstack/react-query": "^5.108.7",
     "dexie": "^4.4.7",
     "dexie-react-hooks": "^4.4.0",
     "lucide-react": "^1.87.0",
@@ -26,6 +34,7 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/papaparse": "^5.5.2",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
@@ -33,7 +42,9 @@
     "autoprefixer": "^10.7.1",
     "fake-indexeddb": "^6.2.9",
     "oxlint": "^1.96.0",
+    "playwright": "^1.65.2",
     "postcss": "^8.5.34",
+    "supabase": "^3.5.0",
     "tailwindcss": "^3.4.19",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",

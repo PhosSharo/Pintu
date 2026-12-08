@@ -1,5 +1,5 @@
 import Papa from 'papaparse'
-import type { ImportRow } from '../data/repository'
+import type { GuestInput } from '../data/repository'
 
 /** Ambil angka dari teks berantakan: "2 org" -> 2, "3 pax" -> 3, kosong -> default. */
 export function parseCount(raw: unknown, fallback = 2): number {
@@ -8,22 +8,27 @@ export function parseCount(raw: unknown, fallback = 2): number {
   return Number.isFinite(n) && n >= 1 ? Math.min(n, 999) : fallback
 }
 
-const TRUE_WORDS = new Set(['1', 'y', 'ya', 'yes', 'true', 'vip', 'x', 'v', 'benar'])
-export const parseBool = (raw: unknown) => TRUE_WORDS.has(String(raw ?? '').trim().toLowerCase())
-
-type Field = 'name' | 'title' | 'people' | 'category' | 'vip' | 'note' | 'table'
+type Field = 'name' | 'title' | 'people' | 'category' | 'note' | 'table'
 
 const ALIASES: Record<Field, string[]> = {
   name: ['nama', 'nama tamu', 'name', 'guest', 'tamu', 'nama lengkap'],
   title: ['gelar', 'sapaan', 'title', 'panggilan', 'honorific'],
   people: ['jumlah', 'jumlah orang', 'pax', 'orang', 'jml', 'people', 'qty', 'jumlah undangan'],
   category: ['kategori', 'grup', 'group', 'category', 'kelompok'],
-  vip: ['vip'],
   note: ['catatan', 'note', 'notes', 'keterangan', 'ket'],
   table: ['meja', 'table', 'no meja', 'nomor meja'],
 }
 
-const norm = (s: string) => s.replace(/^\uFEFF/, '').trim().toLowerCase().replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ')
+const norm = (s: string) => s.replace(/^﻿/, '').trim().toLowerCase().replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ')
+
+export interface ImportRow extends Omit<GuestInput, 'categoryId'> {
+  /** Nama kategori dari berkas; dicocokkan dengan kategori acara saat impor. */
+  category?: string
+  /** Nama meja opsional; dibuat otomatis bila belum ada. */
+  tableName?: string
+  /** Diisi bila kolom kategori cocok dengan kategori yang sudah ada. */
+  categoryId?: string | null
+}
 
 export interface ParsedCsv {
   rows: ImportRow[]
@@ -38,13 +43,12 @@ export const FIELD_LABEL: Record<Field, string> = {
   title: 'Gelar',
   people: 'Jumlah',
   category: 'Kategori',
-  vip: 'VIP',
   note: 'Catatan',
   table: 'Meja',
 }
 
 export function parseGuestCsv(text: string): ParsedCsv {
-  const src = text.replace(/^\uFEFF/, '')
+  const src = text.replace(/^﻿/, '')
   const res = Papa.parse<Record<string, string>>(src, {
     header: true,
     skipEmptyLines: 'greedy',
@@ -71,7 +75,6 @@ export function parseGuestCsv(text: string): ParsedCsv {
       title: get(r, 'title') || undefined,
       peopleInvited: parseCount(get(r, 'people')),
       category: get(r, 'category') || undefined,
-      isVip: parseBool(get(r, 'vip')),
       note: get(r, 'note'),
       tableName: get(r, 'table') || undefined,
       tableId: null,

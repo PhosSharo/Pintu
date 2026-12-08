@@ -8,18 +8,22 @@ import {
   UserX,
 } from 'lucide-react'
 import {
-  addWalkIn,
   assignGuestToChair,
   checkIn,
-  markGuestTidakHadir,
-  releaseChair,
-  restoreGuestFromTidakHadir,
-  setChairSeatedState,
+  useArrivals,
+  useCategories,
+  useEventId,
+  useGuests,
   type Chair,
   type Guest,
-  type GuestTier,
   type SeatedState,
 } from '../../data/repository'
+import {
+  createWalkIn,
+  markChairSeated,
+  releaseChairSeat,
+  setGuestAttendance,
+} from '../../data/actions'
 import { formatTime, fullName, matchesQuery } from '../../lib/guests'
 import { GuestPills, Modal, SearchBar, Stepper, StatusPill, useToast } from '../../components/ui'
 
@@ -45,7 +49,11 @@ export default function ChairInspectModal({
   const [query, setQuery] = useState('')
   const [wiName, setWiName] = useState('')
   const [wiPeople, setWiPeople] = useState(1)
-  const [wiTier, setWiTier] = useState<GuestTier>('Umum')
+  const [wiCategoryId, setWiCategoryId] = useState('')
+  const categories = useCategories()
+  const eventId = useEventId()
+  const allGuestsData = useGuests()
+  const allArrivals = useArrivals()
 
   const isAbsentRed = guest?.attendanceStatus === 'tidak_hadir'
 
@@ -108,13 +116,18 @@ export default function ChairInspectModal({
           className="space-y-4"
           onSubmit={async (e) => {
             e.preventDefault()
-            if (!wiName.trim()) return
-            await addWalkIn({
+            if (!wiName.trim() || !eventId) return
+            const res = await createWalkIn({
+              eventId,
               name: wiName,
               people: wiPeople,
-              tier: wiTier,
-              chairId: chair.id,
+              categoryId: wiCategoryId || categories[0]?.id || null,
             })
+            if (!res.ok) {
+              toast(res.message)
+              return
+            }
+            await assignGuestToChair(res.data.id, chair.id)
             toast(`Walk-in ${wiName.trim()} masuk ke kursi ${chair.label}`)
             onClose()
           }}
@@ -138,18 +151,21 @@ export default function ChairInspectModal({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <span className="label">Kategori Tamu</span>
-              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Kategori walk-in">
-                {(['VIP', 'Reguler', 'Umum'] as const).map((t) => (
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Kategori walk-in">
+                {categories.map((c) => (
                   <button
-                    key={t}
+                    key={c.id}
                     type="button"
-                    aria-pressed={wiTier === t}
-                    onClick={() => setWiTier(t)}
-                    className={`min-h-[44px] rounded-xl border text-xs font-bold ${
-                      wiTier === t ? 'border-primary-solid bg-primary-solid text-white' : 'border-line bg-surface text-ink'
+                    aria-pressed={wiCategoryId === c.id || (!wiCategoryId && categories[0]?.id === c.id)}
+                    onClick={() => setWiCategoryId(c.id)}
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold ${
+                      wiCategoryId === c.id || (!wiCategoryId && categories[0]?.id === c.id)
+                        ? 'border-primary-solid bg-primary-solid text-white'
+                        : 'border-line bg-surface text-ink'
                     }`}
                   >
-                    {t}
+                    <span className="h-2.5 w-2.5 rounded-full border border-black/10" style={{ backgroundColor: c.color }} aria-hidden />
+                    {c.name}
                   </button>
                 ))}
               </div>
@@ -202,7 +218,7 @@ export default function ChairInspectModal({
                     value={chair.seatedState}
                     onChange={async (e) => {
                       const next = e.target.value as SeatedState
-                      await setChairSeatedState(chair.id, next)
+                      await markChairSeated(chair.id, next)
                       toast(
                         `Kursi ${chair.label}: ${
                           next === 'duduk' ? 'Sedang Duduk' : next === 'sedang_pergi' ? 'Sedang Pergi' : 'Belum Dilacak'
@@ -239,7 +255,7 @@ export default function ChairInspectModal({
                       type="button"
                       className="btn-soft"
                       onClick={async () => {
-                        await restoreGuestFromTidakHadir(guest.id)
+                        await setGuestAttendance(guest.id, 'belum_hadir')
                         toast(`${fullName(guest)} dipulihkan ke Belum Hadir`)
                         onClose()
                       }}
@@ -250,7 +266,7 @@ export default function ChairInspectModal({
                       type="button"
                       className="btn-soft"
                       onClick={async () => {
-                        await releaseChair(chair.id)
+                        await releaseChairSeat(chair.id)
                         toast(`Kursi ${chair.label} dikosongkan`)
                         onClose()
                       }}
@@ -266,7 +282,7 @@ export default function ChairInspectModal({
                       type="button"
                       className="btn-primary"
                       onClick={async () => {
-                        await checkIn(guest.id, guest.peopleInvited)
+                        await checkIn({ guests: allGuestsData, arrivals: allArrivals }, guest.id, guest.peopleInvited)
                         toast(`${fullName(guest)} ditandai hadir`)
                         onClose()
                       }}
@@ -281,7 +297,7 @@ export default function ChairInspectModal({
                     type="button"
                     className="btn-absent"
                     onClick={async () => {
-                      await markGuestTidakHadir(guest.id)
+                      await setGuestAttendance(guest.id, 'tidak_hadir')
                       toast(`${fullName(guest)} ditandai Tidak Hadir (kursi merah)`)
                       onClose()
                     }}
@@ -292,7 +308,7 @@ export default function ChairInspectModal({
                     type="button"
                     className="btn-soft"
                     onClick={async () => {
-                      await releaseChair(chair.id)
+                      await releaseChairSeat(chair.id)
                       toast(`Kursi ${chair.label} dilepas`)
                       onClose()
                     }}

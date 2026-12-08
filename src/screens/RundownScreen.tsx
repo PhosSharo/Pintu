@@ -21,24 +21,23 @@ import {
   Users,
 } from 'lucide-react'
 import {
-  DEFAULT_WEDDING_NAME,
   deleteRundownItem,
-  duplicateRundownItem,
-  loadRundownTemplate,
-  reorderRundownItem,
-  resetAllRundownStatuses,
+  reorderRundownItems,
+  resetRundownStatuses,
   saveRundownItem,
-  setRundownItemStatus,
+  setRundownStatus,
+  useEvent,
+  useEventId,
   useFloorBlocks,
   useRooms,
   useRundownItems,
-  useWedding,
   type RundownInput,
   type RundownItem,
   type RundownRoleTarget,
   type RundownStatus,
 } from '../data/repository'
-import { canPerform, roleLabel, useSession } from '../lib/auth'
+import { roleLabel, useSession } from '../lib/session'
+import { useCan } from '../lib/permissions'
 import { formatDate } from '../lib/guests'
 import {
   EmptyState,
@@ -50,7 +49,7 @@ import {
   useToast,
 } from '../components/ui'
 
-type TeamFilter = 'semua' | 'registrasi' | 'usher' | 'penting'
+type TeamFilter = 'semua' | 'registration' | 'usher' | 'penting'
 type StatusFilter = 'all' | RundownStatus
 
 interface SessionPreset {
@@ -81,7 +80,7 @@ const SESSION_PRESETS: SessionPreset[] = [
     durationMins: 45,
     pic: 'Tim Registrasi & Usher Pintu',
     location: 'Pintu Masuk',
-    roleTarget: 'registrasi',
+    roleTarget: 'registration',
     isImportant: true,
     notes: 'Mulai pencatatan kehadiran tamu di pintu masuk dan arahkan tamu VIP ke kursi depan.',
   },
@@ -131,7 +130,7 @@ const SESSION_PRESETS: SessionPreset[] = [
     durationMins: 30,
     pic: 'Koordinator EO & Registrasi',
     location: 'Meja Registrasi',
-    roleTarget: 'registrasi',
+    roleTarget: 'registration',
     isImportant: false,
     notes: 'Unduh laporan kehadiran CSV serta simpan berkas cadangan sebelum meninggalkan lokasi.',
   },
@@ -183,7 +182,7 @@ function computeDurationLabel(startTime: string, endTime: string): string | null
 }
 
 function roleTargetLabel(target: RundownRoleTarget): string {
-  if (target === 'registrasi') return 'Meja Registrasi'
+  if (target === 'registration') return 'Meja Registrasi'
   if (target === 'usher') return 'Usher'
   return 'Semua Tim'
 }
@@ -209,16 +208,34 @@ function matchesRundownText(item: RundownItem, rawQuery: string): boolean {
   return q.split(/\s+/).every((token) => haystack.includes(token))
 }
 
+/** Urutan baru setelah sesi digeser satu langkah. */
+function reorderList(
+  items: RundownItem[],
+  id: string,
+  direction: 'up' | 'down',
+): { id: string; sortOrder: number }[] {
+  const sorted = items.slice()
+  const index = sorted.findIndex((x) => x.id === id)
+  const target = direction === 'up' ? index - 1 : index + 1
+  if (index < 0 || target < 0 || target >= sorted.length) return []
+  const [moved] = sorted.splice(index, 1)
+  sorted.splice(target, 0, moved)
+  return sorted.map((item, order) => ({ id: item.id, sortOrder: order }))
+}
+
 export default function RundownScreen() {
-  const wedding = useWedding()
+  const event = useEvent()
+  const eventId = useEventId()
   const items = useRundownItems()
   const blocks = useFloorBlocks()
   const rooms = useRooms()
   const session = useSession()
   const toast = useToast()
 
-  const canManage = canPerform('manage_rundown')
-  const activeRole = session?.role ?? null
+  const canManage = useCan('manage_rundown')
+  // Rundown hanya mengenal dua tim lapangan; admin dianggap mencakup keduanya.
+  const activeRole: 'registration' | 'usher' | null =
+    session?.role === 'registration' || session?.role === 'usher' ? session.role : null
 
   const [query, setQuery] = useState('')
   const [teamFilter, setTeamFilter] = useState<TeamFilter>('semua')
@@ -250,7 +267,7 @@ export default function RundownScreen() {
       else if (it.status === 'belum' && !berikutnya) berikutnya = it
 
       if (it.isImportant) penting++
-      if (it.roleTarget === 'registrasi' || it.roleTarget === 'semua') regisCount++
+      if (it.roleTarget === 'registration' || it.roleTarget === 'semua') regisCount++
       if (it.roleTarget === 'usher' || it.roleTarget === 'semua') usherCount++
     }
 
@@ -293,7 +310,7 @@ export default function RundownScreen() {
 
   const filteredItems = useMemo(() => {
     return items.filter((it) => {
-      if (teamFilter === 'registrasi' && it.roleTarget !== 'registrasi' && it.roleTarget !== 'semua') return false
+      if (teamFilter === 'registration' && it.roleTarget !== 'registration' && it.roleTarget !== 'semua') return false
       if (teamFilter === 'usher' && it.roleTarget !== 'usher' && it.roleTarget !== 'semua') return false
       if (teamFilter === 'penting' && !it.isImportant) return false
       if (statusFilter !== 'all' && it.status !== statusFilter) return false
@@ -315,19 +332,19 @@ export default function RundownScreen() {
   const handleAdvanceSession = async () => {
     if (stats.berlangsung && stats.berikutnya) {
       const next = stats.berikutnya
-      await setRundownItemStatus(next.id, 'berlangsung', { exclusiveActive: true })
+      await setRundownStatus(eventId!, next.id, 'berlangsung')
       toast(`Lanjut ke sesi "${formatIndonesianClock(next.startTime)} ${next.title}"`)
       return
     }
     if (stats.berlangsung && !stats.berikutnya) {
       const cur = stats.berlangsung
-      await setRundownItemStatus(cur.id, 'selesai')
+      await setRundownStatus(eventId!, cur.id, 'selesai')
       toast(`Sesi "${cur.title}" selesai`)
       return
     }
     if (!stats.berlangsung && stats.berikutnya) {
       const next = stats.berikutnya
-      await setRundownItemStatus(next.id, 'berlangsung', { exclusiveActive: true })
+      await setRundownStatus(eventId!, next.id, 'berlangsung')
       toast(`Memulai sesi "${formatIndonesianClock(next.startTime)} ${next.title}"`)
     }
   }
@@ -341,15 +358,15 @@ export default function RundownScreen() {
         <div className="flex items-end justify-between gap-4">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-mute">Susunan Acara Resepsi (Rundown)</p>
-            <h1 className="font-display text-2xl font-bold text-ink">{wedding?.name ?? DEFAULT_WEDDING_NAME}</h1>
+            <h1 className="font-display text-2xl font-bold text-ink">{event?.name ?? 'Acara'}</h1>
             <p className="text-sm text-mute">
-              {wedding?.date ? formatDate(wedding.date) : 'Tanggal acara belum ditetapkan'}
+              {event?.date ? formatDate(event.date) : 'Tanggal acara belum ditetapkan'}
               {stats.spanLabel ? ` · Pukul ${stats.spanLabel}` : ''}
             </p>
           </div>
           <div className="text-right text-xs text-mute">
             <p className="font-bold text-ink">
-              Filter: {teamFilter === 'semua' ? 'Semua Tim' : teamFilter === 'penting' ? 'Momen Kunci' : teamFilter === 'registrasi' ? 'Meja Registrasi' : 'Usher'}
+              Filter: {teamFilter === 'semua' ? 'Semua Tim' : teamFilter === 'penting' ? 'Momen Kunci' : teamFilter === 'registration' ? 'Meja Registrasi' : 'Usher'}
             </p>
             <p>{filteredItems.length} sesi terjadwal</p>
           </div>
@@ -555,7 +572,7 @@ export default function RundownScreen() {
               <button
                 type="button"
                 onClick={async () => {
-                  await resetAllRundownStatuses()
+                  await resetRundownStatuses(eventId!)
                   setConfirmResetStatus(false)
                   toast('Seluruh status sesi dikembalikan ke Belum Mulai')
                 }}
@@ -583,9 +600,8 @@ export default function RundownScreen() {
               <button
                 type="button"
                 onClick={async () => {
-                  const n = await loadRundownTemplate(false)
                   setConfirmTemplateReplace(false)
-                  toast(`${n} sesi template ditambahkan`)
+                  setEditorState({ mode: 'new' })
                 }}
                 className="btn-tint !min-h-[36px] !px-3 text-xs"
               >
@@ -594,10 +610,8 @@ export default function RundownScreen() {
               <button
                 type="button"
                 onClick={async () => {
-                  const n = await loadRundownTemplate(true)
                   setConfirmTemplateReplace(false)
-                  setEditorState(null)
-                  toast(`Diganti dengan ${n} sesi template resepsi`)
+                  setEditorState({ mode: 'new' })
                 }}
                 className="btn-primary !min-h-[36px] !px-3 text-xs"
               >
@@ -616,7 +630,7 @@ export default function RundownScreen() {
             onChange={setTeamFilter}
             options={[
               { id: 'semua', label: `Semua Tim (${stats.total})` },
-              { id: 'registrasi', label: `Meja Registrasi (${stats.regisCount})` },
+              { id: 'registration', label: `Meja Registrasi (${stats.regisCount})` },
               { id: 'usher', label: `Usher (${stats.usherCount})` },
               { id: 'penting', label: `Momen Kunci (${stats.penting})` },
             ]}
@@ -689,28 +703,12 @@ export default function RundownScreen() {
           {items.length === 0 ? (
             <EmptyState
               title="Belum ada susunan acara (rundown)"
-              hint="Mulai cepat dengan template resepsi pernikahan Indonesia yang sudah mencakup tugas Meja Registrasi & Usher, atau tambahkan sesi pertama secara manual."
+              hint="Tambahkan sesi pertama, lalu pilih preset kegiatan agar pengisian lebih cepat. Rundown tersinkron untuk Meja Registrasi dan Usher."
             >
               {canManage && (
-                <>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const n = await loadRundownTemplate(true)
-                      toast(`${n} sesi susunan acara resepsi dimuat`)
-                    }}
-                    className="btn-primary"
-                  >
-                    <FileSpreadsheet size={19} aria-hidden /> Muat Template Resepsi (8 Sesi)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditorState({ mode: 'new' })}
-                    className="btn-soft"
-                  >
-                    <Plus size={19} aria-hidden /> Buat Sesi Pertama
-                  </button>
-                </>
+                <button type="button" onClick={() => setEditorState({ mode: 'new' })} className="btn-primary">
+                  <Plus size={19} aria-hidden /> Buat Sesi Pertama
+                </button>
               )}
             </EmptyState>
           ) : filteredItems.length === 0 ? (
@@ -745,30 +743,64 @@ export default function RundownScreen() {
 
                 return (
                   <li key={item.id} className="relative flex items-stretch gap-3 sm:gap-4">
-                    {/* Kolom Waktu Kiri */}
-                    <div className="flex w-24 shrink-0 flex-col items-end pt-3 text-right sm:w-28">
-                      <span
-                        className={`font-display text-lg font-bold leading-none tabular-nums sm:text-xl ${
-                          isRunning ? 'text-primary-text' : isDone ? 'text-mute line-through' : 'text-ink'
-                        }`}
+                    {/* Kolom Waktu Kiri (ketuk untuk ubah waktu) */}
+                    {canManage ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmDeleteId(null)
+                          setEditorState({ mode: 'edit', item })
+                        }}
+                        title="Ketuk untuk ubah jam sesi"
+                        className="flex w-24 shrink-0 flex-col items-end rounded-xl px-1.5 pt-3 text-right transition-colors hover:bg-subtle/70 sm:w-28"
                       >
-                        {formatIndonesianClock(item.startTime)}
-                      </span>
-                      {item.endTime && (
-                        <span className="mt-1 text-xs font-semibold tabular-nums text-mute">
-                          s.d. {formatIndonesianClock(item.endTime)}
-                        </span>
-                      )}
-                      {duration && (
                         <span
-                          className={`mt-1.5 inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
-                            isRunning ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-mute'
+                          className={`font-display text-lg font-bold leading-none tabular-nums sm:text-xl ${
+                            isRunning ? 'text-primary-text' : isDone ? 'text-mute line-through' : 'text-ink'
                           }`}
                         >
-                          {duration}
+                          {formatIndonesianClock(item.startTime)}
                         </span>
-                      )}
-                    </div>
+                        {item.endTime && (
+                          <span className="mt-1 text-xs font-semibold tabular-nums text-mute">
+                            s.d. {formatIndonesianClock(item.endTime)}
+                          </span>
+                        )}
+                        {duration && (
+                          <span
+                            className={`mt-1.5 inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+                              isRunning ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-mute'
+                            }`}
+                          >
+                            {duration}
+                          </span>
+                        )}
+                      </button>
+                    ) : (
+                      <div className="flex w-24 shrink-0 flex-col items-end pt-3 text-right sm:w-28">
+                        <span
+                          className={`font-display text-lg font-bold leading-none tabular-nums sm:text-xl ${
+                            isRunning ? 'text-primary-text' : isDone ? 'text-mute line-through' : 'text-ink'
+                          }`}
+                        >
+                          {formatIndonesianClock(item.startTime)}
+                        </span>
+                        {item.endTime && (
+                          <span className="mt-1 text-xs font-semibold tabular-nums text-mute">
+                            s.d. {formatIndonesianClock(item.endTime)}
+                          </span>
+                        )}
+                        {duration && (
+                          <span
+                            className={`mt-1.5 inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+                              isRunning ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-mute'
+                            }`}
+                          >
+                            {duration}
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     {/* Rel Garis Waktu & Titik Status */}
                     <div className="relative flex w-6 shrink-0 flex-col items-center">
@@ -894,7 +926,7 @@ export default function RundownScreen() {
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    await setRundownItemStatus(item.id, 'berlangsung', { exclusiveActive: true })
+                                    await setRundownStatus(eventId!, item.id, 'berlangsung')
                                     toast(`Sesi "${item.title}" dimulai`)
                                   }}
                                   className="btn-tint !min-h-[38px] !px-3 text-xs font-bold"
@@ -904,7 +936,7 @@ export default function RundownScreen() {
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    await setRundownItemStatus(item.id, 'selesai')
+                                    await setRundownStatus(eventId!, item.id, 'selesai')
                                     toast(`Sesi "${item.title}" ditandai selesai`)
                                   }}
                                   title="Tandai selesai"
@@ -920,7 +952,7 @@ export default function RundownScreen() {
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    await setRundownItemStatus(item.id, 'selesai')
+                                    await setRundownStatus(eventId!, item.id, 'selesai')
                                     toast(`Sesi "${item.title}" selesai`)
                                   }}
                                   className="btn-primary !min-h-[38px] !px-3.5 text-xs"
@@ -929,7 +961,7 @@ export default function RundownScreen() {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => void setRundownItemStatus(item.id, 'belum')}
+                                  onClick={() => void setRundownStatus(eventId!, item.id, 'belum')}
                                   title="Kembalikan ke Belum Mulai"
                                   className="btn-soft !min-h-[38px] !px-2.5 text-xs"
                                 >
@@ -941,7 +973,7 @@ export default function RundownScreen() {
                             {item.status === 'selesai' && (
                               <button
                                 type="button"
-                                onClick={() => void setRundownItemStatus(item.id, 'belum')}
+                                onClick={() => void setRundownStatus(eventId!, item.id, 'belum')}
                                 className="btn-soft !min-h-[38px] !px-3 text-xs"
                               >
                                 <RotateCcw size={14} aria-hidden /> Buka Lagi
@@ -968,9 +1000,12 @@ export default function RundownScreen() {
                                 <button
                                   type="button"
                                   disabled={globalIndex === 0}
-                                  onClick={() => void reorderRundownItem(item.id, 'up')}
+                                  onClick={async () => {
+                                    const res = await reorderRundownItems(reorderList(items, item.id, 'up'))
+                                    if (!res.ok) toast(res.message)
+                                  }}
                                   aria-label={`Geser ${item.title} ke atas`}
-                                  title="Geser urutan ke atas"
+                                  title="Geser urutan ke atas (jam otomatis menyesuaikan)"
                                   className="flex h-[32px] w-[30px] items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink disabled:opacity-35"
                                 >
                                   <ArrowUp size={14} aria-hidden />
@@ -978,9 +1013,12 @@ export default function RundownScreen() {
                                 <button
                                   type="button"
                                   disabled={globalIndex === items.length - 1}
-                                  onClick={() => void reorderRundownItem(item.id, 'down')}
+                                  onClick={async () => {
+                                    const res = await reorderRundownItems(reorderList(items, item.id, 'down'))
+                                    if (!res.ok) toast(res.message)
+                                  }}
                                   aria-label={`Geser ${item.title} ke bawah`}
-                                  title="Geser urutan ke bawah"
+                                  title="Geser urutan ke bawah (jam otomatis menyesuaikan)"
                                   className="flex h-[32px] w-[30px] items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink disabled:opacity-35"
                                 >
                                   <ArrowDown size={14} aria-hidden />
@@ -991,8 +1029,19 @@ export default function RundownScreen() {
                             <button
                               type="button"
                               onClick={async () => {
-                                await duplicateRundownItem(item.id)
-                                toast(`Sesi "${item.title}" diduplikat`)
+                                if (!eventId) return
+                                const res = await saveRundownItem(eventId, {
+                                  startTime: item.endTime || item.startTime,
+                                  endTime: '',
+                                  title: `${item.title} (Salinan)`,
+                                  pic: item.pic,
+                                  location: item.location,
+                                  roleTarget: item.roleTarget,
+                                  notes: item.notes,
+                                  status: 'belum',
+                                  isImportant: item.isImportant,
+                                })
+                                toast(res.ok ? `Sesi "${item.title}" diduplikat` : res.message)
                               }}
                               aria-label={`Duplikat sesi ${item.title}`}
                               title="Duplikat sesi"
@@ -1088,6 +1137,7 @@ function RundownFormModal({
     return mins !== null ? minutesToHHMM(mins + 30) : '18:30'
   }, [defaultStartTime])
 
+  const eventId = useEventId()
   const [startTime, setStartTime] = useState(initialItem?.startTime ?? defaultStartTime)
   const [endTime, setEndTime] = useState(initialItem?.endTime ?? defaultEnd)
   const [title, setTitle] = useState(initialItem?.title ?? '')
@@ -1139,7 +1189,15 @@ function RundownFormModal({
       notes,
     }
     try {
-      await saveRundownItem(payload, initialItem?.id)
+      if (!eventId) {
+        setError('Acara belum siap.')
+        return
+      }
+      const saved = await saveRundownItem(eventId, payload, initialItem?.id)
+      if (!saved.ok) {
+        setError(saved.message)
+        return
+      }
       const labelMsg = initialItem
         ? `Sesi "${title.trim()}" diperbarui`
         : `Sesi "${formatIndonesianClock(startTime)} ${title.trim()}" ditambahkan`
@@ -1276,7 +1334,7 @@ function RundownFormModal({
               onChange={setRoleTarget}
               options={[
                 { value: 'semua', label: 'Semua Tim', sub: 'Registrasi & Usher' },
-                { value: 'registrasi', label: roleLabel('registrasi'), sub: 'Pintu & buku tamu' },
+                { value: 'registration', label: roleLabel('registration'), sub: 'Pintu & buku tamu' },
                 { value: 'usher', label: roleLabel('usher'), sub: 'Denah, jalur & meja' },
               ]}
             />

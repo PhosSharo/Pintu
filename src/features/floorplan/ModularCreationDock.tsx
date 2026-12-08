@@ -829,7 +829,7 @@ export default function ModularCreationDock({
                   aria-label="Balik Horizontal"
                   className="inline-flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-bold text-ink hover:bg-subtle active:scale-95"
                 >
-                  <FlipHorizontal2 size={15} className="text-primary-text" aria-hidden />
+                  <FlipVertical2 size={15} className="text-primary-text" aria-hidden />
                   <span className="hidden xl:inline">Balik H</span>
                 </button>
                 <button
@@ -839,7 +839,7 @@ export default function ModularCreationDock({
                   aria-label="Balik Vertikal"
                   className="inline-flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-bold text-ink hover:bg-subtle active:scale-95"
                 >
-                  <FlipVertical2 size={15} className="text-primary-text" aria-hidden />
+                  <FlipHorizontal2 size={15} className="text-primary-text" aria-hidden />
                   <span className="hidden xl:inline">Balik V</span>
                 </button>
               </>

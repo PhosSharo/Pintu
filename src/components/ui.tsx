@@ -13,7 +13,7 @@ import {
   UserX,
   X,
 } from 'lucide-react'
-import type { AttendanceStatus, Guest, GuestTier } from '../data/repository'
+import type { AttendanceStatus, Guest, GuestCategory } from '../data/repository'
 
 /* ------------------------------- Stepper ------------------------------- */
 
@@ -69,18 +69,18 @@ export function VipPill() {
   )
 }
 
-export function TierPill({ tier }: { tier: GuestTier }) {
-  if (tier === 'VIP') return <VipPill />
-  if (tier === 'Umum') {
-    return <span className="pill border border-line bg-canvas text-mute">Umum</span>
-  }
-  return <span className="pill bg-subtle text-ink">Reguler</span>
-}
-
-export function CategoryPill({ name }: { name?: string }) {
+/**
+ * Pil kategori tamu. Warna mengikuti palet kategori acara (bukan merah —
+ * merah hanya untuk status tidak hadir), dengan teks berwarna gelap agar
+ * kontras tetap aman di atas latar terang.
+ */
+export function CategoryPill({ name, color }: { name?: string; color?: string }) {
   if (!name) return null
   return (
-    <span className="pill bg-subtle text-ink">
+    <span
+      className="pill border bg-subtle text-ink"
+      style={color ? { borderColor: `${color}55`, boxShadow: `inset 3px 0 0 ${color}` } : undefined}
+    >
       <span className="max-w-[14rem] truncate">{name}</span>
     </span>
   )
@@ -132,11 +132,16 @@ export function StatusPill({
 export function GuestPills({ g }: { g: Guest }) {
   return (
     <>
-      <TierPill tier={g.tier ?? (g.isVip ? 'VIP' : 'Reguler')} />
-      <CategoryPill name={g.category} />
+      {g.isVip && <VipPill />}
+      <CategoryPill name={g.category} color={g.categoryColor} />
       {g.isWalkIn && <span className="pill bg-subtle text-ink">Walk-in</span>}
     </>
   )
+}
+
+/** Pilihan kategori aktif untuk filter dan formulir. */
+export function categoryOptions(categories: GuestCategory[]): { value: string; label: string }[] {
+  return categories.map((c) => ({ value: c.id, label: c.name }))
 }
 
 /* ------------------------------ Search bar ----------------------------- */

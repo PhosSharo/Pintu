@@ -5,7 +5,7 @@ import {
   type Guest,
   type SeatTable,
 } from '../../data/repository'
-import { canPerform } from '../../lib/auth'
+import { useCan } from '../../lib/permissions'
 import { formatTime, fullName } from '../../lib/guests'
 import { GuestPills, StatusPill } from '../../components/ui'
 import { RoundTableIcon, SeatIcon } from '../../icons'
@@ -39,7 +39,7 @@ export default function TableInspectModal({
   onClose: () => void
   onManageTable: (tableId: string | null) => void
 }) {
-  const canManageSeating = canPerform('manage_seating')
+  const canManageSeating = useCan('manage_seating')
 
   const { table, roomName, guests, plannedPeople, arrivedPeople, stillExpected } = target
   const overPlanned = table && table.capacity > 0 ? Math.max(0, plannedPeople - table.capacity) : 0

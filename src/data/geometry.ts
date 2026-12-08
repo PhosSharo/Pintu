@@ -1,10 +1,24 @@
-import type { AutoLayoutPreset, Chair, FloorBlockKind, FloorElementType, TableShape } from './types'
+import type {
+  AutoLayoutPreset,
+  Chair,
+  ChairKind,
+  FloorBlockKind,
+  FloorElementType,
+  SeatSlot,
+  SeatedState,
+  TableShape,
+} from './types'
+
+/** Kisi magnet denah (8 piksel) agar objek selalu rapi. */
+export const FLOOR_SNAP = 8
+export const snapToGrid = (value: number): number => Math.round(value / FLOOR_SNAP) * FLOOR_SNAP
 
 export const DEFAULT_ROUND_SIZE = { width: 108, height: 108 }
 export const DEFAULT_RECT_SIZE = { width: 148, height: 92 }
 export const DEFAULT_LONG_SIZE = { width: 260, height: 76 }
 export const DEFAULT_CHAIR_SIZE = { width: 28, height: 28 }
 export const DEFAULT_SOFA_SIZE = { width: 72, height: 32 }
+
 
 const FACILITY_KEYWORDS: { pattern: RegExp; kind: FloorBlockKind }[] = [
   { pattern: /\b(pelaminan|panggung|stage|musik|entertainment|band|vip\s*stage)\b/i, kind: 'stage' },
@@ -24,14 +38,10 @@ export function matchFacilityPreset(label: string): { isFacility: boolean; kind:
   return { isFacility: false, kind: 'label' }
 }
 
-/**
- * Ukur lebar & tinggi minimum sebuah label Area atau Fasilitas agar teks satu baris
- * (termasuk ikon + padding) TIDAK PERNAH terpotong.
- */
+/** Lebar minimum label agar teks satu baris tidak terpotong. */
 export function measureBlockMinWidth(label: string, hasIcon = true): number {
   const lines = (label || 'Area').split('\n')
   const longest = lines.reduce((m, l) => Math.max(m, l.trim().length), 4)
-  // Fraunces ~10.2px per karakter pada 16px bold + ruang ikon 28px + padding kiri-kanan 36px
   const raw = Math.ceil(longest * 10.4 + (hasIcon ? 64 : 40))
   return Math.max(128, Math.ceil(raw / 8) * 8)
 }
@@ -45,18 +55,12 @@ export function ensureUnclippedBlockSize(block: {
   const minW = measureBlockMinWidth(block.label, true)
   const lines = Math.max(1, (block.label || '').split('\n').length)
   const minH = Math.max(48, lines * 26 + 24)
-
-  // Jika blok sengaja berdiri tegak (mis. Prasmanan panjang vertikal 144x384), lebarkan sumbu mendatarnya tanpa merusak tinggi vertikalnya
   const nextW = Math.max(block.width, minW)
   const nextH = Math.max(block.height, minH)
-  return {
-    width: nextW,
-    height: nextH,
-    expanded: nextW !== block.width || nextH !== block.height,
-  }
+  return { width: nextW, height: nextH, expanded: nextW !== block.width || nextH !== block.height }
 }
 
-/** Hitung kotak batas gabungan (bounding box) meja beserta seluruh kursi anaknya sebagai SATU kesatuan. */
+/** Kotak batas gabungan meja + kursi anaknya sebagai satu kesatuan. */
 export function computeTableUnitBounds(
   table: { x: number; y: number; width: number; height: number; rotation?: number },
   childChairs: { x: number; y: number; width: number; height: number; rotation?: number }[],
@@ -84,6 +88,15 @@ export function computeTableUnitBounds(
     maxY = Math.max(maxY, cy + extY)
   }
 
+  if (pad === 0) {
+    return {
+      x: Math.round(minX * 10) / 10,
+      y: Math.round(minY * 10) / 10,
+      width: Math.round((maxX - minX) * 10) / 10,
+      height: Math.round((maxY - minY) * 10) / 10,
+    }
+  }
+
   return {
     x: Math.round(minX - pad),
     y: Math.round(minY - pad),
@@ -94,10 +107,7 @@ export function computeTableUnitBounds(
 
 export function sofaDimensionsForSeats(seatCount: number): { width: number; height: number } {
   const n = Math.max(2, Math.min(12, Math.round(seatCount) || 2))
-  return {
-    width: Math.round((n * 30 + 12) / 8) * 8,
-    height: DEFAULT_SOFA_SIZE.height,
-  }
+  return { width: Math.round((n * 30 + 12) / 8) * 8, height: DEFAULT_SOFA_SIZE.height }
 }
 
 export function defaultTableDimensions(shape: TableShape = 'round'): { width: number; height: number } {
@@ -111,17 +121,14 @@ export const normalizeAngle = (deg: number): number => {
   return r < 0 ? r + 360 : Math.round(r * 100) / 100
 }
 
-/** Putar titik (px, py) mengelilingi pusat (cx, cy) sebesar deltaDeg derajat. */
+/** Putar titik mengelilingi pusat sebesar deltaDeg derajat. */
 export function rotatePointAround(px: number, py: number, cx: number, cy: number, deltaDeg: number): { x: number; y: number } {
   const rad = (deltaDeg * Math.PI) / 180
   const cos = Math.cos(rad)
   const sin = Math.sin(rad)
   const dx = px - cx
   const dy = py - cy
-  return {
-    x: cx + dx * cos - dy * sin,
-    y: cy + dx * sin + dy * cos,
-  }
+  return { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos }
 }
 
 export interface ChairPlacement {
@@ -140,10 +147,7 @@ export interface SmartTableLayoutResult {
   placements: ChairPlacement[]
 }
 
-/**
- * Normalisasi geometri kursi / kursi panjang agar sumbu panjang dudukan selalu berada pada `width` (>= `height`)
- * sehingga rotasi 0..360° dan pembalikan (flip horizontal / vertikal) konsisten ke segala arah.
- */
+/** Normalisasi kursi panjang tegak menjadi mendatar dengan rotasi ekuivalen. */
 export function canonicalizeChairGeometry(g: {
   x: number
   y: number
@@ -164,39 +168,23 @@ export function canonicalizeChairGeometry(g: {
       rotation: normalizeAngle(g.rotation + 270),
     }
   }
-  return {
-    x: g.x,
-    y: g.y,
-    width: g.width,
-    height: g.height,
-    rotation: normalizeAngle(g.rotation),
-  }
+  return { x: g.x, y: g.y, width: g.width, height: g.height, rotation: normalizeAngle(g.rotation) }
 }
 
-/**
- * Hitung sudut hasil pencerminan (flip) Horizontal (Kiri <-> Kanan) atau Vertikal (Atas <-> Bawah).
- * Konvensi kursi: 0° = menghadap atas (sandaran bawah), 90° = menghadap kanan, 180° = menghadap bawah, 270° = menghadap kiri.
- */
-export function flipAngle(
-  deg: number,
-  axis: 'horizontal' | 'vertical',
-  fallback180IfUnchanged = false,
-): number {
+/** Sudut hasil pencerminan (flip) horizontal / vertikal. */
+export function flipAngle(deg: number, axis: 'horizontal' | 'vertical', fallback180IfUnchanged = false): number {
   const norm = normalizeAngle(deg)
   const mirrored = axis === 'horizontal' ? normalizeAngle(360 - norm) : normalizeAngle(180 - norm)
   if (fallback180IfUnchanged) {
     const diff = Math.abs(mirrored - norm)
-    if (diff < 0.5 || Math.abs(diff - 360) < 0.5) {
-      return normalizeAngle(norm + 180)
-    }
+    if (diff < 0.5 || Math.abs(diff - 360) < 0.5) return normalizeAngle(norm + 180)
   }
   return mirrored
 }
 
 /**
- * Mesin Auto-Layout Dinamis Bebas Tumpang Tindih:
- * Menghitung tata letak kursi biasa maupun Kursi Panjang (berbagai jumlah dudukan) di sekeliling meja,
- * sekaligus memperlebar / mempertinggi dimensi meja secara dinamis dari titik tengahnya agar kursi TIDAK PERNAH saling bertumpuk.
+ * Mesin tata letak otomatis bebas tumpang tindih: menempatkan kursi biasa maupun
+ * kursi panjang di sekeliling meja sekaligus memperlebar dimensi meja.
  */
 export function computeSmartTableLayout(params: {
   tableX: number
@@ -222,14 +210,9 @@ export function computeSmartTableLayout(params: {
   } = params
 
   const count = chairSizes.length
-  if (count === 0) {
-    return { tableX, tableY, tableWidth, tableHeight, placements: [] }
-  }
+  if (count === 0) return { tableX, tableY, tableWidth, tableHeight, placements: [] }
 
-  const specs = chairSizes.map((s) => ({
-    span: Math.max(s.width, s.height),
-    depth: Math.min(s.width, s.height),
-  }))
+  const specs = chairSizes.map((s) => ({ span: Math.max(s.width, s.height), depth: Math.min(s.width, s.height) }))
 
   const origCx = tableX + tableWidth / 2
   const origCy = tableY + tableHeight / 2
@@ -254,6 +237,23 @@ export function computeSmartTableLayout(params: {
   }
   const localPlacements: LocalPlacement[] = []
 
+  const finalize = (tcx: number, tcy: number) => ({
+    tableX: Math.round((origCx - nextW / 2) / 8) * 8,
+    tableY: Math.round((origCy - nextH / 2) / 8) * 8,
+    tableWidth: nextW,
+    tableHeight: nextH,
+    placements: localPlacements.map((pt) => {
+      const rotated = tableRotation ? rotatePointAround(pt.cx, pt.cy, tcx, tcy, tableRotation) : { x: pt.cx, y: pt.cy }
+      return {
+        x: Math.round((rotated.x - pt.w / 2) * 10) / 10,
+        y: Math.round((rotated.y - pt.h / 2) * 10) / 10,
+        width: pt.w,
+        height: pt.h,
+        rotation: normalizeAngle(pt.rot + tableRotation),
+      }
+    }),
+  })
+
   if (preset === 'one_side') {
     const span = calcSpan(specs)
     nextW = Math.max(minW, Math.ceil((span + 24) / 8) * 8)
@@ -261,36 +261,12 @@ export function computeSmartTableLayout(params: {
     const nextX = Math.round((origCx - nextW / 2) / 8) * 8
     const nextY = Math.round((origCy - nextH / 2) / 8) * 8
     const tcx = nextX + nextW / 2
-
     let cursor = tcx - span / 2
     for (const c of specs) {
-      localPlacements.push({
-        cx: cursor + c.span / 2,
-        cy: nextY - edgeOffset - c.depth / 2,
-        w: c.span,
-        h: c.depth,
-        rot: 180,
-      })
+      localPlacements.push({ cx: cursor + c.span / 2, cy: nextY - edgeOffset - c.depth / 2, w: c.span, h: c.depth, rot: 180 })
       cursor += c.span + chairGap
     }
-
-    const tcy = nextY + nextH / 2
-    return {
-      tableX: nextX,
-      tableY: nextY,
-      tableWidth: nextW,
-      tableHeight: nextH,
-      placements: localPlacements.map((pt) => {
-        const rotated = tableRotation ? rotatePointAround(pt.cx, pt.cy, tcx, tcy, tableRotation) : { x: pt.cx, y: pt.cy }
-        return {
-          x: Math.round((rotated.x - pt.w / 2) * 10) / 10,
-          y: Math.round((rotated.y - pt.h / 2) * 10) / 10,
-          width: pt.w,
-          height: pt.h,
-          rotation: normalizeAngle(pt.rot + tableRotation),
-        }
-      }),
-    }
+    return finalize(tcx, nextY + nextH / 2)
   }
 
   if (preset === 'two_sides') {
@@ -300,7 +276,6 @@ export function computeSmartTableLayout(params: {
     const topSpan = calcSpan(topList)
     const bottomSpan = calcSpan(bottomList)
     const maxSpan = Math.max(topSpan, bottomSpan)
-
     nextW = Math.max(minW, Math.ceil((maxSpan + 24) / 8) * 8)
     if (shape === 'round') nextH = nextW
     const nextX = Math.round((origCx - nextW / 2) / 8) * 8
@@ -310,16 +285,9 @@ export function computeSmartTableLayout(params: {
 
     let cursorTop = tcx - topSpan / 2
     for (const c of topList) {
-      localPlacements.push({
-        cx: cursorTop + c.span / 2,
-        cy: nextY - edgeOffset - c.depth / 2,
-        w: c.span,
-        h: c.depth,
-        rot: 180,
-      })
+      localPlacements.push({ cx: cursorTop + c.span / 2, cy: nextY - edgeOffset - c.depth / 2, w: c.span, h: c.depth, rot: 180 })
       cursorTop += c.span + chairGap
     }
-
     let cursorBottom = tcx + bottomSpan / 2
     for (const c of bottomList) {
       localPlacements.push({
@@ -331,23 +299,7 @@ export function computeSmartTableLayout(params: {
       })
       cursorBottom -= c.span + chairGap
     }
-
-    return {
-      tableX: nextX,
-      tableY: nextY,
-      tableWidth: nextW,
-      tableHeight: nextH,
-      placements: localPlacements.map((pt) => {
-        const rotated = tableRotation ? rotatePointAround(pt.cx, pt.cy, tcx, tcy, tableRotation) : { x: pt.cx, y: pt.cy }
-        return {
-          x: Math.round((rotated.x - pt.w / 2) * 10) / 10,
-          y: Math.round((rotated.y - pt.h / 2) * 10) / 10,
-          width: pt.w,
-          height: pt.h,
-          rotation: normalizeAngle(pt.rot + tableRotation),
-        }
-      }),
-    }
+    return finalize(tcx, tcy)
   }
 
   if (shape === 'round') {
@@ -359,30 +311,8 @@ export function computeSmartTableLayout(params: {
       const nextX = Math.round((origCx - nextW / 2) / 8) * 8
       const nextY = Math.round((origCy - nextH / 2) / 8) * 8
       const tcx = nextX + nextW / 2
-      const tcy = nextY + nextH / 2
-      localPlacements.push({
-        cx: tcx,
-        cy: nextY - edgeOffset - c.depth / 2,
-        w: c.span,
-        h: c.depth,
-        rot: 180,
-      })
-      return {
-        tableX: nextX,
-        tableY: nextY,
-        tableWidth: nextW,
-        tableHeight: nextH,
-        placements: localPlacements.map((pt) => {
-          const rotated = tableRotation ? rotatePointAround(pt.cx, pt.cy, tcx, tcy, tableRotation) : { x: pt.cx, y: pt.cy }
-          return {
-            x: Math.round((rotated.x - pt.w / 2) * 10) / 10,
-            y: Math.round((rotated.y - pt.h / 2) * 10) / 10,
-            width: pt.w,
-            height: pt.h,
-            rotation: normalizeAngle(pt.rot + tableRotation),
-          }
-        }),
-      }
+      localPlacements.push({ cx: tcx, cy: nextY - edgeOffset - c.depth / 2, w: c.span, h: c.depth, rot: 180 })
+      return finalize(tcx, nextY + nextH / 2)
     }
 
     if (count === 2) {
@@ -398,25 +328,9 @@ export function computeSmartTableLayout(params: {
         { cx: tcx, cy: nextY - edgeOffset - specs[0].depth / 2, w: specs[0].span, h: specs[0].depth, rot: 180 },
         { cx: tcx, cy: nextY + nextH + edgeOffset + specs[1].depth / 2, w: specs[1].span, h: specs[1].depth, rot: 0 },
       )
-      return {
-        tableX: nextX,
-        tableY: nextY,
-        tableWidth: nextW,
-        tableHeight: nextH,
-        placements: localPlacements.map((pt) => {
-          const rotated = tableRotation ? rotatePointAround(pt.cx, pt.cy, tcx, tcy, tableRotation) : { x: pt.cx, y: pt.cy }
-          return {
-            x: Math.round((rotated.x - pt.w / 2) * 10) / 10,
-            y: Math.round((rotated.y - pt.h / 2) * 10) / 10,
-            width: pt.w,
-            height: pt.h,
-            rotation: normalizeAngle(pt.rot + tableRotation),
-          }
-        }),
-      }
+      return finalize(tcx, tcy)
     }
 
-    // count >= 3: perbesar radius meja bundar hingga jumlah sudut busur seluruh kursi tidak melebihi keliling lingkaran
     let radius = Math.max(minW, minH) / 2
     const calcHalfAngles = (r: number) =>
       specs.map((c) => Math.atan2((c.span + chairGap) / 2, Math.max(24, r + edgeOffset)))
@@ -430,7 +344,6 @@ export function computeSmartTableLayout(params: {
     }
 
     const isUniformWidth = specs.every((c) => c.span === specs[0].span && c.depth === specs[0].depth)
-    // Bila meja adalah elips manual yang sudah cukup besar & kursi seragam, pertahankan rasio rx/ry; bila diperbesar, jaga bundar
     const neededDiam = Math.ceil((radius * 2) / 8) * 8
     nextW = Math.max(minW, neededDiam)
     nextH = Math.max(minH, neededDiam)
@@ -460,37 +373,18 @@ export function computeSmartTableLayout(params: {
       }
       const rx = nextW / 2 + c.depth / 2 + edgeOffset
       const ry = nextH / 2 + c.depth / 2 + edgeOffset
-      const cx = tcx + rx * Math.cos(angle)
-      const cy = tcy + ry * Math.sin(angle)
-      const deg = (angle * 180) / Math.PI - 90
       localPlacements.push({
-        cx,
-        cy,
+        cx: tcx + rx * Math.cos(angle),
+        cy: tcy + ry * Math.sin(angle),
         w: c.span,
         h: c.depth,
-        rot: normalizeAngle(deg),
+        rot: normalizeAngle((angle * 180) / Math.PI - 90),
       })
     }
-
-    return {
-      tableX: nextX,
-      tableY: nextY,
-      tableWidth: nextW,
-      tableHeight: nextH,
-      placements: localPlacements.map((pt) => {
-        const rotated = tableRotation ? rotatePointAround(pt.cx, pt.cy, tcx, tcy, tableRotation) : { x: pt.cx, y: pt.cy }
-        return {
-          x: Math.round((rotated.x - pt.w / 2) * 10) / 10,
-          y: Math.round((rotated.y - pt.h / 2) * 10) / 10,
-          width: pt.w,
-          height: pt.h,
-          rotation: normalizeAngle(pt.rot + tableRotation),
-        }
-      }),
-    }
+    return finalize(tcx, tcy)
   }
 
-  // Persegi ('rect') atau Meja Panjang ('long') dengan distribusi 4 sisi & ekspansi lebar/tinggi meja otomatis
+  // Persegi ('rect') atau Meja Panjang ('long')
   let topCount = 0
   let rightCount = 0
   let bottomCount = 0
@@ -510,27 +404,24 @@ export function computeSmartTableLayout(params: {
     bottomCount = Math.floor(rem / 2)
     rightCount = sideEnds
     leftCount = count - topCount - bottomCount - rightCount
+  } else if (count === 3) {
+    topCount = 1
+    rightCount = 1
+    bottomCount = 1
+  } else if (count === 4) {
+    topCount = 1
+    rightCount = 1
+    bottomCount = 1
+    leftCount = 1
   } else {
-    // shape === 'rect'
-    if (count === 3) {
-      topCount = 1
-      rightCount = 1
-      bottomCount = 1
-    } else if (count === 4) {
-      topCount = 1
-      rightCount = 1
-      bottomCount = 1
-      leftCount = 1
-    } else {
-      const hasLongChairs = specs.some((s) => s.span > 44)
-      const allowEnds = hasLongChairs ? count >= 4 : count >= 6
-      const sideEnds = allowEnds ? (count >= 14 ? 2 : 1) : 0
-      const rem = Math.max(0, count - sideEnds * 2)
-      topCount = Math.ceil(rem / 2)
-      bottomCount = Math.floor(rem / 2)
-      rightCount = sideEnds
-      leftCount = Math.max(0, count - topCount - bottomCount - rightCount)
-    }
+    const hasLongChairs = specs.some((s) => s.span > 44)
+    const allowEnds = hasLongChairs ? count >= 4 : count >= 6
+    const sideEnds = allowEnds ? (count >= 14 ? 2 : 1) : 0
+    const rem = Math.max(0, count - sideEnds * 2)
+    topCount = Math.ceil(rem / 2)
+    bottomCount = Math.floor(rem / 2)
+    rightCount = sideEnds
+    leftCount = Math.max(0, count - topCount - bottomCount - rightCount)
   }
 
   const topList = specs.slice(0, topCount)
@@ -545,7 +436,6 @@ export function computeSmartTableLayout(params: {
 
   const neededW = Math.max(topSpan, bottomSpan)
   const neededH = Math.max(rightSpan, leftSpan)
-
   nextW = Math.max(minW, neededW > 0 ? Math.ceil((neededW + 24) / 8) * 8 : minW)
   nextH = Math.max(minH, neededH > 0 ? Math.ceil((neededH + 24) / 8) * 8 : minH)
 
@@ -554,20 +444,12 @@ export function computeSmartTableLayout(params: {
   const tcx = nextX + nextW / 2
   const tcy = nextY + nextH / 2
 
-  // Atas: kiri ke kanan, menghadap bawah (180°)
   let cursorTop = tcx - topSpan / 2
   for (const c of topList) {
-    localPlacements.push({
-      cx: cursorTop + c.span / 2,
-      cy: nextY - edgeOffset - c.depth / 2,
-      w: c.span,
-      h: c.depth,
-      rot: 180,
-    })
+    localPlacements.push({ cx: cursorTop + c.span / 2, cy: nextY - edgeOffset - c.depth / 2, w: c.span, h: c.depth, rot: 180 })
     cursorTop += c.span + chairGap
   }
 
-  // Kanan: atas ke bawah, menghadap kiri (270°)
   let cursorRight = tcy - rightSpan / 2
   for (const c of rightList) {
     localPlacements.push({
@@ -580,7 +462,6 @@ export function computeSmartTableLayout(params: {
     cursorRight += c.span + chairGap
   }
 
-  // Bawah: kanan ke kiri, menghadap atas (0°)
   let cursorBottom = tcx + bottomSpan / 2
   for (const c of bottomList) {
     localPlacements.push({
@@ -593,7 +474,6 @@ export function computeSmartTableLayout(params: {
     cursorBottom -= c.span + chairGap
   }
 
-  // Kiri: bawah ke atas, menghadap kanan (90°)
   let cursorLeft = tcy + leftSpan / 2
   for (const c of leftList) {
     localPlacements.push({
@@ -606,28 +486,9 @@ export function computeSmartTableLayout(params: {
     cursorLeft -= c.span + chairGap
   }
 
-  return {
-    tableX: nextX,
-    tableY: nextY,
-    tableWidth: nextW,
-    tableHeight: nextH,
-    placements: localPlacements.map((pt) => {
-      const rotated = tableRotation ? rotatePointAround(pt.cx, pt.cy, tcx, tcy, tableRotation) : { x: pt.cx, y: pt.cy }
-      return {
-        x: Math.round((rotated.x - pt.w / 2) * 10) / 10,
-        y: Math.round((rotated.y - pt.h / 2) * 10) / 10,
-        width: pt.w,
-        height: pt.h,
-        rotation: normalizeAngle(pt.rot + tableRotation),
-      }
-    }),
-  }
+  return finalize(tcx, tcy)
 }
 
-/**
- * Hitung koordinat dunia (x, y, width, height, rotation) untuk `count` kursi seragam
- * di sekeliling sebuah meja (kompatibel penuh dengan pemanggil lama).
- */
 export function computeAroundTablePlacements(params: {
   tableX: number
   tableY: number
@@ -640,39 +501,19 @@ export function computeAroundTablePlacements(params: {
   chairHeight?: number
   preset?: AutoLayoutPreset
 }): ChairPlacement[] {
-  const {
-    tableX,
-    tableY,
-    tableWidth,
-    tableHeight,
-    tableRotation = 0,
-    shape,
-    count,
-    chairWidth = DEFAULT_CHAIR_SIZE.width,
-    chairHeight = DEFAULT_CHAIR_SIZE.height,
-    preset = 'around',
-  } = params
+  const { count, chairWidth = DEFAULT_CHAIR_SIZE.width, chairHeight = DEFAULT_CHAIR_SIZE.height, preset = 'around' } = params
   if (count <= 0) return []
   const chairSizes = Array.from({ length: count }, () => ({ width: chairWidth, height: chairHeight }))
-  return computeSmartTableLayout({
-    tableX,
-    tableY,
-    tableWidth,
-    tableHeight,
-    tableRotation,
-    shape,
-    chairSizes,
-    preset,
-  }).placements
+  return computeSmartTableLayout({ ...params, preset, chairSizes }).placements
 }
 
-/** Susun kursi tanpa meja dalam baris grid yang rapi. */
+/** Susun kursi tanpa meja dalam baris grid rapi. */
 export function computeLooseChairPlacements(params: {
   originX: number
   originY: number
   count: number
   columns?: number
-  kind?: 'single' | 'sofa'
+  kind?: ChairKind
   seatCountPerChair?: number
   rotation?: number
 }): ChairPlacement[] {
@@ -705,7 +546,7 @@ export function computeLooseChairPlacements(params: {
   return out
 }
 
-/** Hitung perpindahan kursi anak saat meja diputar mengelilingi pusatnya. */
+/** Perpindahan kursi anak saat meja diputar. */
 export function rotateChildChairWithTable(
   chair: Pick<Chair, 'x' | 'y' | 'width' | 'height' | 'rotation'>,
   tableCenterX: number,
@@ -720,4 +561,69 @@ export function rotateChildChairWithTable(
     y: Math.round((next.y - chair.height / 2) * 10) / 10,
     rotation: normalizeAngle(chair.rotation + deltaDeg),
   }
+}
+
+/* --------------------- Helper Slot Kursi Panjang / Sofa --------------------- */
+
+export function getChairSeatCapacity(chair: Pick<Chair, 'seatCount'>): number {
+  return Math.max(1, Math.round(chair.seatCount || 1))
+}
+
+export function createEmptyChairSlots(count: number): SeatSlot[] {
+  const n = Math.max(1, Math.round(count) || 1)
+  return Array.from({ length: n }, () => ({ guestId: null, seatedState: 'untracked' as const }))
+}
+
+export function getChairSlots(chair: Pick<Chair, 'seatCount' | 'slots'>, _legacyGuestSeatHint?: number): SeatSlot[] {
+  const cap = getChairSeatCapacity(chair)
+  const out: SeatSlot[] = []
+  for (let i = 0; i < cap; i++) {
+    const s = chair.slots?.[i]
+    out.push(
+      s
+        ? {
+            guestId: s.guestId ?? null,
+            seatedState: s.guestId ? (s.seatedState ?? 'untracked') : 'untracked',
+            seatedUpdatedAt: s.guestId ? s.seatedUpdatedAt : undefined,
+          }
+        : { guestId: null, seatedState: 'untracked' },
+    )
+  }
+  return out
+}
+
+export function summarizeChairSlots(slots: SeatSlot[]): {
+  guestId: string | null
+  seatedState: SeatedState
+  seatedUpdatedAt?: string
+} {
+  let firstGuestId: string | null = null
+  let hasDuduk = false
+  let hasPergi = false
+  let latestTs: string | undefined
+  for (const s of slots) {
+    if (!s.guestId) continue
+    if (!firstGuestId) firstGuestId = s.guestId
+    if (s.seatedState === 'duduk') hasDuduk = true
+    else if (s.seatedState === 'sedang_pergi') hasPergi = true
+    if (s.seatedUpdatedAt && (!latestTs || s.seatedUpdatedAt > latestTs)) latestTs = s.seatedUpdatedAt
+  }
+  const seatedState: SeatedState = !firstGuestId ? 'untracked' : hasDuduk ? 'duduk' : hasPergi ? 'sedang_pergi' : 'untracked'
+  return { guestId: firstGuestId, seatedState, seatedUpdatedAt: latestTs }
+}
+
+export function chairHasGuest(chair: Pick<Chair, 'seatCount' | 'slots'>, guestId: string): boolean {
+  return getChairSlots(chair).some((s) => s.guestId === guestId)
+}
+
+export function countGuestSlotsOnChair(chair: Pick<Chair, 'seatCount' | 'slots'>, guestId: string): number {
+  return getChairSlots(chair).filter((s) => s.guestId === guestId).length
+}
+
+export function getChairFreeSlotCount(chair: Pick<Chair, 'seatCount' | 'slots'>): number {
+  return getChairSlots(chair).filter((s) => !s.guestId).length
+}
+
+export function getChairOccupiedSlotCount(chair: Pick<Chair, 'seatCount' | 'slots'>): number {
+  return getChairSlots(chair).filter((s) => Boolean(s.guestId)).length
 }

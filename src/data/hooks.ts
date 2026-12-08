@@ -1,0 +1,167 @@
+/**
+ * Pembungkus `useLiveQuery` yang membaca SATU potret acara dari cache server.
+ * Semua layar berbagi data yang sama sehingga jumlah permintaan tetap kecil.
+ */
+import { useEffect, useMemo } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { fetchEventSnapshot, type EventSnapshot } from './queries'
+import { useAdminEvent, usePairedDevice } from './device'
+import { useAuth, useRole, useSession } from '../lib/session'
+import { useConnection } from '../lib/connection'
+import type {
+  Arrival,
+  AuditLogEntry,
+  Chair,
+  EventRecord,
+  FloorBlock,
+  Guest,
+  GuestCategory,
+  Room,
+  RundownItem,
+  SeatTable,
+  StaffMember,
+} from './types'
+
+export const eventSnapshotKey = (eventId: string) => ['event', eventId, 'snapshot'] as const
+
+/**
+ * Acara yang sedang dibuka tablet ini.
+ * - Staf tablet memakai `event_id` dari klaim sesi (tidak dapat diubah dari klien).
+ * - Admin memakai acara yang dipasangkan ke perangkat.
+ */
+export function useEventId(): string | null {
+  const session = useSession()
+  const paired = usePairedDevice()
+  const adminEvent = useAdminEvent()
+  // Staf selalu terikat event dari klaim sesi; admin memilih acara di panelnya.
+  return session?.eventId || adminEvent?.eventId || paired?.eventId || null
+}
+
+export interface SnapshotState {
+  snapshot: EventSnapshot | undefined
+  isLoading: boolean
+  error: Error | null
+  eventId: string | null
+  /** Benar bila data terakhir diketahui basi (terputus) sehingga editan dijeda. */
+  isStale: boolean
+  refetch: () => Promise<unknown>
+}
+
+export function useEventSnapshot(opts?: { includeStaff?: boolean; includeAudit?: boolean }): SnapshotState {
+  const eventId = useEventId()
+  const { ready, session } = useAuth()
+  const connection = useConnection()
+  const includeStaff = Boolean(opts?.includeStaff)
+  const includeAudit = Boolean(opts?.includeAudit)
+
+  const query = useQuery({
+    queryKey: [...eventSnapshotKey(eventId ?? 'none'), { s: includeStaff, a: includeAudit }],
+    queryFn: () => fetchEventSnapshot(eventId as string, { includeStaff, includeAudit }),
+    enabled: ready && Boolean(session) && Boolean(eventId),
+    staleTime: 15_000,
+    retry: 1,
+  })
+
+  // Setiap kali tersambung kembali, muat ulang potret lebih dulu sebelum editan
+  // diizinkan lagi agar tidak ada tablet yang bekerja dengan data basi.
+  useEffect(() => {
+    if (!eventId || !session) return
+    if (connection.reconnectSeq === 0) return
+    void query.refetch()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connection.reconnectSeq])
+
+  return {
+    snapshot: query.data,
+    isLoading: query.isPending,
+    error: (query.error as Error | null) ?? null,
+    eventId,
+    isStale: connection.network === 'offline' || connection.realtime === 'disconnected',
+    refetch: query.refetch,
+  }
+}
+
+/** Hook data per jenis — bentuk yang dipakai layar, sama seperti sebelumnya. */
+export function useEvent(): EventRecord | undefined {
+  return useEventSnapshot().snapshot?.event
+}
+
+export function useCategories(): GuestCategory[] {
+  return useEventSnapshot().snapshot?.categories ?? EMPTY
+}
+
+export function useRooms(): Room[] {
+  return useEventSnapshot().snapshot?.rooms ?? EMPTY
+}
+
+export function useTables(): SeatTable[] {
+  const snapshot = useEventSnapshot().snapshot
+  return useMemo(
+    () =>
+      (snapshot?.tables ?? [])
+        .slice()
+        .sort((a, b) => a.name.localeCompare(b.name, 'id', { numeric: true })),
+    [snapshot?.tables],
+  )
+}
+
+export function useChairs(): Chair[] {
+  const snapshot = useEventSnapshot().snapshot
+  return useMemo(
+    () =>
+      (snapshot?.chairs ?? [])
+        .slice()
+        .sort((a, b) => a.label.localeCompare(b.label, 'id', { numeric: true })),
+    [snapshot?.chairs],
+  )
+}
+
+export function useGuests(): Guest[] {
+  const snapshot = useEventSnapshot().snapshot
+  return useMemo(
+    () => (snapshot?.guests ?? []).slice().sort((a, b) => a.name.localeCompare(b.name, 'id')),
+    [snapshot?.guests],
+  )
+}
+
+export function useArrivals(): Arrival[] {
+  return useEventSnapshot().snapshot?.arrivals ?? EMPTY
+}
+
+export function useFloorBlocks(): FloorBlock[] {
+  const snapshot = useEventSnapshot().snapshot
+  return useMemo(
+    () => (snapshot?.blocks ?? []).slice(),
+    [snapshot?.blocks],
+  )
+}
+
+export function useRundownItems(): RundownItem[] {
+  const snapshot = useEventSnapshot().snapshot
+  return useMemo(() => sortRundownItems(snapshot?.rundown ?? []), [snapshot?.rundown])
+}
+
+/**
+ * Daftar staf & log audit hanya untuk admin. Staf tablet tidak pernah meminta
+ * tabel ini supaya RLS tidak mengembalikan galat izin yang tidak perlu.
+ */
+export function useStaff(): StaffMember[] {
+  const isAdmin = useRole() === 'customer_admin'
+  return useEventSnapshot({ includeStaff: isAdmin }).snapshot?.staff ?? EMPTY
+}
+
+export function useAuditLogs(): AuditLogEntry[] {
+  const isAdmin = useRole() === 'customer_admin'
+  return useEventSnapshot({ includeAudit: isAdmin }).snapshot?.auditLogs ?? EMPTY
+}
+
+export function sortRundownItems(items: RundownItem[]): RundownItem[] {
+  return items.slice().sort((a, b) => {
+    const timeCmp = a.startTime.localeCompare(b.startTime)
+    if (timeCmp !== 0) return timeCmp
+    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder
+    return a.createdAt.localeCompare(b.createdAt)
+  })
+}
+
+const EMPTY: never[] = []

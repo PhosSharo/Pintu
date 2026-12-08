@@ -37,6 +37,127 @@ export function shortGuestCallName(guest: Guest): string {
   return first.length > 9 ? `${first.slice(0, 8)}…` : first
 }
 
+export interface ChairSlotVisual {
+  slotIndex: number
+  visualState: ChairVisualState
+  guest?: Guest
+  groupSwatch?: string | null
+  partySeatIndex?: number
+  partySeatTotal?: number
+}
+
+function getVisualStyle(visualState: ChairVisualState, guest?: Guest) {
+  if (visualState === 'absent_red') {
+    return {
+      fill: 'var(--accent-absent-solid)',
+      stroke: 'var(--accent-absent-text)',
+      strokeWidth: 2.3,
+      isAway: false,
+      isArrivedUnseated: false,
+      isDarkFill: true,
+    }
+  }
+  if (visualState === 'seated_duduk') {
+    return {
+      fill: 'var(--accent-primary-text)',
+      stroke: 'var(--accent-primary-text)',
+      strokeWidth: 2.2,
+      isAway: false,
+      isArrivedUnseated: false,
+      isDarkFill: true,
+    }
+  }
+  if (visualState === 'seated_pergi') {
+    return {
+      fill: 'var(--bg-surface)',
+      stroke: 'var(--accent-primary-text)',
+      strokeWidth: 2.4,
+      isAway: true,
+      isArrivedUnseated: false,
+      isDarkFill: false,
+    }
+  }
+  if (visualState === 'arrived_unseated') {
+    return {
+      fill: 'var(--accent-primary-bg)',
+      stroke: 'var(--accent-primary-text)',
+      strokeWidth: 2.2,
+      isAway: false,
+      isArrivedUnseated: true,
+      isDarkFill: false,
+    }
+  }
+  if (visualState === 'assigned') {
+    if (guest?.isVip) {
+      return {
+        fill: 'var(--accent-vip-bg)',
+        stroke: 'var(--accent-vip-text)',
+        strokeWidth: 2.1,
+        isAway: false,
+        isArrivedUnseated: false,
+        isDarkFill: false,
+      }
+    }
+    return {
+      fill: '#DDD4C8',
+      stroke: 'var(--floor-outline-strong)',
+      strokeWidth: 2,
+      isAway: false,
+      isArrivedUnseated: false,
+      isDarkFill: false,
+    }
+  }
+  return {
+    fill: 'var(--bg-surface)',
+    stroke: 'var(--floor-outline-strong)',
+    strokeWidth: 1.9,
+    isAway: false,
+    isArrivedUnseated: false,
+    isDarkFill: false,
+  }
+}
+
+function hitTestSofaSlot(
+  el: HTMLElement,
+  clientX: number,
+  clientY: number,
+  width: number,
+  height: number,
+  rotationDeg: number,
+  seats: number,
+): number {
+  const rect = el.getBoundingClientRect()
+  const cx = rect.left + rect.width / 2
+  const cy = rect.top + rect.height / 2
+  const dx = clientX - cx
+  const dy = clientY - cy
+  const rad = (rotationDeg * Math.PI) / 180
+  const isPortrait = height > width
+  const proj = isPortrait ? -Math.sin(rad) * dx + Math.cos(rad) * dy : Math.cos(rad) * dx + Math.sin(rad) * dy
+  const span = Math.max(1, isPortrait ? height : width)
+  const norm = Math.max(0, Math.min(0.9999, (proj + span / 2) / span))
+  return Math.min(seats - 1, Math.max(0, Math.floor(norm * seats)))
+}
+
+function summarizeSlotVisuals(slotVisuals?: ChairSlotVisual[], fallbackGuest?: Guest) {
+  if (!slotVisuals || slotVisuals.length === 0) {
+    return { occupiedCount: fallbackGuest ? 1 : 0, namesLabel: fallbackGuest?.name ?? '' }
+  }
+  const seen = new Set<string>()
+  const names: string[] = []
+  let occupiedCount = 0
+  for (const sv of slotVisuals) {
+    if (sv.guest) {
+      occupiedCount++
+      if (!seen.has(sv.guest.id)) {
+        seen.add(sv.guest.id)
+        names.push(sv.guest.name)
+      }
+    }
+  }
+  return { occupiedCount, namesLabel: names.join(', ') }
+}
+
 export default function FloorChairNode({
   chair,
   x,
@@ -46,6 +167,8 @@ export default function FloorChairNode({
   rotation,
   visualState,
   guest,
+  slotVisuals,
+  activeSlotIndex,
   showPartyRelations = false,
   partySeatIndex,
   partySeatTotal,
@@ -63,6 +186,7 @@ export default function FloorChairNode({
   onRotateStart,
   onResizeStart,
   onClick,
+  onSlotClick,
   onSelectIndividual,
 }: {
   chair: Chair
@@ -73,6 +197,10 @@ export default function FloorChairNode({
   rotation: number
   visualState: ChairVisualState
   guest?: Guest
+  /** Status visual tiap dudukan pada Kursi Panjang agar menyala bertahap saat tamu duduk. */
+  slotVisuals?: ChairSlotVisual[]
+  /** Indeks dudukan yang sedang difokuskan di inspektor. */
+  activeSlotIndex?: number | null
   /** Default false agar kanvas tetap tenang; bila dinyalakan, tampilkan nomor urutan, label & garis relasi rombongan. */
   showPartyRelations?: boolean
   /** Urutan kursi ini dalam rombongan tamu (1..N, mis. Bpk. Hendri 2/4). */
@@ -88,63 +216,49 @@ export default function FloorChairNode({
   highlighted?: boolean
   dropHighlight?: ChairDropHighlight
   onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void
-  onStartSeatDrag?: (guest: Guest, fromChairId: string, clientX: number, clientY: number) => void
+  onStartSeatDrag?: (
+    guest: Guest,
+    fromChairId: string,
+    clientX: number,
+    clientY: number,
+    fromSlotIndex?: number,
+  ) => void
   onHoverPartyGuest?: (guestId: string | null) => void
   onRotateStart: (e: React.PointerEvent<HTMLDivElement>) => void
   onResizeStart: (dir: 'w' | 'e' | 'se', e: React.PointerEvent<HTMLDivElement>) => void
   onClick: (e: React.MouseEvent<HTMLDivElement>) => void
+  onSlotClick?: (slotIndex: number) => void
   onSelectIndividual: () => void
 }) {
-  const dragStartRef = useRef<{ pointerId: number; x: number; y: number; fired: boolean } | null>(null)
+  const dragStartRef = useRef<{
+    pointerId: number
+    x: number
+    y: number
+    fired: boolean
+    dragGuest: Guest
+    slotIndex?: number
+  } | null>(null)
 
   const isSofa = chair.kind === 'sofa' || chair.seatCount >= 2
   const isPortrait = height > width
   const isLocked = Boolean(chair.locked)
-  const isAway = visualState === 'seated_pergi'
-  const isArrivedUnseated = visualState === 'arrived_unseated'
-  const isDarkFill = visualState === 'seated_duduk' || visualState === 'absent_red'
+  const seats = Math.max(1, chair.seatCount || 1)
+  const hasPerSlotRender = isSofa && seats >= 2 && Boolean(slotVisuals && slotVisuals.length > 0)
 
-  let fill = 'var(--bg-surface)'
-  let stroke = 'var(--floor-outline-strong)'
-  let strokeWidth = 1.9
-
-  if (visualState === 'blueprint' || visualState === 'empty') {
-    fill = 'var(--bg-surface)'
-    stroke = 'var(--floor-outline-strong)'
-    strokeWidth = 1.9
-  } else if (visualState === 'absent_red') {
-    fill = 'var(--accent-absent-solid)'
-    stroke = 'var(--accent-absent-text)'
-    strokeWidth = 2.3
-  } else if (visualState === 'seated_duduk') {
-    fill = 'var(--accent-primary-text)'
-    stroke = 'var(--accent-primary-text)'
-    strokeWidth = 2.2
-  } else if (visualState === 'seated_pergi') {
-    fill = 'var(--bg-surface)'
-    stroke = 'var(--accent-primary-text)'
-    strokeWidth = 2.6
-  } else if (visualState === 'arrived_unseated') {
-    fill = 'var(--accent-primary-bg)'
-    stroke = 'var(--accent-primary-text)'
-    strokeWidth = 2.4
-  } else if (visualState === 'assigned') {
-    if (guest?.tier === 'VIP') {
-      fill = 'var(--accent-vip-bg)'
-      stroke = 'var(--accent-vip-text)'
-      strokeWidth = 2.1
-    } else {
-      fill = '#DDD4C8'
-      stroke = 'var(--floor-outline-strong)'
-      strokeWidth = 2
-    }
-  }
+  const baseStyle = getVisualStyle(visualState, guest)
+  const isAway = baseStyle.isAway
+  const isArrivedUnseated = baseStyle.isArrivedUnseated
+  const isDarkFill = baseStyle.isDarkFill
+  const fill = baseStyle.fill
+  const stroke = baseStyle.stroke
+  const strokeWidth = baseStyle.strokeWidth
 
   const rx = isSofa ? 9 : Math.min(width, height) * 0.34
   const pad = 2
   const innerW = Math.max(10, width - pad * 2 - (isPortrait ? 4 : 0))
   const innerH = Math.max(10, height - pad * 2 - (isPortrait ? 0 : 4))
-  const seats = Math.max(1, chair.seatCount || 1)
+
+  const sofaOccupants = summarizeSlotVisuals(slotVisuals, guest)
 
   const isMultiSeatBundle = Boolean(showPartyRelations && guest && (partySeatTotal ?? 0) > 1 && partySeatIndex)
   const groupSwatch =
@@ -164,17 +278,21 @@ export default function FloorChairNode({
       ? isSofa
         ? `Kursi Panjang (${seats} Dudukan)`
         : 'Kursi Biasa (1 Dudukan)'
-      : visualState === 'absent_red'
-        ? 'Tidak Hadir (Merah)'
-        : visualState === 'seated_duduk'
-          ? 'Sudah Duduk'
-          : visualState === 'seated_pergi'
-            ? 'Sedang Pergi'
-            : visualState === 'arrived_unseated'
-              ? 'Hadir · Belum Duduk'
-              : visualState === 'assigned'
-                ? 'Terjadwal (Belum Hadir)'
-                : 'Kosong'
+      : hasPerSlotRender && sofaOccupants.occupiedCount > 0
+        ? `${sofaOccupants.occupiedCount}/${seats} dudukan terisi${sofaOccupants.namesLabel ? `: ${sofaOccupants.namesLabel}` : ''}`
+        : visualState === 'absent_red'
+          ? 'Tidak Hadir (Merah)'
+          : visualState === 'seated_duduk'
+            ? 'Sudah Duduk'
+            : visualState === 'seated_pergi'
+              ? 'Sedang Pergi'
+              : visualState === 'arrived_unseated'
+                ? 'Hadir · Belum Duduk'
+                : visualState === 'assigned'
+                  ? 'Terjadwal (Belum Hadir)'
+                  : 'Kosong'
+
+  const anySlotOccupied = hasPerSlotRender ? sofaOccupants.occupiedCount > 0 : Boolean(guest)
 
   return (
     <div
@@ -182,11 +300,13 @@ export default function FloorChairNode({
       role="button"
       tabIndex={0}
       title={
-        guest && liveMode
-          ? `${chair.label} · ${guest.name}${isMultiSeatBundle ? ` (Kursi ${partySeatIndex}/${partySeatTotal})` : ''} — ${statusText}`
+        liveMode && anySlotOccupied
+          ? hasPerSlotRender
+            ? `${chair.label} · ${sofaOccupants.namesLabel || 'Terisi'} (${sofaOccupants.occupiedCount}/${seats})`
+            : `${chair.label} · ${guest?.name ?? ''}${isMultiSeatBundle ? ` (Kursi ${partySeatIndex}/${partySeatTotal})` : ''} — ${statusText}`
           : `${chair.label} (${statusText})${isLocked && !liveMode ? ' · Terkunci' : ''}`
       }
-      aria-label={`Kursi ${chair.label}${guest && liveMode ? ` — ${guest.name}` : ''} (${statusText})`}
+      aria-label={`Kursi ${chair.label}${anySlotOccupied && liveMode ? ` — ${sofaOccupants.namesLabel || guest?.name || ''}` : ''} (${statusText})`}
       style={{
         left: x,
         top: y,
@@ -196,7 +316,9 @@ export default function FloorChairNode({
         transformOrigin: '50% 50%',
       }}
       onPointerEnter={() => {
-        if (liveMode && showPartyRelations && guest && onHoverPartyGuest) onHoverPartyGuest(guest.id)
+        if (!liveMode || !showPartyRelations || !onHoverPartyGuest) return
+        const hoverGuest = guest ?? slotVisuals?.find((sv) => Boolean(sv.guest))?.guest
+        if (hoverGuest) onHoverPartyGuest(hoverGuest.id)
       }}
       onPointerLeave={() => {
         if (liveMode && showPartyRelations && onHoverPartyGuest) onHoverPartyGuest(null)
@@ -204,20 +326,41 @@ export default function FloorChairNode({
       onPointerDown={(e) => {
         if (liveMode) {
           e.stopPropagation()
-          if (guest && onStartSeatDrag && (e.pointerType !== 'mouse' || e.button === 0)) {
-            dragStartRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, fired: false }
+          if (onStartSeatDrag && (e.pointerType !== 'mouse' || e.button === 0)) {
+            if (hasPerSlotRender && slotVisuals) {
+              const hitIdx = hitTestSofaSlot(e.currentTarget, e.clientX, e.clientY, width, height, rotation, seats)
+              const hitSlot = slotVisuals[hitIdx] ?? slotVisuals.find((s) => Boolean(s.guest))
+              if (hitSlot?.guest) {
+                dragStartRef.current = {
+                  pointerId: e.pointerId,
+                  x: e.clientX,
+                  y: e.clientY,
+                  fired: false,
+                  dragGuest: hitSlot.guest,
+                  slotIndex: hitSlot.slotIndex,
+                }
+              }
+            } else if (guest) {
+              dragStartRef.current = {
+                pointerId: e.pointerId,
+                x: e.clientX,
+                y: e.clientY,
+                fired: false,
+                dragGuest: guest,
+              }
+            }
           }
           return
         }
         onPointerDown(e)
       }}
       onPointerMove={(e) => {
-        if (!liveMode || !dragStartRef.current || !guest || !onStartSeatDrag) return
+        if (!liveMode || !dragStartRef.current || !onStartSeatDrag) return
         const st = dragStartRef.current
         if (e.pointerId !== st.pointerId || st.fired) return
         if (Math.hypot(e.clientX - st.x, e.clientY - st.y) >= 6) {
           st.fired = true
-          onStartSeatDrag(guest, chair.id, e.clientX, e.clientY)
+          onStartSeatDrag(st.dragGuest, chair.id, e.clientX, e.clientY, st.slotIndex)
         }
       }}
       onPointerUp={() => {
@@ -231,6 +374,10 @@ export default function FloorChairNode({
         if (!liveMode && parentTableSelected && !e.shiftKey) {
           onSelectIndividual()
           return
+        }
+        if (liveMode && hasPerSlotRender && onSlotClick) {
+          const hitIdx = hitTestSofaSlot(e.currentTarget, e.clientX, e.clientY, width, height, rotation, seats)
+          onSlotClick(hitIdx)
         }
         onClick(e)
       }}
@@ -247,7 +394,7 @@ export default function FloorChairNode({
       }}
       className={`floor-node group absolute select-none outline-none transition-[opacity,transform] duration-150 ${
         liveMode
-          ? guest
+          ? anySlotOccupied
             ? 'cursor-grab active:cursor-grabbing [touch-action:none]'
             : 'cursor-pointer [touch-action:manipulation]'
           : isLocked
@@ -299,54 +446,125 @@ export default function FloorChairNode({
       )}
 
       <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="pointer-events-none block overflow-visible" aria-hidden>
-        <rect
-          x={pad}
-          y={pad}
-          width={innerW}
-          height={innerH}
-          rx={rx}
-          fill={fill}
-          stroke={stroke}
-          strokeWidth={strokeWidth}
-          strokeDasharray={isAway ? '4 2.5' : undefined}
-        />
+        {hasPerSlotRender && slotVisuals ? (
+          <>
+            {/* Rangka luar Kursi Panjang */}
+            <rect
+              x={pad}
+              y={pad}
+              width={innerW}
+              height={innerH}
+              rx={rx}
+              fill="var(--bg-canvas)"
+              stroke="var(--floor-outline-strong)"
+              strokeWidth={1.7}
+            />
+            {/* Tiap bantalan / dudukan menyala bertahap sesuai tamu yang duduk di slot tersebut */}
+            {Array.from({ length: seats }, (_, idx) => {
+              const sv = slotVisuals[idx] ?? { slotIndex: idx, visualState: 'empty' as const }
+              const slotSt = getVisualStyle(sv.visualState, sv.guest)
+              const gap = 2
+              const inset = 2.5
+              const segW = isPortrait
+                ? Math.max(4, innerW - inset * 2)
+                : Math.max(4, (innerW - inset * 2 - gap * (seats - 1)) / seats)
+              const segH = isPortrait
+                ? Math.max(4, (innerH - inset * 2 - gap * (seats - 1)) / seats)
+                : Math.max(4, innerH - inset * 2)
+              const sx = isPortrait ? pad + inset : pad + inset + idx * (segW + gap)
+              const sy = isPortrait ? pad + inset + idx * (segH + gap) : pad + inset
+              const isEmptySlot = sv.visualState === 'empty' || sv.visualState === 'blueprint'
+              const isFocusedSlot = liveMode && individuallySelected && activeSlotIndex === idx
+              const initial = sv.guest?.name?.trim()?.[0]?.toUpperCase() ?? ''
 
-        {isSofa &&
-          seats >= 2 &&
-          Array.from({ length: seats - 1 }, (_, idx) => {
-            const frac = (idx + 1) / seats
-            const divStroke = isDarkFill ? '#FFFFFF' : stroke
-            return isPortrait ? (
-              <line
-                key={idx}
-                x1={pad + 3}
-                y1={pad + innerH * frac}
-                x2={pad + innerW - 3}
-                y2={pad + innerH * frac}
-                stroke={divStroke}
-                strokeOpacity={0.5}
-                strokeWidth={1.4}
-              />
-            ) : (
-              <line
-                key={idx}
-                x1={pad + innerW * frac}
-                y1={pad + 3}
-                x2={pad + innerW * frac}
-                y2={pad + innerH - 3}
-                stroke={divStroke}
-                strokeOpacity={0.5}
-                strokeWidth={1.4}
-              />
-            )
-          })}
+              return (
+                <g key={idx}>
+                  <rect
+                    x={sx}
+                    y={sy}
+                    width={segW}
+                    height={segH}
+                    rx={4.5}
+                    fill={isEmptySlot ? 'var(--bg-surface)' : slotSt.fill}
+                    stroke={isFocusedSlot ? 'var(--accent-primary-solid)' : isEmptySlot ? 'var(--border-line)' : slotSt.stroke}
+                    strokeWidth={isFocusedSlot ? 2.4 : isEmptySlot ? 1.1 : 1.7}
+                    strokeDasharray={slotSt.isAway ? '3.5 2' : isEmptySlot ? '2.5 2' : undefined}
+                  />
+                  {liveMode && sv.guest && segW >= 14 && segH >= 14 && (
+                    <text
+                      x={sx + segW / 2}
+                      y={sy + segH / 2 + 3}
+                      textAnchor="middle"
+                      fontSize={9}
+                      fontWeight={800}
+                      fill={slotSt.isDarkFill ? '#FFFFFF' : 'var(--text-primary)'}
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      {initial}
+                    </text>
+                  )}
+                  {liveMode && showPartyRelations && sv.guest && sv.groupSwatch && sv.visualState !== 'absent_red' && (
+                    <circle cx={sx + 4.5} cy={sy + 4.5} r={2.8} fill={sv.groupSwatch} stroke="#FFFFFF" strokeWidth={1} />
+                  )}
+                  {slotSt.isArrivedUnseated && (
+                    <circle cx={sx + segW - 3.5} cy={sy + 3.5} r={3.6} fill="#D97706" stroke="#FFFFFF" strokeWidth={1.2} />
+                  )}
+                </g>
+              )
+            })}
+          </>
+        ) : (
+          <>
+            <rect
+              x={pad}
+              y={pad}
+              width={innerW}
+              height={innerH}
+              rx={rx}
+              fill={fill}
+              stroke={stroke}
+              strokeWidth={strokeWidth}
+              strokeDasharray={isAway ? '4 2.5' : undefined}
+            />
+
+            {isSofa &&
+              seats >= 2 &&
+              Array.from({ length: seats - 1 }, (_, idx) => {
+                const frac = (idx + 1) / seats
+                const divStroke = isDarkFill ? '#FFFFFF' : stroke
+                return isPortrait ? (
+                  <line
+                    key={idx}
+                    x1={pad + 3}
+                    y1={pad + innerH * frac}
+                    x2={pad + innerW - 3}
+                    y2={pad + innerH * frac}
+                    stroke={divStroke}
+                    strokeOpacity={0.5}
+                    strokeWidth={1.4}
+                  />
+                ) : (
+                  <line
+                    key={idx}
+                    x1={pad + innerW * frac}
+                    y1={pad + 3}
+                    x2={pad + innerW * frac}
+                    y2={pad + innerH - 3}
+                    stroke={divStroke}
+                    strokeOpacity={0.5}
+                    strokeWidth={1.4}
+                  />
+                )
+              })}
+          </>
+        )}
 
         {isPortrait ? (
           <>
             <path
               d={`M ${width - 3.5} ${pad + 2} Q ${width + 1.8} ${height / 2} ${width - 3.5} ${height - pad - 2}`}
               fill="none"
-              stroke={visualState === 'absent_red' ? 'var(--accent-absent-text)' : stroke}
+              stroke={!hasPerSlotRender && visualState === 'absent_red' ? 'var(--accent-absent-text)' : stroke}
               strokeWidth={isSofa ? 3 : 2.3}
               strokeLinecap="round"
             />
@@ -356,7 +574,7 @@ export default function FloorChairNode({
                 y1={pad + 4}
                 x2={width - 7}
                 y2={height - pad - 4}
-                stroke={isDarkFill ? '#FFFFFF' : stroke}
+                stroke={!hasPerSlotRender && isDarkFill ? '#FFFFFF' : 'var(--floor-outline-strong)'}
                 strokeOpacity={0.65}
                 strokeWidth={1.5}
                 strokeLinecap="round"
@@ -368,7 +586,7 @@ export default function FloorChairNode({
             <path
               d={`M ${pad + 2} ${height - 3.5} Q ${width / 2} ${height + 1.8} ${width - pad - 2} ${height - 3.5}`}
               fill="none"
-              stroke={visualState === 'absent_red' ? 'var(--accent-absent-text)' : stroke}
+              stroke={!hasPerSlotRender && visualState === 'absent_red' ? 'var(--accent-absent-text)' : stroke}
               strokeWidth={isSofa ? 3 : 2.3}
               strokeLinecap="round"
             />
@@ -378,7 +596,7 @@ export default function FloorChairNode({
                 y1={height - 7}
                 x2={width - pad - 4}
                 y2={height - 7}
-                stroke={isDarkFill ? '#FFFFFF' : stroke}
+                stroke={!hasPerSlotRender && isDarkFill ? '#FFFFFF' : 'var(--floor-outline-strong)'}
                 strokeOpacity={0.65}
                 strokeWidth={1.5}
                 strokeLinecap="round"
@@ -387,8 +605,8 @@ export default function FloorChairNode({
           </>
         )}
 
-        {/* Titik penanda grup rombongan (warna konsisten per keluarga) di kiri-atas kursi */}
-        {liveMode && groupSwatch && (
+        {/* Titik penanda grup rombongan (warna konsisten per keluarga) di kiri-atas kursi tunggal */}
+        {!hasPerSlotRender && liveMode && groupSwatch && (
           <circle
             cx={5}
             cy={5}
@@ -399,8 +617,8 @@ export default function FloorChairNode({
           />
         )}
 
-        {/* Titik amber untuk tamu yang SUDAH HADIR di pintu tetapi BELUM DUDUK di kursinya */}
-        {isArrivedUnseated && (
+        {/* Titik amber untuk tamu yang SUDAH HADIR di pintu tetapi BELUM DUDUK di kursi tunggal */}
+        {!hasPerSlotRender && isArrivedUnseated && (
           <circle
             cx={width - 4}
             cy={4}
@@ -422,8 +640,8 @@ export default function FloorChairNode({
         </span>
       )}
 
-      {/* Angka urutan rombongan (1, 2, 3, 4) HANYA tampil bila tampilan Relasi Rombongan dinyalakan (default: mati) */}
-      {showPartyRelations && liveMode && guest && (
+      {/* Angka urutan rombongan (1, 2, 3, 4) hanya untuk kursi tunggal bila Relasi Rombongan dinyalakan */}
+      {!hasPerSlotRender && showPartyRelations && liveMode && guest && (
         <span
           style={{ transform: `rotate(${-rotation}deg)` }}
           className={`pointer-events-none absolute inset-0 flex items-center justify-center text-[10px] font-extrabold leading-none tabular-nums ${

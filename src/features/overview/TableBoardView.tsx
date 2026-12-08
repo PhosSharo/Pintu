@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { AlertTriangle, Armchair, Check, Crown, Layers } from 'lucide-react'
-import { DEFAULT_ROOM_ID, type Arrival, type Chair, type FloorRoom, type Guest, type SeatTable } from '../../data/repository'
+import type { Arrival, Chair, Guest, Room, SeatTable } from '../../data/repository'
 import { fullName } from '../../lib/guests'
 import { EmptyState } from '../../components/ui'
 import { SeatDots, SeatLegend, type BoardMode } from './SeatDots'
@@ -35,7 +35,7 @@ export default function TableBoardView({
   onManageTable,
 }: {
   tables: SeatTable[]
-  rooms?: FloorRoom[]
+  rooms?: Room[]
   roomFilter?: string
   chairs?: Chair[]
   allGuests: Guest[]
@@ -50,6 +50,7 @@ export default function TableBoardView({
   onModeChange: (m: BoardMode) => void
   onManageTable: (tableId: string | null) => void
 }) {
+  const firstRoomId = rooms?.[0]?.id ?? ''
   const [inspectingId, setInspectingId] = useState<string | 'unassigned' | null>(null)
 
   const roomNameById = useMemo(() => new Map(rooms.map((r) => [r.id, r.name])), [rooms])
@@ -71,7 +72,7 @@ export default function TableBoardView({
         if (roomFilter === 'all') {
           looseSeatedAll.push(g)
         } else {
-          const inRoom = g.chairIds.some((cid) => (chairById.get(cid)?.roomId || DEFAULT_ROOM_ID) === roomFilter)
+          const inRoom = g.chairIds.some((cid) => (chairById.get(cid)?.roomId ?? firstRoomId) === roomFilter)
           if (inRoom) looseSeatedAll.push(g)
         }
       } else {
@@ -111,7 +112,7 @@ export default function TableBoardView({
           if (isAbsent) absentPeople += g.peopleInvited
           else stillExpected += Math.max(0, g.peopleInvited - a)
         }
-        const roomName = showRoomBadge ? roomNameById.get(table.roomId || DEFAULT_ROOM_ID) : undefined
+        const roomName = showRoomBadge ? roomNameById.get(table.roomId ?? firstRoomId) : undefined
         builtCards.push({
           table,
           roomName,
@@ -175,7 +176,7 @@ export default function TableBoardView({
     if (!groupByRoom) return []
     const byRoom = new Map<string, TableCardSummary[]>()
     for (const c of cards) {
-      const rid = c.table.roomId || DEFAULT_ROOM_ID
+      const rid = c.table.roomId ?? firstRoomId
       const list = byRoom.get(rid)
       if (list) list.push(c)
       else byRoom.set(rid, [c])
@@ -286,7 +287,7 @@ export default function TableBoardView({
                   <li key={g.id} className="flex items-center justify-between gap-2 text-sm leading-snug">
                     <span className={`min-w-0 truncate font-medium ${isAbsent ? 'text-absent-text' : 'text-ink'}`}>{fullName(g)}</span>
                     <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
-                      {g.tier === 'VIP' && (
+                      {g.isVip && (
                         <span className="inline-flex items-center gap-0.5 rounded-full bg-vip-bg px-1.5 py-0.5 text-[11px] font-bold text-vip-text">
                           <Crown size={11} aria-hidden /> VIP
                         </span>

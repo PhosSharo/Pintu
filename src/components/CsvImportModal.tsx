@@ -1,12 +1,14 @@
 import { useMemo, useRef, useState } from 'react'
 import { AlertTriangle, FileUp } from 'lucide-react'
-import { importGuests, useGuests } from '../data/repository'
-import { FIELD_LABEL, parseGuestCsv } from '../lib/csvImport'
-import { nameKey } from '../lib/guests'
-import { Modal } from './ui'
+import { useEventSnapshot, useGuests } from '../data/repository'
+import { importGuests } from '../data/csv'
+import { FIELD_LABEL, parseGuestCsv, type ParsedCsv } from '../lib/csvImport'
+import { fullName, nameKey } from '../lib/guests'
+import { Modal, useToast } from './ui'
 
 /**
- * Panel Impor CSV Inline (bukan popup modal, menggulir mandiri di samping daftar tamu).
+ * Impor daftar tamu dari berkas CSV/Excel. Pratinjau menampilkan kolom yang
+ * dikenali, nama ganda, dan jumlah baris yang akan dibuat sebelum disimpan.
  */
 export default function CsvImportModal({
   onClose,
@@ -15,162 +17,163 @@ export default function CsvImportModal({
   onClose: () => void
   onImported?: (message: string) => void
 }) {
+  const { snapshot } = useEventSnapshot()
   const guests = useGuests()
+  const toast = useToast()
   const fileRef = useRef<HTMLInputElement>(null)
-  const [fileName, setFileName] = useState('')
-  const [text, setText] = useState<string | null>(null)
-  const [skipDup, setSkipDup] = useState(true)
+
+  const [parsed, setParsed] = useState<ParsedCsv | null>(null)
+  const [fileName, setFileName] = useState<string | null>(null)
+  const [createTables, setCreateTables] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
-  const parsed = useMemo(() => (text === null ? null : parseGuestCsv(text)), [text])
+  const existingKeys = useMemo(() => new Set(guests.map((g) => nameKey(g.name))), [guests])
+  const duplicateCount = useMemo(
+    () => (parsed ? parsed.rows.filter((r) => existingKeys.has(nameKey(r.name))).length : 0),
+    [parsed, existingKeys],
+  )
 
-  const existing = useMemo(() => new Set(guests.map((g) => nameKey(g.name))), [guests])
-  const analysis = useMemo(() => {
-    if (!parsed) return null
-    const seen = new Set<string>()
-    const flags = parsed.rows.map((r) => {
-      const k = nameKey(r.name)
-      const dup = existing.has(k) || seen.has(k)
-      seen.add(k)
-      return dup
-    })
-    return { flags, dupCount: flags.filter(Boolean).length }
-  }, [parsed, existing])
-
-  const toImport = parsed && analysis ? parsed.rows.filter((_, i) => !(skipDup && analysis.flags[i])) : []
-  const delimLabel = parsed
-    ? parsed.delimiter === ';'
-      ? 'titik koma (;)'
-      : parsed.delimiter === '\t'
-        ? 'tab'
-        : parsed.delimiter === ','
-          ? 'koma (,)'
-          : parsed.delimiter
-    : ''
-
-  const onFile = async (f: File | undefined) => {
-    if (!f) return
-    setFileName(f.name)
-    setText(await f.text())
+  const readFile = async (file?: File) => {
+    if (!file) return
+    setError(null)
+    setFileName(file.name)
+    const text = await file.text()
+    try {
+      setParsed(parseGuestCsv(text))
+    } catch {
+      setError('Berkas tidak dapat dibaca sebagai CSV.')
+    }
   }
 
-  const confirm = async () => {
+  const runImport = async () => {
+    if (!parsed || !snapshot || busy) return
     setBusy(true)
-    const res = await importGuests(toImport)
-    onImported?.(`${res.added} tamu diimpor${res.tablesCreated ? `, ${res.tablesCreated} meja baru dibuat` : ''}`)
-    onClose()
+    setError(null)
+    const res = await importGuests(snapshot.event.id, snapshot, parsed.rows, { createMissingTables: createTables })
+    setBusy(false)
+    const extras = [res.tablesCreated > 0 ? `${res.tablesCreated} meja baru` : '', res.categoriesCreated > 0 ? `${res.categoriesCreated} kategori baru` : '']
+      .filter(Boolean)
+      .join(', ')
+    const message = `${res.added} tamu diimpor${extras ? ` (${extras})` : ''}`
+    if (onImported) onImported(message)
+    else toast(message)
+    if (res.errors.length > 0) setError(`${res.errors.length} baris gagal: ${res.errors.slice(0, 2).join('; ')}`)
+    else onClose()
   }
 
   return (
-    <Modal wide dismissOnBackdrop={false} title="Impor Tamu dari CSV" onClose={onClose}>
+    <Modal title="Impor Tamu dari Berkas" onClose={onClose} wide>
       <div className="space-y-4">
-        <p className="text-sm text-mute">
-          Pilih berkas CSV dari Excel atau Google Sheets. Kolom yang didukung: nama, gelar/sapaan, jumlah/pax/orang, kategori/grup, vip, catatan, meja.
-        </p>
         <input
           ref={fileRef}
           type="file"
-          accept=".csv,text/csv,text/plain"
+          accept=".csv,text/csv,.txt"
           className="hidden"
-          onChange={(e) => onFile(e.target.files?.[0])}
+          onChange={(e) => void readFile(e.target.files?.[0])}
         />
-        <div className="flex flex-wrap items-center gap-3">
-          <button type="button" className="btn-tint !min-h-[44px]" onClick={() => fileRef.current?.click()}>
-            <FileUp size={18} /> {fileName ? 'Pilih Berkas Lain' : 'Pilih Berkas CSV'}
+
+        <div className="rounded-2xl border border-dashed border-line bg-subtle/60 px-5 py-6 text-center">
+          <FileUp size={30} className="mx-auto text-primary-text" aria-hidden />
+          <p className="mt-2 text-base font-semibold text-ink">
+            {fileName ?? 'Pilih berkas CSV berisi daftar tamu'}
+          </p>
+          <p className="mt-1 text-xs text-mute">
+            Kolom yang dikenali: Nama, Gelar, Jumlah, Kategori, Catatan, Meja. Pemisah koma atau titik koma.
+          </p>
+          <button type="button" className="btn-soft mt-3" onClick={() => fileRef.current?.click()}>
+            <FileUp size={18} aria-hidden /> Pilih Berkas
           </button>
-          {fileName && <span className="truncate text-sm font-semibold text-ink">{fileName}</span>}
         </div>
 
-        {parsed && analysis && (
-          <>
-            {!parsed.mapping.name ? (
-              <div className="flex gap-3 rounded-xl bg-warn-bg p-4 text-warn-text" role="alert">
-                <AlertTriangle className="shrink-0" size={20} />
-                <p className="text-sm">
-                  Kolom nama tidak ditemukan. Pastikan baris pertama berisi judul kolom seperti &ldquo;Nama&rdquo;. Kolom terbaca:{' '}
-                  {parsed.headers.join(', ') || 'tidak ada'}.
-                </p>
-              </div>
-            ) : (
-              <>
-                <div className="rounded-xl bg-subtle p-3.5 text-sm">
-                  <p>
-                    <span className="font-semibold">{parsed.rows.length} tamu</span> terbaca, pemisah {delimLabel}
-                    {parsed.skipped > 0 && `, ${parsed.skipped} baris tanpa nama dilewati`}.
-                  </p>
-                  <p className="mt-1 text-xs text-mute">
-                    Kolom dikenali:{' '}
-                    {(Object.keys(parsed.mapping) as (keyof typeof parsed.mapping)[])
-                      .map((f) => `${FIELD_LABEL[f]} (${parsed.mapping[f]})`)
-                      .join(', ')}
-                    .
-                  </p>
-                </div>
+        {parsed && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-ink">
+              {Object.entries(parsed.mapping).map(([field, header]) => (
+                <span key={field} className="rounded-full bg-primary-bg px-2.5 py-1 text-primary-text">
+                  {FIELD_LABEL[field as keyof typeof FIELD_LABEL]}: {header}
+                </span>
+              ))}
+              {Object.keys(parsed.mapping).length === 0 && (
+                <span className="text-warn-text">Tidak ada kolom yang dikenali. Pastikan ada kolom &ldquo;Nama&rdquo;.</span>
+              )}
+            </div>
 
-                <div className="overflow-x-auto rounded-xl border border-line">
-                  <table className="w-full text-left text-xs">
-                    <caption className="sr-only">Pratinjau 5 baris pertama</caption>
-                    <thead className="bg-subtle">
-                      <tr>
-                        {['Nama', 'Orang', 'VIP', 'Meja', 'Status'].map((h) => (
-                          <th key={h} className="px-2.5 py-2 font-semibold">
-                            {h}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {parsed.rows.slice(0, 5).map((r, i) => (
-                        <tr key={i} className="border-t border-line">
-                          <td className="px-2.5 py-2 font-semibold">
-                            {r.title ? `${r.title} ` : ''}
-                            {r.name}
-                          </td>
-                          <td className="px-2.5 py-2 tabular-nums">{r.peopleInvited}</td>
-                          <td className="px-2.5 py-2">{r.isVip ? 'Ya' : '-'}</td>
-                          <td className="px-2.5 py-2">{r.tableName ?? '-'}</td>
-                          <td className="px-2.5 py-2">
-                            {analysis.flags[i] ? (
-                              <span className="pill bg-warn-bg text-warn-text">Duplikat</span>
-                            ) : (
-                              <span className="pill bg-primary-bg text-primary-text">Baru</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+            <div className="flex flex-wrap gap-3 text-sm">
+              <span className="rounded-xl bg-surface px-3 py-1.5 font-semibold text-ink ring-1 ring-line">
+                {parsed.rows.length} baris siap diimpor
+              </span>
+              {parsed.skipped > 0 && (
+                <span className="rounded-xl bg-warn-bg px-3 py-1.5 font-semibold text-warn-text">
+                  {parsed.skipped} baris tanpa nama dilewati
+                </span>
+              )}
+              {duplicateCount > 0 && (
+                <span className="inline-flex items-center gap-1.5 rounded-xl bg-warn-bg px-3 py-1.5 font-semibold text-warn-text">
+                  <AlertTriangle size={14} aria-hidden /> {duplicateCount} nama mirip yang sudah terdaftar
+                </span>
+              )}
+            </div>
 
-                {analysis.dupCount > 0 && (
-                  <label className="flex min-h-[48px] cursor-pointer items-center gap-3 rounded-xl bg-warn-bg px-3.5 py-2.5 text-warn-text">
-                    <input
-                      type="checkbox"
-                      className="h-5 w-5 accent-[var(--accent-primary-solid)]"
-                      checked={skipDup}
-                      onChange={(e) => setSkipDup(e.target.checked)}
-                    />
-                    <span className="text-xs font-medium">
-                      <span className="font-bold">{analysis.dupCount} nama duplikat</span>. Lewati saat impor.
-                    </span>
-                  </label>
-                )}
-              </>
+            <label className="flex items-center gap-2 text-sm text-ink">
+              <input
+                type="checkbox"
+                checked={createTables}
+                onChange={(e) => setCreateTables(e.target.checked)}
+                className="h-4 w-4 accent-primary-solid"
+              />
+              Buat meja otomatis untuk nama meja yang belum ada
+            </label>
+
+            <div className="max-h-56 overflow-y-auto rounded-xl border border-line">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="sticky top-0 bg-subtle text-ink">
+                  <tr>
+                    <th className="px-3 py-2 font-bold">Nama</th>
+                    <th className="px-3 py-2 font-bold">Jumlah</th>
+                    <th className="px-3 py-2 font-bold">Kategori</th>
+                    <th className="px-3 py-2 font-bold">Meja</th>
+                    <th className="px-3 py-2 font-bold">Catatan</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {parsed.rows.slice(0, 50).map((r, i) => (
+                    <tr key={`${r.name}-${i}`} className="border-t border-line/70">
+                      <td className="px-3 py-1.5 font-semibold">
+                        {[r.title, fullName({ title: null, name: r.name })].filter(Boolean).join(' ')}
+                      </td>
+                      <td className="px-3 py-1.5 tabular-nums">{r.peopleInvited}</td>
+                      <td className="px-3 py-1.5">{r.category ?? '—'}</td>
+                      <td className="px-3 py-1.5">{r.tableName ?? '—'}</td>
+                      <td className="max-w-[14rem] truncate px-3 py-1.5 text-mute">{r.note || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {parsed.rows.length > 50 && (
+              <p className="text-xs text-mute">Menampilkan 50 baris pertama dari {parsed.rows.length}.</p>
             )}
-          </>
+          </div>
         )}
 
-        <div className="flex justify-end gap-2.5 border-t border-line pt-4">
-          <button type="button" className="btn-soft !min-h-[42px] text-sm" onClick={onClose}>
-            Batal
+        {error && (
+          <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2 text-sm font-semibold text-warn-text">
+            {error}
+          </p>
+        )}
+
+        <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-3.5">
+          <button type="button" className="btn-soft !min-h-[42px] !px-4 text-sm" onClick={onClose}>
+            Tutup
           </button>
           <button
             type="button"
-            className="btn-primary !min-h-[42px] text-sm"
-            disabled={busy || !toImport.length || !parsed?.mapping.name}
-            onClick={confirm}
+            className="btn-primary !min-h-[42px] !px-5 text-sm"
+            disabled={!parsed || parsed.rows.length === 0 || busy}
+            onClick={() => void runImport()}
           >
-            Impor {toImport.length} Tamu
+            <FileUp size={16} aria-hidden /> {busy ? 'Mengimpor…' : `Impor ${parsed?.rows.length ?? 0} Tamu`}
           </button>
         </div>
       </div>

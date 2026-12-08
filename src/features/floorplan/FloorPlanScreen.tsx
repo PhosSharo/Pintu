@@ -22,8 +22,25 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import {
-  DEFAULT_ROOM_ID,
-  DEFAULT_WEDDING_NAME,
+  useArrivals,
+  useChairs,
+  useEvent,
+  useEventSnapshot,
+  useFloorBlocks,
+  useGuests,
+  useRooms,
+  useTables,
+  type BulkFloorAddSpec,
+  type CanvasSnapshot,
+  type Chair,
+  type FloorBlock,
+  type FloorBlockKind,
+  type FloorElementType,
+  type Guest,
+  type SeatTable,
+  type TableShape,
+} from '../../data/repository'
+import {
   addFloorBlock,
   addFloorRoom,
   applyCanvasGeometryPatch,
@@ -36,46 +53,30 @@ import {
   deleteFloorBlock,
   deleteFloorRoom,
   deleteTable,
-  markAllArrivedGuestsSeated,
   moveOrSwapGuestChair,
   moveSingleGuestSeat,
   renameFloorRoom,
   restoreCanvasSnapshot,
   saveTable,
   setElementsLocked,
-  setSeatedTrackingEnabled,
-  snapToGrid,
+  setFloorplanSnapshot,
   updateChairSeatCount,
   updateFloorBlock,
   updateTableShape,
-  useArrivals,
-  useChairs,
-  useChangeRequests,
-  useFloorBlocks,
-  useGuests,
-  useRooms,
-  useTables,
-  useWedding,
-  type BulkFloorAddSpec,
-  type CanvasSnapshot,
-  type Chair,
-  type FloorBlock,
-  type FloorBlockKind,
-  type FloorElementType,
-  type Guest,
-  type GuestChangeRequest,
-  type SeatTable,
-  type TableShape,
-} from '../../data/repository'
+} from '../../data/floorplan'
+import { markAllArrivedGuestsSeated, setSeatedTracking } from '../../data/actions'
 import {
   canonicalizeChairGeometry,
   computeTableUnitBounds,
   flipAngle,
+  getChairFreeSlotCount,
+  getChairSlots,
   normalizeAngle,
   rotateChildChairWithTable,
+  snapToGrid,
 } from '../../data/geometry'
 import { FullScreenToggleButton } from '../../components/ui'
-import { useSession } from '../../lib/auth'
+import { useSession } from '../../lib/session'
 import { computeSeatedStats, computeStats, formatDate, fullName, matchesQuery } from '../../lib/guests'
 import { SeatLegend } from '../overview/SeatDots'
 import FloorBlockNode, { type ResizeHandleDir } from './FloorBlockNode'
@@ -83,6 +84,7 @@ import FloorChairNode, {
   partyGroupColor,
   shortGuestCallName,
   type ChairDropHighlight,
+  type ChairSlotVisual,
   type ChairVisualState,
 } from './FloorChairNode'
 import FloorTableNode, { type TableDropHighlight, type TableResizeDir } from './FloorTableNode'
@@ -224,22 +226,27 @@ export default function FloorPlanScreen({
   seatFocusRequest?: SeatFocusRequest | null
   onSeatFocusHandled?: () => void
 }) {
-  const wedding = useWedding()
+  const wedding = useEvent()
   const rooms = useRooms()
   const allTables = useTables()
   const allChairs = useChairs()
   const allBlocks = useFloorBlocks()
   const guests = useGuests()
   const arrivals = useArrivals()
-  const changeRequests = useChangeRequests()
+  const { snapshot, eventId } = useEventSnapshot()
+  useEffect(() => {
+    // Bagikan potret terbaru ke lapisan tulis Denah.
+    setFloorplanSnapshot(snapshot ?? null)
+  }, [snapshot])
   const session = useSession()
 
   const seatedTrackingEnabled = Boolean(wedding?.seatedTrackingEnabled)
 
   // Multi-Ruangan / Multi-Lantai ala Figma Pages
-  const [selectedRoomId, setSelectedRoomId] = useState<string>(DEFAULT_ROOM_ID)
+  const firstRoomId = rooms[0]?.id ?? ''
+  const [selectedRoomId, setSelectedRoomId] = useState<string>('')
   const activeRoomId = useMemo(() => {
-    if (rooms.length === 0) return DEFAULT_ROOM_ID
+    if (rooms.length === 0) return ''
     return rooms.some((r) => r.id === selectedRoomId) ? selectedRoomId : rooms[0].id
   }, [rooms, selectedRoomId])
   const activeRoom = useMemo(() => rooms.find((r) => r.id === activeRoomId), [rooms, activeRoomId])
@@ -252,22 +259,22 @@ export default function FloorPlanScreen({
 
   // Filter objek sesuai Lantai / Ruangan aktif saat ini
   const tables = useMemo(
-    () => allTables.filter((t) => (t.roomId || DEFAULT_ROOM_ID) === activeRoomId),
+    () => allTables.filter((t) => t.roomId === activeRoomId),
     [allTables, activeRoomId],
   )
   const chairs = useMemo(
-    () => allChairs.filter((c) => (c.roomId || DEFAULT_ROOM_ID) === activeRoomId),
+    () => allChairs.filter((c) => c.roomId === activeRoomId),
     [allChairs, activeRoomId],
   )
   const blocks = useMemo(
-    () => allBlocks.filter((b) => (b.roomId || DEFAULT_ROOM_ID) === activeRoomId),
+    () => allBlocks.filter((b) => b.roomId === activeRoomId),
     [allBlocks, activeRoomId],
   )
   const allChairsById = useMemo(() => new Map(allChairs.map((c) => [c.id, c])), [allChairs])
 
   // Mode ditentukan otomatis dari tanggal acara sampai pengguna menggantinya manual
   const [userModeOverride, setUserModeOverride] = useState<DenahMode | null>(null)
-  const denahMode: DenahMode = userModeOverride ?? resolveDefaultDenahMode(wedding?.date)
+  const denahMode: DenahMode = userModeOverride ?? resolveDefaultDenahMode(wedding?.date ?? undefined)
   const pantauMode = denahMode === 'pantau'
 
   const [pan, setPan] = useState({ x: 56, y: 48 })
@@ -284,6 +291,7 @@ export default function FloorPlanScreen({
   const [freeRotateEnabled, setFreeRotateEnabled] = useState(false)
   const [draggingGuest, setDraggingGuest] = useState<(DraggingGuestState & { fromChairId?: string }) | null>(null)
   const [movingGuest, setMovingGuest] = useState<MoveGuestScope | null>(null)
+  const [selectedChairSlotIdx, setSelectedChairSlotIdx] = useState<number | null>(null)
   const [showPartyRelations, setShowPartyRelations] = useState(false)
   const [hoveredPartyGuestId, setHoveredPartyGuestId] = useState<string | null>(null)
   const [attachHoverTableId, setAttachHoverTableId] = useState<string | null>(null)
@@ -298,7 +306,7 @@ export default function FloorPlanScreen({
   const [liveOverrides, setLiveOverrides] = useState<Record<string, LiveGeom>>({})
 
   // Riwayat Undo / Redo khusus sesi pengguna aktif saat ini
-  const actorStaffId = session?.staffId ?? 'anon'
+  const actorStaffId = session?.staffId ?? session?.role ?? 'anon'
   const undoStackRef = useRef<{ staffId: string; past: CanvasSnapshot[]; future: CanvasSnapshot[] }>({
     staffId: actorStaffId,
     past: [],
@@ -422,13 +430,7 @@ export default function FloorPlanScreen({
     () => computeSeatedStats(allChairs, guests, stats.arrivedByGuest),
     [allChairs, guests, stats.arrivedByGuest],
   )
-  const latestRequestByGuest = useMemo(() => {
-    const m = new Map<string, GuestChangeRequest>()
-    for (const r of changeRequests) {
-      if (!m.has(r.guestId)) m.set(r.guestId, r) // changeRequests sudah urut terbaru dulu
-    }
-    return m
-  }, [changeRequests])
+  const latestRequestByGuest = useMemo(() => new Map<string, never>(), [])
 
   useEffect(() => {
     if (interactionRef.current) return
@@ -525,7 +527,7 @@ export default function FloorPlanScreen({
         targetX = blk.x + blk.width / 2
         targetY = blk.y + blk.height / 2
         keyToSelect = `block:${blk.id}`
-        targetRoom = blk.roomId || DEFAULT_ROOM_ID
+        targetRoom = blk.roomId ?? rooms[0]?.id ?? ''
       }
     }
     if (!keyToSelect && seatFocusRequest.chairId) {
@@ -534,7 +536,7 @@ export default function FloorPlanScreen({
         targetX = ch.x + ch.width / 2
         targetY = ch.y + ch.height / 2
         keyToSelect = `chair:${ch.id}`
-        targetRoom = ch.roomId || DEFAULT_ROOM_ID
+        targetRoom = ch.roomId ?? rooms[0]?.id ?? ''
       }
     }
     if (!keyToSelect && seatFocusRequest.tableId) {
@@ -543,12 +545,12 @@ export default function FloorPlanScreen({
         targetX = tb.x + tb.width / 2
         targetY = tb.y + tb.height / 2
         keyToSelect = `table:${tb.id}`
-        targetRoom = tb.roomId || DEFAULT_ROOM_ID
+        targetRoom = tb.roomId ?? rooms[0]?.id ?? ''
       }
     }
 
     if (targetRoom && targetRoom !== activeRoomId) {
-      setSelectedRoomId(targetRoom)
+      setSelectedRoomId(targetRoom ?? '')
     }
 
     if (keyToSelect) {
@@ -574,19 +576,59 @@ export default function FloorPlanScreen({
 
   const boardMode = pantauMode ? 'kehadiran' : 'rencana'
 
-  const { tableMetrics, totalSeatUnits, occupiedSeatUnits, arrivedUnseatedGuestsCount } = useMemo(() => {
+  const { tableMetrics, totalSeatUnits, occupiedSeatUnits, arrivedUnseatedGuestsCount, slotStateMap } = useMemo(() => {
     const chairsByTable = new Map<string, Chair[]>()
-    const chairsByGuest = new Map<string, Chair[]>()
     let totalUnits = 0
     let occUnits = 0
+
+    // Hitung status visual tiap dudukan secara bertahap (mendukung kedatangan bertahap & multi-tamu per sofa)
+    const guestSlotOrder = new Map<string, { chairId: string; slotIndex: number; seatedState: Chair['seatedState'] }[]>()
+    const sortedAllChairs = [...allChairs].sort((a, b) => a.label.localeCompare(b.label, 'id', { numeric: true }))
+    for (const c of sortedAllChairs) {
+      const ownerHint = c.guestId ? guestById.get(c.guestId)?.peopleInvited : undefined
+      const slots = getChairSlots(c, ownerHint)
+      for (let idx = 0; idx < slots.length; idx++) {
+        const s = slots[idx]
+        if (!s.guestId) continue
+        const gl = guestSlotOrder.get(s.guestId) ?? []
+        gl.push({ chairId: c.id, slotIndex: idx, seatedState: s.seatedState })
+        guestSlotOrder.set(s.guestId, gl)
+      }
+    }
+
+    const computedSlotStates = new Map<string, ChairVisualState>()
+    for (const [gid, entries] of guestSlotOrder.entries()) {
+      const g = guestById.get(gid)
+      if (!g) continue
+      if (g.attendanceStatus === 'tidak_hadir') {
+        for (const e of entries) computedSlotStates.set(`${e.chairId}:${e.slotIndex}`, 'absent_red')
+        continue
+      }
+      const rawArrived = stats.arrivedByGuest.get(gid) ?? 0
+      const effectiveArrived = rawArrived > 0 ? rawArrived : g.attendanceStatus === 'hadir' ? g.peopleInvited : 0
+      const seatedOrAway = entries.filter((e) => e.seatedState === 'duduk' || e.seatedState === 'sedang_pergi').length
+      let arrivedUnseatedQuota = Math.max(0, effectiveArrived - seatedOrAway)
+
+      for (const e of entries) {
+        let st: ChairVisualState
+        if (e.seatedState === 'duduk') st = 'seated_duduk'
+        else if (e.seatedState === 'sedang_pergi') st = 'seated_pergi'
+        else if (arrivedUnseatedQuota > 0) {
+          st = 'arrived_unseated'
+          arrivedUnseatedQuota--
+        } else {
+          st = 'assigned'
+        }
+        computedSlotStates.set(`${e.chairId}:${e.slotIndex}`, st)
+      }
+    }
+
     for (const c of chairs) {
       const u = Math.max(1, c.seatCount || 1)
       totalUnits += u
-      if (c.guestId) {
-        occUnits += u
-        const gl = chairsByGuest.get(c.guestId) ?? []
-        gl.push(c)
-        chairsByGuest.set(c.guestId, gl)
+      const ownerHint = c.guestId ? guestById.get(c.guestId)?.peopleInvited : undefined
+      for (const s of getChairSlots(c, ownerHint)) {
+        if (s.guestId) occUnits += 1
       }
       if (c.tableId) {
         const l = chairsByTable.get(c.tableId) ?? []
@@ -596,19 +638,22 @@ export default function FloorPlanScreen({
     }
 
     const byTableGuests = new Map<string, Guest[]>()
-    const globalChairsByGuest = new Map<string, Chair[]>()
+    const globalSlotsByGuest = new Map<string, { seatedState: Chair['seatedState'] }[]>()
     for (const c of allChairs) {
-      if (!c.guestId) continue
-      const gl = globalChairsByGuest.get(c.guestId) ?? []
-      gl.push(c)
-      globalChairsByGuest.set(c.guestId, gl)
+      const ownerHint = c.guestId ? guestById.get(c.guestId)?.peopleInvited : undefined
+      for (const s of getChairSlots(c, ownerHint)) {
+        if (!s.guestId) continue
+        const gl = globalSlotsByGuest.get(s.guestId) ?? []
+        gl.push({ seatedState: s.seatedState })
+        globalSlotsByGuest.set(s.guestId, gl)
+      }
     }
     let arrivedUnseatedTotal = 0
     for (const g of guests) {
       const isAbsent = g.attendanceStatus === 'tidak_hadir'
       const arr = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
-      const myChairs = globalChairsByGuest.get(g.id) ?? []
-      const isDuduk = myChairs.some((c) => c.seatedState === 'duduk')
+      const mySlots = globalSlotsByGuest.get(g.id) ?? []
+      const isDuduk = mySlots.some((s) => s.seatedState === 'duduk')
       if (!isAbsent && arr > 0 && !isDuduk) {
         arrivedUnseatedTotal++
       }
@@ -647,7 +692,7 @@ export default function FloorPlanScreen({
         const a = g.attendanceStatus === 'tidak_hadir' ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
         planned += g.peopleInvited
         arrived += a
-        if (g.tier === 'VIP') hasVip = true
+        if (g.isVip) hasVip = true
       }
       let tSeats = 0
       let oSeats = 0
@@ -655,18 +700,19 @@ export default function FloorPlanScreen({
       let freeChairs = 0
       let tableArrUnseated = 0
       for (const ch of tChairs) {
-        const u = Math.max(1, ch.seatCount || 1)
-        tSeats += u
-        if (ch.guestId) {
-          oSeats += u
-          const owner = guestById.get(ch.guestId)
-          if (owner?.attendanceStatus === 'tidak_hadir') {
-            absSeats += u
-          } else if (owner && (stats.arrivedByGuest.get(owner.id) ?? 0) > 0 && ch.seatedState !== 'duduk') {
-            tableArrUnseated++
-          }
-        } else {
+        const ownerHint = ch.guestId ? guestById.get(ch.guestId)?.peopleInvited : undefined
+        const chSlots = getChairSlots(ch, ownerHint)
+        tSeats += chSlots.length
+        if (chSlots.some((s) => !s.guestId)) {
           freeChairs++
+        }
+        for (let sIdx = 0; sIdx < chSlots.length; sIdx++) {
+          const sl = chSlots[sIdx]
+          if (!sl.guestId) continue
+          oSeats++
+          const slotVisual = computedSlotStates.get(`${ch.id}:${sIdx}`)
+          if (slotVisual === 'absent_red') absSeats++
+          else if (slotVisual === 'arrived_unseated') tableArrUnseated++
         }
       }
       metrics.set(t.id, {
@@ -688,6 +734,7 @@ export default function FloorPlanScreen({
       totalSeatUnits: totalUnits,
       occupiedSeatUnits: occUnits,
       arrivedUnseatedGuestsCount: arrivedUnseatedTotal,
+      slotStateMap: computedSlotStates,
     }
   }, [chairs, allChairs, guests, tables, stats.arrivedByGuest, guestById])
 
@@ -856,11 +903,15 @@ export default function FloorPlanScreen({
     const tSet = new Set<string>()
     const cSet = new Set<string>()
     for (const t of tables) {
-      if (matchesQuery({ name: t.name, tier: 'Reguler', note: '' }, q)) tSet.add(t.id)
+      if (matchesQuery({ title: null, name: t.name, category: 'Meja', note: '' }, q)) tSet.add(t.id)
     }
     for (const c of chairs) {
-      const g = c.guestId ? guestById.get(c.guestId) : undefined
-      if (matchesQuery({ name: c.label, tier: 'Reguler', note: '' }, q) || (g && matchesQuery(g, q))) {
+      const ownerHint = c.guestId ? guestById.get(c.guestId)?.peopleInvited : undefined
+      const slotGuestMatch = getChairSlots(c, ownerHint).some((s) => {
+        const sg = s.guestId ? guestById.get(s.guestId) : undefined
+        return sg && matchesQuery(sg, q)
+      })
+      if (matchesQuery({ title: null, name: c.label, category: 'Kursi', note: '' }, q) || slotGuestMatch) {
         cSet.add(c.id)
         if (c.tableId) tSet.add(c.tableId)
       }
@@ -1361,7 +1412,6 @@ export default function FloorPlanScreen({
   const commitGeometryMap = async (
     beforeSnapPromise: Promise<CanvasSnapshot>,
     map: Map<SelectionKey, LiveGeom>,
-    summary: string,
   ) => {
     const before = await beforeSnapPromise
     await pushUndoSnapshot(before)
@@ -1376,7 +1426,7 @@ export default function FloorPlanScreen({
       else if (kind === 'chair') chairsPatch.push(item)
       else blocksPatch.push(item)
     }
-    await applyCanvasGeometryPatch({ tables: tablesPatch, chairs: chairsPatch, blocks: blocksPatch }, summary)
+    await applyCanvasGeometryPatch({ tables: tablesPatch, chairs: chairsPatch, blocks: blocksPatch })
   }
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1459,7 +1509,7 @@ export default function FloorPlanScreen({
         }
       }
 
-      void commitGeometryMap(sess.beforeSnapPromise, sess.latest, 'Menggeser objek di denah')
+      void commitGeometryMap(sess.beforeSnapPromise, sess.latest)
       return
     }
     setAttachHoverTableId(null)
@@ -1469,7 +1519,7 @@ export default function FloorPlanScreen({
       setTimeout(() => {
         suppressClickRef.current = false
       }, 60)
-      void commitGeometryMap(sess.beforeSnapPromise, sess.latest, 'Memutar objek di denah')
+      void commitGeometryMap(sess.beforeSnapPromise, sess.latest)
       return
     }
 
@@ -1478,7 +1528,7 @@ export default function FloorPlanScreen({
       setTimeout(() => {
         suppressClickRef.current = false
       }, 60)
-      void commitGeometryMap(sess.beforeSnapPromise, new Map([[sess.targetKey, sess.cur]]), 'Mengubah ukuran objek')
+      void commitGeometryMap(sess.beforeSnapPromise, new Map([[sess.targetKey, sess.cur]]))
     }
   }
 
@@ -1605,51 +1655,123 @@ export default function FloorPlanScreen({
     const groupCenterX = (groupMinX + groupMaxX) / 2
     const groupCenterY = (groupMinY + groupMaxY) / 2
 
+    const round1 = (v: number) => Math.round(v * 10) / 10
     const deltas = new Map<SelectionKey, { dx: number; dy: number }>()
 
     if (action === 'left') {
-      for (const u of units) deltas.set(u.key, { dx: snap8(groupMinX - u.minX), dy: 0 })
+      for (const u of units) deltas.set(u.key, { dx: round1(groupMinX - u.minX), dy: 0 })
     } else if (action === 'center_x') {
-      for (const u of units) deltas.set(u.key, { dx: snap8(groupCenterX - u.cx), dy: 0 })
+      for (const u of units) deltas.set(u.key, { dx: round1(groupCenterX - u.cx), dy: 0 })
     } else if (action === 'right') {
-      for (const u of units) deltas.set(u.key, { dx: snap8(groupMaxX - (u.minX + u.width)), dy: 0 })
+      for (const u of units) deltas.set(u.key, { dx: round1(groupMaxX - (u.minX + u.width)), dy: 0 })
     } else if (action === 'top') {
-      for (const u of units) deltas.set(u.key, { dx: 0, dy: snap8(groupMinY - u.minY) })
+      for (const u of units) deltas.set(u.key, { dx: 0, dy: round1(groupMinY - u.minY) })
     } else if (action === 'center_y') {
-      for (const u of units) deltas.set(u.key, { dx: 0, dy: snap8(groupCenterY - u.cy) })
+      for (const u of units) deltas.set(u.key, { dx: 0, dy: round1(groupCenterY - u.cy) })
     } else if (action === 'bottom') {
-      for (const u of units) deltas.set(u.key, { dx: 0, dy: snap8(groupMaxY - (u.minY + u.height)) })
+      for (const u of units) deltas.set(u.key, { dx: 0, dy: round1(groupMaxY - (u.minY + u.height)) })
     } else if (action === 'distribute_x' && units.length >= 3) {
-      const sorted = [...units].sort((a, b) => a.cx - b.cx)
-      const firstCx = sorted[0].cx
-      const lastCx = sorted[sorted.length - 1].cx
-      const step = (lastCx - firstCx) / (sorted.length - 1)
-      sorted.forEach((u, i) => {
-        deltas.set(u.key, { dx: snap8(firstCx + step * i - u.cx), dy: 0 })
-      })
+      const sorted = [...units].sort((a, b) => a.minX - b.minX || a.cx - b.cx)
+      const first = sorted[0]
+      const last = sorted[sorted.length - 1]
+      const totalSpan = last.minX + last.width - first.minX
+      const totalOccupied = sorted.reduce((sum, u) => sum + u.width, 0)
+      const equalGap = (totalSpan - totalOccupied) / (sorted.length - 1)
+      let cursor = first.minX + first.width + equalGap
+      for (let i = 1; i < sorted.length - 1; i++) {
+        const u = sorted[i]
+        deltas.set(u.key, { dx: round1(cursor - u.minX), dy: 0 })
+        cursor += u.width + equalGap
+      }
     } else if (action === 'distribute_y' && units.length >= 3) {
-      const sorted = [...units].sort((a, b) => a.cy - b.cy)
-      const firstCy = sorted[0].cy
-      const lastCy = sorted[sorted.length - 1].cy
-      const step = (lastCy - firstCy) / (sorted.length - 1)
-      sorted.forEach((u, i) => {
-        deltas.set(u.key, { dx: 0, dy: snap8(firstCy + step * i - u.cy) })
-      })
+      const sorted = [...units].sort((a, b) => a.minY - b.minY || a.cy - b.cy)
+      const first = sorted[0]
+      const last = sorted[sorted.length - 1]
+      const totalSpan = last.minY + last.height - first.minY
+      const totalOccupied = sorted.reduce((sum, u) => sum + u.height, 0)
+      const equalGap = (totalSpan - totalOccupied) / (sorted.length - 1)
+      let cursor = first.minY + first.height + equalGap
+      for (let i = 1; i < sorted.length - 1; i++) {
+        const u = sorted[i]
+        deltas.set(u.key, { dx: 0, dy: round1(cursor - u.minY) })
+        cursor += u.height + equalGap
+      }
     } else if (action === 'tidy_grid') {
-      const cols = Math.ceil(Math.sqrt(units.length))
-      const maxW = Math.max(...units.map((u) => u.width))
-      const maxH = Math.max(...units.map((u) => u.height))
       const gap = 32
-      const sorted = [...units].sort((a, b) =>
-        Math.abs(a.minY - b.minY) > maxH * 0.6 ? a.minY - b.minY : a.minX - b.minX,
-      )
-      sorted.forEach((u, idx) => {
-        const col = idx % cols
-        const row = Math.floor(idx / cols)
-        const targetCx = groupMinX + col * (maxW + gap) + maxW / 2
-        const targetCy = groupMinY + row * (maxH + gap) + maxH / 2
-        deltas.set(u.key, { dx: snap8(targetCx - u.cx), dy: snap8(targetCy - u.cy) })
-      })
+      // Kelompokkan baris secara transitif menurut kedekatan titik tengah vertikal
+      const ySorted = [...units].sort((a, b) => a.cy - b.cy || a.minX - b.minX)
+      const visualRows: UnitBox[][] = []
+      for (const u of ySorted) {
+        const lastRow = visualRows[visualRows.length - 1]
+        if (!lastRow) {
+          visualRows.push([u])
+        } else {
+          const rowCy = lastRow.reduce((s, r) => s + r.cy, 0) / lastRow.length
+          const rowAvgH = lastRow.reduce((s, r) => s + r.height, 0) / lastRow.length
+          const rowThreshold = Math.max(20, Math.min(rowAvgH, u.height) * 0.65)
+          if (Math.abs(u.cy - rowCy) <= rowThreshold) {
+            lastRow.push(u)
+          } else {
+            visualRows.push([u])
+          }
+        }
+      }
+
+      const maxW = Math.max(...units.map((u) => u.width))
+      const isSingleRow = visualRows.length === 1
+      const isSingleCol =
+        visualRows.length === units.length &&
+        Math.max(...units.map((u) => u.cx)) - Math.min(...units.map((u) => u.cx)) <= maxW * 0.75
+
+      if (isSingleRow) {
+        const row = [...visualRows[0]].sort((a, b) => a.minX - b.minX || a.cx - b.cx)
+        let cursorX = groupMinX
+        for (const u of row) {
+          deltas.set(u.key, { dx: round1(cursorX - u.minX), dy: round1(groupCenterY - u.cy) })
+          cursorX += u.width + gap
+        }
+      } else if (isSingleCol) {
+        const col = [...ySorted]
+        let cursorY = groupMinY
+        for (const u of col) {
+          deltas.set(u.key, { dx: round1(groupCenterX - u.cx), dy: round1(cursorY - u.minY) })
+          cursorY += u.height + gap
+        }
+      } else {
+        const ordered = visualRows.flatMap((r) => [...r].sort((a, b) => a.minX - b.minX || a.cx - b.cx))
+        const cols = Math.ceil(Math.sqrt(ordered.length))
+        const rowsCount = Math.ceil(ordered.length / cols)
+        const colWidths = Array.from({ length: cols }, () => 0)
+        const rowHeights = Array.from({ length: rowsCount }, () => 0)
+
+        ordered.forEach((u, idx) => {
+          const c = idx % cols
+          const r = Math.floor(idx / cols)
+          colWidths[c] = Math.max(colWidths[c], u.width)
+          rowHeights[r] = Math.max(rowHeights[r], u.height)
+        })
+
+        const colStartX: number[] = []
+        let cxCur = groupMinX
+        for (let c = 0; c < cols; c++) {
+          colStartX.push(cxCur)
+          cxCur += colWidths[c] + gap
+        }
+        const rowStartY: number[] = []
+        let ryCur = groupMinY
+        for (let r = 0; r < rowsCount; r++) {
+          rowStartY.push(ryCur)
+          ryCur += rowHeights[r] + gap
+        }
+
+        ordered.forEach((u, idx) => {
+          const c = idx % cols
+          const r = Math.floor(idx / cols)
+          const targetMinX = colStartX[c] + (colWidths[c] - u.width) / 2
+          const targetMinY = rowStartY[r] + (rowHeights[r] - u.height) / 2
+          deltas.set(u.key, { dx: round1(targetMinX - u.minX), dy: round1(targetMinY - u.minY) })
+        })
+      }
     }
 
     const patchMap = new Map<SelectionKey, LiveGeom>()
@@ -1675,7 +1797,7 @@ export default function FloorPlanScreen({
     }
 
     if (patchMap.size > 0) {
-      await commitGeometryMap(before, patchMap, 'Meratakan posisi objek denah')
+      await commitGeometryMap(before, patchMap)
     }
   }
 
@@ -1741,7 +1863,7 @@ export default function FloorPlanScreen({
     }
 
     if (map.size > 0) {
-      await commitGeometryMap(before, map, 'Putar orientasi 90°')
+      await commitGeometryMap(before, map)
       flashCanvasFeedback('Diputar 90°')
     }
   }
@@ -1872,7 +1994,7 @@ export default function FloorPlanScreen({
 
     if (map.size > 0) {
       const label = axis === 'horizontal' ? 'Dibalik secara horizontal (Kiri ↔ Kanan)' : 'Dibalik secara vertikal (Atas ↕ Bawah)'
-      await commitGeometryMap(before, map, label)
+      await commitGeometryMap(before, map)
       flashCanvasFeedback(label)
     }
   }
@@ -1938,10 +2060,10 @@ export default function FloorPlanScreen({
   )
 
   const handleDropGuestOnChair = useCallback(
-    async (guest: Guest, chairId: string, fromChairId?: string) => {
+    async (guest: Guest, chairId: string, fromChairId?: string, fromSlotIndex?: number) => {
       await pushUndoSnapshot()
       const res = fromChairId
-        ? await moveSingleGuestSeat(guest.id, fromChairId, chairId)
+        ? await moveSingleGuestSeat(guest.id, fromChairId, chairId, fromSlotIndex)
         : await moveOrSwapGuestChair(guest.id, chairId)
       if (res.status === 'occupied') {
         undoStackRef.current.past.pop()
@@ -1988,12 +2110,25 @@ export default function FloorPlanScreen({
           const ch = chairs.find((c) => c.id === chairNode.dataset.chairId)
           if (!ch) continue
           if (fromChairId && ch.id === fromChairId) return null
-          if (!ch.guestId || ch.guestId === guest.id) {
-            return { kind: 'chair_place', chairId: ch.id, label: `${singlePrefix}${ch.label}` }
+          const ownerHint = ch.guestId ? guestById.get(ch.guestId)?.peopleInvited : undefined
+          const chSlots = getChairSlots(ch, ownerHint)
+          const freeCount = getChairFreeSlotCount(ch)
+          if (freeCount > 0) {
+            const capNote = chSlots.length >= 2 ? ` (${freeCount} kosong)` : ''
+            return { kind: 'chair_place', chairId: ch.id, label: `${singlePrefix}${ch.label}${capNote}` }
           }
-          const owner = guestById.get(ch.guestId)
-          if (!owner || owner.attendanceStatus === 'tidak_hadir') {
+          const hasRedSlot = chSlots.some((s) => {
+            if (!s.guestId || s.guestId === guest.id) return false
+            const ow = guestById.get(s.guestId)
+            return !ow || ow.attendanceStatus === 'tidak_hadir'
+          })
+          if (hasRedSlot) {
             return { kind: 'chair_red', chairId: ch.id, label: `${singlePrefix}Alihkan Kursi Merah ${ch.label}` }
+          }
+          const firstOtherSlot = chSlots.find((s) => s.guestId && s.guestId !== guest.id)
+          const owner = firstOtherSlot?.guestId ? guestById.get(firstOtherSlot.guestId) : undefined
+          if (!owner) {
+            return { kind: 'blocked', chairId: ch.id, label: `${ch.label} sudah terisi (${guest.name})` }
           }
           if (guest.chairIds.length > 0 || fromChairId) {
             return { kind: 'chair_swap', chairId: ch.id, label: `${singlePrefix}Tukar dgn ${owner.name}` }
@@ -2048,11 +2183,12 @@ export default function FloorPlanScreen({
   )
 
   const startSeatDrag = useCallback(
-    (guest: Guest, fromChairId: string, startClientX: number, startClientY: number) => {
+    (guest: Guest, fromChairId: string, startClientX: number, startClientY: number, fromSlotIndex?: number) => {
       setMovingGuest(null)
       setDraggingGuest({
         guest,
         fromChairId,
+        fromSlotIndex,
         clientX: startClientX,
         clientY: startClientY,
         target: resolveGuestDropTarget(startClientX, startClientY, guest, fromChairId),
@@ -2065,11 +2201,13 @@ export default function FloorPlanScreen({
     if (!draggingGuest) return
     const activeGuest = draggingGuest.guest
     const activeFromChair = draggingGuest.fromChairId
+    const activeFromSlot = draggingGuest.fromSlotIndex
 
     const onMove = (ev: PointerEvent) => {
       setDraggingGuest({
         guest: activeGuest,
         fromChairId: activeFromChair,
+        fromSlotIndex: activeFromSlot,
         clientX: ev.clientX,
         clientY: ev.clientY,
         target: resolveGuestDropTarget(ev.clientX, ev.clientY, activeGuest, activeFromChair),
@@ -2086,7 +2224,7 @@ export default function FloorPlanScreen({
       if (target.kind === 'table_place') {
         void handleDropGuestOnTable(activeGuest, target.tableId)
       } else {
-        void handleDropGuestOnChair(activeGuest, target.chairId, activeFromChair)
+        void handleDropGuestOnChair(activeGuest, target.chairId, activeFromChair, activeFromSlot)
       }
     }
 
@@ -2131,9 +2269,9 @@ export default function FloorPlanScreen({
       const cid = g.chairIds[0]
       const ch = cid ? allChairs.find((c) => c.id === cid) : undefined
       const tb = g.tableId ? allTables.find((t) => t.id === g.tableId) : undefined
-      const targetRoom = ch?.roomId || tb?.roomId || DEFAULT_ROOM_ID
+      const targetRoom = ch?.roomId ?? tb?.roomId ?? firstRoomId
       if (targetRoom !== activeRoomId) {
-        setSelectedRoomId(targetRoom)
+        setSelectedRoomId(targetRoom ?? '')
       }
       const tx = ch ? ch.x + ch.width / 2 : tb ? tb.x + tb.width / 2 : null
       const ty = ch ? ch.y + ch.height / 2 : tb ? tb.y + tb.height / 2 : null
@@ -2189,7 +2327,7 @@ export default function FloorPlanScreen({
       <div className="print-only border-b-2 border-ink pb-3">
         <div className="flex items-baseline justify-between gap-4">
           <div>
-            <h1 className="font-display text-2xl font-bold text-ink">{wedding?.name ?? DEFAULT_WEDDING_NAME}</h1>
+            <h1 className="font-display text-2xl font-bold text-ink">{wedding?.name ?? 'Acara'}</h1>
             <p className="text-sm text-mute">{wedding?.date ? formatDate(wedding.date) : ''}</p>
           </div>
           <p className="text-right text-xs font-semibold tabular-nums text-ink">
@@ -2259,8 +2397,8 @@ export default function FloorPlanScreen({
                     const isCurrent = rm.id === activeRoomId
                     const isRenaming = renamingRoomId === rm.id
                     const isConfirmDeleting = confirmDeleteRoomId === rm.id
-                    const rTableCount = allTables.filter((t) => (t.roomId || DEFAULT_ROOM_ID) === rm.id).length
-                    const rChairCount = allChairs.filter((c) => (c.roomId || DEFAULT_ROOM_ID) === rm.id).length
+                    const rTableCount = allTables.filter((t) => t.roomId === rm.id).length
+                    const rChairCount = allChairs.filter((c) => c.roomId === rm.id).length
 
                     if (isRenaming) {
                       return (
@@ -2309,7 +2447,7 @@ export default function FloorPlanScreen({
                                 setConfirmDeleteRoomId(null)
                                 await pushUndoSnapshot()
                                 const nextId = await deleteFloorRoom(rm.id)
-                                setSelectedRoomId(nextId)
+                                setSelectedRoomId(nextId ?? '')
                                 setSelectedKeys(new Set())
                               }}
                               className="rounded-lg bg-warn-text px-2 py-1 text-[11px] text-white"
@@ -2392,7 +2530,7 @@ export default function FloorPlanScreen({
                       await pushUndoSnapshot()
                       const id = await addFloorRoom(newRoomNameDraft.trim() || undefined)
                       setNewRoomNameDraft('')
-                      setSelectedRoomId(id)
+                      setSelectedRoomId(id ?? '')
                       setSelectedKeys(new Set())
                       setRoomMenuOpen(false)
                     }}
@@ -2579,8 +2717,8 @@ export default function FloorPlanScreen({
                 <button
                   type="button"
                   onClick={async () => {
-                    if (!seatedTrackingEnabled) await setSeatedTrackingEnabled(true)
-                    await markAllArrivedGuestsSeated()
+                    if (!seatedTrackingEnabled && eventId) await setSeatedTracking({ eventId, tenantId: '' }, true)
+                    await markAllArrivedGuestsSeated({ chairs: allChairs, guests, tables: allTables }, stats.arrivedByGuest)
                     setOverflowOpen(false)
                     flashCanvasFeedback('Semua tamu hadir ditandai Sudah Duduk')
                   }}
@@ -2596,7 +2734,9 @@ export default function FloorPlanScreen({
                   type="button"
                   role="switch"
                   aria-checked={seatedTrackingEnabled}
-                  onClick={() => void setSeatedTrackingEnabled(!seatedTrackingEnabled)}
+                  onClick={() => {
+                    if (eventId) void setSeatedTracking({ eventId, tenantId: '' }, !seatedTrackingEnabled)
+                  }}
                   className={`min-h-[32px] rounded-xl px-3 text-xs font-bold ${
                     seatedTrackingEnabled ? 'bg-primary-solid text-white' : 'bg-subtle text-mute'
                   }`}
@@ -2828,6 +2968,8 @@ export default function FloorPlanScreen({
           selectedTableChairs={selectedTable ? (tableMetrics.get(selectedTable.id)?.chairs ?? []) : []}
           selectedChair={selectedChair}
           selectedChairGuest={selectedChairGuest}
+          selectedChairSlotIdx={selectedChairSlotIdx}
+          onSelectChairSlot={setSelectedChairSlotIdx}
           allChairsById={allChairsById}
           allGuests={guests}
           arrivedByGuest={stats.arrivedByGuest}
@@ -2844,6 +2986,7 @@ export default function FloorPlanScreen({
           onSelectChair={(cid) => {
             const ch = allChairsById.get(cid)
             if (ch?.roomId && ch.roomId !== activeRoomId) setSelectedRoomId(ch.roomId)
+            setSelectedChairSlotIdx(null)
             setSelectedKeys(new Set<SelectionKey>([`chair:${cid}`]))
           }}
           onSelectParentTable={(tid) => setSelectedKeys(new Set<SelectionKey>([`table:${tid}`]))}
@@ -3094,30 +3237,50 @@ export default function FloorPlanScreen({
           {resolvedChairs.map(({ chair, x, y, w, h, rot }) => {
             const key: SelectionKey = `chair:${chair.id}`
             const owner = chair.guestId ? guestById.get(chair.guestId) : undefined
-            const arrivedCount = owner ? (stats.arrivedByGuest.get(owner.id) ?? 0) : 0
             const seatMeta = partySeatMetaByChair.get(chair.id)
+            const isSofaChair = chair.kind === 'sofa' || (chair.seatCount ?? 1) >= 2
+            const rawSlots = getChairSlots(chair, owner?.peopleInvited)
 
-            let visualState: ChairVisualState = !pantauMode ? 'blueprint' : 'empty'
-            if (pantauMode && owner) {
-              if (owner.attendanceStatus === 'tidak_hadir') {
-                visualState = 'absent_red'
-              } else if (chair.seatedState === 'duduk') {
-                visualState = 'seated_duduk'
-              } else if (chair.seatedState === 'sedang_pergi') {
-                visualState = 'seated_pergi'
-              } else if (arrivedCount > 0 || owner.attendanceStatus === 'hadir') {
-                visualState = 'arrived_unseated'
-              } else {
-                visualState = 'assigned'
-              }
+            let slotVisuals: ChairSlotVisual[] | undefined
+            if (isSofaChair) {
+              slotVisuals = rawSlots.map((sl, idx) => {
+                const sg = sl.guestId ? guestById.get(sl.guestId) : undefined
+                const vs: ChairVisualState = !pantauMode
+                  ? 'blueprint'
+                  : sg
+                    ? (slotStateMap.get(`${chair.id}:${idx}`) ?? 'assigned')
+                    : 'empty'
+                const sgMeta = sg ? sg.chairIds.filter((cid) => allChairsById.has(cid)) : []
+                return {
+                  slotIndex: idx,
+                  visualState: vs,
+                  guest: sg,
+                  groupSwatch:
+                    showPartyRelations && sg && sgMeta.length > 1 && vs !== 'absent_red'
+                      ? partyGroupColor(sg.id)
+                      : null,
+                  partySeatIndex: sgMeta.length > 1 ? sgMeta.indexOf(chair.id) + 1 : undefined,
+                  partySeatTotal: sgMeta.length > 1 ? sgMeta.length : undefined,
+                }
+              })
             }
+
+            const visualState: ChairVisualState = !pantauMode
+              ? 'blueprint'
+              : owner
+                ? (slotStateMap.get(`${chair.id}:0`) ?? 'assigned')
+                : 'empty'
 
             const isMatched = matchingChairIds ? matchingChairIds.has(chair.id) : false
             const isDimmed = matchingChairIds ? !isMatched : false
             const individuallySelected = selectedKeys.has(key)
             const parentTableSelected = Boolean(chair.tableId && selectedKeys.has(`table:${chair.tableId}`))
             const partyGroupHighlighted = Boolean(
-              pantauMode && owner && activePartyGuestId === owner.id && (seatMeta?.total ?? 0) > 1,
+              pantauMode &&
+                activePartyGuestId &&
+                rawSlots.some((s) => s.guestId === activePartyGuestId) &&
+                ((guestById.get(activePartyGuestId)?.chairIds.length ?? 0) > 1 ||
+                  (seatMeta?.total ?? 0) > 1),
             )
 
             let chairDropHighlight: ChairDropHighlight = null
@@ -3139,6 +3302,8 @@ export default function FloorPlanScreen({
                 rotation={rot}
                 visualState={visualState}
                 guest={owner}
+                slotVisuals={slotVisuals}
+                activeSlotIndex={individuallySelected ? selectedChairSlotIdx : null}
                 showPartyRelations={showPartyRelations}
                 partySeatIndex={seatMeta?.index}
                 partySeatTotal={seatMeta?.total}
@@ -3155,12 +3320,17 @@ export default function FloorPlanScreen({
                 onHoverPartyGuest={setHoveredPartyGuestId}
                 onRotateStart={startRotateNode(key)}
                 onResizeStart={(dir, ev) => startResizeNode(key)(dir, ev)}
+                onSlotClick={(slotIdx) => {
+                  setSelectedChairSlotIdx(slotIdx)
+                }}
                 onClick={(e) => {
                   e.stopPropagation()
                   if (suppressClickRef.current) return
+                  if (!isSofaChair) setSelectedChairSlotIdx(null)
                   void handleChairClick(chair)
                 }}
                 onSelectIndividual={() => {
+                  setSelectedChairSlotIdx(null)
                   setSelectedKeys(new Set<SelectionKey>([key]))
                 }}
               />

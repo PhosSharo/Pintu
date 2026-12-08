@@ -1,18 +1,14 @@
 import { useMemo, useRef, useState } from 'react'
 import { Armchair, Check, Crown, GripVertical, Layers, MapPin, MousePointerClick, Plus, Search, X } from 'lucide-react'
-import {
-  DEFAULT_ROOM_ID,
-  setChairSeatedState,
-  setSeatedTrackingEnabled,
-  type Chair,
-  type FloorRoom,
-  type Guest,
-  type SeatTable,
-} from '../../data/repository'
+import { type Chair, type Guest, type Room, type SeatTable } from '../../data/repository'
+import { markChairSeated } from '../../data/actions'
+import { getChairSlots } from '../../data/geometry'
 import { fullName, matchesQuery } from '../../lib/guests'
 
 export interface DraggingGuestState {
   guest: Guest
+  fromChairId?: string
+  fromSlotIndex?: number
   clientX: number
   clientY: number
   target:
@@ -38,7 +34,7 @@ export default function UnassignedGuestDrawer({
   chairs = [],
   tables = [],
   rooms = [],
-  activeRoomId = DEFAULT_ROOM_ID,
+  activeRoomId = '',
   onSelectRoom,
   arrivedByGuest,
   seatedTrackingEnabled,
@@ -50,12 +46,13 @@ export default function UnassignedGuestDrawer({
   onStartTapPlaceGuest,
   activePlacingGuestId,
   onFocusGuestSeat,
+  onEnableSeatedTracking,
 }: {
   open: boolean
   allGuests: Guest[]
   chairs: Chair[]
   tables: SeatTable[]
-  rooms?: FloorRoom[]
+  rooms?: Room[]
   activeRoomId?: string
   onSelectRoom?: (roomId: string) => void
   arrivedByGuest: Map<string, number>
@@ -68,7 +65,9 @@ export default function UnassignedGuestDrawer({
   onStartTapPlaceGuest?: (guest: Guest) => void
   activePlacingGuestId?: string | null
   onFocusGuestSeat: (guest: Guest) => void
+  onEnableSeatedTracking?: () => void
 }) {
+  const firstRoomId = rooms[0]?.id ?? ''
   const safeArrivedMap = useMemo(() => arrivedByGuest ?? new Map<string, number>(), [arrivedByGuest])
   const [tab, setTab] = useState<DrawerTab>('hadir_blm_duduk')
   const [query, setQuery] = useState('')
@@ -92,10 +91,14 @@ export default function UnassignedGuestDrawer({
   const chairsByGuest = useMemo(() => {
     const m = new Map<string, Chair[]>()
     for (const c of chairs) {
-      if (!c.guestId) continue
-      const list = m.get(c.guestId)
-      if (list) list.push(c)
-      else m.set(c.guestId, [c])
+      const seen = new Set<string>()
+      for (const s of getChairSlots(c)) {
+        if (!s.guestId || seen.has(s.guestId)) continue
+        seen.add(s.guestId)
+        const list = m.get(s.guestId)
+        if (list) list.push(c)
+        else m.set(s.guestId, [c])
+      }
     }
     return m
   }, [chairs])
@@ -104,11 +107,11 @@ export default function UnassignedGuestDrawer({
     () => (g: Guest): string | null => {
       const myChairs = chairsByGuest.get(g.id) ?? []
       if (myChairs.length > 0) {
-        return myChairs[0].roomId || DEFAULT_ROOM_ID
+        return myChairs[0].roomId ?? firstRoomId
       }
       if (g.tableId) {
         const tb = tableById.get(g.tableId)
-        if (tb) return tb.roomId || DEFAULT_ROOM_ID
+        if (tb) return tb.roomId ?? firstRoomId
       }
       return null
     },
@@ -126,7 +129,9 @@ export default function UnassignedGuestDrawer({
       const arrived = isAbsent ? 0 : (safeArrivedMap.get(g.id) ?? 0)
       const myChairs = chairsByGuest.get(g.id) ?? []
       const hasSeat = myChairs.length > 0 || Boolean(g.tableId)
-      const isSeatedDuduk = myChairs.some((c) => c.seatedState === 'duduk')
+      const isSeatedDuduk = myChairs.some((c) =>
+        getChairSlots(c).some((s) => s.guestId === g.id && s.seatedState === 'duduk'),
+      )
 
       if (!hasSeat && !isAbsent) {
         unass.push(g)
@@ -134,8 +139,8 @@ export default function UnassignedGuestDrawer({
       } else if (hasSeat) {
         if (effectiveRoomFilter !== 'all') {
           const matchesRoom =
-            myChairs.some((c) => (c.roomId || DEFAULT_ROOM_ID) === effectiveRoomFilter) ||
-            (g.tableId ? (tableById.get(g.tableId)?.roomId || DEFAULT_ROOM_ID) === effectiveRoomFilter : false)
+            myChairs.some((c) => (c.roomId ?? firstRoomId) === effectiveRoomFilter) ||
+            (g.tableId ? (tableById.get(g.tableId)?.roomId ?? firstRoomId) === effectiveRoomFilter : false)
           if (!matchesRoom) continue
         }
         ass.push(g)
@@ -221,12 +226,26 @@ export default function UnassignedGuestDrawer({
     const arrived = isAbsent ? 0 : (safeArrivedMap.get(g.id) ?? 0)
     const myChairs = chairsByGuest.get(g.id) ?? []
     const tName = g.tableId ? tableNameById.get(g.tableId) : undefined
+    const tableNames = Array.from(
+      new Set([
+        ...(tName ? [tName] : []),
+        ...myChairs
+          .map((c) => (c.tableId ? tableNameById.get(c.tableId) : undefined))
+          .filter((n): n is string => Boolean(n)),
+      ]),
+    )
+    const looseLabels = myChairs.filter((c) => !c.tableId).map((c) => c.label)
     const seatLabel =
-      tName && myChairs.length > 0
-        ? `${tName} · ${myChairs.map((c) => c.label).join(', ')}`
-        : tName ?? (myChairs.length > 0 ? myChairs.map((c) => c.label).join(', ') : null)
-    const isDuduk = myChairs.some((c) => c.seatedState === 'duduk')
-    const isPergi = !isDuduk && myChairs.some((c) => c.seatedState === 'sedang_pergi')
+      tableNames.length > 0
+        ? looseLabels.length > 0
+          ? `${tableNames.join(', ')} · ${looseLabels.join(', ')}`
+          : tableNames.join(', ')
+        : looseLabels.length > 0
+          ? looseLabels.join(', ')
+          : null
+    const mySlots = myChairs.flatMap((c) => getChairSlots(c).filter((s) => s.guestId === g.id))
+    const isDuduk = mySlots.some((s) => s.seatedState === 'duduk')
+    const isPergi = !isDuduk && mySlots.some((s) => s.seatedState === 'sedang_pergi')
 
     return (
       <div
@@ -269,7 +288,7 @@ export default function UnassignedGuestDrawer({
         >
           <div className="flex items-center gap-1.5">
             <p className="truncate text-xs font-extrabold text-ink">{fullName(g)}</p>
-            {g.tier === 'VIP' && (
+            {g.isVip && (
               <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-vip-bg px-1.5 text-[9px] font-bold text-vip-text">
                 <Crown size={9} aria-hidden /> VIP
               </span>
@@ -313,9 +332,14 @@ export default function UnassignedGuestDrawer({
             onPointerDown={(e) => e.stopPropagation()}
             onClick={async (e) => {
               e.stopPropagation()
-              if (!seatedTrackingEnabled) await setSeatedTrackingEnabled(true)
+              if (!seatedTrackingEnabled) onEnableSeatedTracking?.()
               for (const ch of myChairs) {
-                await setChairSeatedState(ch.id, 'duduk')
+                const slots = getChairSlots(ch)
+                for (let idx = 0; idx < slots.length; idx++) {
+                  if (slots[idx].guestId === g.id) {
+                    await markChairSeated(ch.id, 'duduk', idx)
+                  }
+                }
               }
             }}
             title="Tandai sudah duduk di kursinya"

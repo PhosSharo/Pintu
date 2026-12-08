@@ -1,253 +1,672 @@
-import { useEffect, useRef, useState } from 'react'
-import { Check, Download, Lock, FileSpreadsheet, Palette, Pencil, Plus, RotateCcw, Sparkles, Trash2, Upload, X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import {
+  Check,
+  ChevronsUp,
+  ChevronDown,
+  Download,
+  FileSpreadsheet,
+  KeyRound,
+  Pencil,
+  Plus,
+  Printer,
+  Trash2,
+  X,
+} from 'lucide-react'
 import {
   addCategory,
   deleteCategory,
-  downloadAttendanceCsv,
-  downloadBackupJson,
-  getLastBackupAt,
-  loadDemoData,
-  renameCategory,
-  resetAllData,
-  restoreFromJsonText,
-  updateWedding,
-  useWedding,
+  reassignCategoryGuests,
+  reorderCategories,
+  updateCategory,
+  updateEvent,
+  useCategories,
+  useEvent,
+  useEventId,
+  useEventSnapshot,
+  useGuests,
+  CATEGORY_PALETTE,
+  EVENT_TYPE_PRESETS,
+  type EventType,
+  type GuestCategory,
 } from '../data/repository'
-import { ConfirmDialog, useToast } from '../components/ui'
-import { logoutStaff } from '../lib/auth'
+import { useCan } from '../lib/permissions'
+import { usePairedDevice } from '../data/device'
+import { unpairDevice } from '../lib/pairing'
+import { signOut, fetchTenantInfo } from '../lib/session'
+import { formatDate } from '../lib/guests'
+import { ConfirmDialog, Modal, useToast } from '../components/ui'
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
     <section className="card p-6">
       <h2 className="font-display text-2xl font-semibold">{title}</h2>
-      {hint && <p className="mb-4 mt-1 text-base text-mute">{hint}</p>}
-      {!hint && <div className="mb-4" />}
+      {hint ? <p className="mb-4 mt-1 text-base text-mute">{hint}</p> : <div className="mb-4" />}
       {children}
     </section>
   )
 }
 
+/**
+ * Pengaturan acara: identitas acara, kategori tamu (kini data per-acara dengan
+ * warna terkurasi), ekspor laporan, dan pemasangan perangkat.
+ */
 export default function Settings() {
-  const wedding = useWedding()
+  const event = useEvent()
+  const eventId = useEventId()
+  const paired = usePairedDevice()
   const toast = useToast()
-  const fileRef = useRef<HTMLInputElement>(null)
+  const canManageEvent = useCan('manage_event')
+  const tenantInfo = useTenantInfo()
 
   const [name, setName] = useState('')
   const [date, setDate] = useState('')
-  const [newCat, setNewCat] = useState('')
-  const [renaming, setRenaming] = useState<{ from: string; to: string } | null>(null)
-  const [delCat, setDelCat] = useState<string | null>(null)
-  const [pendingRestore, setPendingRestore] = useState<string | null>(null)
-  const [confirmDemo, setConfirmDemo] = useState(false)
-  const [confirmReset, setConfirmReset] = useState(false)
-  const [lastBackup, setLastBackup] = useState(getLastBackupAt)
+  const [type, setType] = useState<EventType>('pernikahan')
+  const [busy, setBusy] = useState(false)
+
+  const [unpairOpen, setUnpairOpen] = useState(false)
+  const [signOutOpen, setSignOutOpen] = useState(false)
 
   useEffect(() => {
-    if (wedding) {
-      setName(wedding.name)
-      setDate(wedding.date)
-    }
-  }, [wedding?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!event) return
+    setName(event.name)
+    setDate(event.date ?? '')
+    setType(event.type)
+  }, [event?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!wedding) return null
-  const dirty = name.trim() !== wedding.name || date !== wedding.date
+  if (!event) return null
+  const dirty = name.trim() !== event.name || (date || null) !== (event.date ?? null) || type !== event.type
 
-  const onRestoreFile = async (f?: File) => {
-    if (!f) return
-    setPendingRestore(await f.text())
-    if (fileRef.current) fileRef.current.value = ''
+  const save = async () => {
+    if (!eventId || busy) return
+    setBusy(true)
+    const res = await updateEvent(eventId, { name: name.trim() || event.name, date: date || null, type })
+    setBusy(false)
+    toast(res.ok ? 'Pengaturan acara disimpan' : res.message)
   }
 
   return (
     <div className="mx-auto h-full max-w-5xl space-y-4 overflow-y-auto pb-6">
-      <div className="grid grid-cols-2 gap-4">
-        <Section title="Data Pernikahan">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Section title="Identitas Acara">
           <form
             className="space-y-4"
-            onSubmit={async (e) => {
+            onSubmit={(e) => {
               e.preventDefault()
-              await updateWedding({ name: name.trim() || wedding.name, date })
-              toast('Data pernikahan disimpan')
+              void save()
             }}
           >
             <div>
-              <label className="label" htmlFor="s-name">Nama Pernikahan</label>
-              <input id="s-name" name="nama-pernikahan" autoComplete="off" className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Pernikahan Shefa & Adel" />
+              <label className="label" htmlFor="s-name">
+                Nama Acara
+              </label>
+              <input
+                id="s-name"
+                name="nama-acara"
+                autoComplete="off"
+                className="field"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Contoh: Resepsi Keluarga Aruna & Bagas"
+                disabled={!canManageEvent}
+              />
             </div>
             <div>
-              <label className="label" htmlFor="s-date">Tanggal Acara</label>
-              <input id="s-date" type="date" className="field" value={date} onChange={(e) => setDate(e.target.value)} />
+              <label className="label" htmlFor="s-date">
+                Tanggal Acara
+              </label>
+              <input
+                id="s-date"
+                type="date"
+                className="field"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                disabled={!canManageEvent}
+              />
             </div>
-            <button className="btn-primary" disabled={!dirty}>
-              <Check size={20} /> Simpan
-            </button>
-          </form>
-        </Section>
-
-        <Section title="Daftar Kategori Tamu" hint="Dipakai sebagai pilihan cepat saat menambah tamu.">
-          <form
-            className="mb-3 flex gap-2"
-            onSubmit={async (e) => {
-              e.preventDefault()
-              await addCategory(newCat)
-              setNewCat('')
-            }}
-          >
-            <input className="field" value={newCat} onChange={(e) => setNewCat(e.target.value)} placeholder="Kategori baru, contoh: Alumni SMA" aria-label="Nama kategori baru" />
-            <button className="btn-primary shrink-0" disabled={!newCat.trim()}>
-              <Plus size={20} /> Tambah
-            </button>
-          </form>
-          <ul className="max-h-64 space-y-2 overflow-y-auto">
-            {wedding.customCategories.map((c) =>
-              renaming?.from === c ? (
-                <li key={c} className="flex gap-2">
-                  <input
-                    className="field"
-                    autoFocus
-                    value={renaming.to}
-                    onChange={(e) => setRenaming({ from: c, to: e.target.value })}
-                    onKeyDown={async (e) => {
-                      if (e.key === 'Enter') {
-                        await renameCategory(c, renaming.to)
-                        setRenaming(null)
-                      }
-                    }}
-                    aria-label={`Nama baru untuk ${c}`}
-                  />
+            <div>
+              <span className="label">Jenis Acara</span>
+              <div className="grid grid-cols-2 gap-2" role="group" aria-label="Jenis acara">
+                {(Object.keys(EVENT_TYPE_PRESETS) as EventType[]).map((t) => (
                   <button
-                    className="btn-primary !px-4"
-                    onClick={async () => {
-                      await renameCategory(c, renaming.to)
-                      setRenaming(null)
-                    }}
-                    aria-label="Simpan nama"
+                    key={t}
+                    type="button"
+                    aria-pressed={type === t}
+                    disabled={!canManageEvent}
+                    onClick={() => setType(t)}
+                    className={`min-h-[48px] rounded-xl border px-3 text-sm font-bold transition-colors disabled:opacity-50 ${
+                      type === t
+                        ? 'border-primary-solid bg-primary-solid text-white'
+                        : 'border-line bg-surface text-ink hover:bg-subtle'
+                    }`}
                   >
-                    <Check size={20} />
+                    {EVENT_TYPE_PRESETS[t].label}
                   </button>
-                  <button className="btn-soft !px-4" onClick={() => setRenaming(null)} aria-label="Batal ubah nama">
-                    <X size={20} />
-                  </button>
-                </li>
-              ) : (
-                <li key={c} className="flex min-h-[52px] items-center gap-2 rounded-xl border border-line px-4 py-1.5">
-                  <span className="flex-1 text-base font-semibold">{c}</span>
-                  <button className="btn-soft !min-h-[44px] !px-3" onClick={() => setRenaming({ from: c, to: c })} aria-label={`Ubah nama ${c}`}>
-                    <Pencil size={18} /> Ubah
-                  </button>
-                  <button className="btn-danger !min-h-[44px] !px-3" onClick={() => setDelCat(c)} aria-label={`Hapus ${c}`}>
-                    <Trash2 size={18} /> Hapus
-                  </button>
-                </li>
-              ),
+                ))}
+              </div>
+              <p className="mt-1.5 text-xs text-mute">{EVENT_TYPE_PRESETS[type].hint}</p>
+            </div>
+
+            {canManageEvent && (
+              <button className="btn-primary" disabled={!dirty || busy}>
+                <Check size={20} /> {busy ? 'Menyimpan…' : 'Simpan'}
+              </button>
             )}
-            {wedding.customCategories.length === 0 && <li className="text-base text-mute">Belum ada kategori.</li>}
-          </ul>
+            {!canManageEvent && (
+              <p className="rounded-xl bg-subtle px-3.5 py-2.5 text-sm text-mute">
+                Hanya Admin yang dapat mengubah konfigurasi acara. Hubungi Admin bila perlu perubahan.
+              </p>
+            )}
+          </form>
+
+          {tenantInfo && (
+            <dl className="mt-5 grid grid-cols-2 gap-3 rounded-xl bg-subtle px-4 py-3 text-sm">
+              <div>
+                <dt className="text-xs font-semibold text-mute">Layanan</dt>
+                <dd className="font-bold text-ink">{tenantInfo.name}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold text-mute">Masa aktif</dt>
+                <dd className="font-bold text-ink">
+                  {tenantInfo.validUntil ? formatDate(tenantInfo.validUntil.slice(0, 10)) : 'Tanpa batas'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold text-mute">Kuota acara</dt>
+                <dd className="font-bold text-ink">{tenantInfo.maxEvents} acara</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold text-mute">Status akun</dt>
+                <dd className={`font-bold ${tenantInfo.status === 'active' ? 'text-primary-text' : 'text-absent-text'}`}>
+                  {tenantInfo.status === 'active' ? 'Aktif' : 'Ditangguhkan'}
+                </dd>
+              </div>
+            </dl>
+          )}
+        </Section>
+
+        <CategoryManager />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <ReportTiles />
+
+        <Section
+          title="Perangkat & Sesi"
+          hint="Tablet yang sudah dipasangkan tidak dapat membuka panel admin sampai dipasangkan ulang oleh Admin."
+        >
+          <div className="space-y-3">
+            <div className="rounded-xl border border-line bg-canvas px-4 py-3">
+              <p className="text-xs font-semibold text-mute">Perangkat terpasang</p>
+              <p className="text-base font-bold text-ink">{paired?.eventName ?? event.name}</p>
+              <p className="mt-0.5 font-mono text-[11px] text-mute">{paired?.eventId ?? event.id}</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn-soft" onClick={() => setUnpairOpen(true)}>
+                <KeyRound size={19} aria-hidden /> Lepas perangkat
+              </button>
+              <button type="button" className="btn-danger" onClick={() => setSignOutOpen(true)}>
+                <X size={19} aria-hidden /> Keluar dari akun
+              </button>
+            </div>
+          </div>
         </Section>
       </div>
 
-      <div className="grid grid-cols-2 gap-4">
-        <Section title="Cadangan & Pulihkan (JSON)" hint="Simpan salinan seluruh data ke berkas, atau pulihkan dari salinan sebelumnya. Disarankan sebelum hari acara.">
-          <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => onRestoreFile(e.target.files?.[0])} />
-          <div className="flex flex-wrap gap-3">
-            <button className="btn-tint" onClick={() => downloadBackupJson().then(() => { setLastBackup(getLastBackupAt()); toast('Cadangan diunduh') })}>
-              <Download size={20} /> Unduh Cadangan
-            </button>
-            <button className="btn-soft" onClick={() => fileRef.current?.click()}>
-              <Upload size={20} /> Pulihkan dari Berkas
-            </button>
-          </div>
-          <p className={`mt-4 rounded-xl px-4 py-2.5 text-base font-semibold ${lastBackup ? 'bg-primary-bg text-primary-text' : 'bg-warn-bg text-warn-text'}`}>
-            {lastBackup
-              ? `Cadangan terakhir: ${new Date(lastBackup).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}`
-              : 'Belum pernah mencadangkan data di tablet ini.'}
-          </p>
-        </Section>
-
-        <Section title="Ekspor Kehadiran (CSV)" hint="Daftar semua tamu, meja, jumlah undangan, total hadir, waktu hadir pertama, status walk-in, dan catatan. Dapat dibuka di Excel.">
-          <button className="btn-tint" onClick={() => downloadAttendanceCsv().then(() => toast('Berkas CSV diunduh'))}>
-            <FileSpreadsheet size={20} /> Unduh CSV Kehadiran
-          </button>
-        </Section>
-      </div>
-
-      <div className="grid grid-cols-2 gap-4">
-        <Section title="Data Contoh" hint="Muat 25 tamu dan 5 meja contoh untuk mencoba aplikasi. Data yang ada akan diganti.">
-          <div className="flex flex-wrap gap-3">
-            <button className="btn-tint" onClick={() => setConfirmDemo(true)}>
-              <Sparkles size={20} /> Muat Data Contoh Pernikahan
-            </button>
-            <button className="btn-danger" onClick={() => setConfirmReset(true)}>
-              <RotateCcw size={20} /> Reset Semua Data
-            </button>
-          </div>
-        </Section>
-
-        <Section title="Mengganti Warna Tema">
-          <div className="flex gap-3 text-base">
-            <Palette className="mt-0.5 shrink-0 text-mute" size={22} />
-            <p className="text-mute">
-              Semua warna diatur lewat variabel di bagian atas berkas <code className="rounded bg-subtle px-1.5 py-0.5 font-semibold text-ink">src/index.css</code>. Ubah beberapa nilai di sana, lalu bangun ulang aplikasi. Contoh palet lain tersedia di komentar berkas tersebut.
-            </p>
-          </div>
-        </Section>
-      </div>
-
-      <Section title="Kunci Layar Petugas" hint="Keluar dari sesi petugas aktif dan kembali ke layar PIN. Semua data tamu, kursi, dan kehadiran tetap tersimpan.">
-        <button className="btn-soft" onClick={logoutStaff}>
-          <Lock size={20} aria-hidden /> Kunci Layar / Keluar
-        </button>
-      </Section>
-
-      {delCat && (
+      {unpairOpen && (
         <ConfirmDialog
-          title="Hapus kategori?"
-          confirmLabel="Ya, Hapus Kategori"
-          message={`Kategori "${delCat}" dihapus dari daftar. Tamu yang memakainya menjadi tanpa kategori.`}
-          onClose={() => setDelCat(null)}
-          onConfirm={() => deleteCategory(delCat)}
+          title="Lepas perangkat ini?"
+          confirmLabel="Ya, Lepas Perangkat"
+          message="Tablet ini tidak lagi membuka acara secara otomatis dan harus dipasangkan ulang dengan kode admin."
+          onClose={() => setUnpairOpen(false)}
+          onConfirm={() => unpairDevice()}
         />
       )}
-      {pendingRestore !== null && (
+
+      {signOutOpen && (
         <ConfirmDialog
-          title="Pulihkan dari cadangan?"
-          confirmLabel="Ya, Timpa Data Saya"
-          message="Seluruh data saat ini (tamu, meja, dan kehadiran) akan DIGANTI dengan isi berkas cadangan. Tindakan ini tidak bisa dibatalkan."
-          onClose={() => setPendingRestore(null)}
-          onConfirm={async () => {
-            try {
-              await restoreFromJsonText(pendingRestore)
-              toast('Data berhasil dipulihkan')
-            } catch (e) {
-              window.alert(e instanceof Error ? e.message : 'Gagal memulihkan data.')
-            }
-          }}
-        />
-      )}
-      {confirmDemo && (
-        <ConfirmDialog
-          title="Muat data contoh?"
-          confirmLabel="Ya, Muat Data Contoh"
-          message="Seluruh tamu, meja, dan catatan kehadiran saat ini akan diganti dengan data contoh."
-          onClose={() => setConfirmDemo(false)}
-          onConfirm={async () => {
-            await loadDemoData()
-            toast('Data contoh dimuat')
-          }}
-        />
-      )}
-      {confirmReset && (
-        <ConfirmDialog
-          title="Reset semua data?"
-          confirmLabel="Ya, Hapus Semuanya"
-          message="Semua tamu, meja, dan catatan kehadiran akan dihapus permanen. Unduh cadangan dulu bila masih diperlukan."
-          onClose={() => setConfirmReset(false)}
-          onConfirm={async () => {
-            await resetAllData()
-            toast('Semua data direset')
-          }}
+          title="Keluar dari akun?"
+          confirmLabel="Ya, Keluar"
+          message="Anda perlu masuk kembali dengan email dan kata sandi untuk mengelola acara."
+          onClose={() => setSignOutOpen(false)}
+          onConfirm={() => signOut()}
         />
       )}
     </div>
+  )
+}
+
+function useTenantInfo() {
+  const [info, setInfo] = useState<Awaited<ReturnType<typeof fetchTenantInfo>>>(null)
+  const canManageEvent = useCan('manage_event')
+  useEffect(() => {
+    if (!canManageEvent) return
+    void fetchTenantInfo().then(setInfo)
+  }, [canManageEvent])
+  return info
+}
+
+/* ------------------------------ Kategori tamu ------------------------------ */
+
+function CategoryManager() {
+  const categories = useCategories()
+  const guests = useGuests()
+  const eventId = useEventId()
+  const toast = useToast()
+  const canManageEvent = useCan('manage_event')
+
+  const [newName, setNewName] = useState('')
+  const [newColor, setNewColor] = useState<string>(CATEGORY_PALETTE[0].value)
+  const [editing, setEditing] = useState<GuestCategory | null>(null)
+  const [deleting, setDeleting] = useState<GuestCategory | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const usage = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const g of guests) {
+      if (!g.categoryId) continue
+      map.set(g.categoryId, (map.get(g.categoryId) ?? 0) + 1)
+    }
+    return map
+  }, [guests])
+
+  const move = async (index: number, direction: -1 | 1) => {
+    const target = index + direction
+    if (target < 0 || target >= categories.length) return
+    const next = categories.slice()
+    const [item] = next.splice(index, 1)
+    next.splice(target, 0, item)
+    const res = await reorderCategories(next.map((c, order) => ({ id: c.id, sortOrder: order })))
+    if (!res.ok) toast(res.message)
+  }
+
+  return (
+    <Section
+      title="Kategori Tamu"
+      hint="Kategori kini milik acara ini. Merah tidak tersedia karena khusus untuk status Tidak Hadir."
+    >
+      {canManageEvent && (
+        <form
+          className="mb-4 space-y-2.5"
+          onSubmit={async (e) => {
+            e.preventDefault()
+            if (!eventId || !newName.trim()) return
+            setError(null)
+            const res = await addCategory(eventId, newName, newColor)
+            if (!res.ok) {
+              setError(res.message)
+              return
+            }
+            setNewName('')
+            toast('Kategori ditambahkan')
+          }}
+        >
+          <div className="flex gap-2">
+            <input
+              className="field"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Kategori baru, contoh: Alumni SMA"
+              aria-label="Nama kategori baru"
+            />
+            <button className="btn-primary shrink-0" disabled={!newName.trim()}>
+              <Plus size={20} /> Tambah
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Warna kategori baru">
+            {CATEGORY_PALETTE.map((color) => (
+              <button
+                key={color.value}
+                type="button"
+                aria-pressed={newColor === color.value}
+                aria-label={color.label}
+                title={color.label}
+                onClick={() => setNewColor(color.value)}
+                className={`flex h-9 w-9 items-center justify-center rounded-full border-2 transition-transform ${
+                  newColor === color.value ? 'scale-110 border-ink' : 'border-transparent'
+                }`}
+                style={{ backgroundColor: color.value }}
+              >
+                {newColor === color.value && <Check size={16} className="text-white" aria-hidden />}
+              </button>
+            ))}
+          </div>
+          {error && <p className="text-sm font-semibold text-warn-text">{error}</p>}
+        </form>
+      )}
+
+      <ul className="max-h-80 space-y-2 overflow-y-auto">
+        {categories.map((c, index) => (
+          <li key={c.id} className="flex min-h-[52px] items-center gap-2 rounded-xl border border-line px-3 py-1.5">
+            <span className="h-5 w-5 shrink-0 rounded-full border border-black/10" style={{ backgroundColor: c.color }} aria-hidden />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-bold text-ink">{c.name}</p>
+              <p className="text-[11px] text-mute tabular-nums">
+                {usage.get(c.id) ?? 0} tamu{c.isVip ? ' · VIP' : ''}
+              </p>
+            </div>
+            {canManageEvent && (
+              <>
+                <button
+                  type="button"
+                  aria-label={`Naikkan ${c.name}`}
+                  disabled={index === 0}
+                  onClick={() => void move(index, -1)}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink disabled:opacity-30"
+                >
+                  <ChevronsUp size={16} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Turunkan ${c.name}`}
+                  disabled={index === categories.length - 1}
+                  onClick={() => void move(index, 1)}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink disabled:opacity-30"
+                >
+                  <ChevronDown size={16} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditing(c)}
+                  className="btn-soft !min-h-[38px] !px-2.5 text-xs"
+                  aria-label={`Ubah ${c.name}`}
+                >
+                  <Pencil size={14} /> Ubah
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleting(c)}
+                  className="btn-danger !min-h-[38px] !px-2.5 text-xs"
+                  aria-label={`Hapus ${c.name}`}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </>
+            )}
+          </li>
+        ))}
+        {categories.length === 0 && <li className="text-base text-mute">Belum ada kategori.</li>}
+      </ul>
+
+      {editing && (
+        <CategoryEditModal
+          category={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null)
+            toast('Kategori diperbarui')
+          }}
+        />
+      )}
+
+      {deleting && (
+        <DeleteCategoryDialog
+          category={deleting}
+          usageCount={usage.get(deleting.id) ?? 0}
+          isLast={categories.length <= 1}
+          onClose={() => setDeleting(null)}
+          onDone={(msg) => {
+            setDeleting(null)
+            toast(msg)
+          }}
+        />
+      )}
+    </Section>
+  )
+}
+
+function CategoryEditModal({
+  category,
+  onClose,
+  onSaved,
+}: {
+  category: GuestCategory
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const [name, setName] = useState(category.name)
+  const [color, setColor] = useState(category.color)
+  const [error, setError] = useState<string | null>(null)
+
+  return (
+    <Modal title={`Ubah Kategori — ${category.name}`} onClose={onClose} dismissOnBackdrop={false}>
+      <form
+        className="space-y-4"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          setError(null)
+          const res = await updateCategory(category.id, { name, color })
+          if (!res.ok) {
+            setError(res.message)
+            return
+          }
+          onSaved()
+        }}
+      >
+        <div>
+          <label className="label" htmlFor="cat-name">
+            Nama Kategori
+          </label>
+          <input id="cat-name" className="field" value={name} onChange={(e) => setName(e.target.value)} required />
+        </div>
+        <div>
+          <span className="label">Warna</span>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Warna kategori">
+            {CATEGORY_PALETTE.map((c) => (
+              <button
+                key={c.value}
+                type="button"
+                aria-pressed={color === c.value}
+                aria-label={c.label}
+                title={c.label}
+                onClick={() => setColor(c.value)}
+                className={`flex h-9 w-9 items-center justify-center rounded-full border-2 transition-transform ${
+                  color === c.value ? 'scale-110 border-ink' : 'border-transparent'
+                }`}
+                style={{ backgroundColor: c.value }}
+              >
+                {color === c.value && <Check size={16} className="text-white" aria-hidden />}
+              </button>
+            ))}
+          </div>
+        </div>
+        {error && (
+          <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2 text-sm font-semibold text-warn-text">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end gap-2 border-t border-line pt-3">
+          <button type="button" className="btn-soft" onClick={onClose}>
+            Batal
+          </button>
+          <button type="submit" className="btn-primary" disabled={!name.trim()}>
+            <Check size={18} aria-hidden /> Simpan
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function DeleteCategoryDialog({
+  category,
+  usageCount,
+  isLast,
+  onClose,
+  onDone,
+}: {
+  category: GuestCategory
+  usageCount: number
+  isLast: boolean
+  onClose: () => void
+  onDone: (message: string) => void
+}) {
+  const categories = useCategories()
+  const [target, setTarget] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const others = categories.filter((c) => c.id !== category.id)
+
+  if (isLast) {
+    return (
+      <Modal title="Kategori terakhir" onClose={onClose}>
+        <p className="mb-4 rounded-xl bg-warn-bg px-4 py-3 text-base text-warn-text">
+          Minimal harus ada satu kategori tamu. Tambahkan kategori lain sebelum menghapus yang ini.
+        </p>
+        <div className="flex justify-end">
+          <button type="button" className="btn-primary" onClick={onClose}>
+            Mengerti
+          </button>
+        </div>
+      </Modal>
+    )
+  }
+
+  return (
+    <Modal title={`Hapus kategori "${category.name}"?`} onClose={onClose} dismissOnBackdrop={false}>
+      <div className="space-y-4">
+        {usageCount > 0 ? (
+          <>
+            <p className="rounded-xl bg-warn-bg px-4 py-3 text-base text-warn-text">
+              Kategori ini masih dipakai {usageCount} tamu. Pindahkan mereka ke kategori lain terlebih dahulu.
+            </p>
+            <div>
+              <label className="label" htmlFor="cat-target">
+                Pindahkan ke
+              </label>
+              <select
+                id="cat-target"
+                className="field"
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+                required
+              >
+                <option value="">Pilih kategori tujuan…</option>
+                {others.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
+        ) : (
+          <p className="text-base text-mute">
+            Kategori ini tidak dipakai tamu mana pun dan akan dihapus permanen.
+          </p>
+        )}
+
+        {error && <p className="text-sm font-semibold text-warn-text">{error}</p>}
+
+        <div className="flex justify-end gap-2 border-t border-line pt-3">
+          <button type="button" className="btn-soft" onClick={onClose}>
+            Batal
+          </button>
+          <button
+            type="button"
+            className="btn-danger"
+            disabled={busy || (usageCount > 0 && !target)}
+            onClick={async () => {
+              setBusy(true)
+              setError(null)
+              if (usageCount > 0) {
+                const moved = await reassignCategoryGuests(category.id, target)
+                if (!moved.ok) {
+                  setBusy(false)
+                  setError(moved.message)
+                  return
+                }
+              }
+              const res = await deleteCategory(category.id)
+              setBusy(false)
+              if (!res.ok) {
+                setError(res.message)
+                return
+              }
+              onDone(
+                usageCount > 0
+                  ? `Kategori ${category.name} dihapus dan ${usageCount} tamu dipindahkan`
+                  : `Kategori ${category.name} dihapus`,
+              )
+            }}
+          >
+            <Trash2 size={17} aria-hidden /> {busy ? 'Menghapus…' : 'Hapus Kategori'}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+/* -------------------------------- Laporan -------------------------------- */
+
+function ReportTiles() {
+  const { snapshot } = useEventSnapshot()
+  const event = useEvent()
+  const toast = useToast()
+
+  const exportCsv = () => {
+    if (!snapshot) return
+    const tableName = new Map(snapshot.tables.map((t) => [t.id, t.name]))
+    const chairLabel = new Map(snapshot.chairs.map((c) => [c.id, c.label]))
+    const arrivalsByGuest = new Map<string, { total: number; first: string }>()
+    for (const a of snapshot.arrivals) {
+      const cur = arrivalsByGuest.get(a.guestId) ?? { total: 0, first: a.arrivedAt }
+      cur.total += a.peopleArrived
+      if (a.arrivedAt < cur.first) cur.first = a.arrivedAt
+      arrivalsByGuest.set(a.guestId, cur)
+    }
+    const fmt = (iso: string) => new Date(iso).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })
+    const header = ['Gelar', 'Nama', 'Kategori', 'Meja', 'Kursi', 'Jumlah Undangan', 'Total Hadir', 'Waktu Hadir Pertama', 'Status', 'Walkin', 'Catatan']
+    const escape = (v: string) => `"${v.replace(/"/g, '""')}"`
+    const rows = snapshot.guests
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name, 'id'))
+      .map((g) => {
+        const arrived = arrivalsByGuest.get(g.id)
+        const status =
+          g.attendanceStatus === 'tidak_hadir' ? 'Tidak Hadir' : arrived && arrived.total > 0 ? 'Hadir' : 'Belum Hadir'
+        return [
+          g.title ?? '',
+          g.name,
+          g.category ?? '',
+          g.tableId ? tableName.get(g.tableId) ?? '' : 'Belum Ada Meja',
+          g.chairIds.map((cid) => chairLabel.get(cid) ?? cid).join(', '),
+          String(g.peopleInvited),
+          String(arrived?.total ?? 0),
+          arrived ? fmt(arrived.first) : '',
+          status,
+          g.isWalkIn ? 'Ya' : 'Tidak',
+          g.note,
+        ].map(escape).join(',')
+      })
+    const csv = '﻿' + [header.map(escape).join(','), ...rows].join('\r\n')
+    const slug = (event?.name ?? 'acara').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `kehadiran-${slug}.csv`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    toast('Berkas CSV kehadiran diunduh')
+  }
+
+  return (
+    <Section title="Laporan" hint="Unduh rekap kehadiran untuk arsip acara. Data selalu diambil langsung dari server acara.">
+      <div className="flex flex-wrap gap-3">
+        <button type="button" className="btn-tint" onClick={exportCsv}>
+          <FileSpreadsheet size={20} /> Unduh CSV Kehadiran
+        </button>
+        <button type="button" className="btn-soft" onClick={() => window.print()}>
+          <Printer size={20} /> Cetak Ringkasan
+        </button>
+      </div>
+      <p className="mt-4 flex items-start gap-2 rounded-xl bg-subtle px-4 py-3 text-sm text-mute">
+        <Download size={18} className="mt-0.5 shrink-0 text-primary-text" aria-hidden />
+        Berkas cadangan JSON tidak lagi diperlukan: data tersimpan di server dan setiap tablet selalu sinkron.
+      </p>
+    </Section>
   )
 }

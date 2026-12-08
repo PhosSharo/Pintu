@@ -11,7 +11,6 @@ import {
   Armchair,
   ArrowRightLeft,
   Building2,
-  Check,
   Circle,
   Clock,
   Copy,
@@ -28,7 +27,6 @@ import {
   Plus,
   RectangleHorizontal,
   RotateCw,
-  Send,
   Sparkles,
   Trash2,
   Unlink2,
@@ -40,30 +38,26 @@ import {
   X,
 } from 'lucide-react'
 import {
-  addChairsToExistingTable,
   assignGuest,
+  useEventId,
+  assignGuestToChairSlot,
   attachChairsToTable,
   autoLayoutTableChairs,
   detachChairsFromTable,
   moveOrSwapGuestChair,
   releaseAllGuestChairs,
-  releaseChair,
-  setChairSeatedState,
-  setSeatedTrackingEnabled,
-  submitGuestChangeRequest,
-  type AttendanceStatus,
   type AutoLayoutPreset,
   type Chair,
   type FloorBlock,
   type FloorBlockKind,
   type FloorElementType,
   type Guest,
-  type GuestChangeRequest,
-  type GuestTier,
   type SeatTable,
   type SeatedState,
   type TableShape,
 } from '../../data/repository'
+import { addChairsToTable, markChairSeated, releaseChairSeat } from '../../data/actions'
+import { getChairSlots } from '../../data/geometry'
 import { formatTime, fullName, matchesQuery } from '../../lib/guests'
 import { GuestPills, SelectDropdown, StatusPill } from '../../components/ui'
 
@@ -107,10 +101,12 @@ export default function SelectionToolbar({
   selectedTableChairs,
   selectedChair,
   selectedChairGuest,
+  selectedChairSlotIdx,
+  onSelectChairSlot,
   allChairsById,
   allGuests,
   arrivedByGuest,
-  latestRequestByGuest,
+  latestRequestByGuest: _latestRequestByGuest,
   selectedBlock,
   onToggleLockSelected,
   onAlignSelected,
@@ -120,6 +116,7 @@ export default function SelectionToolbar({
   onStartMoveGuestMode,
   onStartSeatDrag,
   onPushUndo,
+  onEnableSeatedTracking,
   onRenameTable,
   onChangeTableShape,
   onChangeTableCapacity,
@@ -150,10 +147,12 @@ export default function SelectionToolbar({
   selectedTableChairs: Chair[]
   selectedChair: Chair | null
   selectedChairGuest?: Guest
+  selectedChairSlotIdx?: number | null
+  onSelectChairSlot?: (slotIdx: number | null) => void
   allChairsById: Map<string, Chair>
   allGuests: Guest[]
   arrivedByGuest: Map<string, number>
-  latestRequestByGuest: Map<string, GuestChangeRequest>
+  latestRequestByGuest?: Map<string, never>
   selectedBlock: FloorBlock | null
   onToggleLockSelected: () => void
   onAlignSelected: (action: AlignAction) => void
@@ -161,8 +160,16 @@ export default function SelectionToolbar({
   onSelectChair: (chairId: string) => void
   onSelectParentTable?: (tableId: string) => void
   onStartMoveGuestMode?: (mode: MoveGuestScope) => void
-  onStartSeatDrag?: (guest: Guest, fromChairId: string, clientX: number, clientY: number) => void
+  onStartSeatDrag?: (
+    guest: Guest,
+    fromChairId: string,
+    clientX: number,
+    clientY: number,
+    fromSlotIndex?: number,
+  ) => void
   onPushUndo: () => Promise<void>
+  /** Mengaktifkan pelacakan duduk saat Usher menandai kursi pertama kali. */
+  onEnableSeatedTracking?: () => Promise<void>
   onRenameTable: (table: SeatTable, name: string) => void
   onChangeTableShape: (table: SeatTable, shape: TableShape) => void
   onChangeTableCapacity: (table: SeatTable, capacity: number) => void
@@ -183,20 +190,26 @@ export default function SelectionToolbar({
 }) {
   const [assignSearch, setAssignSearch] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [reqOpenForGuest, setReqOpenForGuest] = useState<string | null>(null)
-  const [reqAtt, setReqAtt] = useState<AttendanceStatus>('hadir')
-  const [reqPeople, setReqPeople] = useState(2)
-  const [reqTier, setReqTier] = useState<GuestTier>('Reguler')
-  const [reqNote, setReqNote] = useState('')
   const [inlineNotice, setInlineNotice] = useState<string | null>(null)
 
+  const eventId = useEventId() ?? ''
   const guestById = useMemo(() => new Map(allGuests.map((g) => [g.id, g])), [allGuests])
+
+  const isSelectedSofa = Boolean(
+    selectedChair && (selectedChair.kind === 'sofa' || (selectedChair.seatCount ?? 1) >= 2),
+  )
+  const selectedSofaSlots = useMemo(
+    () => (selectedChair && isSelectedSofa ? getChairSlots(selectedChair, selectedChairGuest?.peopleInvited) : []),
+    [selectedChair, isSelectedSofa, selectedChairGuest?.peopleInvited],
+  )
 
   const candidates = useMemo(() => {
     return allGuests
       .filter(
         (g) =>
-          g.id !== selectedChairGuest?.id &&
+          (isSelectedSofa
+            ? !selectedSofaSlots.every((s) => s.guestId === g.id)
+            : g.id !== selectedChairGuest?.id) &&
           g.attendanceStatus !== 'tidak_hadir' &&
           matchesQuery(g, assignSearch),
       )
@@ -209,7 +222,7 @@ export default function SelectionToolbar({
         if (aArr !== bArr) return aArr - bArr
         return a.name.localeCompare(b.name, 'id')
       })
-  }, [allGuests, selectedChairGuest?.id, assignSearch, arrivedByGuest])
+  }, [allGuests, selectedChairGuest?.id, isSelectedSofa, selectedSofaSlots, assignSearch, arrivedByGuest])
 
   if (pantauMode && selectedBlock && !selectedTable && !selectedChair) return null
   if (multiCount === 0 && !selectedTable && !selectedChair && !selectedBlock) return null
@@ -219,25 +232,15 @@ export default function SelectionToolbar({
     setTimeout(() => setInlineNotice((cur) => (cur === msg ? null : cur)), 2500)
   }
 
-  const updateSeatedWithAutoEnable = async (chairId: string, nextState: SeatedState) => {
-    if (nextState !== 'untracked' && !seatedTrackingEnabled) {
-      await setSeatedTrackingEnabled(true)
+  const updateSeatedWithAutoEnable = async (chairId: string, nextState: SeatedState, slotIndex?: number) => {
+    if (nextState !== 'untracked' && !seatedTrackingEnabled && onEnableSeatedTracking) {
+      await onEnableSeatedTracking()
     }
-    await setChairSeatedState(chairId, nextState)
-  }
-
-  const openRequestForm = (g: Guest) => {
-    setReqOpenForGuest(g.id)
-    const arrived = g.attendanceStatus === 'tidak_hadir' ? 0 : (arrivedByGuest.get(g.id) ?? 0)
-    setReqAtt(arrived > 0 ? 'tidak_hadir' : 'hadir')
-    setReqPeople(g.peopleInvited)
-    setReqTier(g.tier)
-    setReqNote('')
+    await markChairSeated(chairId, nextState, slotIndex)
   }
 
   const chairArrived = selectedChairGuest ? (arrivedByGuest.get(selectedChairGuest.id) ?? 0) : 0
   const isChairAbsent = selectedChairGuest?.attendanceStatus === 'tidak_hadir'
-  const chairReq = selectedChairGuest ? latestRequestByGuest.get(selectedChairGuest.id) : undefined
 
   // Informasi rombongan (bundle) untuk kursi yang sedang dipilih
   const partyChairIds = selectedChairGuest ? selectedChairGuest.chairIds.filter((id) => allChairsById.has(id)) : []
@@ -482,7 +485,7 @@ export default function SelectionToolbar({
                       title="Balik Horizontal (Kiri ↔ Kanan)"
                       className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
                     >
-                      <FlipHorizontal2 size={14} aria-hidden /> Balik H
+                      <FlipVertical2 size={14} aria-hidden /> Balik H
                     </button>
                     <button
                       type="button"
@@ -491,7 +494,7 @@ export default function SelectionToolbar({
                       title="Balik Vertikal (Atas ↕ Bawah)"
                       className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
                     >
-                      <FlipVertical2 size={14} aria-hidden /> Balik V
+                      <FlipHorizontal2 size={14} aria-hidden /> Balik V
                     </button>
                   </div>
                   <button
@@ -584,7 +587,7 @@ export default function SelectionToolbar({
                       disabled={selectionLocked}
                       onClick={async () => {
                         await onPushUndo()
-                        await addChairsToExistingTable({ tableId: selectedTable.id, chairKind: 'single', count: 1 })
+                        await addChairsToTable({ eventId, tableId: selectedTable.id, chairKind: 'single', count: 1, roomId: selectedTable.roomId })
                         flashNotice(`+1 Kursi Biasa ditambahkan ke ${selectedTable.name}`)
                       }}
                       className="flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-line bg-surface px-2 text-[11px] font-bold text-ink hover:border-primary-solid hover:bg-primary-bg/35 disabled:opacity-40"
@@ -596,11 +599,13 @@ export default function SelectionToolbar({
                       disabled={selectionLocked}
                       onClick={async () => {
                         await onPushUndo()
-                        await addChairsToExistingTable({
+                        await addChairsToTable({
+                          eventId,
                           tableId: selectedTable.id,
                           chairKind: 'sofa',
                           count: 1,
                           seatCountPerChair: 3,
+                          roomId: selectedTable.roomId,
                         })
                         flashNotice(`+1 Kursi Panjang (3 Dudukan) ditambahkan ke ${selectedTable.name}`)
                       }}
@@ -714,7 +719,7 @@ export default function SelectionToolbar({
                       title="Balik Horizontal (cerminkan posisi kursi Kiri ↔ Kanan)"
                       className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
                     >
-                      <FlipHorizontal2 size={14} aria-hidden /> Balik H
+                      <FlipVertical2 size={14} aria-hidden /> Balik H
                     </button>
                     <button
                       type="button"
@@ -723,7 +728,7 @@ export default function SelectionToolbar({
                       title="Balik Vertikal (cerminkan posisi kursi Atas ↕ Bawah)"
                       className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
                     >
-                      <FlipVertical2 size={14} aria-hidden /> Balik V
+                      <FlipHorizontal2 size={14} aria-hidden /> Balik V
                     </button>
                   </div>
                 </div>
@@ -897,7 +902,7 @@ export default function SelectionToolbar({
                       title="Balik Horizontal (cerminkan arah Kiri ↔ Kanan)"
                       className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
                     >
-                      <FlipHorizontal2 size={14} aria-hidden /> Balik H
+                      <FlipVertical2 size={14} aria-hidden /> Balik H
                     </button>
                     <button
                       type="button"
@@ -906,7 +911,7 @@ export default function SelectionToolbar({
                       title="Balik Vertikal (cerminkan arah Atas ↕ Bawah)"
                       className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
                     >
-                      <FlipVertical2 size={14} aria-hidden /> Balik V
+                      <FlipHorizontal2 size={14} aria-hidden /> Balik V
                     </button>
                   </div>
                 </div>
@@ -1018,7 +1023,7 @@ export default function SelectionToolbar({
                     onClick={onFlipHorizontal}
                     className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
                   >
-                    <FlipHorizontal2 size={14} aria-hidden /> Balik H
+                    <FlipVertical2 size={14} aria-hidden /> Balik H
                   </button>
                   <button
                     type="button"
@@ -1026,7 +1031,7 @@ export default function SelectionToolbar({
                     onClick={onFlipVertical}
                     className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
                   >
-                    <FlipVertical2 size={14} aria-hidden /> Balik V
+                    <FlipHorizontal2 size={14} aria-hidden /> Balik V
                   </button>
                 </div>
 
@@ -1057,101 +1062,44 @@ export default function SelectionToolbar({
         {/* ===================================================================== */}
         {pantauMode && (
           <>
-            {reqOpenForGuest && (() => {
-              const targetG = guestById.get(reqOpenForGuest)
-              if (!targetG) return null
-              return (
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault()
-                    await submitGuestChangeRequest({
-                      guestId: targetG.id,
-                      requestedAttendance: reqAtt,
-                      requestedArrivedCount: reqAtt === 'hadir' ? reqPeople : undefined,
-                      requestedPeopleInvited: reqPeople,
-                      requestedTier: reqTier,
-                      note: reqNote,
-                    })
-                    setReqOpenForGuest(null)
-                    flashNotice(`Permintaan untuk ${targetG.name} terkirim ke Registrasi`)
-                  }}
-                  className="space-y-2.5 rounded-xl border-2 border-primary-solid/40 bg-primary-bg/25 p-3"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="truncate text-xs font-extrabold text-ink">Ajukan: {targetG.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => setReqOpenForGuest(null)}
-                      className="text-xs font-bold text-mute hover:text-ink"
-                    >
-                      Batal
-                    </button>
-                  </div>
-                  <SelectDropdown<AttendanceStatus>
-                    compact
-                    ariaLabel="Usulan kehadiran"
-                    value={reqAtt}
-                    onChange={setReqAtt}
-                    options={[
-                      { value: 'hadir', label: 'Tandai Hadir' },
-                      { value: 'tidak_hadir', label: 'Tandai Tidak Hadir' },
-                      { value: 'belum_hadir', label: 'Kembalikan ke Belum Hadir' },
-                    ]}
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <SelectDropdown<GuestTier>
-                      compact
-                      ariaLabel="Usulan kategori"
-                      value={reqTier}
-                      onChange={setReqTier}
-                      options={[
-                        { value: 'VIP', label: 'VIP' },
-                        { value: 'Reguler', label: 'Reguler' },
-                        { value: 'Umum', label: 'Umum' },
-                      ]}
-                    />
-                    <input
-                      type="number"
-                      min={1}
-                      max={50}
-                      aria-label="Jumlah orang"
-                      value={reqPeople}
-                      onChange={(e) => setReqPeople(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                      className="field !min-h-[42px] !px-2 text-center text-xs font-bold"
-                    />
-                  </div>
-                  <input
-                    type="text"
-                    value={reqNote}
-                    onChange={(e) => setReqNote(e.target.value)}
-                    placeholder="Catatan singkat (opsional)…"
-                    className="field !min-h-[38px] text-xs"
-                  />
-                  <button type="submit" className="btn-primary !min-h-[38px] w-full text-xs">
-                    <Check size={14} aria-hidden /> Kirim Permintaan
-                  </button>
-                </form>
-              )
-            })()}
 
             {/* ---------- MEJA DIPILIH DI PANTAU ACARA ---------- */}
-            {selectedTable && (
+            {selectedTable && (() => {
+              const totalUnits = selectedTableChairs.reduce((s, c) => s + Math.max(1, c.seatCount || 1), 0)
+              const hasSofaAtTable = selectedTableChairs.some((c) => c.kind === 'sofa' || (c.seatCount ?? 1) >= 2)
+              let occupiedUnits = 0
+              let hasAnyArrivedUnseated = false
+              for (const ch of selectedTableChairs) {
+                const ownerHint = ch.guestId ? guestById.get(ch.guestId)?.peopleInvited : undefined
+                for (const sl of getChairSlots(ch, ownerHint)) {
+                  if (!sl.guestId) continue
+                  occupiedUnits++
+                  const g = guestById.get(sl.guestId)
+                  if (g && g.attendanceStatus !== 'tidak_hadir' && (arrivedByGuest.get(g.id) ?? 0) > 0 && sl.seatedState !== 'duduk') {
+                    hasAnyArrivedUnseated = true
+                  }
+                }
+              }
+
+              return (
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2 rounded-xl bg-subtle/60 px-3 py-2 text-xs">
                   <span className="font-bold text-ink">
-                    Terisi {selectedTableChairs.filter((c) => Boolean(c.guestId)).length} / {selectedTableChairs.length} kursi
+                    Terisi {occupiedUnits} / {totalUnits} {hasSofaAtTable ? 'dudukan' : 'kursi'}
                   </span>
-                  {selectedTableChairs.some((c) => {
-                    const g = c.guestId ? guestById.get(c.guestId) : undefined
-                    return g && g.attendanceStatus !== 'tidak_hadir' && (arrivedByGuest.get(g.id) ?? 0) > 0 && c.seatedState !== 'duduk'
-                  }) && (
+                  {hasAnyArrivedUnseated && (
                     <button
                       type="button"
                       onClick={async () => {
                         for (const ch of selectedTableChairs) {
-                          const g = ch.guestId ? guestById.get(ch.guestId) : undefined
-                          if (g && g.attendanceStatus !== 'tidak_hadir' && (arrivedByGuest.get(g.id) ?? 0) > 0) {
-                            await updateSeatedWithAutoEnable(ch.id, 'duduk')
+                          const ownerHint = ch.guestId ? guestById.get(ch.guestId)?.peopleInvited : undefined
+                          const slots = getChairSlots(ch, ownerHint)
+                          for (let sIdx = 0; sIdx < slots.length; sIdx++) {
+                            const sl = slots[sIdx]
+                            const g = sl.guestId ? guestById.get(sl.guestId) : undefined
+                            if (g && g.attendanceStatus !== 'tidak_hadir' && (arrivedByGuest.get(g.id) ?? 0) > 0) {
+                              await updateSeatedWithAutoEnable(ch.id, 'duduk', sIdx)
+                            }
                           }
                         }
                         flashNotice(`Tamu hadir di ${selectedTable.name} ditandai Sudah Duduk`)
@@ -1163,7 +1111,7 @@ export default function SelectionToolbar({
                   )}
                 </div>
 
-                {selectedTableChairs.some((c) => !c.guestId) && (
+                {occupiedUnits < totalUnits && (
                   <div>
                     <span className="mb-1 block text-[11px] font-bold text-mute">
                       Masukkan Tamu ke {selectedTable.name}
@@ -1187,7 +1135,7 @@ export default function SelectionToolbar({
                           return {
                             value: g.id,
                             label: fullName(g),
-                            sub: `${g.peopleInvited} org · ${g.tier}`,
+                            sub: `${g.peopleInvited} org · ${g.category ?? 'Tanpa kategori'}`,
                             badge: arr > 0 ? 'HADIR' : undefined,
                           }
                         })}
@@ -1200,6 +1148,59 @@ export default function SelectionToolbar({
                     Daftar Kursi (ketuk pilih · seret pindah 1 kursi)
                   </span>
                   {selectedTableChairs.map((ch, idx) => {
+                    const isSofaChair = ch.kind === 'sofa' || (ch.seatCount ?? 1) >= 2
+                    if (isSofaChair) {
+                      const chSlots = getChairSlots(ch, ch.guestId ? guestById.get(ch.guestId)?.peopleInvited : undefined)
+                      const occCount = chSlots.filter((s) => Boolean(s.guestId)).length
+                      const uniqNames = Array.from(
+                        new Set(
+                          chSlots
+                            .map((s) => (s.guestId ? guestById.get(s.guestId) : undefined))
+                            .filter((x): x is Guest => Boolean(x))
+                            .map((x) => fullName(x)),
+                        ),
+                      )
+                      const hasAbs = chSlots.some((s) => {
+                        const sg = s.guestId ? guestById.get(s.guestId) : undefined
+                        return sg?.attendanceStatus === 'tidak_hadir'
+                      })
+                      const hasUnseatedArrived = chSlots.some((s) => {
+                        const sg = s.guestId ? guestById.get(s.guestId) : undefined
+                        return sg && sg.attendanceStatus !== 'tidak_hadir' && (arrivedByGuest.get(sg.id) ?? 0) > 0 && s.seatedState !== 'duduk'
+                      })
+
+                      return (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          onClick={() => onSelectChair(ch.id)}
+                          className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs transition-colors ${
+                            hasAbs
+                              ? 'border-absent-text/45 bg-absent-bg/35'
+                              : hasUnseatedArrived
+                                ? 'border-warn-text/50 bg-warn-bg/35'
+                                : occCount > 0
+                                  ? 'border-line bg-canvas hover:border-primary-solid'
+                                  : 'border-dashed border-line bg-surface hover:border-primary-solid'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="rounded bg-subtle px-1.5 py-0.2 text-[10px] font-extrabold tabular-nums text-mute">
+                                #{idx + 1} · {chSlots.length}D
+                              </span>
+                              <p className={`truncate font-bold ${occCount > 0 ? 'text-ink' : 'text-mute'}`}>
+                                {uniqNames.length > 0 ? uniqNames.join(', ') : `Sofa Kosong (${chSlots.length} dudukan)`}
+                              </p>
+                            </div>
+                            <p className="mt-0.5 text-[10px] font-semibold text-mute tabular-nums">
+                              Terisi {occCount}/{chSlots.length} dudukan · Ketuk untuk atur per dudukan
+                            </p>
+                          </div>
+                        </button>
+                      )
+                    }
+
                     const g = ch.guestId ? guestById.get(ch.guestId) : undefined
                     const isAbs = g?.attendanceStatus === 'tidak_hadir'
                     const arr = g && !isAbs ? (arrivedByGuest.get(g.id) ?? 0) : 0
@@ -1314,10 +1315,296 @@ export default function SelectionToolbar({
                   })}
                 </div>
               </div>
-            )}
+              )
+            })()}
+
+            {/* ---------- KURSI PANJANG / SOFA DIPILIH DI PANTAU ACARA (BERTAHAP PER DUDUKAN) ---------- */}
+            {selectedChair && isSelectedSofa && (() => {
+              const slots = selectedSofaSlots
+              const occupiedCount = slots.filter((s) => Boolean(s.guestId)).length
+              const freeCount = slots.length - occupiedCount
+              const firstEmptyIdx = slots.findIndex((s) => !s.guestId)
+              const firstRedIdx = slots.findIndex((s) => {
+                const sg = s.guestId ? guestById.get(s.guestId) : undefined
+                return Boolean(s.guestId && (!sg || sg.attendanceStatus === 'tidak_hadir'))
+              })
+              const hasRedSlot = firstRedIdx >= 0
+              const validSelectedSlot =
+                selectedChairSlotIdx !== null &&
+                selectedChairSlotIdx !== undefined &&
+                selectedChairSlotIdx >= 0 &&
+                selectedChairSlotIdx < slots.length
+                  ? selectedChairSlotIdx
+                  : null
+              const focusedSlotIdx =
+                validSelectedSlot !== null ? validSelectedSlot : firstEmptyIdx >= 0 ? firstEmptyIdx : hasRedSlot ? firstRedIdx : 0
+              const targetFillSlotIdx =
+                validSelectedSlot !== null &&
+                (!slots[validSelectedSlot].guestId ||
+                  guestById.get(slots[validSelectedSlot].guestId!)?.attendanceStatus === 'tidak_hadir')
+                  ? validSelectedSlot
+                  : firstEmptyIdx >= 0
+                    ? firstEmptyIdx
+                    : firstRedIdx
+
+              const canMarkAnyArrivedSeated = slots.some((s) => {
+                const sg = s.guestId ? guestById.get(s.guestId) : undefined
+                return sg && sg.attendanceStatus !== 'tidak_hadir' && (arrivedByGuest.get(sg.id) ?? 0) > 0 && s.seatedState !== 'duduk'
+              })
+
+              return (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2 rounded-xl bg-subtle/60 px-3 py-2 text-xs">
+                    <span className="font-bold text-ink tabular-nums">
+                      Terisi {occupiedCount} / {slots.length} dudukan
+                    </span>
+                    {canMarkAnyArrivedSeated && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          for (let i = 0; i < slots.length; i++) {
+                            const sg = slots[i].guestId ? guestById.get(slots[i].guestId!) : undefined
+                            if (sg && sg.attendanceStatus !== 'tidak_hadir' && (arrivedByGuest.get(sg.id) ?? 0) > 0 && slots[i].seatedState !== 'duduk') {
+                              await updateSeatedWithAutoEnable(selectedChair.id, 'duduk', i)
+                            }
+                          }
+                          flashNotice(`Tamu hadir di ${selectedChair.label} ditandai Duduk`)
+                        }}
+                        className="font-extrabold text-primary-text underline underline-offset-2"
+                      >
+                        Semua Hadir → Duduk
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Daftar Dudukan #1 .. #N pada Sofa */}
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-bold text-mute">
+                      Dudukan Sofa (atur satu per satu):
+                    </span>
+                    {slots.map((sl, idx) => {
+                      const sg = sl.guestId ? guestById.get(sl.guestId) : undefined
+                      const isAbs = Boolean(sl.guestId && (!sg || sg.attendanceStatus === 'tidak_hadir'))
+                      const arr = sg && !isAbs ? (arrivedByGuest.get(sg.id) ?? 0) : 0
+                      const isFocused = focusedSlotIdx === idx
+
+                      if (!sl.guestId) {
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => onSelectChairSlot?.(idx)}
+                            className={`flex w-full items-center justify-between gap-2 rounded-xl border border-dashed px-2.5 py-2 text-left text-xs transition-colors ${
+                              isFocused
+                                ? 'border-primary-solid bg-primary-bg/25 text-primary-text'
+                                : 'border-line bg-surface text-mute hover:border-primary-solid hover:text-ink'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <span className="rounded bg-subtle px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums text-mute">
+                                #{idx + 1}
+                              </span>
+                              <span className="font-bold">Dudukan Kosong</span>
+                            </div>
+                            <span className="text-[10px] font-bold text-primary-text">
+                              {isFocused ? 'Target aktif ↓' : 'Pilih'}
+                            </span>
+                          </button>
+                        )
+                      }
+
+                      return (
+                        <div
+                          key={idx}
+                          onClick={() => onSelectChairSlot?.(idx)}
+                          className={`space-y-1.5 rounded-xl border p-2.5 text-xs transition-colors ${
+                            isAbs
+                              ? 'border-absent-text/45 bg-absent-bg/40'
+                              : arr > 0 && sl.seatedState !== 'duduk'
+                                ? 'border-warn-text/50 bg-warn-bg/35'
+                                : isFocused
+                                  ? 'border-primary-solid bg-canvas'
+                                  : 'border-line bg-canvas'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                              {sg && onStartSeatDrag && (
+                                <span
+                                  onPointerDown={(e) => {
+                                    e.stopPropagation()
+                                    onStartSeatDrag(sg, selectedChair.id, e.clientX, e.clientY, idx)
+                                  }}
+                                  title={`Seret untuk memindahkan dudukan #${idx + 1}`}
+                                  className="flex h-6 w-4 shrink-0 cursor-grab items-center justify-center text-mute hover:text-ink [touch-action:none]"
+                                >
+                                  <GripVertical size={14} />
+                                </span>
+                              )}
+                              <span className="rounded bg-subtle px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums text-mute">
+                                #{idx + 1}
+                              </span>
+                              <p className="truncate font-bold text-ink">{sg ? fullName(sg) : 'Tamu'}</p>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={async (e) => {
+                                  e.stopPropagation()
+                                  await onPushUndo()
+                                  await releaseChairSeat(selectedChair.id, idx)
+                                  flashNotice(`Dudukan #${idx + 1} (${selectedChair.label}) dikosongkan`)
+                                }}
+                                title={`Kosongkan dudukan #${idx + 1}`}
+                                className="rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-bold text-mute hover:bg-warn-bg hover:text-warn-text"
+                              >
+                                Lepas
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-semibold text-mute">
+                              {isAbs
+                                ? 'Tidak Hadir (Merah)'
+                                : arr > 0
+                                  ? sl.seatedState === 'duduk'
+                                    ? 'Hadir · Duduk'
+                                    : sl.seatedState === 'sedang_pergi'
+                                      ? 'Hadir · Pergi'
+                                      : 'Hadir · Blm Duduk'
+                                  : 'Belum Hadir'}
+                            </span>
+
+                            {!isAbs ? (
+                              <div className="inline-flex rounded-lg border border-line bg-subtle p-0.5">
+                                {(
+                                  [
+                                    { id: 'untracked', label: 'Blm' },
+                                    { id: 'duduk', label: 'Duduk' },
+                                    { id: 'sedang_pergi', label: 'Pergi' },
+                                  ] as { id: SeatedState; label: string }[]
+                                ).map((st) => (
+                                  <button
+                                    key={st.id}
+                                    type="button"
+                                    aria-pressed={sl.seatedState === st.id}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      void updateSeatedWithAutoEnable(selectedChair.id, st.id, idx)
+                                    }}
+                                    className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${
+                                      sl.seatedState === st.id
+                                        ? st.id === 'duduk'
+                                          ? 'bg-primary-text text-white'
+                                          : 'bg-surface text-primary-text shadow-soft'
+                                        : 'text-mute hover:text-ink'
+                                    }`}
+                                  >
+                                    {st.label}
+                                  </button>
+                                ))}
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  onSelectChairSlot?.(idx)
+                                }}
+                                className="rounded-lg bg-absent-solid px-2 py-0.5 text-[10px] font-bold text-white"
+                              >
+                                Alihkan ↓
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+
+                  {/* Isi Dudukan Kosong / Alihkan Dudukan Merah */}
+                  {(freeCount > 0 || hasRedSlot) && (
+                    <div className="space-y-2 border-t border-line pt-3">
+                      <span className="block text-xs font-bold text-ink">
+                        {targetFillSlotIdx >= 0
+                          ? `Isi Dudukan #${targetFillSlotIdx + 1} (${freeCount} kosong):`
+                          : 'Pilih Tamu untuk Sofa Ini:'}
+                      </span>
+                      <input
+                        type="search"
+                        value={assignSearch}
+                        onChange={(e) => setAssignSearch(e.target.value)}
+                        placeholder="Cari nama tamu…"
+                        className="field !min-h-[38px] text-xs [&::-webkit-search-cancel-button]:hidden"
+                      />
+                      <div className="max-h-56 space-y-1 overflow-y-auto [overscroll-behavior:contain]">
+                        {candidates.slice(0, 35).map((g) => {
+                          const arr = arrivedByGuest.get(g.id) ?? 0
+                          const alreadySeatedElsewhere = g.chairIds.length > 0 || Boolean(g.tableId)
+                          const canSingleSlotBtn = targetFillSlotIdx >= 0 && g.peopleInvited > 1 && !alreadySeatedElsewhere && freeCount >= 2
+
+                          return (
+                            <div key={g.id} className="flex items-stretch gap-1">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await onPushUndo()
+                                  if (targetFillSlotIdx >= 0 && (alreadySeatedElsewhere || validSelectedSlot !== null)) {
+                                    await assignGuestToChairSlot(g.id, selectedChair.id, targetFillSlotIdx)
+                                    flashNotice(`${fullName(g)} masuk dudukan #${targetFillSlotIdx + 1}`)
+                                  } else {
+                                    await moveOrSwapGuestChair(g.id, selectedChair.id)
+                                    flashNotice(`${fullName(g)} ditempatkan di ${selectedChair.label}`)
+                                  }
+                                }}
+                                className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2.5 py-2 text-left text-xs hover:border-primary-solid hover:bg-subtle"
+                              >
+                                <div className="min-w-0">
+                                  <p className="truncate font-bold text-ink">{fullName(g)}</p>
+                                  <p className="text-[10px] text-mute">
+                                    {arr > 0 ? 'Sudah Hadir' : 'Belum Hadir'}
+                                    {alreadySeatedElsewhere ? ' · +1 dudukan' : ' · Belum ada kursi'}
+                                  </p>
+                                </div>
+                                <span
+                                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                                    arr > 0 ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-ink'
+                                  }`}
+                                >
+                                  {alreadySeatedElsewhere ? '1 slot' : `${g.peopleInvited} org`}
+                                </span>
+                              </button>
+                              {canSingleSlotBtn && (
+                                <button
+                                  type="button"
+                                  title={`Masukkan hanya 1 orang ke dudukan #${targetFillSlotIdx + 1}`}
+                                  onClick={async () => {
+                                    await onPushUndo()
+                                    await assignGuestToChairSlot(g.id, selectedChair.id, targetFillSlotIdx)
+                                    flashNotice(`1 dudukan (${fullName(g)}) di #${targetFillSlotIdx + 1}`)
+                                  }}
+                                  className="shrink-0 rounded-xl border border-primary-solid/40 bg-primary-bg/60 px-2 text-[10px] font-extrabold text-primary-text hover:bg-primary-bg"
+                                >
+                                  +1
+                                </button>
+                              )}
+                            </div>
+                          )
+                        })}
+                        {candidates.length === 0 && (
+                          <p className="py-3 text-center text-xs text-mute">Tidak ada tamu yang cocok.</p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
 
             {/* ---------- KURSI TUNGGAL DIPILIH DI PANTAU ACARA (DENGAN KONTROL ROMBONGAN JELAS!) ---------- */}
-            {selectedChair && (
+            {selectedChair && !isSelectedSofa && (
               <div className="space-y-3">
                 {selectedChairGuest ? (
                   <>
@@ -1485,7 +1772,7 @@ export default function SelectionToolbar({
                               type="button"
                               onClick={async () => {
                                 await onPushUndo()
-                                await releaseChair(selectedChair.id)
+                                await releaseChairSeat(selectedChair.id)
                                 flashNotice(`Kursi #${partySeatIndex} (${selectedChair.label}) dikosongkan`)
                               }}
                               className="btn-soft !min-h-[38px] !px-2 text-[11px]"
@@ -1525,7 +1812,7 @@ export default function SelectionToolbar({
                             type="button"
                             onClick={async () => {
                               await onPushUndo()
-                              await releaseChair(selectedChair.id)
+                              await releaseChairSeat(selectedChair.id)
                               flashNotice(`Kursi ${selectedChair.label} dikosongkan`)
                             }}
                             className="btn-soft !min-h-[38px] !px-2.5 text-xs"
@@ -1536,32 +1823,6 @@ export default function SelectionToolbar({
                       )}
                     </div>
 
-                    {/* Ajukan Perubahan Kehadiran ke Meja Registrasi */}
-                    <div className="space-y-2 rounded-xl border border-line bg-canvas p-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-ink">Kehadiran (Registrasi)</span>
-                        {chairReq && (
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                              chairReq.status === 'menunggu'
-                                ? 'bg-warn-bg text-warn-text'
-                                : chairReq.status === 'disetujui'
-                                  ? 'bg-primary-bg text-primary-text'
-                                  : 'bg-subtle text-mute'
-                            }`}
-                          >
-                            {chairReq.status}
-                          </span>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => openRequestForm(selectedChairGuest)}
-                        className="btn-soft !min-h-[36px] w-full text-xs"
-                      >
-                        <Send size={13} aria-hidden /> Ajukan Perubahan
-                      </button>
-                    </div>
                   </>
                 ) : null}
 

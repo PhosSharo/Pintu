@@ -4,3 +4,7 @@ dev-dist
 *.local
 node_modules
 .agents
+# Lingkungan
+.env
+.env.*
+!.env.example

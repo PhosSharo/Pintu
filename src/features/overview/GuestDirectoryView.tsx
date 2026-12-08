@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, Columns2, Crown, Layers, Table2, UserX } from 'lucide-react'
-import { DEFAULT_ROOM_ID, type Chair, type FloorRoom, type Guest, type SeatTable } from '../../data/repository'
-import { canPerform } from '../../lib/auth'
+import type { Chair, Guest, Room, SeatTable } from '../../data/repository'
 import { fullName } from '../../lib/guests'
 import { EmptyState } from '../../components/ui'
 
@@ -32,16 +31,17 @@ export default function GuestDirectoryView({
   guests: Guest[]
   tables: SeatTable[]
   chairs?: Chair[]
-  rooms?: FloorRoom[]
+  rooms?: Room[]
   arrivedByGuest: Map<string, number>
   layout: DirectoryLayout
   onLayoutChange: (l: DirectoryLayout) => void
   groupBy: GroupBy
   onGroupByChange: (g: GroupBy) => void
 }) {
+  const firstRoomId = rooms?.[0]?.id ?? ''
   const [sortKey, setSortKey] = useState<SortKey>('nama')
   const [sortAsc, setSortAsc] = useState(true)
-  const showSeating = canPerform('manage_seating')
+  const showSeating = true
   const hasMultiRoom = rooms.length > 1
 
   const tableMap = useMemo(() => new Map(tables.map((t) => [t.id, t])), [tables])
@@ -52,11 +52,11 @@ export default function GuestDirectoryView({
     () => (g: Guest) => {
       if (g.tableId) {
         const tb = tableMap.get(g.tableId)
-        if (tb) return tb.roomId || DEFAULT_ROOM_ID
+        if (tb) return tb.roomId ?? firstRoomId
       }
       for (const cid of g.chairIds) {
         const ch = chairMap.get(cid)
-        if (ch) return ch.roomId || DEFAULT_ROOM_ID
+        if (ch) return ch.roomId ?? firstRoomId
       }
       return null
     },
@@ -181,7 +181,7 @@ export default function GuestDirectoryView({
       for (const t of tables) {
         const list = byTable.get(t.id)
         if (!list?.length) continue
-        const rName = hasMultiRoom ? roomNameById.get(t.roomId || DEFAULT_ROOM_ID) : undefined
+        const rName = hasMultiRoom ? roomNameById.get(t.roomId ?? firstRoomId) : undefined
         const meta = rName ? `${rName} · kapasitas ${t.capacity} kursi` : `kapasitas ${t.capacity} kursi`
         out.push(summarize(t.id, t.name, list, meta))
       }
@@ -312,12 +312,12 @@ export default function GuestDirectoryView({
                         <span className={`truncate font-semibold ${isAbsent ? 'text-absent-text' : 'text-ink'}`} title={fullName(g)}>
                           {fullName(g)}
                         </span>
-                        {g.tier === 'VIP' && (
+                        {g.isVip && (
                           <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-vip-bg px-1.5 py-0.5 text-[11px] font-bold text-vip-text">
                             <Crown size={11} aria-hidden /> VIP
                           </span>
                         )}
-                        {g.tier === 'Umum' && (
+                        {g.category === 'Panitia' && (
                           <span className="shrink-0 rounded-full border border-line bg-canvas px-1.5 py-0.5 text-[11px] font-semibold text-mute">
                             Umum
                           </span>
@@ -426,12 +426,12 @@ export default function GuestDirectoryView({
                           <td className="px-3.5 py-2 font-semibold text-ink">
                             <div className="flex items-center gap-1.5">
                               <span className={isAbsent ? 'text-absent-text' : 'text-ink'}>{fullName(g)}</span>
-                              {g.tier === 'VIP' && (
+                              {g.isVip && (
                                 <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-vip-bg px-1.5 py-0.5 text-[11px] font-bold text-vip-text">
                                   <Crown size={11} aria-hidden /> VIP
                                 </span>
                               )}
-                              {g.tier === 'Umum' && (
+                              {g.category === 'Panitia' && (
                                 <span className="rounded-full border border-line bg-canvas px-1.5 py-0.5 text-[11px] font-semibold text-mute">
                                   Umum
                                 </span>

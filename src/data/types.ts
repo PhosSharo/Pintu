@@ -1,126 +1,213 @@
-/** Tipe data inti. Semua rekaman punya id (UUID), tenantId, eventId, createdAt, updatedAt (ISO). */
-
-export interface Timestamped {
-  id: string
-  tenantId: string
-  eventId: string
-  createdAt: string
-  updatedAt: string
-}
+/** Tipe inti aplikasi. Semua rekaman bersumber dari Postgres dan memakai UUID. */
 
 export interface Geometry {
   x: number
   y: number
   width: number
   height: number
-  rotation: number // derajat (0..360, sudut bebas)
+  rotation: number
 }
 
-export type GuestTier = 'VIP' | 'Reguler' | 'Umum'
+/** Tangga peran yang ditegakkan di database: registration < usher < customer_admin. */
+export type Role = 'registration' | 'usher' | 'customer_admin'
+
 export type AttendanceStatus = 'hadir' | 'belum_hadir' | 'tidak_hadir'
-
-export interface Wedding extends Timestamped {
-  name: string
-  date: string // YYYY-MM-DD atau '' (opsional)
-  customCategories: string[]
-  seatedTrackingEnabled?: boolean
-  adminPinHash?: string
-  /** Daftar label yang otomatis dikonversi menjadi Fasilitas saat migrasi v4. */
-  convertedFacilityLabels?: string[]
-}
-
-/** Lantai atau Ruangan pada Denah (seperti Pages di Figma: Lantai 1, Lantai 2, Ballroom, Outdoor, dll.). */
-export interface FloorRoom extends Timestamped {
-  name: string
-  order: number
-}
-
-export interface Guest extends Timestamped {
-  title?: string
-  name: string
-  peopleInvited: number
-  tier: GuestTier
-  category?: string
-  chairIds: string[]
-  /** Diturunkan dari kursi pertama (atau meja langsung bila meja belum memiliki kursi) agar kompatibel. */
-  tableId: string | null
-  isVip: boolean
-  attendanceStatus?: AttendanceStatus
-  areaId?: string | null
-  note: string
-  isWalkIn: boolean
-}
-
 export type TableShape = 'round' | 'rect' | 'long'
 export type AutoLayoutPreset = 'around' | 'two_sides' | 'one_side'
+export type ChairKind = 'single' | 'sofa'
+export type SeatedState = 'untracked' | 'duduk' | 'sedang_pergi'
+export type FloorElementType = 'fasilitas' | 'area'
+export type FloorBlockKind = 'stage' | 'entrance' | 'catering' | 'label' | 'custom'
+export type RundownStatus = 'belum' | 'berlangsung' | 'selesai'
+export type RundownRoleTarget = 'semua' | 'registration' | 'usher'
+export type EventType = 'pernikahan' | 'acara_umum'
+export type EventStatus = 'aktif' | 'arsip'
+export type TenantStatus = 'active' | 'suspended'
 
-export interface SeatTable extends Timestamped, Geometry {
+export interface Tenant {
+  id: string
+  name: string
+  status: TenantStatus
+  maxEvents: number
+  validUntil: string | null
+}
+
+export interface ModuleFlags {
+  invitation: boolean
+  album: boolean
+  tips: boolean
+}
+
+export interface EventRecord {
+  id: string
+  tenantId: string
+  name: string
+  date: string | null
+  type: EventType
+  status: EventStatus
+  moduleFlags: ModuleFlags
+  seatedTrackingEnabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface GuestCategory {
+  id: string
+  eventId: string
+  name: string
+  color: string
+  sortOrder: number
+  /** Kategori bertanda VIP mendapat sorotan khusus pada denah dan daftar tamu. */
+  isVip: boolean
+}
+
+export interface Room {
+  id: string
+  eventId: string
+  name: string
+  sortOrder: number
+}
+
+export interface SeatTable extends Geometry {
+  id: string
+  eventId: string
+  roomId: string | null
   name: string
   capacity: number
   shape: TableShape
-  roomId?: string
-  locked?: boolean
+  locked: boolean
+  createdAt: string
+  updatedAt: string
 }
 
-export type ChairKind = 'single' | 'sofa'
-export type SeatedState = 'untracked' | 'duduk' | 'sedang_pergi'
-
-export interface Chair extends Timestamped, Geometry {
-  label: string
-  kind: ChairKind
-  seatCount: number // 1 untuk kursi tunggal, >= 2 untuk sofa
-  tableId: string | null
-  roomId?: string
-  locked?: boolean
+/** Satu dudukan pada kursi; diturunkan dari tabel chair_occupancy. */
+export interface SeatSlot {
   guestId: string | null
   seatedState: SeatedState
   seatedUpdatedAt?: string
 }
 
-export type FloorElementType = 'fasilitas' | 'area'
-export type FloorBlockKind = 'stage' | 'entrance' | 'catering' | 'label' | 'custom'
-
-export interface FloorBlock extends Timestamped, Geometry {
+export interface Chair extends Geometry {
+  id: string
+  eventId: string
+  roomId: string | null
+  tableId: string | null
   label: string
-  /** 'fasilitas' = Pelaminan, Prasmanan, Pintu Masuk, Panggung, dll. 'area' = HANYA label zona tempat duduk (mis. Keluarga). */
-  elementType: FloorElementType
-  kind: FloorBlockKind
-  roomId?: string
-  locked?: boolean
+  kind: ChairKind
+  seatCount: number
+  locked: boolean
+  createdAt: string
+  updatedAt: string
+  /** Panjang selalu `seatCount`; diturunkan saat memuat data. */
+  slots: SeatSlot[]
+  /** Ringkasan dudukan pertama — diturunkan, bukan kolom database. */
+  guestId: string | null
+  seatedState: SeatedState
+  seatedUpdatedAt?: string
 }
 
-/** Satu tamu bisa punya banyak Arrival (keluarga datang bertahap). */
-export interface Arrival extends Timestamped {
+export interface FloorBlock extends Geometry {
+  id: string
+  eventId: string
+  roomId: string | null
+  label: string
+  elementType: FloorElementType
+  kind: FloorBlockKind
+  locked: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface Guest {
+  id: string
+  eventId: string
+  title: string | null
+  name: string
+  peopleInvited: number
+  categoryId: string | null
+  /** Nama kategori yang sudah diselesaikan untuk tampilan & pencarian. */
+  category?: string
+  categoryColor?: string
+  tableId: string | null
+  areaId: string | null
+  isVip: boolean
+  attendanceStatus: AttendanceStatus
+  note: string
+  isWalkIn: boolean
+  createdAt: string
+  updatedAt: string
+  /** Diturunkan dari chair_occupancy, bukan kolom database. */
+  chairIds: string[]
+  seatedState: SeatedState
+}
+
+export interface Arrival {
+  id: string
+  eventId: string
   guestId: string
   peopleArrived: number
   arrivedAt: string
+  createdByName: string
 }
 
-export type StaffRole = 'registrasi' | 'usher'
-
-export interface StaffMember extends Timestamped {
-  name: string
-  role: StaffRole
-  pinHash: string
-  active: boolean
-}
-
-export type ChangeRequestStatus = 'menunggu' | 'disetujui' | 'ditolak'
-
-export type RundownStatus = 'belum' | 'berlangsung' | 'selesai'
-export type RundownRoleTarget = 'semua' | 'registrasi' | 'usher'
-
-export interface RundownItem extends Timestamped {
-  startTime: string // HH:mm, mis. '18:00'
-  endTime: string // HH:mm atau ''
+export interface RundownItem {
+  id: string
+  eventId: string
+  startTime: string
+  endTime: string
   title: string
-  pic: string // Penanggung jawab, mis. 'MC & Usher', 'Tim Registrasi'
-  location: string // Lokasi kegiatan, mis. 'Pelaminan', 'Meja Registrasi'
+  pic: string
+  location: string
   roleTarget: RundownRoleTarget
   notes: string
   status: RundownStatus
   isImportant: boolean
-  order: number
+  sortOrder: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface StaffMember {
+  id: string
+  eventId: string
+  name: string
+  role: Extract<Role, 'registration' | 'usher'>
+  active: boolean
+  createdAt: string
+}
+
+export interface AuditLogEntry {
+  id: string
+  eventId: string
+  actorId: string | null
+  actorName: string
+  actorRole: string
+  action: string
+  targetType: string
+  targetId: string | null
+  summary: string
+  createdAt: string
+}
+
+/** Penempatan satu dudukan kursi; sumber kebenaran "siapa duduk di mana". */
+export interface ChairOccupancy {
+  id: string
+  eventId: string
+  chairId: string
+  slotIndex: number
+  guestId: string
+  seatedState: SeatedState
+  seatedUpdatedAt: string | null
+}
+
+export interface GuestInput {
+  title?: string | null
+  name: string
+  peopleInvited: number
+  categoryId?: string | null
+  tableId: string | null
+  areaId?: string | null
+  note: string
 }
 
 export interface RundownInput {
@@ -133,76 +220,19 @@ export interface RundownInput {
   notes?: string
   status?: RundownStatus
   isImportant?: boolean
-  order?: number
 }
 
-export interface GuestChangeRequest extends Timestamped {
-  guestId: string
-  guestName: string
-  requestedAttendance?: AttendanceStatus
-  requestedArrivedCount?: number
-  requestedPeopleInvited?: number
-  requestedTier?: GuestTier
-  note: string
-  status: ChangeRequestStatus
-  requesterId: string
-  requesterName: string
-  requesterRole: StaffRole | 'admin'
-  requestedAt: string
-  approverId?: string
-  approverName?: string
-  approverRole?: StaffRole | 'admin'
-  resolvedAt?: string
+export interface ActiveSession {
+  staffId: string | null
+  staffName: string
+  role: Role
+  eventId: string
+  tenantId: string
 }
 
-export interface AuditLogEntry extends Timestamped {
-  actorId: string
-  actorName: string
-  actorRole: StaffRole | 'admin'
-  action: string
-  targetType:
-    | 'guest'
-    | 'chair'
-    | 'table'
-    | 'area'
-    | 'fasilitas'
-    | 'room'
-    | 'rundown'
-    | 'request'
-    | 'arrival'
-    | 'wedding'
-    | 'staff'
-    | 'system'
-  targetId?: string
-  summary: string
-}
-
-export interface GuestInput {
-  title?: string
-  name: string
-  peopleInvited: number
-  tier?: GuestTier
-  category?: string
-  chairIds?: string[]
-  tableId: string | null
-  areaId?: string | null
-  isVip?: boolean
-  note: string
-}
-
-export interface BackupFile {
-  app: 'pintu'
-  version: 1 | 2 | 3 | 4 | 5 | 6
-  exportedAt: string
-  wedding: Wedding | null
-  rooms?: FloorRoom[]
-  guests: Guest[]
-  tables: SeatTable[]
-  chairs?: Chair[]
-  arrivals: Arrival[]
-  floorBlocks?: FloorBlock[]
-  rundownItems?: RundownItem[]
-  staff?: StaffMember[]
-  changeRequests?: GuestChangeRequest[]
-  auditLogs?: AuditLogEntry[]
+/** Metadata pasangan tablet ke acara — non-rahasia, disimpan di perangkat. */
+export interface PairedDevice {
+  tenantId: string
+  eventId: string
+  eventName: string
 }

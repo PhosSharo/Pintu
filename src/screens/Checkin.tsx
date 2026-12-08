@@ -1,7 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRight,
-  Check,
   CheckCircle2,
   ChevronRight,
   Crown,
@@ -16,26 +15,21 @@ import {
   X,
 } from 'lucide-react'
 import {
-  addWalkIn,
-  assignGuest,
   checkIn,
   deleteGuest,
-  markGuestTidakHadir,
-  releaseAllGuestChairs,
-  resolveGuestChangeRequest,
-  restoreGuestFromTidakHadir,
-  undoArrival,
+  undoCheckIn,
+  setGuestAttendance,
   useArrivals,
+  useCategories,
   useChairs,
-  useChangeRequests,
+  useEventSnapshot,
   useFloorBlocks,
   useGuests,
   useTables,
   type Guest,
-  type GuestChangeRequest,
-  type GuestTier,
 } from '../data/repository'
-import { canPerform } from '../lib/auth'
+import { createWalkIn, seatGuestAtTable } from '../data/actions'
+import { useCan } from '../lib/permissions'
 import { computeStats, computeTableLoads, formatTime, fullName, matchesQuery } from '../lib/guests'
 import {
   EmptyState,
@@ -49,17 +43,9 @@ import {
   TableBadge,
 } from '../components/ui'
 import { SeatIcon } from '../icons'
-import FirstRun from './FirstRun'
-
-type TierFilter = 'Semua' | 'VIP' | 'Reguler' | 'Umum'
-const TIER_FILTERS: { id: TierFilter; label: string }[] = [
-  { id: 'Semua', label: 'Semua' },
-  { id: 'VIP', label: 'VIP' },
-  { id: 'Reguler', label: 'Reguler' },
-  { id: 'Umum', label: 'Umum' },
-]
 
 type StatusFilter = 'all' | 'pending' | 'arrived' | 'absent'
+const ALL = 'all'
 
 export default function Checkin({
   onNavigate,
@@ -75,29 +61,26 @@ export default function Checkin({
   const chairs = useChairs()
   const blocks = useFloorBlocks()
   const arrivals = useArrivals()
-  const changeRequests = useChangeRequests()
+  const categories = useCategories()
+  const { snapshot, eventId, isStale } = useEventSnapshot()
+
+  const canManageSeating = useCan('manage_seating')
+  const canMarkTidakHadir = useCan('mark_tidak_hadir')
+  const canCheckIn = useCan('checkin_guest')
+
   const searchRef = useRef<HTMLInputElement>(null)
 
-  const canManageSeating = canPerform('manage_seating')
-  const canMarkTidakHadir = canPerform('mark_tidak_hadir')
-  const canResolveRequests = canPerform('resolve_guest_change')
-
   const [query, setQuery] = useState('')
-  const [tierFilter, setTierFilter] = useState<TierFilter>('Semua')
+  const [categoryFilter, setCategoryFilter] = useState<string>(ALL)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [areaFilter, setAreaFilter] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [override, setOverride] = useState<{ key: string; n: number } | null>(null)
   const [walkIn, setWalkIn] = useState<string | null>(null)
   const [inboxOpen, setInboxOpen] = useState(false)
-  const [inlineFeedback, setInlineFeedback] = useState<{
-    text: string
-    undo?: () => Promise<void>
-  } | null>(null)
+  const [inlineFeedback, setInlineFeedback] = useState<{ text: string; undo?: () => Promise<void> } | null>(null)
 
-  const flashInline = (text: string, undo?: () => Promise<void>) => {
-    setInlineFeedback({ text, undo })
-  }
+  const flashInline = (text: string, undo?: () => Promise<void>) => setInlineFeedback({ text, undo })
 
   useEffect(() => {
     if (areaFilterRequest) {
@@ -107,7 +90,6 @@ export default function Checkin({
   }, [areaFilterRequest, onClearAreaFilter])
 
   const deferredQuery = useDeferredValue(query)
-
   const stats = useMemo(() => computeStats(guests, arrivals), [guests, arrivals])
   const loads = useMemo(() => computeTableLoads(tables, guests), [tables, guests])
   const tableName = useMemo(() => new Map(tables.map((t) => [t.id, t.name])), [tables])
@@ -118,15 +100,6 @@ export default function Checkin({
   )
   const guestById = useMemo(() => new Map(guests.map((g) => [g.id, g])), [guests])
 
-  const pendingRequests = useMemo(
-    () => changeRequests.filter((r) => r.status === 'menunggu'),
-    [changeRequests],
-  )
-  const resolvedRequests = useMemo(
-    () => changeRequests.filter((r) => r.status !== 'menunggu').slice(0, 12),
-    [changeRequests],
-  )
-
   const lastArrivedAt = useMemo(() => {
     const m = new Map<string, string>()
     for (const a of arrivals) if (!m.has(a.guestId)) m.set(a.guestId, a.arrivedAt)
@@ -135,8 +108,7 @@ export default function Checkin({
 
   const list = useMemo(() => {
     const out = guests.filter((g) => {
-      const gTier = g.tier ?? (g.isVip ? 'VIP' : 'Reguler')
-      if (tierFilter !== 'Semua' && gTier !== tierFilter) return false
+      if (categoryFilter !== ALL && g.categoryId !== categoryFilter) return false
       if (areaFilter && g.areaId !== areaFilter) return false
       if (!matchesQuery(g, deferredQuery)) return false
       const isAbsent = g.attendanceStatus === 'tidak_hadir'
@@ -150,7 +122,7 @@ export default function Checkin({
       out.sort((a, b) => (lastArrivedAt.get(b.id) ?? '').localeCompare(lastArrivedAt.get(a.id) ?? ''))
     }
     return out
-  }, [guests, deferredQuery, tierFilter, statusFilter, areaFilter, stats, lastArrivedAt])
+  }, [guests, deferredQuery, categoryFilter, statusFilter, areaFilter, stats, lastArrivedAt])
 
   const soleMatch = query.trim() && deferredQuery === query && list.length === 1 ? list[0] : null
   const selected = (selectedId ? guestById.get(selectedId) : undefined) ?? soleMatch ?? null
@@ -173,24 +145,118 @@ export default function Checkin({
   }
 
   const doCheckIn = async () => {
-    if (!selected) return
+    if (!selected || isStale) return
     const guestLabel = fullName(selected)
-    const id = await checkIn(selected.id, count)
-    flashInline(`${guestLabel} hadir (${count} orang)`, () => undoArrival(id))
+    const res = await checkIn({ guests, arrivals }, selected.id, count)
+    if (!res.ok) {
+      flashInline(res.message)
+      return
+    }
+    if (res.conflict) {
+      // Perangkat lain lebih dulu mencatat kehadiran: jangan timpa, tampilkan siapa & kapan.
+      flashInline(
+        `${guestLabel} sudah dicatat hadir oleh ${res.conflict.confirmedBy || 'perangkat lain'} pukul ${formatTime(res.conflict.confirmedAt)}.`,
+      )
+      readyForNext()
+      return
+    }
+    // Batalkan langsung tersedia tanpa perlu membuka menu.
+    flashInline(
+      res.message,
+      res.arrivalId
+        ? async () => {
+            await undoCheckIn(res.arrivalId as string)
+          }
+        : undefined,
+    )
+    if (res.arrivalId) {
+      const arrivalId = res.arrivalId
+      setInlineFeedback({
+        text: `${guestLabel} hadir (${count} orang)`,
+        undo: async () => {
+          await undoCheckIn(arrivalId)
+          flashInline('Check-in dibatalkan')
+        },
+      })
+    }
     readyForNext()
   }
 
   const doUndoLast = async () => {
     if (!lastArrival) return
-    await undoArrival(lastArrival.id)
-    flashInline('Check-in terakhir dibatalkan')
+    const res = await undoCheckIn(lastArrival.id)
+    flashInline(res.message)
   }
 
   const pct = stats.totalInvited ? Math.min(1, stats.totalArrived / stats.totalInvited) : 0
   const activeArea = areaFilter ? areaById.get(areaFilter) : undefined
+  const hasAnyData = guests.length > 0 || tables.length > 0
 
-  if (guests.length === 0 && tables.length === 0 && walkIn === null && changeRequests.length === 0) {
-    return <FirstRun onNavigate={onNavigate} onWalkIn={() => setWalkIn('')} />
+  const categoryFilters = useMemo(
+    () => [{ id: ALL, label: 'Semua' }, ...categories.map((c) => ({ id: c.id, label: c.name }))],
+    [categories],
+  )
+
+  if (!hasAnyData) {
+    return (
+      <div className="mx-auto flex h-full max-w-3xl flex-col justify-center gap-6">
+        <div>
+          <h2 className="font-display text-4xl font-semibold leading-tight">Selamat bertugas. Mari siapkan acaranya.</h2>
+          <p className="mt-2 text-lg text-mute">
+            Semua data tersimpan di server acara, sehingga setiap tablet melihat daftar tamu yang sama.
+          </p>
+        </div>
+
+        <ol className="card divide-y divide-line">
+          {[
+            { title: 'Masukkan daftar tamu', hint: 'Ketik satu per satu, atau impor dari berkas CSV Excel.' },
+            { title: 'Atur meja', hint: 'Buat meja lalu ketuk tamu untuk menempatkannya.' },
+            { title: 'Check-in di pintu', hint: 'Cari nama tamu, lihat nomor mejanya, ketuk Tandai Hadir.' },
+          ].map((s, i) => (
+            <li key={s.title} className="flex items-center gap-4 px-6 py-4">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary-bg text-lg font-bold text-primary-text">
+                {i + 1}
+              </span>
+              <div>
+                <p className="text-lg font-semibold">{s.title}</p>
+                <p className="text-base text-mute">{s.hint}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+
+        <div className="flex flex-wrap gap-3">
+          <button className="btn-primary min-h-[56px]" onClick={() => onNavigate('tamu')}>
+            <UserPlus size={22} aria-hidden /> Tambah Tamu
+          </button>
+          {canManageSeating && (
+            <button className="btn-soft min-h-[56px]" onClick={() => onNavigate('meja')}>
+              <SeatIcon size={22} /> Buat Meja
+            </button>
+          )}
+        </div>
+        <button
+          className="self-start text-base font-semibold text-primary-text underline underline-offset-4"
+          onClick={() => setWalkIn('')}
+        >
+          Ada tamu tanpa undangan? Catat sebagai walk-in
+        </button>
+        {walkIn !== null && eventId && (
+          <WalkInForm
+            key={walkIn}
+            initialName={walkIn}
+            eventId={eventId}
+            canManageSeating={canManageSeating}
+            onCancel={() => setWalkIn(null)}
+            onDone={(name, people, undo) => {
+              setWalkIn(null)
+              setQuery('')
+              flashInline(`Walk-in ${name} hadir (${people} orang)`, undo)
+            }}
+          />
+        )}
+      </div>
+    )
   }
 
   return (
@@ -241,7 +307,7 @@ export default function Checkin({
               onChange={(v) => {
                 setQuery(v)
                 setSelectedId(null)
-                if (v.trim()) setInboxOpen(false)
+                setInboxOpen(false)
               }}
               onEnter={() => {
                 if (list[0]) {
@@ -255,7 +321,7 @@ export default function Checkin({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <FilterPills<TierFilter> value={tierFilter} onChange={setTierFilter} options={TIER_FILTERS} />
+            <FilterPills<string> value={categoryFilter} onChange={setCategoryFilter} options={categoryFilters} />
             <div className="flex flex-wrap items-center gap-2">
               <SelectDropdown<StatusFilter>
                 value={statusFilter}
@@ -271,46 +337,24 @@ export default function Checkin({
                 ]}
               />
 
-              {canResolveRequests && (
+              {canCheckIn && (
                 <button
                   type="button"
-                  aria-pressed={inboxOpen}
+                  className="btn-tint shrink-0 !min-h-[44px] !px-4"
                   onClick={() => {
-                    setWalkIn(null)
-                    setInboxOpen((v) => !v)
+                    setInboxOpen(false)
+                    setWalkIn(query.trim())
                   }}
-                  className={`inline-flex min-h-[44px] shrink-0 select-none items-center gap-1.5 rounded-xl border px-3.5 text-sm font-bold transition-colors ${
-                    inboxOpen
-                      ? 'border-primary-solid bg-primary-solid text-white'
-                      : pendingRequests.length > 0
-                        ? 'border-warn-text/45 bg-warn-bg text-warn-text'
-                        : 'border-line bg-surface text-ink hover:bg-subtle'
-                  }`}
                 >
-                  <Inbox size={17} aria-hidden />
-                  <span>Permintaan</span>
-                  {pendingRequests.length > 0 && (
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-xs font-extrabold leading-none tabular-nums ${
-                        inboxOpen ? 'bg-white text-primary-text' : 'bg-warn-text text-white'
-                      }`}
-                    >
-                      {pendingRequests.length}
-                    </span>
-                  )}
+                  <UserPlus size={19} aria-hidden /> Walk-in
                 </button>
               )}
 
-              <button
-                type="button"
-                className="btn-tint shrink-0 !min-h-[44px] !px-4"
-                onClick={() => {
-                  setInboxOpen(false)
-                  setWalkIn(query.trim())
-                }}
-              >
-                <UserPlus size={19} aria-hidden /> Walk-in
-              </button>
+              {statusFilter === 'arrived' && (
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-semibold text-mute">
+                  <Inbox size={15} aria-hidden /> Terbaru lebih dulu
+                </span>
+              )}
             </div>
           </div>
 
@@ -373,7 +417,7 @@ export default function Checkin({
 
             {list.length === 0 && guests.length > 0 && (
               <>
-                {query.trim() ? (
+                {query.trim() && canCheckIn ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -392,7 +436,7 @@ export default function Checkin({
                 ) : (
                   <EmptyState
                     title="Tidak ada tamu di filter ini"
-                    hint="Ganti tab kategori atau status di atas untuk melihat tamu lainnya."
+                    hint="Ganti kategori atau status di atas untuk melihat tamu lainnya."
                   />
                 )}
               </>
@@ -403,21 +447,14 @@ export default function Checkin({
           </div>
         </section>
 
-        {/* Kanan: Kotak Permintaan Usher ATAU Panel Check-in */}
-        <section className="card flex min-h-0 flex-col overflow-hidden" aria-label="Panel check-in dan permintaan">
+        {/* Kanan: Panel Check-in / Walk-in */}
+        <section className="card flex min-h-0 flex-col overflow-hidden" aria-label="Panel check-in">
           <div className="min-h-0 flex-1 overflow-y-auto p-5 [overscroll-behavior:contain]">
-            {inboxOpen && canResolveRequests ? (
-              <PermintaanInboxPanel
-                pendingRequests={pendingRequests}
-                resolvedRequests={resolvedRequests}
-                guestById={guestById}
-                onClose={() => setInboxOpen(false)}
-                onResolved={(msg) => flashInline(msg)}
-              />
-            ) : walkIn !== null ? (
+            {walkIn !== null && eventId ? (
               <WalkInForm
                 key={walkIn}
                 initialName={walkIn}
+                eventId={eventId}
                 canManageSeating={canManageSeating}
                 onCancel={() => setWalkIn(null)}
                 onDone={(name, people, undo) => {
@@ -438,6 +475,8 @@ export default function Checkin({
                 loads={loads}
                 canManageSeating={canManageSeating}
                 canMarkTidakHadir={canMarkTidakHadir}
+                canCheckIn={canCheckIn}
+                disabled={isStale}
                 history={(stats.arrivalsByGuest.get(selected.id) ?? [])
                   .slice()
                   .sort((a, b) => b.arrivedAt.localeCompare(a.arrivedAt))}
@@ -447,23 +486,21 @@ export default function Checkin({
                   setQuery('')
                 }}
                 onAssign={async (tableId) => {
-                  await assignGuest(selected.id, tableId)
+                  if (!snapshot) return
+                  const res = await seatGuestAtTable({ chairs, guests, tables }, selected.id, tableId)
+                  flashInline(res.message)
                 }}
                 onMarkTidakHadir={async () => {
-                  await markGuestTidakHadir(selected.id)
-                  flashInline(`${fullName(selected)} ditandai Tidak Hadir (kursi merah tetap disimpan)`)
+                  const res = await setGuestAttendance(selected.id, 'tidak_hadir')
+                  flashInline(res.message)
                 }}
                 onRestoreTidakHadir={async () => {
-                  await restoreGuestFromTidakHadir(selected.id)
-                  flashInline(`${fullName(selected)} dipulihkan ke Belum Hadir`)
-                }}
-                onReleaseChairs={async () => {
-                  await releaseAllGuestChairs(selected.id)
-                  flashInline(`Kursi ${fullName(selected)} dikosongkan`)
+                  const res = await setGuestAttendance(selected.id, 'belum_hadir')
+                  flashInline(res.message)
                 }}
                 onUndo={async (id) => {
-                  await undoArrival(id)
-                  flashInline('Check-in dibatalkan')
+                  const res = await undoCheckIn(id)
+                  flashInline(res.message)
                 }}
               />
             ) : (
@@ -473,16 +510,6 @@ export default function Checkin({
                 <p className="max-w-xs text-base">
                   Ketik nama tamu di kiri. Bila hanya satu yang cocok, rinciannya langsung tampil di sini.
                 </p>
-                {canResolveRequests && pendingRequests.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setInboxOpen(true)}
-                    className="mt-2 inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-warn-text/45 bg-warn-bg px-4 text-sm font-bold text-warn-text"
-                  >
-                    <Inbox size={17} aria-hidden />
-                    {pendingRequests.length} Permintaan Perubahan dari Usher Menunggu
-                  </button>
-                )}
               </div>
             )}
           </div>
@@ -526,7 +553,7 @@ export default function Checkin({
               <button
                 type="button"
                 className="btn-soft !min-h-[40px] shrink-0 !px-3.5 text-sm"
-                onClick={doUndoLast}
+                onClick={() => void doUndoLast()}
                 disabled={!lastArrival}
               >
                 <Undo2 size={17} aria-hidden /> Undo
@@ -535,159 +562,6 @@ export default function Checkin({
           </div>
         </section>
       </div>
-    </div>
-  )
-}
-
-function PermintaanInboxPanel({
-  pendingRequests,
-  resolvedRequests,
-  guestById,
-  onClose,
-  onResolved,
-}: {
-  pendingRequests: GuestChangeRequest[]
-  resolvedRequests: GuestChangeRequest[]
-  guestById: Map<string, Guest>
-  onClose: () => void
-  onResolved: (msg: string) => void
-}) {
-  const describeRequest = (r: GuestChangeRequest) => {
-    const parts: string[] = []
-    if (r.requestedAttendance === 'hadir') {
-      parts.push(`Tandai Hadir${r.requestedArrivedCount ? ` (${r.requestedArrivedCount} org)` : ''}`)
-    } else if (r.requestedAttendance === 'tidak_hadir') {
-      parts.push('Tandai Tidak Hadir')
-    } else if (r.requestedAttendance === 'belum_hadir') {
-      parts.push('Kembalikan ke Belum Hadir')
-    }
-    if (r.requestedPeopleInvited !== undefined) {
-      parts.push(`Jumlah: ${r.requestedPeopleInvited} org`)
-    }
-    if (r.requestedTier !== undefined) {
-      parts.push(`Kategori: ${r.requestedTier}`)
-    }
-    return parts.join(' · ') || 'Perubahan data tamu'
-  }
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-2xl font-semibold text-ink">Kotak Permintaan Usher</h2>
-          <p className="text-sm text-mute">
-            Setujui atau tolak usulan perubahan dari Usher dalam satu ketukan.
-          </p>
-        </div>
-        <button type="button" className="btn-soft !min-h-[40px] !px-3.5 text-sm" onClick={onClose}>
-          Tutup
-        </button>
-      </div>
-
-      {pendingRequests.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-line bg-subtle/55 px-5 py-8 text-center">
-          <p className="text-base font-semibold text-ink">Tidak ada permintaan menunggu</p>
-          <p className="mt-1 text-sm text-mute">
-            Permintaan baru dari Usher akan tampil dengan angka lencana pada tombol Permintaan.
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-2.5">
-          {pendingRequests.map((req) => {
-            const g = guestById.get(req.guestId)
-            const guestName = g ? fullName(g) : req.guestName
-            return (
-              <div
-                key={req.id}
-                className="space-y-2.5 rounded-2xl border border-warn-text/40 bg-warn-bg/30 p-4"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-display text-lg font-bold text-ink">{guestName}</p>
-                    <p className="mt-0.5 text-sm font-bold text-primary-text">{describeRequest(req)}</p>
-                  </div>
-                  <span className="shrink-0 rounded-full bg-warn-bg px-2.5 py-0.5 text-xs font-bold text-warn-text">
-                    Menunggu
-                  </span>
-                </div>
-
-                {req.note && (
-                  <p className="rounded-xl bg-surface px-3 py-2 text-xs text-ink">
-                    <span className="font-bold">Catatan Usher:</span> {req.note}
-                  </p>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <span className="text-xs text-mute tabular-nums">
-                    Oleh <strong className="text-ink">{req.requesterName}</strong> · {formatTime(req.requestedAt)}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await resolveGuestChangeRequest(req.id, 'ditolak')
-                        onResolved(`Permintaan untuk ${guestName} ditolak`)
-                      }}
-                      className="btn-soft !min-h-[40px] !px-3.5 text-xs"
-                    >
-                      <X size={15} aria-hidden /> Tolak
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await resolveGuestChangeRequest(req.id, 'disetujui')
-                        onResolved(`Permintaan untuk ${guestName} disetujui`)
-                      }}
-                      className="btn-primary !min-h-[40px] !px-4 text-xs"
-                    >
-                      <Check size={15} aria-hidden /> Setujui
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      )}
-
-      {resolvedRequests.length > 0 && (
-        <div className="space-y-2 border-t border-line pt-4">
-          <h3 className="text-xs font-bold uppercase tracking-wide text-mute">Riwayat Keputusan Terakhir</h3>
-          {resolvedRequests.map((req) => {
-            const g = guestById.get(req.guestId)
-            const guestName = g ? fullName(g) : req.guestName
-            return (
-              <div
-                key={req.id}
-                className="flex items-center justify-between gap-3 rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-xs"
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-bold text-ink">{guestName}</p>
-                  <p className="truncate text-mute">
-                    {describeRequest(req)} · Pemohon: {req.requesterName}
-                  </p>
-                </div>
-                <div className="shrink-0 text-right">
-                  <span
-                    className={`inline-block rounded-full px-2.5 py-0.5 font-bold ${
-                      req.status === 'disetujui'
-                        ? 'bg-primary-bg text-primary-text'
-                        : 'bg-subtle text-mute'
-                    }`}
-                  >
-                    {req.status === 'disetujui' ? 'Disetujui' : 'Ditolak'}
-                  </span>
-                  {req.approverName && (
-                    <p className="mt-0.5 text-[11px] text-mute tabular-nums">
-                      {req.approverName} · {req.resolvedAt ? formatTime(req.resolvedAt) : ''}
-                    </p>
-                  )}
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      )}
     </div>
   )
 }
@@ -703,13 +577,14 @@ function GuestPanel({
   loads,
   canManageSeating,
   canMarkTidakHadir,
+  canCheckIn,
+  disabled,
   history,
   onCheckIn,
   onReset,
   onAssign,
   onMarkTidakHadir,
   onRestoreTidakHadir,
-  onReleaseChairs,
   onUndo,
 }: {
   guest: Guest
@@ -722,13 +597,14 @@ function GuestPanel({
   loads: ReturnType<typeof computeTableLoads>
   canManageSeating: boolean
   canMarkTidakHadir: boolean
+  canCheckIn: boolean
+  disabled: boolean
   history: { id: string; peopleArrived: number; arrivedAt: string }[]
   onCheckIn: () => void
   onReset: () => void
   onAssign: (tableId: string) => void
   onMarkTidakHadir: () => void
   onRestoreTidakHadir: () => void
-  onReleaseChairs: () => void
   onUndo: (id: string) => void
 }) {
   const isAbsent = guest.attendanceStatus === 'tidak_hadir'
@@ -739,9 +615,7 @@ function GuestPanel({
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="font-display text-3xl font-semibold leading-tight [overflow-wrap:anywhere]">
-            {fullName(guest)}
-          </h2>
+          <h2 className="font-display text-3xl font-semibold leading-tight [overflow-wrap:anywhere]">{fullName(guest)}</h2>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <GuestPills g={guest} />
             {areaLabel && (
@@ -764,7 +638,7 @@ function GuestPanel({
         </p>
       )}
 
-      {/* Informasi meja/kursi: view-only untuk Meja Registrasi agar dapat mengarahkan tamu di pintu */}
+      {/* Informasi meja/kursi: baca-saja untuk Meja Registrasi agar dapat mengarahkan tamu di pintu */}
       {canManageSeating ? (
         tableName || chairNames.length > 0 ? (
           <div className={`rounded-3xl px-6 py-5 text-center text-white ${isAbsent ? 'bg-absent-solid' : 'bg-primary-text'}`}>
@@ -774,7 +648,7 @@ function GuestPanel({
             <p className="font-display text-[clamp(2.5rem,5.5vw,4.5rem)] font-bold leading-none tracking-tight [overflow-wrap:anywhere]">
               {tableName ?? 'Kursi Lepas'}
             </p>
-            {chairNames.length > 0 && (
+            {!tableName && chairNames.length > 0 && (
               <p className="mt-2 text-sm font-semibold opacity-90">Kursi: {chairNames.join(', ')}</p>
             )}
           </div>
@@ -783,9 +657,7 @@ function GuestPanel({
             <p className="font-display text-4xl font-bold leading-none">Belum Ada Kursi</p>
             {loads.length > 0 && (
               <div className="mx-auto mt-3 max-w-sm text-ink">
-                <span className="mb-1.5 block text-sm font-semibold text-warn-text">
-                  Tentukan meja sekarang
-                </span>
+                <span className="mb-1.5 block text-sm font-semibold text-warn-text">Tentukan meja sekarang</span>
                 <SelectDropdown
                   ariaLabel="Tentukan meja sekarang"
                   value=""
@@ -811,67 +683,70 @@ function GuestPanel({
               <p className="font-display text-2xl font-bold text-ink">
                 {tableName ?? (chairNames.length > 0 ? 'Kursi Khusus' : 'Dipandu Usher')}
               </p>
-              {chairNames.length > 0 && (
+              {!tableName && chairNames.length > 0 && (
                 <p className="text-xs font-semibold text-mute">Kursi: {chairNames.join(', ')}</p>
               )}
             </div>
             <div className="text-right">
-              <span className="rounded-full bg-surface px-3 py-1 text-xs font-bold text-ink">
-                {guest.tier ?? 'Reguler'}
-              </span>
+              <span className="rounded-full bg-surface px-3 py-1 text-xs font-bold text-ink">{guest.category ?? 'Tanpa Kategori'}</span>
               {areaLabel && <p className="mt-1 text-xs font-semibold text-primary-text">Area: {areaLabel}</p>}
             </div>
           </div>
         </div>
       )}
 
-      {isAbsent ? (
-        <div className="space-y-3 rounded-2xl border border-absent-text/35 bg-absent-bg/50 p-4">
-          <p className="text-sm font-bold text-absent-text">
-            Tamu ini berstatus Tidak Hadir. Kursinya tetap disimpan (berwarna merah di denah Usher).
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {canMarkTidakHadir && (
-              <button type="button" className="btn-soft" onClick={onRestoreTidakHadir}>
-                <RotateCcw size={18} aria-hidden /> Pulihkan ke Belum Hadir
-              </button>
-            )}
-            {canManageSeating && guest.chairIds.length > 0 && (
-              <button type="button" className="btn-soft" onClick={onReleaseChairs}>
-                Kosongkan Kursinya
-              </button>
-            )}
-            <button type="button" className="btn-primary" onClick={onCheckIn}>
-              <CheckCircle2 size={18} aria-hidden /> Ternyata Hadir ({count} Org)
-            </button>
-          </div>
-        </div>
-      ) : (
+      {canCheckIn && (
         <>
-          {complete && (
-            <p className="rounded-xl bg-primary-bg px-4 py-3 text-base font-semibold text-primary-text">
-              Semua {guest.peopleInvited} tamu undangan ini sudah tercatat hadir. Gunakan tombol di bawah hanya bila ada tambahan.
-            </p>
+          {isAbsent ? (
+            <div className="space-y-3 rounded-2xl border border-absent-text/35 bg-absent-bg/50 p-4">
+              <p className="text-sm font-bold text-absent-text">
+                Tamu ini berstatus Tidak Hadir. Kursinya tetap disimpan (berwarna merah di denah Usher).
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {canMarkTidakHadir && (
+                  <button type="button" className="btn-soft" onClick={onRestoreTidakHadir} disabled={disabled}>
+                    <RotateCcw size={18} aria-hidden /> Pulihkan ke Belum Hadir
+                  </button>
+                )}
+                <button type="button" className="btn-primary" onClick={onCheckIn} disabled={disabled}>
+                  <CheckCircle2 size={18} aria-hidden /> Ternyata Hadir ({count} Org)
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {complete && (
+                <p className="rounded-xl bg-primary-bg px-4 py-3 text-base font-semibold text-primary-text">
+                  Semua {guest.peopleInvited} tamu undangan ini sudah tercatat hadir. Gunakan tombol di bawah hanya bila
+                  ada tambahan.
+                </p>
+              )}
+
+              <div className="flex items-center gap-4">
+                <Stepper big value={count} onChange={setCount} label="Jumlah orang hadir" />
+                <button
+                  type="button"
+                  className="btn-primary min-h-[72px] flex-1 !text-xl"
+                  onClick={onCheckIn}
+                  disabled={disabled}
+                >
+                  <CheckCircle2 size={26} aria-hidden /> {complete ? 'Tambah Hadir' : 'Tandai Hadir'} ({count} Orang)
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm text-mute">
+                  Diundang {guest.peopleInvited} orang
+                  {arrived > 0 && (remaining > 0 ? `, sudah hadir ${arrived}, sisa ${remaining}` : `, sudah hadir ${arrived}`)}.
+                </p>
+                {canMarkTidakHadir && (
+                  <button type="button" className="btn-absent !min-h-[42px] !px-3.5 text-sm" onClick={onMarkTidakHadir} disabled={disabled}>
+                    <UserX size={17} aria-hidden /> Tandai Tidak Hadir
+                  </button>
+                )}
+              </div>
+            </>
           )}
-
-          <div className="flex items-center gap-4">
-            <Stepper big value={count} onChange={setCount} label="Jumlah orang hadir" />
-            <button type="button" className="btn-primary min-h-[72px] flex-1 !text-xl" onClick={onCheckIn}>
-              <CheckCircle2 size={26} aria-hidden /> {complete ? 'Tambah Hadir' : 'Tandai Hadir'} ({count} Orang)
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-mute">
-              Diundang {guest.peopleInvited} orang
-              {arrived > 0 && (remaining > 0 ? `, sudah hadir ${arrived}, sisa ${remaining}` : `, sudah hadir ${arrived}`)}.
-            </p>
-            {canMarkTidakHadir && (
-              <button type="button" className="btn-absent !min-h-[42px] !px-3.5 text-sm" onClick={onMarkTidakHadir}>
-                <UserX size={17} aria-hidden /> Tandai Tidak Hadir
-              </button>
-            )}
-          </div>
         </>
       )}
 
@@ -880,14 +755,11 @@ function GuestPanel({
           <h3 className="mb-2 text-base font-semibold">Riwayat Kedatangan</h3>
           <ul className="space-y-2">
             {history.map((h) => (
-              <li
-                key={h.id}
-                className="flex min-h-[56px] items-center justify-between gap-3 rounded-xl border border-line px-4 py-2"
-              >
+              <li key={h.id} className="flex min-h-[56px] items-center justify-between gap-3 rounded-xl border border-line px-4 py-2">
                 <span className="text-base">
                   <span className="font-semibold">{h.peopleArrived} orang</span> pukul {formatTime(h.arrivedAt)}
                 </span>
-                <button type="button" className="btn-danger !min-h-[44px] !px-4" onClick={() => onUndo(h.id)}>
+                <button type="button" className="btn-danger !min-h-[44px] !px-4" onClick={() => onUndo(h.id)} disabled={disabled}>
                   <Undo2 size={18} aria-hidden /> Batalkan
                 </button>
               </li>
@@ -895,16 +767,24 @@ function GuestPanel({
           </ul>
         </div>
       )}
+
+      {disabled && (
+        <p className="rounded-xl bg-warn-bg px-3.5 py-2 text-xs font-semibold text-warn-text">
+          Editan dijeda karena tablet tidak terhubung ke server.
+        </p>
+      )}
     </div>
   )
 }
 
 function WalkInForm({
+  eventId,
   initialName,
   canManageSeating,
   onCancel,
   onDone,
 }: {
+  eventId: string
   initialName: string
   canManageSeating: boolean
   onCancel: () => void
@@ -912,21 +792,35 @@ function WalkInForm({
 }) {
   const tables = useTables()
   const guests = useGuests()
+  const categories = useCategories()
   const [name, setName] = useState(initialName)
-  const [tier, setTier] = useState<GuestTier>('Umum')
+  const [categoryId, setCategoryId] = useState(categories[0]?.id ?? '')
   const [people, setPeople] = useState(1)
   const [tableId, setTableId] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const loads = useMemo(() => computeTableLoads(tables, guests), [tables, guests])
 
   const submit = async () => {
-    if (!name.trim()) return
-    const gid = await addWalkIn({
+    if (!name.trim() || busy) return
+    setBusy(true)
+    setError(null)
+    const res = await createWalkIn({
+      eventId,
       name,
       people,
-      tier,
+      categoryId,
       tableId: canManageSeating ? tableId || null : null,
     })
-    onDone(name.trim(), people, () => deleteGuest(gid))
+    setBusy(false)
+    if (!res.ok) {
+      setError(res.message)
+      return
+    }
+    const guestId = res.data.id
+    onDone(name.trim(), people, async () => {
+      await deleteGuest(guestId)
+    })
   }
 
   return (
@@ -959,25 +853,22 @@ function WalkInForm({
 
       <div>
         <span className="label">Kategori Walk-in</span>
-        <div className="grid grid-cols-3 gap-2" role="group" aria-label="Kategori tamu walk-in">
-          {(['VIP', 'Reguler', 'Umum'] as const).map((t) => {
-            const active = tier === t
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Kategori tamu walk-in">
+          {categories.map((c) => {
+            const active = categoryId === c.id
             return (
               <button
-                key={t}
+                key={c.id}
                 type="button"
                 aria-pressed={active}
-                onClick={() => setTier(t)}
-                className={`flex min-h-[50px] select-none items-center justify-center gap-1.5 rounded-xl border text-base font-bold transition-colors ${
-                  active
-                    ? t === 'VIP'
-                      ? 'border-vip-text bg-vip-bg text-vip-text'
-                      : 'border-primary-solid bg-primary-solid text-white'
-                    : 'border-line bg-surface text-ink hover:bg-subtle'
+                onClick={() => setCategoryId(c.id)}
+                className={`flex min-h-[50px] select-none items-center justify-center gap-1.5 rounded-xl border px-4 text-base font-bold transition-colors ${
+                  active ? 'border-primary-solid bg-primary-solid text-white' : 'border-line bg-surface text-ink hover:bg-subtle'
                 }`}
               >
-                {t === 'VIP' && <Crown size={17} aria-hidden />}
-                {t}
+                <span className="h-3 w-3 rounded-full border border-black/10" style={{ backgroundColor: c.color }} aria-hidden />
+                {c.isVip && <Crown size={15} aria-hidden />}
+                {c.name}
               </button>
             )
           })}
@@ -1008,12 +899,18 @@ function WalkInForm({
         </div>
       )}
 
+      {error && (
+        <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2 text-sm font-semibold text-warn-text">
+          {error}
+        </p>
+      )}
+
       <div className="flex gap-3">
         <button type="button" className="btn-soft" onClick={onCancel}>
           Batal
         </button>
-        <button type="submit" className="btn-primary min-h-[64px] flex-1 !text-lg" disabled={!name.trim()}>
-          <CheckCircle2 size={24} aria-hidden /> Tambah & Tandai Hadir ({people} Orang)
+        <button type="submit" className="btn-primary min-h-[64px] flex-1 !text-lg" disabled={!name.trim() || busy}>
+          <CheckCircle2 size={24} aria-hidden /> {busy ? 'Menyimpan…' : `Tambah & Tandai Hadir (${people} Orang)`}
         </button>
       </div>
     </form>
