@@ -20,6 +20,7 @@ export const eventQueryKey = (eventId: string) => ['event', eventId, 'snapshot']
 /** Tabel yang membentuk keadaan acara di layar (semua memakai `event_id`). */
 export const EVENT_TABLES = [
   'guest_categories',
+  'guest_tiers',
   'rooms',
   'seat_tables',
   'chairs',

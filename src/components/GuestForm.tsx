@@ -3,10 +3,12 @@ import { AlertTriangle, Check, Crown, Plus } from 'lucide-react'
 import {
   saveGuest,
   useCategories,
+  useDefaultTierId,
   useEventId,
   useFloorBlocks,
   useGuests,
   useTables,
+  useTiers,
   type Guest,
 } from '../data/repository'
 import { useCan } from '../lib/permissions'
@@ -30,6 +32,8 @@ export default function GuestForm({
 }) {
   const eventId = useEventId()
   const categories = useCategories()
+  const tiers = useTiers()
+  const defaultTierId = useDefaultTierId()
   const guests = useGuests()
   const tables = useTables()
   const blocks = useFloorBlocks()
@@ -41,6 +45,7 @@ export default function GuestForm({
   const [name, setName] = useState(guest?.name ?? '')
   const [people, setPeople] = useState(guest?.peopleInvited ?? 2)
   const [categoryId, setCategoryId] = useState(guest?.categoryId ?? categories[0]?.id ?? '')
+  const [tierId, setTierId] = useState(guest?.tierId ?? defaultTierId ?? '')
   const [tableId, setTableId] = useState(guest?.tableId ?? '')
   const [areaId, setAreaId] = useState(guest?.areaId ?? '')
   const [note, setNote] = useState(guest?.note ?? '')
@@ -57,6 +62,10 @@ export default function GuestForm({
 
   const submit = async (keepOpenForNext = false) => {
     if (!name.trim() || !eventId || saving) return
+    if (!tierId) {
+      setError('Pilih tipe tamu (VIP, Reguler, atau Umum) terlebih dahulu.')
+      return
+    }
     setSaving(true)
     setError(null)
     const savedName = name.trim()
@@ -67,6 +76,7 @@ export default function GuestForm({
         name: savedName,
         peopleInvited: people,
         categoryId,
+        tierId,
         tableId: canManageSeating ? tableId || null : (guest?.tableId ?? null),
         areaId: areaId || null,
         note,
@@ -164,7 +174,44 @@ export default function GuestForm({
           )}
         </div>
 
-        {/* Baris 2: Kategori Acara & Jumlah Orang */}
+        {/* Baris 2: Tipe Wajib (VIP/Reguler/Umum) — dimensi terpisah dari kategori */}
+        <div className="rounded-2xl border border-line bg-canvas/65 p-3.5">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-ink">
+              Tipe Tamu <span className="font-semibold text-warn-text">(wajib)</span>
+            </span>
+            {!tierId && <span className="text-xs font-semibold text-warn-text">Pilih salah satu</span>}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3" role="group" aria-label="Tipe tamu">
+            {tiers.map((t) => {
+              const active = tierId === t.id
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setTierId(t.id)}
+                  className={`flex min-h-[44px] select-none items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors sm:text-sm ${
+                    active
+                      ? 'border-primary-solid bg-primary-solid text-white'
+                      : 'border-line bg-surface text-ink hover:bg-subtle'
+                  }`}
+                >
+                  <span
+                    className="h-3 w-3 shrink-0 rounded-full border border-black/10"
+                    style={{ backgroundColor: t.color }}
+                    aria-hidden
+                  />
+                  <span className="truncate">{t.name}</span>
+                  {t.isPriority && !active && <Crown size={13} className="shrink-0 text-vip-text" aria-hidden />}
+                </button>
+              )
+            })}
+            {tiers.length === 0 && <p className="text-xs text-mute">Belum ada tipe tamu.</p>}
+          </div>
+        </div>
+
+        {/* Baris 3: Kategori Acara & Jumlah Orang */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1.2fr_0.8fr]">
           <div>
             <span className="mb-1.5 block text-xs font-bold text-ink">Kategori Tamu</span>
@@ -203,7 +250,7 @@ export default function GuestForm({
           </div>
         </div>
 
-        {/* Baris 3: Area Tempat Duduk & Meja */}
+        {/* Baris 4: Area Tempat Duduk & Meja */}
         <div className={`grid grid-cols-1 gap-3 ${canManageSeating ? 'sm:grid-cols-2' : ''}`}>
           <div>
             <span className="mb-1.5 block text-xs font-bold text-ink">Area Tempat Duduk (opsional)</span>
@@ -248,7 +295,7 @@ export default function GuestForm({
           )}
         </div>
 
-        {/* Baris 4: Catatan Khusus */}
+        {/* Baris 5: Catatan Khusus */}
         <div>
           <label className="mb-1.5 block text-xs font-bold text-ink" htmlFor="g-note">
             Catatan Khusus (opsional)
@@ -277,14 +324,14 @@ export default function GuestForm({
           {!guest && (
             <button
               type="button"
-              disabled={!name.trim() || saving}
+              disabled={!name.trim() || !tierId || saving}
               onClick={() => void submit(true)}
               className="btn-tint !min-h-[42px] !px-4 text-sm"
             >
               <Plus size={16} aria-hidden /> Simpan & Tambah Lagi
             </button>
           )}
-          <button type="submit" className="btn-primary !min-h-[42px] !px-5 text-sm" disabled={!name.trim() || saving}>
+          <button type="submit" className="btn-primary !min-h-[42px] !px-5 text-sm" disabled={!name.trim() || !tierId || saving}>
             <Check size={16} aria-hidden /> {saving ? 'Menyimpan…' : guest ? 'Simpan Perubahan' : 'Simpan Tamu'}
           </button>
         </div>

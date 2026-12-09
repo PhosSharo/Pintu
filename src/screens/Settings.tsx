@@ -14,20 +14,27 @@ import {
 } from 'lucide-react'
 import {
   addCategory,
+  addTier,
   deleteCategory,
+  deleteTier,
   reassignCategoryGuests,
+  reassignTierGuests,
   reorderCategories,
+  reorderTiers,
   updateCategory,
   updateEvent,
+  updateTier,
   useCategories,
   useEvent,
   useEventId,
   useEventSnapshot,
   useGuests,
+  useTiers,
   CATEGORY_PALETTE,
   EVENT_TYPE_PRESETS,
   type EventType,
   type GuestCategory,
+  type GuestTier,
 } from '../data/repository'
 import { useCan } from '../lib/permissions'
 import { usePairedDevice } from '../data/device'
@@ -295,6 +302,8 @@ export default function Settings() {
         </Section>
 
         <CategoryManager />
+
+        <TierManager />
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -708,6 +717,402 @@ function DeleteCategoryDialog({
   )
 }
 
+/* -------------------------------- Tipe tamu -------------------------------- */
+
+/**
+ * Tipe tamu adalah dimensi wajib yang terpisah dari kategori: kategori menjawab
+ * "pihak siapa", tipe menjawab "seberapa penting kursinya". Admin mengubah nama,
+ * warna, urutan, tipe bawaan, dan penanda prioritasnya di sini.
+ */
+function TierManager() {
+  const tiers = useTiers()
+  const guests = useGuests()
+  const eventId = useEventId()
+  const toast = useToast()
+  const canManageEvent = useCan('manage_event')
+
+  const [newName, setNewName] = useState('')
+  const [newColor, setNewColor] = useState<string>(CATEGORY_PALETTE[0].value)
+  const [editing, setEditing] = useState<GuestTier | null>(null)
+  const [deleting, setDeleting] = useState<GuestTier | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const usage = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const g of guests) {
+      if (!g.tierId) continue
+      map.set(g.tierId, (map.get(g.tierId) ?? 0) + 1)
+    }
+    return map
+  }, [guests])
+
+  const move = async (index: number, direction: -1 | 1) => {
+    const target = index + direction
+    if (target < 0 || target >= tiers.length) return
+    const next = tiers.slice()
+    const [item] = next.splice(index, 1)
+    next.splice(target, 0, item)
+    const res = await reorderTiers(next.map((t, order) => ({ id: t.id, sortOrder: order })))
+    if (!res.ok) toast(res.message)
+  }
+
+  return (
+    <Section
+      title="Tipe Tamu"
+      hint="Setiap tamu wajib punya satu tipe. Tipe tampil berdampingan dengan kategori di seluruh layar."
+    >
+      {canManageEvent && (
+        <form
+          className="mb-4 space-y-2.5"
+          onSubmit={async (e) => {
+            e.preventDefault()
+            if (!eventId || !newName.trim()) return
+            setError(null)
+            const res = await addTier(eventId, newName, newColor)
+            if (!res.ok) {
+              setError(res.message)
+              return
+            }
+            setNewName('')
+            toast('Tipe tamu ditambahkan')
+          }}
+        >
+          <div className="flex gap-2">
+            <input
+              className="field"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Tipe baru, contoh: Keluarga"
+              aria-label="Nama tipe tamu baru"
+            />
+            <button className="btn-primary shrink-0" disabled={!newName.trim()}>
+              <Plus size={20} /> Tambah
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Warna tipe tamu baru">
+            {CATEGORY_PALETTE.map((color) => (
+              <button
+                key={color.value}
+                type="button"
+                aria-pressed={newColor === color.value}
+                aria-label={color.label}
+                title={color.label}
+                onClick={() => setNewColor(color.value)}
+                className={`flex h-9 w-9 items-center justify-center rounded-full border-2 transition-transform ${
+                  newColor === color.value ? 'scale-110 border-ink' : 'border-transparent'
+                }`}
+                style={{ backgroundColor: color.value }}
+              >
+                {newColor === color.value && <Check size={16} className="text-white" aria-hidden />}
+              </button>
+            ))}
+          </div>
+          {error && <p className="text-sm font-semibold text-warn-text">{error}</p>}
+        </form>
+      )}
+
+      <ul className="max-h-80 space-y-2 overflow-y-auto">
+        {tiers.map((t, index) => (
+          <li key={t.id} className="flex min-h-[52px] items-center gap-2 rounded-xl border border-line px-3 py-1.5">
+            <span className="h-5 w-5 shrink-0 rounded-full border border-black/10" style={{ backgroundColor: t.color }} aria-hidden />
+            <div className="min-w-0 flex-1">
+              <p className="flex items-center gap-1.5 truncate text-sm font-bold text-ink">
+                {t.name}
+                {t.isDefault && (
+                  <span className="rounded-full bg-primary-bg px-1.5 py-px text-[10px] font-bold text-primary-text">Bawaan</span>
+                )}
+                {t.isPriority && (
+                  <span className="rounded-full bg-vip-bg px-1.5 py-px text-[10px] font-bold text-vip-text">Prioritas</span>
+                )}
+              </p>
+              <p className="text-[11px] text-mute tabular-nums">{usage.get(t.id) ?? 0} tamu</p>
+            </div>
+            {canManageEvent && (
+              <>
+                <button
+                  type="button"
+                  aria-label={`Naikkan ${t.name}`}
+                  disabled={index === 0}
+                  onClick={() => void move(index, -1)}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink disabled:opacity-30"
+                >
+                  <ChevronsUp size={16} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Turunkan ${t.name}`}
+                  disabled={index === tiers.length - 1}
+                  onClick={() => void move(index, 1)}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink disabled:opacity-30"
+                >
+                  <ChevronDown size={16} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditing(t)}
+                  className="btn-soft !min-h-[38px] !px-2.5 text-xs"
+                  aria-label={`Ubah ${t.name}`}
+                >
+                  <Pencil size={14} /> Ubah
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleting(t)}
+                  className="btn-danger !min-h-[38px] !px-2.5 text-xs"
+                  aria-label={`Hapus ${t.name}`}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </>
+            )}
+          </li>
+        ))}
+        {tiers.length === 0 && <li className="text-base text-mute">Belum ada tipe tamu.</li>}
+      </ul>
+
+      {editing && (
+        <TierEditModal
+          tier={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null)
+            toast('Tipe tamu diperbarui')
+          }}
+        />
+      )}
+
+      {deleting && (
+        <DeleteTierDialog
+          tier={deleting}
+          usageCount={usage.get(deleting.id) ?? 0}
+          isLast={tiers.length <= 1}
+          onClose={() => setDeleting(null)}
+          onDone={(msg) => {
+            setDeleting(null)
+            toast(msg)
+          }}
+        />
+      )}
+    </Section>
+  )
+}
+
+function TierEditModal({
+  tier,
+  onClose,
+  onSaved,
+}: {
+  tier: GuestTier
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const [name, setName] = useState(tier.name)
+  const [color, setColor] = useState(tier.color)
+  const [isDefault, setIsDefault] = useState(tier.isDefault)
+  const [isPriority, setIsPriority] = useState(tier.isPriority)
+  const [error, setError] = useState<string | null>(null)
+
+  return (
+    <Modal title={`Ubah Tipe — ${tier.name}`} onClose={onClose} dismissOnBackdrop={false}>
+      <form
+        className="space-y-4"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          setError(null)
+          const res = await updateTier(tier.id, { name, color, isDefault, isPriority })
+          if (!res.ok) {
+            setError(res.message)
+            return
+          }
+          onSaved()
+        }}
+      >
+        <div>
+          <label className="label" htmlFor="tier-name">
+            Nama Tipe
+          </label>
+          <input id="tier-name" className="field" value={name} onChange={(e) => setName(e.target.value)} required />
+        </div>
+        <div>
+          <span className="label">Warna</span>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Warna tipe">
+            {CATEGORY_PALETTE.map((c) => (
+              <button
+                key={c.value}
+                type="button"
+                aria-pressed={color === c.value}
+                aria-label={c.label}
+                title={c.label}
+                onClick={() => setColor(c.value)}
+                className={`flex h-9 w-9 items-center justify-center rounded-full border-2 transition-transform ${
+                  color === c.value ? 'scale-110 border-ink' : 'border-transparent'
+                }`}
+                style={{ backgroundColor: c.value }}
+              >
+                {color === c.value && <Check size={16} className="text-white" aria-hidden />}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="space-y-2">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isDefault}
+            onClick={() => setIsDefault((v) => !v)}
+            className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border px-3.5 text-left text-sm font-semibold transition-colors ${
+              isDefault ? 'border-primary-solid bg-primary-bg text-primary-text' : 'border-line bg-surface text-ink'
+            }`}
+          >
+            <span>
+              Tipe bawaan di formulir
+              <span className="block text-[11px] font-normal text-mute">Terpilih otomatis saat menambah tamu & walk-in.</span>
+            </span>
+            <span className="shrink-0 text-xs font-bold">{isDefault ? 'Ya' : 'Tidak'}</span>
+          </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isPriority}
+            onClick={() => setIsPriority((v) => !v)}
+            className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border px-3.5 text-left text-sm font-semibold transition-colors ${
+              isPriority ? 'border-vip-text/60 bg-vip-bg text-vip-text' : 'border-line bg-surface text-ink'
+            }`}
+          >
+            <span>
+              Tandai prioritas
+              <span className="block text-[11px] font-normal text-mute">Mendapat sorotan mahkota di denah & daftar tamu.</span>
+            </span>
+            <span className="shrink-0 text-xs font-bold">{isPriority ? 'Ya' : 'Tidak'}</span>
+          </button>
+        </div>
+        {error && (
+          <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2 text-sm font-semibold text-warn-text">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end gap-2 border-t border-line pt-3">
+          <button type="button" className="btn-soft" onClick={onClose}>
+            Batal
+          </button>
+          <button type="submit" className="btn-primary" disabled={!name.trim()}>
+            <Check size={18} aria-hidden /> Simpan
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function DeleteTierDialog({
+  tier,
+  usageCount,
+  isLast,
+  onClose,
+  onDone,
+}: {
+  tier: GuestTier
+  usageCount: number
+  isLast: boolean
+  onClose: () => void
+  onDone: (message: string) => void
+}) {
+  const tiers = useTiers()
+  const [target, setTarget] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const others = tiers.filter((t) => t.id !== tier.id)
+
+  if (isLast) {
+    return (
+      <Modal title="Tipe terakhir" onClose={onClose}>
+        <p className="mb-4 rounded-xl bg-warn-bg px-4 py-3 text-base text-warn-text">
+          Minimal harus ada satu tipe tamu. Tambahkan tipe lain sebelum menghapus yang ini.
+        </p>
+        <div className="flex justify-end">
+          <button type="button" className="btn-primary" onClick={onClose}>
+            Mengerti
+          </button>
+        </div>
+      </Modal>
+    )
+  }
+
+  return (
+    <Modal title={`Hapus tipe "${tier.name}"?`} onClose={onClose} dismissOnBackdrop={false}>
+      <div className="space-y-4">
+        {usageCount > 0 ? (
+          <>
+            <p className="rounded-xl bg-warn-bg px-4 py-3 text-base text-warn-text">
+              Tipe ini masih dipakai {usageCount} tamu. Pindahkan mereka ke tipe lain terlebih dahulu.
+            </p>
+            <div>
+              <label className="label" htmlFor="tier-target">
+                Pindahkan ke
+              </label>
+              <select
+                id="tier-target"
+                className="field"
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+                required
+              >
+                <option value="">Pilih tipe tujuan…</option>
+                {others.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
+        ) : (
+          <p className="text-base text-mute">Tipe ini tidak dipakai tamu mana pun dan akan dihapus permanen.</p>
+        )}
+
+        {error && <p className="text-sm font-semibold text-warn-text">{error}</p>}
+
+        <div className="flex justify-end gap-2 border-t border-line pt-3">
+          <button type="button" className="btn-soft" onClick={onClose}>
+            Batal
+          </button>
+          <button
+            type="button"
+            className="btn-danger"
+            disabled={busy || (usageCount > 0 && !target)}
+            onClick={async () => {
+              setBusy(true)
+              setError(null)
+              if (usageCount > 0) {
+                const moved = await reassignTierGuests(tier.id, target)
+                if (!moved.ok) {
+                  setBusy(false)
+                  setError(moved.message)
+                  return
+                }
+              }
+              const res = await deleteTier(tier.id)
+              setBusy(false)
+              if (!res.ok) {
+                setError(res.message)
+                return
+              }
+              onDone(
+                usageCount > 0
+                  ? `Tipe ${tier.name} dihapus dan ${usageCount} tamu dipindahkan`
+                  : `Tipe ${tier.name} dihapus`,
+              )
+            }}
+          >
+            <Trash2 size={17} aria-hidden /> {busy ? 'Menghapus…' : 'Hapus Tipe'}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
 /* -------------------------------- Laporan -------------------------------- */
 
 function ReportTiles() {
@@ -727,7 +1132,7 @@ function ReportTiles() {
       arrivalsByGuest.set(a.guestId, cur)
     }
     const fmt = (iso: string) => new Date(iso).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })
-    const header = ['Gelar', 'Nama', 'Kategori', 'Meja', 'Kursi', 'Jumlah Undangan', 'Total Hadir', 'Waktu Hadir Pertama', 'Status', 'Walkin', 'Catatan']
+    const header = ['Gelar', 'Nama', 'Tipe', 'Kategori', 'Meja', 'Kursi', 'Jumlah Undangan', 'Total Hadir', 'Waktu Hadir Pertama', 'Status', 'Walkin', 'Catatan']
     const escape = (v: string) => `"${v.replace(/"/g, '""')}"`
     const rows = snapshot.guests
       .slice()
@@ -739,6 +1144,7 @@ function ReportTiles() {
         return [
           g.title ?? '',
           g.name,
+          g.tier ?? '',
           g.category ?? '',
           g.tableId ? tableName.get(g.tableId) ?? '' : 'Belum Ada Meja',
           g.chairIds.map((cid) => chairLabel.get(cid) ?? cid).join(', '),

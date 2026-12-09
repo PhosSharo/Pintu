@@ -38,11 +38,18 @@ export async function importGuests(
   const result: ImportResult = { added: 0, tablesCreated: 0, categoriesCreated: 0, errors: [] }
 
   const categoryByName = new Map(snapshot.categories.map((c) => [c.name.toLowerCase(), c.id]))
+  const tierByName = new Map(snapshot.tiers.map((t) => [t.name.toLowerCase(), t.id]))
+  const defaultTierId =
+    snapshot.tiers.find((t) => t.isDefault)?.id ?? snapshot.tiers[0]?.id ?? ''
   const tableByName = new Map(snapshot.tables.map((t) => [t.name.toLowerCase(), t.id]))
   const roomId = snapshot.rooms[0]?.id ?? null
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]
+
+    // Tipe tidak dibuat otomatis: tipe adalah daftar terkendali milik admin.
+    // Nama yang tidak dikenal jatuh ke tipe bawaan acara agar tidak ada tamu tanpa tipe.
+    const tierId = row.tier ? (tierByName.get(row.tier.trim().toLowerCase()) ?? defaultTierId) : defaultTierId
 
     let categoryId: string | null = null
     const categoryName = row.category?.trim()
@@ -116,6 +123,7 @@ export async function importGuests(
       name: row.name,
       peopleInvited: row.peopleInvited,
       categoryId,
+      tierId,
       tableId,
       note: row.note ?? '',
     })

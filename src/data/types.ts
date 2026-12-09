@@ -61,6 +61,23 @@ export interface GuestCategory {
   isVip: boolean
 }
 
+/**
+ * Tipe tamu — dimensi wajib yang berdiri sendiri di samping kategori relasi.
+ * Kategori menjawab "pihak siapa", tipe menjawab "seberapa penting kursinya"
+ * (bawaan: VIP, Reguler, Umum). Setiap tamu wajib punya tepat satu tipe.
+ */
+export interface GuestTier {
+  id: string
+  eventId: string
+  name: string
+  color: string
+  sortOrder: number
+  /** Tipe yang terpilih otomatis pada formulir tamu & walk-in. */
+  isDefault: boolean
+  /** Tipe yang mendapat penekanan visual (bawaan: VIP). */
+  isPriority: boolean
+}
+
 export interface Room {
   id: string
   eventId: string
@@ -128,6 +145,12 @@ export interface Guest {
   /** Nama kategori yang sudah diselesaikan untuk tampilan & pencarian. */
   category?: string
   categoryColor?: string
+  /** Tipe tamu (VIP/Reguler/Umum, dapat diubah admin). Wajib diisi. */
+  tierId: string | null
+  /** Nama tipe yang sudah diselesaikan untuk tampilan & pencarian. */
+  tier?: string
+  tierColor?: string
+  tierIsPriority: boolean
   tableId: string | null
   areaId: string | null
   isVip: boolean
@@ -207,6 +230,7 @@ export interface GuestInput {
   name: string
   peopleInvited: number
   categoryId?: string | null
+  tierId: string
   tableId: string | null
   areaId?: string | null
   note: string

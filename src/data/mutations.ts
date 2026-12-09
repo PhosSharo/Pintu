@@ -45,6 +45,7 @@ export function mapError(error: { message?: string | null; code?: string | null 
   if (raw.includes('KURSI_TERISI')) return { code: 'SEAT_TAKEN', message: SEAT_TAKEN_MESSAGE }
   if (raw.includes('masih dipakai')) return { code: 'CATEGORY_IN_USE', message: raw }
   if (raw.includes('Minimal harus ada satu kategori')) return { code: 'LAST_CATEGORY', message: raw }
+  if (raw.includes('Minimal harus ada satu tipe')) return { code: 'LAST_TIER', message: raw }
   if (raw.includes('Batas jumlah acara')) return { code: 'QUOTA', message: raw }
   if (raw.includes('Masa aktif akun')) {
     return { code: 'EXPIRED', message: 'Masa aktif akun telah berakhir. Hubungi admin layanan untuk memperpanjang.' }
@@ -111,7 +112,10 @@ export async function createEvent(input: {
 
 /* -------------------------------- Kategori tamu -------------------------------- */
 
-async function nextSortOrder(table: 'guest_categories' | 'rundown_items' | 'rooms', eventId: string): Promise<number> {
+async function nextSortOrder(
+  table: 'guest_categories' | 'guest_tiers' | 'rundown_items' | 'rooms',
+  eventId: string,
+): Promise<number> {
   const { data } = await getSupabase()
     .from(table)
     .select('sort_order')
@@ -164,6 +168,56 @@ export async function reassignCategoryGuests(fromId: string, toId: string): Prom
   return error ? fail(error) : done(undefined)
 }
 
+/* ---------------------------------- Tipe tamu ---------------------------------- */
+
+export async function addTier(
+  eventId: string,
+  name: string,
+  color: string,
+): Promise<ActionResult<{ id: string }>> {
+  const sortOrder = await nextSortOrder('guest_tiers', eventId)
+  const { data, error } = await getSupabase()
+    .from('guest_tiers')
+    .insert({ event_id: eventId, name: name.trim(), color, sort_order: sortOrder })
+    .select('id')
+    .single()
+  if (error) return fail(error)
+  return done({ id: String(data.id) })
+}
+
+export async function updateTier(
+  tierId: string,
+  patch: { name?: string; color?: string; isDefault?: boolean; isPriority?: boolean },
+): Promise<ActionResult> {
+  const body: Record<string, unknown> = {}
+  if (patch.name !== undefined) body.name = patch.name.trim()
+  if (patch.color !== undefined) body.color = patch.color
+  if (patch.isDefault !== undefined) body.is_default = patch.isDefault
+  if (patch.isPriority !== undefined) body.is_priority = patch.isPriority
+  const { error } = await getSupabase().from('guest_tiers').update(body).eq('id', tierId)
+  return error ? fail(error) : done(undefined)
+}
+
+export async function reorderTiers(ordered: { id: string; sortOrder: number }[]): Promise<ActionResult> {
+  const supabase = getSupabase()
+  const results = await Promise.all(
+    ordered.map((item) => supabase.from('guest_tiers').update({ sort_order: item.sortOrder }).eq('id', item.id)),
+  )
+  const failed = results.find((r) => r.error)
+  return failed?.error ? fail(failed.error) : done(undefined)
+}
+
+export async function deleteTier(tierId: string): Promise<ActionResult> {
+  const { error } = await getSupabase().from('guest_tiers').delete().eq('id', tierId)
+  return error ? fail(error) : done(undefined)
+}
+
+/** Pindahkan seluruh tamu ke tipe lain sebelum tipe lama dihapus. */
+export async function reassignTierGuests(fromId: string, toId: string): Promise<ActionResult> {
+  const { error } = await getSupabase().from('guests').update({ tier_id: toId }).eq('tier_id', fromId)
+  return error ? fail(error) : done(undefined)
+}
+
 /* ------------------------------------- Tamu ------------------------------------- */
 
 export async function saveGuest(
@@ -177,6 +231,7 @@ export async function saveGuest(
   const trimmedTitle = input.title?.trim() || null
   const trimmedName = input.name.trim()
   const categoryId = input.categoryId || null
+  const tierId = input.tierId || null
   const tableId = input.tableId ?? null
   const areaId = input.areaId ?? null
   const trimmedNote = input.note.trim()
@@ -187,6 +242,7 @@ export async function saveGuest(
     name: trimmedName,
     people_invited: peopleInvited,
     category_id: categoryId,
+    tier_id: tierId,
     table_id: tableId,
     area_id: areaId,
     note: trimmedNote,
@@ -211,6 +267,7 @@ export async function saveGuest(
   // Perbarui potret cache segera agar semua layar (Tamu, Meja, Denah) sinkron tanpa refresh manual.
   optimisticPatch((snapshot) => {
     const cat = categoryId ? snapshot.categories.find((c) => c.id === categoryId) : undefined
+    const tier = tierId ? snapshot.tiers.find((t) => t.id === tierId) : undefined
     const exists = snapshot.guests.some((g) => g.id === guestId)
     if (exists) {
       return {
@@ -225,9 +282,13 @@ export async function saveGuest(
                 categoryId,
                 category: cat?.name,
                 categoryColor: cat?.color,
+                tierId,
+                tier: tier?.name,
+                tierColor: tier?.color,
+                tierIsPriority: Boolean(tier?.isPriority),
                 tableId,
                 areaId,
-                isVip: Boolean(cat?.isVip),
+                isVip: Boolean(cat?.isVip) || Boolean(tier?.isPriority),
                 note: trimmedNote,
                 updatedAt: now,
               }
@@ -244,9 +305,13 @@ export async function saveGuest(
       categoryId,
       category: cat?.name,
       categoryColor: cat?.color,
+      tierId,
+      tier: tier?.name,
+      tierColor: tier?.color,
+      tierIsPriority: Boolean(tier?.isPriority),
       tableId,
       areaId,
-      isVip: Boolean(cat?.isVip),
+      isVip: Boolean(cat?.isVip) || Boolean(tier?.isPriority),
       attendanceStatus: 'belum_hadir',
       note: trimmedNote,
       isWalkIn: false,
@@ -416,6 +481,7 @@ export async function addWalkIn(input: {
   name: string
   people: number
   categoryId?: string | null
+  tierId?: string | null
   tableId?: string | null
 }): Promise<ActionResult<{ id: string }>> {
   const created = await saveGuest(input.eventId, {
@@ -423,6 +489,7 @@ export async function addWalkIn(input: {
     name: input.name,
     peopleInvited: Math.max(1, Math.round(input.people) || 1),
     categoryId: input.categoryId ?? null,
+    tierId: input.tierId ?? '',
     tableId: input.tableId ?? null,
     note: 'Tamu walk-in',
   })
@@ -442,6 +509,7 @@ export async function addWalkIn(input: {
   const people = Math.max(1, Math.round(input.people) || 1)
   optimisticPatch((snapshot) => {
     const cat = input.categoryId ? snapshot.categories.find((c) => c.id === input.categoryId) : undefined
+    const tier = input.tierId ? snapshot.tiers.find((t) => t.id === input.tierId) : undefined
     const existing = snapshot.guests.some((g) => g.id === created.data.id)
     const guests = existing
       ? snapshot.guests.map((g) =>
@@ -460,9 +528,13 @@ export async function addWalkIn(input: {
             categoryId: input.categoryId ?? null,
             category: cat?.name,
             categoryColor: cat?.color,
+            tierId: input.tierId ?? null,
+            tier: tier?.name,
+            tierColor: tier?.color,
+            tierIsPriority: Boolean(tier?.isPriority),
             tableId: input.tableId ?? null,
             areaId: null,
-            isVip: Boolean(cat?.isVip),
+            isVip: Boolean(cat?.isVip) || Boolean(tier?.isPriority),
             attendanceStatus: 'hadir' as const,
             note: 'Tamu walk-in',
             isWalkIn: true,

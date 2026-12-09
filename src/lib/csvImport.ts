@@ -8,22 +8,25 @@ export function parseCount(raw: unknown, fallback = 2): number {
   return Number.isFinite(n) && n >= 1 ? Math.min(n, 999) : fallback
 }
 
-type Field = 'name' | 'title' | 'people' | 'category' | 'note' | 'table'
+type Field = 'name' | 'title' | 'people' | 'category' | 'tier' | 'note' | 'table'
 
 const ALIASES: Record<Field, string[]> = {
   name: ['nama', 'nama tamu', 'name', 'guest', 'tamu', 'nama lengkap'],
   title: ['gelar', 'sapaan', 'title', 'panggilan', 'honorific'],
   people: ['jumlah', 'jumlah orang', 'pax', 'orang', 'jml', 'people', 'qty', 'jumlah undangan'],
   category: ['kategori', 'grup', 'group', 'category', 'kelompok'],
+  tier: ['tipe', 'tipe tamu', 'tier', 'jenis', 'jenis tamu', 'kelas'],
   note: ['catatan', 'note', 'notes', 'keterangan', 'ket'],
   table: ['meja', 'table', 'no meja', 'nomor meja'],
 }
 
 const norm = (s: string) => s.replace(/^﻿/, '').trim().toLowerCase().replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ')
 
-export interface ImportRow extends Omit<GuestInput, 'categoryId'> {
+export interface ImportRow extends Omit<GuestInput, 'categoryId' | 'tierId'> {
   /** Nama kategori dari berkas; dicocokkan dengan kategori acara saat impor. */
   category?: string
+  /** Nama tipe (VIP/Reguler/Umum) dari berkas; kosong berarti tipe bawaan acara. */
+  tier?: string
   /** Nama meja opsional; dibuat otomatis bila belum ada. */
   tableName?: string
   /** Diisi bila kolom kategori cocok dengan kategori yang sudah ada. */
@@ -43,6 +46,7 @@ export const FIELD_LABEL: Record<Field, string> = {
   title: 'Gelar',
   people: 'Jumlah',
   category: 'Kategori',
+  tier: 'Tipe',
   note: 'Catatan',
   table: 'Meja',
 }
@@ -75,6 +79,7 @@ export function parseGuestCsv(text: string): ParsedCsv {
       title: get(r, 'title') || undefined,
       peopleInvited: parseCount(get(r, 'people')),
       category: get(r, 'category') || undefined,
+      tier: get(r, 'tier') || undefined,
       note: get(r, 'note'),
       tableName: get(r, 'table') || undefined,
       tableId: null,

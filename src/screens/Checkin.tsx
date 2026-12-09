@@ -36,10 +36,12 @@ import {
   useArrivals,
   useCategories,
   useChairs,
+  useDefaultTierId,
   useEventSnapshot,
   useFloorBlocks,
   useGuests,
   useTables,
+  useTiers,
   type Guest,
 } from '../data/repository'
 import { createWalkIn, seatGuestAtTable } from '../data/actions'
@@ -1235,8 +1237,12 @@ function WalkInForm({
   const tables = useTables()
   const guests = useGuests()
   const categories = useCategories()
+  const tiers = useTiers()
+  const defaultTierId = useDefaultTierId()
   const [name, setName] = useState(initialName)
   const [categoryId, setCategoryId] = useState(categories[0]?.id ?? '')
+  // Tipe wajib: bawaan acara dipilih lebih dulu, staf tetap bisa mengganti.
+  const [tierId, setTierId] = useState(defaultTierId ?? '')
   const [people, setPeople] = useState(1)
   const [tableId, setTableId] = useState('')
   const [busy, setBusy] = useState(false)
@@ -1245,6 +1251,10 @@ function WalkInForm({
 
   const submit = async () => {
     if (!name.trim() || busy) return
+    if (!tierId) {
+      setError('Pilih tipe tamu terlebih dahulu.')
+      return
+    }
     setBusy(true)
     setError(null)
     const res = await createWalkIn({
@@ -1252,6 +1262,7 @@ function WalkInForm({
       name,
       people,
       categoryId,
+      tierId,
       tableId: canManageSeating ? tableId || null : null,
     })
     setBusy(false)
@@ -1275,7 +1286,7 @@ function WalkInForm({
     >
       <div>
         <h2 className="font-display text-2xl font-semibold">Tambah walk-in</h2>
-        <p className="text-sm text-mute">Tamu tanpa undangan langsung dicatat hadir beserta kategorinya.</p>
+        <p className="text-sm text-mute">Tamu tanpa undangan langsung dicatat hadir beserta tipe dan kategorinya.</p>
       </div>
       <div>
         <label className="label" htmlFor="wi-name">
@@ -1291,6 +1302,31 @@ function WalkInForm({
           placeholder="Contoh: Bpk. Rudi Hartono…"
           autoFocus={!initialName}
         />
+      </div>
+
+      <div>
+        <span className="label">Tipe walk-in (wajib)</span>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Tipe tamu walk-in">
+          {tiers.map((t) => {
+            const active = tierId === t.id
+            return (
+              <button
+                key={t.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setTierId(t.id)}
+                className={`flex min-h-[48px] select-none items-center justify-center gap-1.5 rounded-xl border px-3.5 text-sm font-bold transition-colors ${
+                  active ? 'border-primary-solid bg-primary-solid text-white' : 'border-line bg-surface text-ink hover:bg-subtle'
+                }`}
+              >
+                <span className="h-2.5 w-2.5 rounded-full border border-black/10" style={{ backgroundColor: t.color }} aria-hidden />
+                {t.isPriority && <Crown size={14} aria-hidden />}
+                {t.name}
+              </button>
+            )
+          })}
+          {tiers.length === 0 && <p className="text-xs text-mute">Belum ada tipe tamu.</p>}
+        </div>
       </div>
 
       <div>
@@ -1351,7 +1387,7 @@ function WalkInForm({
         <button type="button" className="btn-soft" onClick={onCancel}>
           Batal
         </button>
-        <button type="submit" className="btn-primary min-h-[56px] flex-1 !text-base" disabled={!name.trim() || busy}>
+        <button type="submit" className="btn-primary min-h-[56px] flex-1 !text-base" disabled={!name.trim() || !tierId || busy}>
           <CheckCircle2 size={22} aria-hidden /> {busy ? 'Menyimpan…' : `Tambah & tandai hadir (${people})`}
         </button>
       </div>

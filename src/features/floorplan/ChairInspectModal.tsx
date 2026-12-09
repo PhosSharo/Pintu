@@ -12,8 +12,10 @@ import {
   checkIn,
   useArrivals,
   useCategories,
+  useDefaultTierId,
   useEventId,
   useGuests,
+  useTiers,
   type Chair,
   type Guest,
   type SeatedState,
@@ -51,6 +53,9 @@ export default function ChairInspectModal({
   const [wiPeople, setWiPeople] = useState(1)
   const [wiCategoryId, setWiCategoryId] = useState('')
   const categories = useCategories()
+  const tiers = useTiers()
+  const defaultTierId = useDefaultTierId()
+  const [wiTierId, setWiTierId] = useState(defaultTierId ?? '')
   const eventId = useEventId()
   const allGuestsData = useGuests()
   const allArrivals = useArrivals()
@@ -118,11 +123,16 @@ export default function ChairInspectModal({
           onSubmit={async (e) => {
             e.preventDefault()
             if (!wiName.trim() || !eventId) return
+            if (!wiTierId) {
+              toast('Pilih tipe tamu terlebih dahulu.')
+              return
+            }
             const res = await createWalkIn({
               eventId,
               name: wiName,
               people: wiPeople,
               categoryId: wiCategoryId || categories[0]?.id || null,
+              tierId: wiTierId,
             })
             if (!res.ok) {
               toast(res.message)
@@ -148,6 +158,26 @@ export default function ChairInspectModal({
               className="field"
               required
             />
+          </div>
+          <div>
+            <span className="label">Tipe Tamu (wajib)</span>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Tipe walk-in">
+              {tiers.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-pressed={wiTierId === t.id}
+                  onClick={() => setWiTierId(t.id)}
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold ${
+                    wiTierId === t.id ? 'border-primary-solid bg-primary-solid text-white' : 'border-line bg-surface text-ink'
+                  }`}
+                >
+                  <span className="h-2.5 w-2.5 rounded-full border border-black/10" style={{ backgroundColor: t.color }} aria-hidden />
+                  {t.name}
+                </button>
+              ))}
+              {tiers.length === 0 && <p className="text-xs text-mute">Belum ada tipe tamu.</p>}
+            </div>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
@@ -180,7 +210,7 @@ export default function ChairInspectModal({
             <button type="button" className="btn-soft" onClick={() => setMode('overview')}>
               Kembali
             </button>
-            <button type="submit" className="btn-primary" disabled={!wiName.trim()}>
+            <button type="submit" className="btn-primary" disabled={!wiName.trim() || !wiTierId}>
               Simpan & Tempatkan di Kursi Ini
             </button>
           </div>

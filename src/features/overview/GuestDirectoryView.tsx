@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpDown, Check, Columns2, Crown, Layers, Table2, UserX } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, Check, Columns2, Layers, Table2, UserX } from 'lucide-react'
 import type { Chair, Guest, Room, SeatTable } from '../../data/repository'
 import { fullName } from '../../lib/guests'
 import { EmptyState } from '../../components/ui'
-import { CategoryBadge } from '../../components/badges'
+import { CategoryBadge, TierBadge } from '../../components/badges'
 
 export type DirectoryLayout = 'dua-kolom' | 'tabel'
 export type GroupBy = 'semua' | 'meja' | 'ruangan' | 'kategori'
-type SortKey = 'nama' | 'kategori' | 'meja' | 'ruangan' | 'diundang' | 'hadir' | 'status'
+type SortKey = 'nama' | 'tipe' | 'kategori' | 'meja' | 'ruangan' | 'diundang' | 'hadir' | 'status'
 
 interface GuestSection {
   key: string
@@ -84,6 +84,9 @@ export default function GuestDirectoryView({
       switch (sortKey) {
         case 'nama':
           cmp = a.name.localeCompare(b.name, 'id')
+          break
+        case 'tipe':
+          cmp = (a.tier ?? 'zzz').localeCompare(b.tier ?? 'zzz', 'id')
           break
         case 'kategori':
           cmp = (a.category ?? 'zzz').localeCompare(b.category ?? 'zzz', 'id')
@@ -217,7 +220,7 @@ export default function GuestDirectoryView({
     if (sortKey === key) setSortAsc((s) => !s)
     else {
       setSortKey(key)
-      setSortAsc(key === 'nama' || key === 'kategori' || key === 'meja' || key === 'ruangan')
+      setSortAsc(key === 'nama' || key === 'tipe' || key === 'kategori' || key === 'meja' || key === 'ruangan')
     }
   }
 
@@ -313,16 +316,13 @@ export default function GuestDirectoryView({
                         <span className={`truncate font-semibold ${isAbsent ? 'text-absent-text' : 'text-ink'}`} title={fullName(g)}>
                           {fullName(g)}
                         </span>
-                        {g.isVip && (
-                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-vip-bg px-1.5 py-0.5 text-[11px] font-bold text-vip-text">
-                            <Crown size={11} aria-hidden /> VIP
-                          </span>
-                        )}
+                        <TierBadge className="shrink-0" name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
                         {g.category && groupBy !== 'kategori' && (
                           <CategoryBadge
                             className="shrink-0"
                             name={g.category}
                             color={g.categoryColor}
+                            vip={Boolean(g.category && g.isVip && !g.tierIsPriority)}
                           />
                         )}
                       </div>
@@ -382,6 +382,7 @@ export default function GuestDirectoryView({
                       {(
                         [
                           { id: 'nama', label: 'Nama', align: 'left' },
+                          { id: 'tipe', label: 'Tipe', align: 'left' },
                           { id: 'kategori', label: 'Kategori', align: 'left' },
                           { id: 'meja', label: 'Meja / Kursi', align: 'left' },
                           ...(hasMultiRoom ? ([{ id: 'ruangan', label: 'Ruangan', align: 'left' }] as const) : []),
@@ -424,13 +425,11 @@ export default function GuestDirectoryView({
                           <td className="px-3.5 py-2 font-semibold text-ink">
                             <div className="flex items-center gap-1.5">
                               <span className={isAbsent ? 'text-absent-text' : 'text-ink'}>{fullName(g)}</span>
-                              {g.isVip && (
-                                <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-vip-bg px-1.5 py-0.5 text-[11px] font-bold text-vip-text">
-                                  <Crown size={11} aria-hidden /> VIP
-                                </span>
-                              )}
                               {g.isWalkIn && <span className="rounded-full bg-subtle px-1.5 py-0.5 text-[11px] font-semibold text-mute">Walk-in</span>}
                             </div>
+                          </td>
+                          <td className="px-3.5 py-2">
+                            <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
                           </td>
                           <td className="px-3.5 py-2 text-mute">{g.category ?? '—'}</td>
                           <td className="px-3.5 py-2">

@@ -14,7 +14,7 @@
  *
  * Merah tetap eksklusif untuk "Tidak Hadir" (dan kursi merah di Denah).
  */
-import { CheckCheck, CircleSlash, Clock3, UserCheck, UserX } from 'lucide-react'
+import { CheckCheck, CircleSlash, Clock3, Crown, UserCheck, UserX } from 'lucide-react'
 import type { AttendanceStatus, Guest, SeatedState } from '../data/repository'
 import { SeatIcon } from '../icons'
 
@@ -49,6 +49,33 @@ export function CategoryBadge({
           VIP
         </span>
       )}
+    </span>
+  )
+}
+
+/* --------------------------------- Tipe ----------------------------------- */
+
+/**
+ * Tipe tamu (VIP/Reguler/Umum): pil bergaris dengan warna tipe. Berbeda bentuk
+ * dari kategori (titik warna + teks pasif) supaya kedua dimensi terbaca sebagai
+ * dua hal yang berbeda, bukan pengulangan.
+ */
+export function TierBadge({ name, color, priority = false, className = '' }: {
+  name?: string | null
+  color?: string | null
+  priority?: boolean
+  className?: string
+}) {
+  if (!name) return null
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-bold ${
+        priority ? 'bg-vip-bg text-vip-text' : 'bg-surface text-ink'
+      } ${className}`}
+      style={priority ? undefined : { borderColor: color || 'var(--line)' }}
+    >
+      {priority && <Crown size={10} aria-hidden />}
+      <span className="max-w-[7rem] truncate">{name}</span>
     </span>
   )
 }
@@ -150,14 +177,15 @@ export function SeatMeta({ label, className = '' }: { label: string; className?:
 }
 
 /**
- * Satu baris sinyal tamu yang konsisten di seluruh aplikasi: kategori, lalu
- * metadata (pax/kursi). Kehadiran & duduk sengaja dipisah agar pemanggil dapat
- * menempatkannya di kolom kanan kartu (mata membaca status di tempat tetap).
+ * Satu baris sinyal tamu yang konsisten di seluruh aplikasi: tipe, kategori,
+ * lalu metadata (pax/kursi). Kehadiran & duduk sengaja dipisah agar pemanggil
+ * dapat menempatkannya di kolom kanan kartu (mata membaca status di tempat tetap).
  */
 export function GuestSignals({ g, className = '' }: { g: Guest; className?: string }) {
   return (
     <span className={`inline-flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 ${className}`}>
-      <CategoryBadge name={g.category} color={g.categoryColor} vip={g.isVip} />
+      <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
+      <CategoryBadge name={g.category} color={g.categoryColor} vip={Boolean(g.category && g.isVip && !g.tierIsPriority)} />
       <MetaText>{g.peopleInvited} orang</MetaText>
       {g.isWalkIn && <MetaText className="text-ink">Walk-in</MetaText>}
     </span>

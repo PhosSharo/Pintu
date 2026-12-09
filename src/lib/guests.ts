@@ -9,11 +9,15 @@ const fold = (s: string) =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
 
-/** Cari per kata, urutan bebas, di gelar + nama + tingkat + kategori + catatan (+ info tambahan opsional seperti nama meja/area). */
-export function matchesQuery(g: Pick<Guest, 'title' | 'name' | 'category' | 'note'>, query: string, extra?: string): boolean {
+/** Cari per kata, urutan bebas, di gelar + nama + tipe + kategori + catatan (+ info tambahan opsional seperti nama meja/area). */
+export function matchesQuery(
+  g: Pick<Guest, 'title' | 'name' | 'category' | 'tier' | 'note'>,
+  query: string,
+  extra?: string,
+): boolean {
   const tokens = fold(query).split(/\s+/).filter(Boolean)
   if (!tokens.length) return true
-  const hay = fold([g.title, g.name, g.category, g.note, extra].filter(Boolean).join(' '))
+  const hay = fold([g.title, g.name, g.tier, g.category, g.note, extra].filter(Boolean).join(' '))
   return tokens.every((t) => hay.includes(t))
 }
 

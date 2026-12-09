@@ -578,6 +578,7 @@ export async function createWalkIn(input: {
   name: string
   people: number
   categoryId?: string | null
+  tierId?: string | null
   tableId?: string | null
 }): Promise<ActionResult<{ id: string }>> {
   return addWalkIn({
@@ -585,6 +586,7 @@ export async function createWalkIn(input: {
     name: input.name,
     people: input.people,
     categoryId: input.categoryId,
+    tierId: input.tierId,
     tableId: input.tableId,
   })
 }

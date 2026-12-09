@@ -10,9 +10,9 @@
  * Modul ini murni: menerima potret dan payload, mengembalikan potret baru
  * (atau `null` bila siaran tidak mengubah apa pun). Ia tidak menyentuh React.
  */
-import { mapArrival, mapBlock, mapCategory, mapChair, mapEvent, mapOccupancy, mapRoom, mapRundown, mapStaff, type EventSnapshot } from './queries'
+import { mapArrival, mapBlock, mapCategory, mapChair, mapEvent, mapOccupancy, mapRoom, mapRundown, mapStaff, mapTier, type EventSnapshot } from './queries'
 import { isOptimisticId } from './optimistic'
-import type { Guest, GuestCategory, SeatTable } from './types'
+import type { Guest, GuestCategory, GuestTier, SeatTable } from './types'
 
 type Row = Record<string, unknown>
 
@@ -45,7 +45,13 @@ function removeById<T extends { id: string }>(list: T[], id: string): T[] {
  * segarkan nama/warna/VIP dari kategori. Tamu yang tidak berubah dikembalikan
  * dengan referensi lama supaya komponen memo tidak dirender ulang.
  */
-function reclotheGuests(snapshot: EventSnapshot, occupancy = snapshot.occupancy, chairs = snapshot.chairs, categories = snapshot.categories): Guest[] {
+function reclotheGuests(
+  snapshot: EventSnapshot,
+  occupancy = snapshot.occupancy,
+  chairs = snapshot.chairs,
+  categories = snapshot.categories,
+  tiers = snapshot.tiers,
+): Guest[] {
   const byGuest = new Map<string, { chairId: string; slotIndex: number; seatedState: Guest['seatedState'] }[]>()
   for (const occ of occupancy) {
     const list = byGuest.get(occ.guestId)
@@ -55,6 +61,7 @@ function reclotheGuests(snapshot: EventSnapshot, occupancy = snapshot.occupancy,
   }
   const chairById = new Map(chairs.map((c) => [c.id, c]))
   const categoryById = new Map(categories.map((c) => [c.id, c]))
+  const tierById = new Map(tiers.map((t) => [t.id, t]))
   const labelOf = (e: { chairId: string }) => chairById.get(e.chairId)?.label ?? ''
 
   return snapshot.guests.map((g) => {
@@ -66,13 +73,17 @@ function reclotheGuests(snapshot: EventSnapshot, occupancy = snapshot.occupancy,
         ? ('sedang_pergi' as const)
         : ('untracked' as const)
     const category = g.categoryId ? categoryById.get(g.categoryId) : undefined
+    const tier = g.tierId ? tierById.get(g.tierId) : undefined
     const next: Guest = {
       ...g,
       chairIds,
       seatedState,
       category: category?.name,
       categoryColor: category?.color,
-      isVip: Boolean(category?.isVip),
+      tier: tier?.name,
+      tierColor: tier?.color,
+      tierIsPriority: Boolean(tier?.isPriority),
+      isVip: Boolean(category?.isVip) || Boolean(tier?.isPriority),
     }
     return sameGuest(g, next) ? g : next
   })
@@ -83,6 +94,9 @@ function sameGuest(a: Guest, b: Guest): boolean {
     a.seatedState === b.seatedState &&
     a.category === b.category &&
     a.categoryColor === b.categoryColor &&
+    a.tier === b.tier &&
+    a.tierColor === b.tierColor &&
+    a.tierIsPriority === b.tierIsPriority &&
     a.isVip === b.isVip &&
     a.chairIds.length === b.chairIds.length &&
     a.chairIds.every((id, i) => id === b.chairIds[i])
@@ -91,9 +105,10 @@ function sameGuest(a: Guest, b: Guest): boolean {
 
 /* --------------------------------- Pemetaan --------------------------------- */
 
-function mapGuestRow(row: Row, categories: GuestCategory[]): Guest | null {
+function mapGuestRow(row: Row, categories: GuestCategory[], tiers: GuestTier[] = []): Guest | null {
   if (!row.id) return null
   const category = row.category_id ? categories.find((c) => c.id === String(row.category_id)) : undefined
+  const tier = row.tier_id ? tiers.find((t) => t.id === String(row.tier_id)) : undefined
   return {
     id: String(row.id),
     eventId: String(row.event_id),
@@ -103,9 +118,13 @@ function mapGuestRow(row: Row, categories: GuestCategory[]): Guest | null {
     categoryId: (row.category_id as string | null) ?? null,
     category: category?.name,
     categoryColor: category?.color,
+    tierId: (row.tier_id as string | null) ?? null,
+    tier: tier?.name,
+    tierColor: tier?.color,
+    tierIsPriority: Boolean(tier?.isPriority),
     tableId: (row.table_id as string | null) ?? null,
     areaId: (row.area_id as string | null) ?? null,
-    isVip: Boolean(category?.isVip),
+    isVip: Boolean(category?.isVip) || Boolean(tier?.isPriority),
     attendanceStatus:
       row.attendance_status === 'hadir' || row.attendance_status === 'tidak_hadir'
         ? row.attendance_status
@@ -172,6 +191,19 @@ export function applyRealtimeChange(snapshot: EventSnapshot, change: RealtimeCha
       if (category.eventId !== eventId) return null
       const categories = replaceById(snapshot.categories, category).sort((a, b) => a.sortOrder - b.sortOrder)
       return { ...snapshot, categories, guests: reclotheGuests(snapshot, undefined, undefined, categories) }
+    }
+
+    case 'guest_tiers': {
+      if (isDelete) {
+        const tiers = removeById(snapshot.tiers, id)
+        if (tiers.length === snapshot.tiers.length) return null
+        return { ...snapshot, tiers, guests: reclotheGuests(snapshot, undefined, undefined, undefined, tiers) }
+      }
+      const tier = mapTier(change.new)
+      if (tier.eventId !== eventId) return null
+      // Urutan dan penanda bawaan bisa berubah sekaligus, jadi seluruh daftar disegarkan.
+      const tiers = replaceById(snapshot.tiers, tier).sort((a, b) => a.sortOrder - b.sortOrder)
+      return { ...snapshot, tiers, guests: reclotheGuests(snapshot, undefined, undefined, undefined, tiers) }
     }
 
     case 'rooms': {
@@ -247,7 +279,7 @@ export function applyRealtimeChange(snapshot: EventSnapshot, change: RealtimeCha
         const chairs = reclotheChairs(snapshot.chairs, occupancy)
         return { ...snapshot, guests, occupancy, arrivals, chairs }
       }
-      const guest = mapGuestRow(change.new, snapshot.categories)
+      const guest = mapGuestRow(change.new, snapshot.categories, snapshot.tiers)
       if (!guest || guest.eventId !== eventId) return null
       const withGuest = replaceById(snapshot.guests, guest)
       return { ...snapshot, guests: reclotheGuests({ ...snapshot, guests: withGuest }) }

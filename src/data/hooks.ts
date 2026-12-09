@@ -16,6 +16,7 @@ import type {
   FloorBlock,
   Guest,
   GuestCategory,
+  GuestTier,
   Room,
   RundownItem,
   SeatTable,
@@ -88,6 +89,20 @@ export function useEvent(): EventRecord | undefined {
 
 export function useCategories(): GuestCategory[] {
   return useEventSnapshot().snapshot?.categories ?? EMPTY
+}
+
+/** Tipe tamu (VIP/Reguler/Umum) sesuai urutan yang disusun admin. */
+export function useTiers(): GuestTier[] {
+  return useEventSnapshot().snapshot?.tiers ?? EMPTY
+}
+
+/** Tipe yang terpilih otomatis di formulir tamu & walk-in. */
+export function useDefaultTierId(): string | null {
+  const tiers = useTiers()
+  return useMemo(
+    () => tiers.find((t) => t.isDefault)?.id ?? tiers[0]?.id ?? null,
+    [tiers],
+  )
 }
 
 export function useRooms(): Room[] {

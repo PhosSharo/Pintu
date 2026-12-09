@@ -12,6 +12,7 @@ import type {
   FloorBlock,
   Guest,
   GuestCategory,
+  GuestTier,
   Room,
   RundownItem,
   SeatTable,
@@ -50,6 +51,16 @@ export const mapCategory = (r: Raw): GuestCategory => ({
   color: str(r.color, '#2F6F55'),
   sortOrder: num(r.sort_order),
   isVip: Boolean(r.is_vip),
+})
+
+export const mapTier = (r: Raw): GuestTier => ({
+  id: String(r.id),
+  eventId: String(r.event_id),
+  name: str(r.name),
+  color: str(r.color, '#334155'),
+  sortOrder: num(r.sort_order),
+  isDefault: Boolean(r.is_default),
+  isPriority: Boolean(r.is_priority),
 })
 
 export const mapRoom = (r: Raw): Room => ({
@@ -211,12 +222,13 @@ export const mapAuditLog = (r: Raw): AuditLogEntry => ({
   createdAt: String(r.created_at),
 })
 
-/** Gabungkan baris tamu dengan dudukan kursinya dan warna kategorinya. */
+/** Gabungkan baris tamu dengan dudukan kursinya, warna kategorinya, dan tipenya. */
 export const buildGuests = (
   rows: Raw[],
   occupancy: ChairOccupancy[],
   chairById: Map<string, Chair>,
   categoryById: Map<string, GuestCategory>,
+  tierById: Map<string, GuestTier> = new Map(),
 ): Guest[] => {
   const byGuest = new Map<string, ChairOccupancy[]>()
   for (const occ of occupancy) {
@@ -236,6 +248,7 @@ export const buildGuests = (
         ? ('sedang_pergi' as const)
         : ('untracked' as const)
     const category = r.category_id ? categoryById.get(String(r.category_id)) : undefined
+    const tier = r.tier_id ? tierById.get(String(r.tier_id)) : undefined
     return {
       id: String(r.id),
       eventId: String(r.event_id),
@@ -245,9 +258,13 @@ export const buildGuests = (
       categoryId: (r.category_id as string | null) ?? null,
       category: category?.name,
       categoryColor: category?.color,
+      tierId: (r.tier_id as string | null) ?? null,
+      tier: tier?.name,
+      tierColor: tier?.color,
+      tierIsPriority: Boolean(tier?.isPriority),
       tableId: (r.table_id as string | null) ?? null,
       areaId: (r.area_id as string | null) ?? null,
-      isVip: Boolean(category?.isVip),
+      isVip: Boolean(category?.isVip) || Boolean(tier?.isPriority),
       attendanceStatus:
         r.attendance_status === 'hadir' || r.attendance_status === 'tidak_hadir'
           ? r.attendance_status
@@ -265,6 +282,7 @@ export const buildGuests = (
 export interface EventSnapshot {
   event: EventRecord
   categories: GuestCategory[]
+  tiers: GuestTier[]
   rooms: Room[]
   tables: SeatTable[]
   chairs: Chair[]
@@ -291,6 +309,7 @@ export async function fetchEventSnapshot(
   const responses = await Promise.all([
     supabase.from('events').select('*').eq('id', eventId).single(),
     supabase.from('guest_categories').select('*').eq('event_id', eventId).order('sort_order'),
+    supabase.from('guest_tiers').select('*').eq('event_id', eventId).order('sort_order'),
     supabase.from('rooms').select('*').eq('event_id', eventId).order('sort_order'),
     supabase.from('seat_tables').select('*').eq('event_id', eventId),
     supabase.from('chairs').select('*').eq('event_id', eventId),
@@ -304,12 +323,14 @@ export async function fetchEventSnapshot(
   const failed = responses.find((res) => res.error)
   if (failed?.error) throw new Error(failed.error.message)
 
-  const [eventRes, categoriesRes, roomsRes, tablesRes, chairsRes, blocksRes, guestsRes, arrivalsRes, rundownRes, occupancyRes] =
+  const [eventRes, categoriesRes, tiersRes, roomsRes, tablesRes, chairsRes, blocksRes, guestsRes, arrivalsRes, rundownRes, occupancyRes] =
     responses
 
   const occupancy = (occupancyRes.data ?? []).map(mapOccupancy)
   const categories = (categoriesRes.data ?? []).map(mapCategory)
   const categoryById = new Map(categories.map((c) => [c.id, c]))
+  const tiers = (tiersRes.data ?? []).map(mapTier)
+  const tierById = new Map(tiers.map((t) => [t.id, t]))
   // Dudukan diindeks per kursi. Sebelumnya SELURUH acara diberikan ke setiap
   // kursi, sehingga `mapChair` menimpa dudukan #0 dengan tamu mana pun yang
   // kebetulan terakhir — itu penyebab semua kursi tampak milik satu keluarga.
@@ -336,11 +357,12 @@ export async function fetchEventSnapshot(
   return {
     event: mapEvent(eventRes.data as Raw),
     categories,
+    tiers,
     rooms: (roomsRes.data ?? []).map(mapRoom),
     tables: (tablesRes.data ?? []).map(mapTable),
     chairs,
     blocks: (blocksRes.data ?? []).map(mapBlock),
-    guests: buildGuests(guestsRes.data ?? [], occupancy, chairById, categoryById),
+    guests: buildGuests(guestsRes.data ?? [], occupancy, chairById, categoryById, tierById),
     arrivals: (arrivalsRes.data ?? []).map(mapArrival),
     rundown: (rundownRes.data ?? []).map(mapRundown),
     occupancy,
