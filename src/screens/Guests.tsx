@@ -41,7 +41,7 @@ import { useEventSnapshot } from '../data/hooks'
 import { updateEvent } from '../data/mutations'
 import { computeSeatedStats, computeStats, fullName, matchesQuery } from '../lib/guests'
 import { relativeTime } from '../lib/format'
-import { AttendanceBadge, CategoryBadge, TierBadge } from '../components/badges'
+import { AttendanceBadge, CategoryBadge, PaxCountBadge, TierBadge } from '../components/badges'
 import { SeatIcon } from '../icons'
 import {
   EmptyState,
@@ -83,7 +83,6 @@ export default function Guests({
   const canCheckIn = useCan('checkin_guest')
   const canMarkTidakHadir = useCan('mark_tidak_hadir')
   const canSeatedTracking = useCan('seated_tracking')
-  const isUsherView = Boolean(onJumpToSeat) || canSeatedTracking
 
   const seatedTrackingEnabled = Boolean(snapshot?.event.seatedTrackingEnabled)
 
@@ -351,9 +350,6 @@ export default function Guests({
               <MapPin size={14} aria-hidden /> Area: {activeArea.label}
               <X size={14} aria-hidden />
             </button>
-          )}
-          {isUsherView && (
-            <span className="text-xs text-mute">Ketuk baris tamu untuk langsung melompat ke kursinya di Denah</span>
           )}
         </div>
 
@@ -812,18 +808,14 @@ function TamuGuestStatusColumn({
   const isAbsent = g.attendanceStatus === 'tidak_hadir'
   const status: AttendanceStatus = isAbsent ? 'tidak_hadir' : arrived > 0 ? 'hadir' : 'belum_hadir'
   return (
-    <div className="flex shrink-0 flex-col items-end gap-0.5 pl-1">
-      <div className="flex items-center gap-3">
-        {status === 'hadir' && arrivedAt && (
-          <span className="text-[10px] font-normal tabular-nums text-mute/75">{relativeTime(arrivedAt)}</span>
-        )}
-        <AttendanceBadge status={status} arrived={arrived} invited={g.peopleInvited} />
-      </div>
-      {!isAbsent && (
-        <span className="text-xs font-semibold text-mute tabular-nums">
-          {arrived > 0 ? `${arrived}/${g.peopleInvited} hadir` : `${g.peopleInvited} orang`}
-        </span>
+    <div className="flex shrink-0 items-start gap-2 pl-1">
+      {status === 'hadir' && arrivedAt && (
+        <span className="pt-1 text-[10px] font-normal tabular-nums text-mute/75">{relativeTime(arrivedAt)}</span>
       )}
+      <div className="flex flex-col items-end gap-1">
+        <AttendanceBadge status={status} arrived={arrived} invited={g.peopleInvited} />
+        {!isAbsent && <PaxCountBadge arrived={arrived} invited={g.peopleInvited} />}
+      </div>
     </div>
   )
 }

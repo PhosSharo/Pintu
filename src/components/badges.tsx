@@ -14,7 +14,7 @@
  *
  * Merah tetap eksklusif untuk "Tidak Hadir" (dan kursi merah di Denah).
  */
-import { CheckCheck, CircleSlash, Clock3, Crown, UserCheck, UserX } from 'lucide-react'
+import { CheckCheck, CircleSlash, Clock3, Crown, UserCheck, Users, UserX } from 'lucide-react'
 import type { AttendanceStatus, Guest, SeatedState } from '../data/repository'
 import { SeatIcon } from '../icons'
 
@@ -164,6 +164,27 @@ export function AttendanceBadge({
       className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold ${ATTENDANCE_STYLE[tone]} ${className}`}
     >
       <Icon size={13} aria-hidden />
+      {label}
+    </span>
+  )
+}
+
+/** Pil jumlah tamu / progres hadir — selaras ukuran dengan AttendanceBadge. */
+export function PaxCountBadge({
+  arrived = 0,
+  invited,
+  className = '',
+}: {
+  arrived?: number
+  invited: number
+  className?: string
+}) {
+  const label = arrived > 0 ? `${arrived}/${invited} hadir` : `${invited} orang`
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-subtle px-2.5 py-1 text-xs font-bold tabular-nums text-ink ${className}`}
+    >
+      <Users size={13} className="shrink-0 text-mute" aria-hidden />
       {label}
     </span>
   )
