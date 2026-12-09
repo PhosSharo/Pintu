@@ -97,6 +97,12 @@
   }
   input, select, textarea {
     font: inherit;
+    min-width: 0;
+    max-width: 100%;
+  }
+  input[type='date'],
+  input[type='time'] {
+    box-sizing: border-box;
   }
   /* Bilah gulir (scrollbar) kustom yang ramping, hangat, dan menyatu dengan tema pernikahan */
   * {
@@ -168,7 +174,11 @@
     @apply rounded-2xl border border-line bg-surface shadow-soft;
   }
   .field {
-    @apply min-h-[52px] w-full rounded-xl border border-line bg-surface px-4 text-base text-ink transition-colors placeholder:text-mute/80 hover:border-[#CFC3B6] focus:border-primary-solid;
+    @apply min-h-[52px] w-full min-w-0 max-w-full rounded-xl border border-line bg-surface px-4 text-base text-ink transition-colors placeholder:text-mute/80 hover:border-[#CFC3B6] focus:border-primary-solid;
+  }
+  input[type='date'].field,
+  input[type='time'].field {
+    @apply flex items-center;
   }
   textarea.field {
     @apply py-3;

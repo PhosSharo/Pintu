@@ -11,7 +11,7 @@
  *   letak setiap kali sinyal tenda goyang.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { AlertTriangle, LogOut, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react'
+import { AlertTriangle, LogOut, Minimize2, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEvent, useEventSnapshot, useRundownItems, useStaff, useStaffCounts } from './data/repository'
 import { useSession, useRole, signOut, roleLabel, type Role } from './lib/session'
@@ -110,7 +110,7 @@ function SupportModeBanner() {
 }
 
 function AppShell() {
-  const { isFullScreen, toggleFullScreen } = useFullScreen()
+  const { isFullScreen, toggleFullScreen, exitFullScreen } = useFullScreen()
   const event = useEvent()
   const session = useSession()
   const role = useRole()
@@ -373,6 +373,22 @@ function AppShell() {
                 </div>
               </div>
             </header>
+          )}
+
+          {isFullScreen && (
+            <div className="no-print flex shrink-0 items-center justify-between gap-2 px-3 pt-[max(0.45rem,env(safe-area-inset-top))]">
+              <span className="min-w-0 truncate text-xs font-semibold text-mute" translate="no">
+                {eventName}
+              </span>
+              <button
+                type="button"
+                onClick={exitFullScreen}
+                aria-label="Keluar dari layar penuh"
+                className="btn-soft !min-h-[40px] shrink-0 !px-3 text-xs font-bold"
+              >
+                <Minimize2 size={15} aria-hidden /> Keluar layar penuh
+              </button>
+            </div>
           )}
 
           {workspace}

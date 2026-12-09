@@ -183,30 +183,27 @@ export default function WideBoardView({
                         return (
                           <li key={g.id} className="flex items-center justify-between gap-1.5">
                             <span className="min-w-0 flex-1 truncate text-xs font-semibold text-ink">{fullName(g)}</span>
-                            <button
-                              type="button"
-                              disabled={!isArrived}
-                              onClick={() => {
-                                // Ketukan pada ikon selalu menuju "Duduk"; "Belum" hanya lewat tampilan Detail.
-                                if (isArrived && g.seatedState !== 'duduk') onSetGuestSeated(g.id, 'duduk')
-                              }}
-                              aria-pressed={isArrived && g.seatedState === 'duduk'}
-                              aria-label={`Status duduk ${fullName(g)}`}
-                              title={
-                                !isArrived
-                                  ? g.attendanceStatus === 'tidak_hadir'
-                                    ? 'Tidak hadir'
-                                    : 'Belum hadir — tandai hadir dulu'
-                                  : g.seatedState === 'duduk'
+                            {isArrived && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  // Ketukan pada ikon selalu menuju "Duduk"; "Belum" hanya lewat tampilan Detail.
+                                  if (g.seatedState !== 'duduk') onSetGuestSeated(g.id, 'duduk')
+                                }}
+                                aria-pressed={g.seatedState === 'duduk'}
+                                aria-label={`Status duduk ${fullName(g)}`}
+                                title={
+                                  g.seatedState === 'duduk'
                                     ? 'Sudah duduk'
                                     : g.seatedState === 'sedang_pergi'
                                       ? 'Pergi'
                                       : 'Belum duduk'
-                              }
-                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${SEATED_TONE[g.seatedState]}`}
-                            >
-                              <Icon size={13} aria-hidden />
-                            </button>
+                                }
+                                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${SEATED_TONE[g.seatedState]}`}
+                              >
+                                <Icon size={13} aria-hidden />
+                              </button>
+                            )}
                           </li>
                         )
                       })}

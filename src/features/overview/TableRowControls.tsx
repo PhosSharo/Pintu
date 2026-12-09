@@ -29,7 +29,7 @@ export function SeatedToggle({
     <div
       role="group"
       aria-label="Status duduk tamu"
-      className="inline-flex shrink-0 items-center gap-0.5 rounded-xl bg-subtle p-0.5"
+      className="inline-flex shrink-0 items-center gap-0.5 rounded-xl border border-line bg-subtle p-0.5"
     >
       {items.map(({ id, label, Icon }) => {
         const active = state === id
@@ -38,21 +38,23 @@ export function SeatedToggle({
             key={id}
             type="button"
             aria-pressed={active}
-            disabled={disabled || active}
+            disabled={disabled}
             // Ketukan ulang pada status yang sama TIDAK membatalkan penanda:
             // "Belum" adalah pilihan tersendiri, dan di ballroom ketukan ganda
             // tidak boleh diam-diam membatalkan tanda "Duduk".
             onClick={() => {
-              if (!active) onChange(id)
+              if (!active && !disabled) onChange(id)
             }}
-            className={`inline-flex ${h} items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition-[background-color,color,box-shadow] disabled:opacity-40 ${
+            className={`inline-flex ${h} items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition-[background-color,color,box-shadow] ${
+              disabled ? 'cursor-not-allowed opacity-40' : active ? 'cursor-default' : ''
+            } ${
               active
                 ? id === 'duduk'
                   ? 'bg-primary-text text-white shadow-soft'
                   : id === 'sedang_pergi'
-                    ? 'bg-surface text-primary-text shadow-soft ring-1 ring-primary-text/40'
-                    : 'bg-surface text-ink shadow-soft'
-                : 'text-mute hover:text-ink'
+                    ? 'bg-surface text-primary-text shadow-soft ring-1 ring-primary-text/50'
+                    : 'bg-surface text-ink shadow-soft ring-1 ring-line'
+                : 'text-ink/75 hover:bg-surface/60 hover:text-ink'
             }`}
           >
             <Icon size={12} aria-hidden />

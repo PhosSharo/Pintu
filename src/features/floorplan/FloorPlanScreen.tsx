@@ -3714,17 +3714,14 @@ export default function FloorPlanScreen({
                   </button>
                 </>
               ) : (
-                <>
-                  <span className="px-1.5 text-[11px] font-semibold text-mute">Belum hadir</span>
-                  <button
-                    type="button"
-                    onClick={() => void handleMarkGuestCheckedIn(selectedChairGuest)}
-                    title="Tandai tamu ini hadir tanpa berpindah layar"
-                    className="flex min-h-[36px] items-center gap-1 rounded-lg bg-primary-bg px-2.5 text-[11px] font-extrabold text-primary-text"
-                  >
-                    <UserCheck size={13} aria-hidden /> Tandai Hadir
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() => void handleMarkGuestCheckedIn(selectedChairGuest)}
+                  title="Tandai tamu ini hadir tanpa berpindah layar"
+                  className="flex min-h-[36px] items-center gap-1 rounded-lg bg-primary-bg px-2.5 text-[11px] font-extrabold text-primary-text"
+                >
+                  <UserCheck size={13} aria-hidden /> Tandai Hadir
+                </button>
               )
             ) : (
               <span className="rounded-lg bg-absent-bg px-2.5 py-1.5 text-[11px] font-extrabold text-absent-text">

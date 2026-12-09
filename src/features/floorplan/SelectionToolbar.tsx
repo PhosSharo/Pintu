@@ -1314,7 +1314,7 @@ export default function SelectionToolbar({
                         )}
 
                         {g && !isAbs ? (
-                          arr > 0 || g.attendanceStatus === 'hadir' ? (
+                          (arr > 0 || g.attendanceStatus === 'hadir') && (
                             <div
                               className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-subtle p-0.5"
                               role="group"
@@ -1342,17 +1342,13 @@ export default function SelectionToolbar({
                                       ? st.id === 'duduk'
                                         ? 'bg-primary-text text-white'
                                         : 'bg-surface text-primary-text shadow-soft'
-                                      : 'text-mute hover:text-ink'
+                                      : 'text-ink/75 hover:text-ink'
                                   }`}
                                 >
                                   {st.label}
                                 </button>
                               ))}
                             </div>
-                          ) : (
-                            <span className="shrink-0 rounded-lg bg-subtle px-2 py-1 text-[10px] font-semibold text-mute">
-                              Belum hadir
-                            </span>
                           )
                         ) : isAbs ? (
                           <button
@@ -1555,7 +1551,7 @@ export default function SelectionToolbar({
                                           ? st.id === 'duduk'
                                             ? 'bg-primary-text text-white'
                                             : 'bg-surface text-primary-text shadow-soft'
-                                          : 'text-mute hover:text-ink'
+                                          : 'text-ink/75 hover:text-ink'
                                       }`}
                                     >
                                       {st.label}
@@ -1563,24 +1559,19 @@ export default function SelectionToolbar({
                                   ))}
                                 </div>
                               ) : (
-                                <div className="flex items-center gap-1.5">
-                                  <span className="rounded-lg bg-subtle px-2 py-0.5 text-[10px] font-semibold text-mute">
-                                    Belum hadir — tandai hadir dulu
-                                  </span>
-                                  {sg && onQuickCheckIn && (
-                                    <button
-                                      type="button"
-                                      onClick={async (e) => {
-                                        e.stopPropagation()
-                                        const res = await onQuickCheckIn(sg.id, sg.peopleInvited)
-                                        flashNotice(res.message)
-                                      }}
-                                      className="inline-flex min-h-[26px] items-center gap-1 rounded-lg bg-primary-bg px-2 text-[10px] font-extrabold text-primary-text"
-                                    >
-                                      <UserCheck size={11} aria-hidden /> Hadir
-                                    </button>
-                                  )}
-                                </div>
+                                sg && onQuickCheckIn && (
+                                  <button
+                                    type="button"
+                                    onClick={async (e) => {
+                                      e.stopPropagation()
+                                      const res = await onQuickCheckIn(sg.id, sg.peopleInvited)
+                                      flashNotice(res.message)
+                                    }}
+                                    className="inline-flex min-h-[26px] items-center gap-1 rounded-lg bg-primary-bg px-2 text-[10px] font-extrabold text-primary-text"
+                                  >
+                                    <UserCheck size={11} aria-hidden /> Hadir
+                                  </button>
+                                )
                               )
                             ) : (
                               <button
@@ -1825,23 +1816,18 @@ export default function SelectionToolbar({
                           )}
                         </div>
                       ) : (
-                        <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-subtle/60 px-3 py-2">
-                          <span className="text-[11px] font-semibold text-mute">
-                            Belum hadir — tandai hadir dulu
-                          </span>
-                          {onQuickCheckIn && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const res = await onQuickCheckIn(selectedChairGuest.id, selectedChairGuest.peopleInvited)
-                                flashNotice(res.message)
-                              }}
-                              className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg bg-primary-bg px-2.5 text-[11px] font-extrabold text-primary-text"
-                            >
-                              <UserCheck size={12} aria-hidden /> Tandai Hadir
-                            </button>
-                          )}
-                        </div>
+                        onQuickCheckIn && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await onQuickCheckIn(selectedChairGuest.id, selectedChairGuest.peopleInvited)
+                              flashNotice(res.message)
+                            }}
+                            className="inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl bg-primary-bg px-3 text-xs font-extrabold text-primary-text"
+                          >
+                            <UserCheck size={13} aria-hidden /> Tandai Hadir
+                          </button>
+                        )
                       )
                     )}
 

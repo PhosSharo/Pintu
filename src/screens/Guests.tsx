@@ -473,52 +473,45 @@ export default function Guests({
 
                   {/* Kontrol Peran */}
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                    {canSeatedTracking && seatedTrackingEnabled && myChairs.length > 0 && !isTidakHadir && (
-                      arrived > 0 || g.attendanceStatus === 'hadir' ? (
-                        <div
-                          className="inline-flex items-center gap-0.5 rounded-xl bg-subtle p-0.5"
-                          role="group"
-                          aria-label={`Status duduk ${fullName(g)}`}
-                        >
-                          {(
-                            [
-                              { id: 'untracked', label: 'Belum', Icon: Clock3 },
-                              { id: 'duduk', label: 'Duduk', Icon: CheckCheck },
-                              { id: 'sedang_pergi', label: 'Pergi', Icon: CircleSlash },
-                            ] as { id: SeatedState; label: string; Icon: typeof Clock3 }[]
-                          ).map(({ id, label, Icon }) => {
-                            const active = seatedState === id
-                            return (
-                              <button
-                                key={id}
-                                type="button"
-                                aria-pressed={active}
-                                disabled={active}
-                                onClick={() => {
-                                  if (active) return
-                                  void setAllGuestChairsSeated(g, id)
-                                }}
-                                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition-colors disabled:cursor-default ${
-                                  active
-                                    ? id === 'duduk'
-                                      ? 'bg-primary-text text-white shadow-soft'
-                                      : id === 'sedang_pergi'
-                                        ? 'bg-surface text-primary-text shadow-soft ring-1 ring-primary-text/40'
-                                        : 'bg-surface text-ink shadow-soft'
-                                    : 'text-mute hover:text-ink'
-                                }`}
-                              >
-                                <Icon size={12} aria-hidden />
-                                {label}
-                              </button>
-                            )
-                          })}
-                        </div>
-                      ) : (
-                        <span className="inline-flex min-h-[34px] items-center rounded-xl bg-subtle px-2.5 text-[11px] font-semibold text-mute">
-                          Belum hadir — tandai hadir dulu
-                        </span>
-                      )
+                    {canSeatedTracking && seatedTrackingEnabled && myChairs.length > 0 && !isTidakHadir && (arrived > 0 || g.attendanceStatus === 'hadir') && (
+                      <div
+                        className="inline-flex items-center gap-0.5 rounded-xl border border-line bg-subtle p-0.5"
+                        role="group"
+                        aria-label={`Status duduk ${fullName(g)}`}
+                      >
+                        {(
+                          [
+                            { id: 'untracked', label: 'Belum', Icon: Clock3 },
+                            { id: 'duduk', label: 'Duduk', Icon: CheckCheck },
+                            { id: 'sedang_pergi', label: 'Pergi', Icon: CircleSlash },
+                          ] as { id: SeatedState; label: string; Icon: typeof Clock3 }[]
+                        ).map(({ id, label, Icon }) => {
+                          const active = seatedState === id
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => {
+                                if (active) return
+                                void setAllGuestChairsSeated(g, id)
+                              }}
+                              className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition-colors ${
+                                active
+                                  ? id === 'duduk'
+                                    ? 'cursor-default bg-primary-text text-white shadow-soft'
+                                    : id === 'sedang_pergi'
+                                      ? 'cursor-default bg-surface text-primary-text shadow-soft ring-1 ring-primary-text/50'
+                                      : 'cursor-default bg-surface text-ink shadow-soft ring-1 ring-line'
+                                  : 'text-ink/75 hover:bg-surface/60 hover:text-ink'
+                              }`}
+                            >
+                              <Icon size={12} aria-hidden />
+                              {label}
+                            </button>
+                          )
+                        })}
+                      </div>
                     )}
 
                     {canCheckIn && arrived < g.peopleInvited && (

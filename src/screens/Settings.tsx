@@ -38,7 +38,7 @@ import { ConfirmDialog, Modal, useToast } from '../components/ui'
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
-    <section className="card p-6">
+    <section className="card min-w-0 overflow-hidden p-4 sm:p-6">
       <h2 className="font-display text-2xl font-semibold">{title}</h2>
       {hint ? <p className="mb-4 mt-1 text-base text-mute">{hint}</p> : <div className="mb-4" />}
       {children}
@@ -110,14 +110,14 @@ export default function Settings() {
                 disabled={!canManageEvent}
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label className="label" htmlFor="s-date">
                 Tanggal Acara
               </label>
               <input
                 id="s-date"
                 type="date"
-                className="field"
+                className="field min-w-0 max-w-full"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 disabled={!canManageEvent}

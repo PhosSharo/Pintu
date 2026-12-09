@@ -1244,23 +1244,16 @@ export default function Tables({
                                   />
                                 </div>
                               </div>
-                              {/* Status duduk satu ketukan langsung di baris tamu — hanya aktif bila tamu sudah hadir. */}
-                              {g.attendanceStatus === 'tidak_hadir' ? (
-                                <span className="rounded-xl bg-absent-bg px-2.5 py-1.5 text-[11px] font-bold text-absent-text">
-                                  Tidak hadir
-                                </span>
-                              ) : (arrivedByGuest.get(g.id) ?? 0) > 0 || g.attendanceStatus === 'hadir' ? (
-                                <SeatedToggle
-                                  size="sm"
-                                  state={seatedByGuest.get(g.id) ?? 'untracked'}
-                                  onChange={(next) => void setGuestSeated(g.id, next)}
-                                />
-                              ) : (
-                                <div className="flex items-center gap-1.5">
-                                  <span className="rounded-xl bg-subtle px-2.5 py-1.5 text-[11px] font-semibold text-mute">
-                                    Belum hadir — tandai hadir dulu
-                                  </span>
-                                  {canCheckIn && (
+                              {/* Status duduk satu ketukan langsung di baris tamu — hanya tampil bila tamu sudah hadir. */}
+                              {g.attendanceStatus !== 'tidak_hadir' &&
+                                ((arrivedByGuest.get(g.id) ?? 0) > 0 || g.attendanceStatus === 'hadir' ? (
+                                  <SeatedToggle
+                                    size="sm"
+                                    state={seatedByGuest.get(g.id) ?? 'untracked'}
+                                    onChange={(next) => void setGuestSeated(g.id, next)}
+                                  />
+                                ) : (
+                                  canCheckIn && (
                                     <button
                                       type="button"
                                       onClick={() => void quickCheckIn(g)}
@@ -1268,9 +1261,8 @@ export default function Tables({
                                     >
                                       <UserCheck size={13} aria-hidden /> Tandai Hadir
                                     </button>
-                                  )}
-                                </div>
-                              )}
+                                  )
+                                ))}
                               <div className="flex shrink-0 items-center gap-1">
                                 <button
                                   type="button"
