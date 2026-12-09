@@ -338,7 +338,6 @@ function AppShell() {
             role={role}
             onNavigate={go}
             onSwitchStaff={() => setSwitcherOpen(true)}
-            onOpenCommand={() => setCommandOpen(true)}
             onOpenAdmin={openAdmin}
             canOpenAdmin={isAdmin}
           />
