@@ -3,9 +3,9 @@ import {
   Armchair,
   ArrowUpRight,
   Check,
-  CheckCheck,
-  Clock,
   FileUp,
+  Layers,
+  ListFilter,
   MapPin,
   Pencil,
   Plus,
@@ -25,7 +25,9 @@ import {
   useChairs,
   useFloorBlocks,
   useGuests,
+  useRooms,
   useTables,
+  useTiers,
   type AttendanceStatus,
   type Chair,
   type Guest,
@@ -36,16 +38,14 @@ import { getChairSlots } from '../data/geometry'
 import { useCan } from '../lib/permissions'
 import { useEventSnapshot } from '../data/hooks'
 import { updateEvent } from '../data/mutations'
-import { computeSeatedStats, computeStats, formatTime, fullName, matchesQuery } from '../lib/guests'
-import { SeatedToggle } from '../features/overview/TableRowControls'
+import { computeSeatedStats, computeStats, fullName, matchesQuery } from '../lib/guests'
+import { CategoryBadge, TierBadge } from '../components/badges'
 import {
   EmptyState,
-  FilterPills,
-  GuestPills,
-  Modal,
   SearchBar,
   SelectDropdown,
   StatusPill,
+  TableBadge,
   useToast,
 } from '../components/ui'
 import GuestForm from '../components/GuestForm'
@@ -73,6 +73,8 @@ export default function Guests({
   const arrivals = useArrivals()
   const blocks = useFloorBlocks()
   const categories = useCategories()
+  const tiers = useTiers()
+  const rooms = useRooms()
   const { snapshot, eventId } = useEventSnapshot()
 
   const canEditGuests = useCan('edit_guests')
@@ -88,13 +90,13 @@ export default function Guests({
   const [categoryTab, setCategoryTab] = useState<string>(ALL)
   const [attendanceFilter, setAttendanceFilter] = useState<AttendanceFilter>('all')
   const [seatFilter, setSeatFilter] = useState<SeatFilter>('all')
-  const [groupFilter, setGroupFilter] = useState('')
+  const [tierFilter, setTierFilter] = useState<string>(ALL)
   const [areaFilter, setAreaFilter] = useState<string | null>(null)
+  const [filtersOpen, setFiltersOpen] = useState(false)
 
   const [editing, setEditing] = useState<Guest | 'new' | null>(null)
   const [importing, setImporting] = useState(false)
   const [confirmAction, setConfirmAction] = useState<{ guestId: string; type: GuestConfirmKind } | null>(null)
-  const [confirmSeatAllOpen, setConfirmSeatAllOpen] = useState(false)
   const toast = useToast()
 
   const flashNotice = (msg: string) => {
@@ -109,6 +111,25 @@ export default function Guests({
   }, [areaFilterRequest, onClearAreaFilter])
 
   const tableNameById = useMemo(() => new Map(tables.map((t) => [t.id, t.name])), [tables])
+  const tableById = useMemo(() => new Map(tables.map((t) => [t.id, t])), [tables])
+  const chairById = useMemo(() => new Map(chairs.map((c) => [c.id, c])), [chairs])
+  const firstRoomId = rooms[0]?.id ?? ''
+  const hasMultiRoom = rooms.length > 1
+  const roomNameById = useMemo(() => new Map(rooms.map((r) => [r.id, r.name])), [rooms])
+  const getGuestRoomId = useMemo(
+    () => (g: Guest) => {
+      if (g.tableId) {
+        const tb = tableById.get(g.tableId)
+        if (tb) return tb.roomId ?? firstRoomId
+      }
+      for (const cid of g.chairIds) {
+        const ch = chairById.get(cid)
+        if (ch) return ch.roomId ?? firstRoomId
+      }
+      return null
+    },
+    [tableById, chairById, firstRoomId],
+  )
   const areaById = useMemo(
     () => new Map(blocks.filter((b) => b.elementType === 'area').map((b) => [b.id, b])),
     [blocks],
@@ -166,7 +187,7 @@ export default function Guests({
         const cLabels = (chairsByGuest.get(g.id) ?? []).map((c) => c.label).join(' ')
         if (!matchesQuery(g, deferredQuery, `${tLabel} ${cLabels}`)) return false
 
-        if (groupFilter && g.categoryId !== groupFilter) return false
+        if (tierFilter !== ALL && g.tierId !== tierFilter) return false
         if (areaFilter && g.areaId !== areaFilter) return false
 
         const isAbsent = g.attendanceStatus === 'tidak_hadir'
@@ -194,7 +215,7 @@ export default function Guests({
       guests,
       deferredQuery,
       categoryTab,
-      groupFilter,
+      tierFilter,
       areaFilter,
       attendanceFilter,
       seatFilter,
@@ -206,17 +227,46 @@ export default function Guests({
 
   const people = list.reduce((s, g) => s + g.peopleInvited, 0)
   const activeArea = areaFilter ? areaById.get(areaFilter) : undefined
-  const categoryFilters = useMemo(
-    () => [{ id: ALL, label: 'Semua' }, ...categories.map((c) => ({ id: c.id, label: c.name }))],
+  const tierFilterOptions = useMemo(
+    () => [{ value: ALL, label: 'Tipe: Semua' }, ...tiers.map((t) => ({ value: t.id, label: t.name }))],
+    [tiers],
+  )
+  const categoryFilterOptions = useMemo(
+    () => [{ value: ALL, label: 'Kategori: Semua' }, ...categories.map((c) => ({ value: c.id, label: c.name }))],
     [categories],
   )
+  const seatFilterOptions = useMemo(
+    () =>
+      [
+        { value: 'all', label: 'Kursi: Semua' },
+        { value: 'assigned', label: 'Sudah Ada Kursi' },
+        { value: 'unassigned', label: 'Belum Ada Kursi' },
+        ...(seatedTrackingEnabled
+          ? ([
+              { value: 'seated_duduk', label: 'Status: Sudah Duduk' },
+              { value: 'seated_belum', label: 'Status: Hadir · Blm Duduk' },
+              { value: 'seated_pergi', label: 'Status: Sedang Pergi' },
+            ] as const)
+          : []),
+      ] satisfies { value: SeatFilter; label: string }[],
+    [seatedTrackingEnabled],
+  )
+  const activeFilterCount = useMemo(() => {
+    let n = 0
+    if (categoryTab !== ALL) n++
+    if (tierFilter !== ALL) n++
+    if (attendanceFilter !== 'all') n++
+    if (seatFilter !== 'all') n++
+    if (areaFilter) n++
+    return n
+  }, [categoryTab, tierFilter, attendanceFilter, seatFilter, areaFilter])
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex min-w-0 shrink-0 flex-nowrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="truncate font-display text-lg font-semibold leading-tight text-ink sm:text-xl">
-            {isUsherView ? 'Tamu & tempat duduk' : 'Daftar tamu'}
+            Tamu
           </h2>
           <p className="mt-0.5 truncate text-xs font-medium text-mute tabular-nums sm:text-sm">
             {list.length} undangan · {people} orang
@@ -248,16 +298,6 @@ export default function Guests({
                   {seatedTrackingEnabled ? `${seatedStats.seatedCount}/${seatedStats.arrivedPeople}` : 'Mati'}
                 </span>
               </button>
-              <button
-                type="button"
-                disabled={!seatedTrackingEnabled || seatedStats.arrivedPeople <= seatedStats.seatedCount}
-                onClick={() => setConfirmSeatAllOpen(true)}
-                title="Tandai semua tamu hadir sudah duduk"
-                aria-label="Tandai semua sudah duduk"
-                className="btn-tint !min-h-[44px] shrink-0 whitespace-nowrap !px-2.5 text-xs sm:!px-3"
-              >
-                <CheckCheck size={14} className="shrink-0" aria-hidden /> Semua duduk
-              </button>
             </>
           )}
           {canEditGuests && (
@@ -288,33 +328,120 @@ export default function Guests({
       </div>
 
       {/* Bilah Pencarian & Filter */}
-      <div className="card space-y-2.5 p-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <FilterPills<string> value={categoryTab} onChange={setCategoryTab} options={categoryFilters} />
-          <div className="flex flex-wrap items-center gap-2">
-            {activeArea && (
-              <button
-                type="button"
-                onClick={() => setAreaFilter(null)}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-primary-bg px-3 text-xs font-bold text-primary-text"
-              >
-                <MapPin size={14} aria-hidden /> Area: {activeArea.label}
-                <X size={14} aria-hidden />
-              </button>
-            )}
-            {isUsherView && (
-              <span className="text-xs text-mute">Ketuk baris tamu untuk langsung melompat ke kursinya di Denah</span>
-            )}
-          </div>
+      <div className="card space-y-2 p-3.5">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {activeArea && (
+            <button
+              type="button"
+              onClick={() => setAreaFilter(null)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-primary-bg px-3 text-xs font-bold text-primary-text"
+            >
+              <MapPin size={14} aria-hidden /> Area: {activeArea.label}
+              <X size={14} aria-hidden />
+            </button>
+          )}
+          {isUsherView && (
+            <span className="text-xs text-mute">Ketuk baris tamu untuk langsung melompat ke kursinya di Denah</span>
+          )}
         </div>
 
-        <div className="grid grid-cols-1 items-center gap-2.5 lg:grid-cols-[minmax(19rem,1.8fr)_minmax(0,0.85fr)_minmax(0,0.9fr)_minmax(0,0.85fr)]">
-          <SearchBar compact value={query} onChange={setQuery} placeholder="Cari nama tamu, meja, kursi, kategori, atau catatan…" />
+        <div className="flex items-center gap-2 lg:hidden">
+          <SearchBar
+            compact
+            className="min-w-0 flex-1"
+            value={query}
+            onChange={setQuery}
+            placeholder="Cari nama tamu, meja, kursi, kategori, atau catatan…"
+          />
+          <button
+            type="button"
+            onClick={() => setFiltersOpen((o) => !o)}
+            aria-expanded={filtersOpen}
+            aria-label="Filter tamu"
+            className={`btn-soft relative !min-h-[42px] shrink-0 !px-3 text-xs font-bold ${
+              activeFilterCount > 0 ? '!border-primary-solid/45 !bg-primary-bg/50 !text-primary-text' : ''
+            }`}
+          >
+            <ListFilter size={16} aria-hidden /> Filter
+            {activeFilterCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary-text px-1 text-[10px] font-bold tabular-nums text-white">
+                {activeFilterCount}
+              </span>
+            )}
+          </button>
+        </div>
+        {filtersOpen && (
+          <div className="flex flex-wrap items-center gap-2 lg:hidden">
+            <SelectDropdown
+              value={tierFilter}
+              onChange={setTierFilter}
+              ariaLabel="Filter tipe tamu"
+              compact
+              className="min-w-[8.5rem] flex-1"
+              options={tierFilterOptions}
+            />
+            <SelectDropdown
+              value={categoryTab}
+              onChange={setCategoryTab}
+              ariaLabel="Filter kategori tamu"
+              compact
+              className="min-w-[8.5rem] flex-1"
+              options={categoryFilterOptions}
+            />
+            <SelectDropdown<AttendanceFilter>
+              value={attendanceFilter}
+              onChange={setAttendanceFilter}
+              ariaLabel="Filter kehadiran"
+              compact
+              className="min-w-[8.5rem] flex-1"
+              options={[
+                { value: 'all', label: 'Kehadiran: Semua' },
+                { value: 'arrived', label: 'Hadir' },
+                { value: 'pending', label: 'Belum Hadir' },
+                { value: 'absent', label: 'Tidak Hadir' },
+              ]}
+            />
+            <SelectDropdown<SeatFilter>
+              value={seatFilter}
+              onChange={setSeatFilter}
+              ariaLabel="Filter tempat duduk"
+              compact
+              className="min-w-[8.5rem] flex-1"
+              options={seatFilterOptions}
+            />
+          </div>
+        )}
+
+        <div className="hidden items-center gap-2 lg:flex">
+          <SearchBar
+            compact
+            className="min-w-0 flex-[1.6]"
+            value={query}
+            onChange={setQuery}
+            placeholder="Cari nama tamu, meja, kursi, kategori, atau catatan…"
+          />
+          <SelectDropdown
+            value={tierFilter}
+            onChange={setTierFilter}
+            ariaLabel="Filter tipe tamu"
+            compact
+            className="w-[9.5rem] shrink-0"
+            options={tierFilterOptions}
+          />
+          <SelectDropdown
+            value={categoryTab}
+            onChange={setCategoryTab}
+            ariaLabel="Filter kategori tamu"
+            compact
+            className="w-[10.5rem] shrink-0"
+            options={categoryFilterOptions}
+          />
           <SelectDropdown<AttendanceFilter>
             value={attendanceFilter}
             onChange={setAttendanceFilter}
             ariaLabel="Filter kehadiran"
             compact
+            className="w-[9.5rem] shrink-0"
             options={[
               { value: 'all', label: 'Kehadiran: Semua' },
               { value: 'arrived', label: 'Hadir' },
@@ -327,25 +454,8 @@ export default function Guests({
             onChange={setSeatFilter}
             ariaLabel="Filter tempat duduk"
             compact
-            options={[
-              { value: 'all', label: 'Kursi: Semua' },
-              { value: 'assigned', label: 'Sudah Ada Kursi' },
-              { value: 'unassigned', label: 'Belum Ada Kursi' },
-              ...(seatedTrackingEnabled
-                ? ([
-                    { value: 'seated_duduk', label: 'Status: Sudah Duduk' },
-                    { value: 'seated_belum', label: 'Status: Hadir · Blm Duduk' },
-                    { value: 'seated_pergi', label: 'Status: Sedang Pergi' },
-                  ] as const)
-                : []),
-            ]}
-          />
-          <SelectDropdown
-            value={groupFilter}
-            onChange={setGroupFilter}
-            ariaLabel="Filter kategori tamu"
-            compact
-            options={[{ value: '', label: 'Semua Kategori' }, ...categories.map((c) => ({ value: c.id, label: c.name }))]}
+            className="min-w-[10.5rem] shrink-0"
+            options={seatFilterOptions}
           />
         </div>
       </div>
@@ -358,7 +468,6 @@ export default function Guests({
             const isArrived = !isTidakHadir && (arrived > 0 || g.attendanceStatus === 'hadir')
             const latestArrival = !isTidakHadir ? latestArrivalByGuest.get(g.id) : undefined
             const arrivedAt = arrived > 0 ? latestArrival?.arrivedAt : undefined
-            const areaLabel = g.areaId ? areaById.get(g.areaId)?.label : undefined
             const tName = g.tableId ? tableNameById.get(g.tableId) : undefined
             const myChairs = chairsByGuest.get(g.id) ?? []
             const tableNames = Array.from(
@@ -368,33 +477,25 @@ export default function Guests({
               ]),
             )
             const looseLabels = myChairs.filter((c) => !c.tableId).map((c) => c.label)
-            const seatSummaryLabel =
-              tableNames.length > 0
-                ? looseLabels.length > 0
-                  ? `${tableNames.join(', ')} · ${looseLabels.join(', ')}`
-                  : tableNames.join(', ')
-                : looseLabels.length > 0
-                  ? looseLabels.join(', ')
-                  : null
             const seatedState = getGuestSeatedSummary(g)
+            const primaryTableName = tableNames[0]
+            const roomId = hasMultiRoom ? getGuestRoomId(g) : null
+            const roomLabel = roomId ? roomNameById.get(roomId) : undefined
             const canTrackSeat = canSeatedTracking && seatedTrackingEnabled && myChairs.length > 0 && isArrived
             const activeConfirm = confirmAction?.guestId === g.id ? confirmAction.type : null
             const remainingToArrive = Math.max(1, g.peopleInvited - arrived)
-            const hasPrimaryControl =
+            const showActionBar =
               (isTidakHadir && canMarkTidakHadir) ||
-              (!isTidakHadir && !isArrived && canCheckIn) ||
-              (isArrived && (canTrackSeat || (canCheckIn && arrived < g.peopleInvited)))
-            const hasManagementControl =
-              (canCheckIn && Boolean(latestArrival)) ||
+              (!isTidakHadir && canCheckIn) ||
               (canMarkTidakHadir && !isTidakHadir) ||
               canEditGuests
 
             return (
               <div key={g.id} className={`card cv-row px-4 py-3 ${isTidakHadir ? 'border-absent-text/45 bg-absent-bg/30' : ''}`}>
-                {/* Baris 1 (Info): nama, pax, kategori, meja/kursi, status hadir & duduk */}
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
                       {canEditGuests ? (
                         <button
                           type="button"
@@ -412,90 +513,99 @@ export default function Guests({
                           {fullName(g)}
                         </p>
                       )}
-                      <span className="inline-flex shrink-0 items-center rounded-full bg-subtle px-2.5 py-0.5 text-xs font-bold tabular-nums text-ink">
-                        {g.peopleInvited} org
-                      </span>
-                      <GuestPills g={g} />
-                    </div>
-
-                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                      <StatusPill
-                        arrived={arrived}
-                        invited={g.peopleInvited}
-                        attendanceStatus={g.attendanceStatus}
-                        arrivedAt={arrivedAt}
+                      <CategoryBadge
+                        name={g.category}
+                        color={g.categoryColor}
+                        vip={Boolean(g.category && g.isVip && !g.tierIsPriority)}
                       />
-                      {!canSeatedTracking && seatedTrackingEnabled && myChairs.length > 0 && isArrived && (
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                            seatedState === 'duduk'
-                              ? 'bg-primary-text text-white'
-                              : seatedState === 'sedang_pergi'
-                                ? 'border border-primary-text/50 bg-surface text-primary-text'
-                                : 'bg-subtle text-mute'
-                          }`}
+                      {g.isWalkIn && (
+                        <span className="inline-flex shrink-0 rounded-full bg-subtle px-2 py-0.5 text-[11px] font-bold text-mute">
+                          Walk-in
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5">
+                      <span className="inline-flex shrink-0 items-center rounded-full bg-subtle px-2.5 py-0.5 text-xs font-bold tabular-nums text-ink">
+                        {g.peopleInvited} orang
+                      </span>
+                      {primaryTableName ? (
+                        onJumpToSeat ? (
+                          <button
+                            type="button"
+                            onClick={() => onJumpToSeat(g)}
+                            title={`Lihat kursi ${fullName(g)} di Denah`}
+                            className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-primary-solid/35 bg-primary-bg/55 px-2.5 py-0.5 text-xs font-bold text-primary-text transition-colors hover:bg-primary-bg"
+                          >
+                            <TableBadge name={primaryTableName.startsWith('Meja') ? primaryTableName : `Meja ${primaryTableName}`} />
+                            <ArrowUpRight size={12} aria-hidden />
+                          </button>
+                        ) : (
+                          <span className="inline-flex items-center rounded-full border border-primary-solid/35 bg-primary-bg/55 px-2.5 py-0.5">
+                            <TableBadge name={primaryTableName.startsWith('Meja') ? primaryTableName : `Meja ${primaryTableName}`} />
+                          </span>
+                        )
+                      ) : looseLabels.length > 0 ? (
+                        onJumpToSeat ? (
+                          <button
+                            type="button"
+                            onClick={() => onJumpToSeat(g)}
+                            className="inline-flex items-center gap-1 rounded-full border border-primary-solid/35 bg-primary-bg/55 px-2.5 py-0.5 text-xs font-bold text-primary-text"
+                          >
+                            <Armchair size={12} aria-hidden />
+                            <span className="max-w-[12rem] truncate">{looseLabels.join(', ')}</span>
+                            <ArrowUpRight size={12} aria-hidden />
+                          </button>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-primary-solid/35 bg-primary-bg/55 px-2.5 py-0.5 text-xs font-bold text-primary-text">
+                            <Armchair size={12} aria-hidden />
+                            <span className="max-w-[12rem] truncate">{looseLabels.join(', ')}</span>
+                          </span>
+                        )
+                      ) : onJumpToSeat ? (
+                        <button
+                          type="button"
+                          onClick={() => onJumpToSeat(g)}
+                          className="inline-flex items-center gap-1 rounded-full bg-warn-bg px-2.5 py-0.5 text-xs font-bold text-warn-text"
                         >
-                          {seatedState === 'duduk' ? 'Sudah Duduk' : seatedState === 'sedang_pergi' ? 'Sudah Pergi' : 'Belum Duduk'}
+                          Belum Ada Meja
+                          <ArrowUpRight size={12} aria-hidden />
+                        </button>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-warn-bg px-2.5 py-0.5 text-xs font-bold text-warn-text">
+                          Belum Ada Meja
+                        </span>
+                      )}
+                      {hasMultiRoom && roomLabel && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-line bg-canvas px-2 py-0.5 text-[11px] font-semibold text-mute">
+                          <Layers size={11} aria-hidden /> {roomLabel}
+                        </span>
+                      )}
+                      {g.note && (
+                        <span className="max-w-[14rem] truncate text-xs text-mute" title={g.note}>
+                          {g.note}
                         </span>
                       )}
                     </div>
                   </div>
-
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    {onJumpToSeat ? (
-                      <button
-                        type="button"
-                        onClick={() => onJumpToSeat(g)}
-                        title={seatSummaryLabel ? `Lihat kursi ${fullName(g)} di Denah` : `Tempatkan ${fullName(g)} di Denah`}
-                        className={
-                          seatSummaryLabel
-                            ? 'inline-flex items-center gap-1 rounded-full border border-primary-solid/35 bg-primary-bg/55 px-2.5 py-0.5 text-xs font-bold text-primary-text transition-colors hover:bg-primary-bg'
-                            : 'inline-flex items-center gap-1 rounded-full bg-warn-bg px-2.5 py-0.5 text-xs font-bold text-warn-text transition-colors hover:brightness-95'
-                        }
-                      >
-                        {seatSummaryLabel ? (
-                          <>
-                            <Armchair size={12} aria-hidden />
-                            <span className="max-w-[14rem] truncate">{seatSummaryLabel}</span>
-                          </>
-                        ) : (
-                          'Belum Ada Kursi'
-                        )}
-                        <ArrowUpRight size={12} aria-hidden />
-                      </button>
-                    ) : seatSummaryLabel ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-primary-solid/35 bg-primary-bg/55 px-2.5 py-0.5 text-xs font-bold text-primary-text">
-                        <Armchair size={12} aria-hidden />
-                        <span className="max-w-[14rem] truncate">{seatSummaryLabel}</span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-warn-bg px-2.5 py-0.5 text-xs font-bold text-warn-text">
-                        Belum Ada Kursi
-                      </span>
-                    )}
-
-                    {arrivedAt && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-subtle px-2 py-0.5 text-xs font-semibold tabular-nums text-ink">
-                        <Clock size={12} aria-hidden /> {formatTime(arrivedAt)}
-                      </span>
-                    )}
-
-                    {areaLabel && (
-                      <span className="pill border border-line bg-canvas text-ink">
-                        <MapPin size={12} aria-hidden /> {areaLabel}
-                      </span>
-                    )}
-
-                    {g.note && (
-                      <span className="max-w-[18rem] truncate text-xs text-mute" title={g.note}>
-                        {g.note}
-                      </span>
+                  <div className="flex shrink-0 flex-col items-end gap-1.5">
+                    <StatusPill
+                      arrived={arrived}
+                      invited={g.peopleInvited}
+                      attendanceStatus={g.attendanceStatus}
+                      arrivedAt={arrivedAt}
+                    />
+                    {canTrackSeat && (
+                      <SeatedSegmentToggle
+                        state={seatedState}
+                        ariaLabel={`Status duduk ${fullName(g)}`}
+                        onChange={(next) => void setAllGuestChairsSeated(g, next)}
+                      />
                     )}
                   </div>
                 </div>
 
                 {/* Baris 2 (Aksi Langsung): dropdown status duduk/hadir di kiri, tombol berlabel di kanan, konfirmasi anti-salah-ketuk */}
-                {(hasPrimaryControl || hasManagementControl) && (
+                {showActionBar && (
                   <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-2.5">
                     {activeConfirm ? (
                       <div
@@ -566,7 +676,7 @@ export default function Guests({
                       </div>
                     ) : (
                       <>
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                           {isTidakHadir ? (
                             canMarkTidakHadir && (
                               <button
@@ -580,27 +690,17 @@ export default function Guests({
                                 <RotateCcw size={15} aria-hidden /> Pulihkan
                               </button>
                             )
-                          ) : !isArrived ? (
-                            canCheckIn && (
-                              <button
-                                type="button"
-                                className="btn-primary !min-h-[44px] !px-3.5 text-xs"
-                                onClick={() => setConfirmAction({ guestId: g.id, type: 'hadir' })}
-                              >
-                                <Check size={15} aria-hidden /> Tandai Hadir
-                              </button>
-                            )
-                          ) : (
+                          ) : isArrived ? (
                             <>
-                              {canTrackSeat && (
-                                <SeatedToggle
-                                  size="md"
-                                  state={seatedState}
-                                  ariaLabel={`Status duduk ${fullName(g)}`}
-                                  onChange={(next) => void setAllGuestChairsSeated(g, next)}
-                                />
+                              {canCheckIn && latestArrival && (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmAction({ guestId: g.id, type: 'batal_hadir' })}
+                                  className="btn-soft !min-h-[44px] !px-3.5 text-xs"
+                                >
+                                  <Undo2 size={15} aria-hidden /> Batal Hadir
+                                </button>
                               )}
-
                               {canCheckIn && arrived < g.peopleInvited && (
                                 <button
                                   type="button"
@@ -611,55 +711,54 @@ export default function Guests({
                                 </button>
                               )}
                             </>
+                          ) : (
+                            canCheckIn && (
+                              <button
+                                type="button"
+                                className="btn-primary !min-h-[44px] !px-3.5 text-xs"
+                                onClick={() => setConfirmAction({ guestId: g.id, type: 'hadir' })}
+                              >
+                                <Check size={15} aria-hidden /> Tandai Hadir
+                              </button>
+                            )
+                          )}
+                          {canMarkTidakHadir && !isTidakHadir && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmAction({ guestId: g.id, type: 'tidak_hadir' })}
+                              className="btn-absent !min-h-[44px] !px-3 text-xs"
+                            >
+                              <UserX size={15} aria-hidden /> Tidak Hadir
+                            </button>
                           )}
                         </div>
-
-                        {hasManagementControl && (
-                          <div className="ml-auto flex flex-wrap items-center gap-1.5">
-                            {canCheckIn && latestArrival && (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmAction({ guestId: g.id, type: 'batal_hadir' })}
-                                className="btn-soft !min-h-[44px] !px-3 text-xs"
-                              >
-                                <Undo2 size={15} aria-hidden /> Batal Hadir
-                              </button>
-                            )}
-
-                            {canMarkTidakHadir && !isTidakHadir && (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmAction({ guestId: g.id, type: 'tidak_hadir' })}
-                                className="btn-absent !min-h-[44px] !px-3 text-xs"
-                              >
-                                <UserX size={15} aria-hidden /> Tidak Hadir
-                              </button>
-                            )}
-
-                            {canEditGuests && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setImporting(false)
-                                  setEditing(g)
-                                }}
-                                className="btn-soft !min-h-[44px] !px-3 text-xs"
-                              >
-                                <Pencil size={15} aria-hidden /> Ubah
-                              </button>
-                            )}
-
-                            {canEditGuests && canSeatedTracking && (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmAction({ guestId: g.id, type: 'hapus' })}
-                                className="btn-danger !min-h-[44px] !px-3 text-xs"
-                              >
-                                <Trash2 size={15} aria-hidden /> Hapus
-                              </button>
-                            )}
-                          </div>
-                        )}
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {canEditGuests && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setImporting(false)
+                                setEditing(g)
+                              }}
+                              className="btn-soft !min-h-[44px] !min-w-[44px] !px-0"
+                              aria-label="Ubah tamu"
+                              title="Ubah"
+                            >
+                              <Pencil size={17} aria-hidden />
+                            </button>
+                          )}
+                          {canEditGuests && canSeatedTracking && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmAction({ guestId: g.id, type: 'hapus' })}
+                              className="btn-danger !min-h-[44px] !min-w-[44px] !px-0"
+                              aria-label="Hapus tamu"
+                              title="Hapus"
+                            >
+                              <Trash2 size={17} aria-hidden />
+                            </button>
+                          )}
+                        </div>
                       </>
                     )}
                   </div>
@@ -695,45 +794,54 @@ export default function Guests({
             <CsvImportModal onClose={() => setImporting(false)} onImported={flashNotice} />
           </Suspense>
         )}
-        {confirmSeatAllOpen && (
-          <Modal title="Tandai Semua Sudah Duduk?" onClose={() => setConfirmSeatAllOpen(false)}>
-            <div className="space-y-4">
-              <p className="text-sm leading-relaxed text-ink">
-                Semua tamu yang sudah tercatat hadir dan sudah memiliki kursi akan ditandai berstatus{' '}
-                <strong>Sudah Duduk</strong>. Tindakan ini mencegah perubahan massal akibat salah ketuk.
-              </p>
-              <div className="flex justify-end gap-2.5 border-t border-line pt-3">
-                <button
-                  type="button"
-                  onClick={() => setConfirmSeatAllOpen(false)}
-                  className="btn-soft !min-h-[42px] !px-4 text-sm"
-                >
-                  Batal
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setConfirmSeatAllOpen(false)
-                    let updated = 0
-                    for (const g of guests) {
-                      if (g.attendanceStatus === 'tidak_hadir') continue
-                      if ((stats.arrivedByGuest.get(g.id) ?? 0) <= 0 && g.attendanceStatus !== 'hadir') continue
-                      if ((chairsByGuest.get(g.id)?.length ?? 0) === 0) continue
-                      if (getGuestSeatedSummary(g) === 'duduk') continue
-                      await setAllGuestChairsSeated(g, 'duduk')
-                      updated++
-                    }
-                    flashNotice(`${updated} undangan ditandai sudah duduk`)
-                  }}
-                  className="btn-primary !min-h-[42px] !px-4 text-sm"
-                >
-                  <CheckCheck size={16} aria-hidden /> Ya, Tandai Semua
-                </button>
-              </div>
-            </div>
-          </Modal>
-        )}
+
       </div>
+    </div>
+  )
+}
+
+const SEATED_SEGMENT: { id: SeatedState; label: string }[] = [
+  { id: 'untracked', label: 'Blm Duduk' },
+  { id: 'duduk', label: 'Duduk' },
+  { id: 'sedang_pergi', label: 'Pergi' },
+]
+
+function SeatedSegmentToggle({
+  state,
+  onChange,
+  ariaLabel,
+}: {
+  state: SeatedState
+  onChange: (next: SeatedState) => void
+  ariaLabel: string
+}) {
+  return (
+    <div role="radiogroup" aria-label={ariaLabel} className="inline-flex rounded-xl border border-line bg-subtle/40 p-0.5">
+      {SEATED_SEGMENT.map(({ id, label }) => {
+        const active = state === id
+        return (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => {
+              if (!active) onChange(id)
+            }}
+            className={`min-h-[36px] rounded-[10px] px-2 text-[11px] font-extrabold transition-colors sm:px-2.5 ${
+              active
+                ? id === 'duduk'
+                  ? 'bg-primary-text text-white shadow-sm'
+                  : id === 'sedang_pergi'
+                    ? 'bg-primary-bg text-primary-text'
+                    : 'bg-surface text-ink shadow-sm'
+                : 'text-mute hover:text-ink'
+            }`}
+          >
+            {label}
+          </button>
+        )
+      })}
     </div>
   )
 }
