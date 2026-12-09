@@ -45,7 +45,6 @@ export interface NavSpec {
   /** Satu kalimat yang menjelaskan isi layar. */
   sub: string
   Icon: React.ComponentType<{ size?: number }>
-  group: 'pelayanan' | 'kursi' | 'informasi'
 }
 
 export const NAV_SPECS: NavSpec[] = [
@@ -54,50 +53,38 @@ export const NAV_SPECS: NavSpec[] = [
     label: 'Pintu',
     sub: 'Sambut tamu, catat kehadiran, dan tambah walk-in',
     Icon: GateIcon,
-    group: 'pelayanan',
   },
   {
     id: 'tamu',
     label: 'Tamu',
     sub: 'Daftar undangan, kategori, dan tempat duduk',
     Icon: Users,
-    group: 'pelayanan',
   },
   {
     id: 'meja',
     label: 'Meja',
     sub: 'Daftar meja dan penempatan tamu manual',
     Icon: RoundTableIcon,
-    group: 'kursi',
   },
   {
     id: 'ringkasan',
     label: 'Ringkasan',
     sub: 'Papan meja, area, dan direktori tamu',
     Icon: LayoutGrid,
-    group: 'informasi',
   },
   {
     id: 'rundown',
     label: 'Rundown',
     sub: 'Susunan acara, PIC, dan sesi berjalan',
     Icon: CalendarClock,
-    group: 'informasi',
   },
   {
     id: 'denah',
     label: 'Denah',
     sub: 'Tata letak ruangan dan kondisi kursi',
     Icon: MapIcon,
-    group: 'kursi',
   },
 ]
-
-export const GROUP_LABEL: Record<NavSpec['group'], string> = {
-  pelayanan: 'Pelayanan tamu',
-  kursi: 'Lantai & tempat duduk',
-  informasi: 'Informasi acara',
-}
 
 /** Tab yang boleh dilihat peran aktif; izin tetap ditegakkan database. */
 export function useVisibleTabs(): NavSpec[] {
@@ -202,17 +189,6 @@ export function EventRail({
   const [collapsed, setCollapsed] = useState(true)
   const isLeadUsher = useIsLeadUsher()
 
-  const groups = useMemo(() => {
-    const order: NavSpec['group'][] = ['pelayanan', 'kursi', 'informasi']
-    const rank = (t: NavSpec) => NAV_SPECS.findIndex((s) => s.id === t.id)
-    return order
-      .map((g) => ({
-        group: g,
-        items: tabs.filter((t) => t.group === g).sort((a, b) => rank(a) - rank(b)),
-      }))
-      .filter((entry) => entry.items.length > 0)
-  }, [tabs])
-
   return (
     <aside
       aria-label="Navigasi utama"
@@ -258,71 +234,44 @@ export function EventRail({
 
       <div className="mx-3 h-px shrink-0 bg-line" />
 
-      {/* Daftar layar, dikelompokkan menurut pekerjaan yang sedang dilakukan. */}
+      {/* Daftar layar sesuai urutan kerja di lapangan. */}
       <nav className="min-h-0 flex-1 overflow-y-auto px-2 py-2 [overscroll-behavior:contain]">
-        {groups.map(({ group, items }) => (
-          <div key={group} className="mb-3 last:mb-0">
-            {!collapsed && (
-              <p className="sticky top-0 z-10 -mx-2 mb-1 bg-canvas px-4 pt-1 text-[11px] font-semibold text-mute">
-                {GROUP_LABEL[group]}
-              </p>
-            )}
-            <div className="space-y-1">
-              {items.map(({ id, label, Icon }) => {
-                const isCurrent = activeTab === id
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => onNavigate(id)}
-                    aria-current={isCurrent ? 'page' : undefined}
-                    title={collapsed ? label : undefined}
-                    className={`relative flex min-h-[48px] w-full select-none items-center gap-3 rounded-xl px-2.5 text-left text-sm font-semibold transition-[background-color,color,transform] active:scale-[0.985] ${
-                      isCurrent
-                        ? 'bg-surface text-primary-text shadow-soft'
-                        : 'text-mute hover:bg-subtle hover:text-ink'
-                    } ${collapsed ? 'justify-center px-0' : ''}`}
-                  >
-                    {isCurrent && !collapsed && (
-                      <span aria-hidden className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-primary-solid" />
-                    )}
-                    <Icon size={19} />
-                    {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
-                    {id === 'rundown' && hasLiveRundown && (
-                      <span
-                        className="h-2 w-2 shrink-0 rounded-full bg-primary-solid"
-                        title="Ada sesi acara sedang berlangsung"
-                        aria-label="Ada sesi acara sedang berlangsung"
-                      />
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        ))}
+        <div className="space-y-1">
+          {tabs.map(({ id, label, Icon }) => {
+            const isCurrent = activeTab === id
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onNavigate(id)}
+                aria-current={isCurrent ? 'page' : undefined}
+                title={collapsed ? label : undefined}
+                className={`relative flex min-h-[48px] w-full select-none items-center gap-3 rounded-xl px-2.5 text-left text-sm font-semibold transition-[background-color,color,transform] active:scale-[0.985] ${
+                  isCurrent
+                    ? 'bg-surface text-primary-text shadow-soft'
+                    : 'text-mute hover:bg-subtle hover:text-ink'
+                } ${collapsed ? 'justify-center px-0' : ''}`}
+              >
+                {isCurrent && !collapsed && (
+                  <span aria-hidden className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-primary-solid" />
+                )}
+                <Icon size={19} />
+                {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
+                {id === 'rundown' && hasLiveRundown && (
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full bg-primary-solid"
+                    title="Ada sesi acara sedang berlangsung"
+                    aria-label="Ada sesi acara sedang berlangsung"
+                  />
+                )}
+              </button>
+            )
+          })}
+        </div>
       </nav>
 
-      {/* Kaki rail: panel admin, petugas aktif + layar penuh selalu terlihat. */}
+      {/* Kaki rail: petugas aktif, layar penuh, lalu panel admin selalu terlihat. */}
       <div className="shrink-0 space-y-2 border-t border-line p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
-        <button
-          type="button"
-          onClick={onOpenAdmin}
-          title="Panel Admin"
-          aria-label="Panel Admin"
-          className={`flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-mute transition-colors hover:bg-subtle hover:text-ink ${
-            collapsed ? 'justify-center px-0' : ''
-          }`}
-        >
-          <ShieldCheck size={17} aria-hidden />
-          {!collapsed && (
-            <>
-              <span className="flex-1 text-left">Panel Admin</span>
-              {canOpenAdmin ? <ChevronRight size={14} aria-hidden /> : <KeyRound size={13} aria-hidden />}
-            </>
-          )}
-        </button>
-
         <button
           type="button"
           onClick={onSwitchStaff}
@@ -360,6 +309,24 @@ export function EventRail({
         >
           {isFullScreen ? <Minimize2 size={17} aria-hidden /> : <Maximize2 size={17} aria-hidden />}
           {!collapsed && <span className="flex-1 text-left">{isFullScreen ? 'Keluar layar penuh' : 'Layar penuh'}</span>}
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenAdmin}
+          title="Panel Admin"
+          aria-label="Panel Admin"
+          className={`flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-mute transition-colors hover:bg-subtle hover:text-ink ${
+            collapsed ? 'justify-center px-0' : ''
+          }`}
+        >
+          <ShieldCheck size={17} aria-hidden />
+          {!collapsed && (
+            <>
+              <span className="flex-1 text-left">Panel Admin</span>
+              {canOpenAdmin ? <ChevronRight size={14} aria-hidden /> : <KeyRound size={13} aria-hidden />}
+            </>
+          )}
         </button>
 
         <button
