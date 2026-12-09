@@ -113,8 +113,8 @@ begin
 
   insert into public.guest_tiers (tenant_id, event_id, name, color, sort_order, is_default, is_priority) values
     (p_tenant, p_event, 'VIP', '#6B4E9B', 0, false, true),
-    (p_tenant, p_event, 'Reguler', '#1F5E8C', 1, false, false),
-    (p_tenant, p_event, 'Umum', '#334155', 2, true, false);
+    (p_tenant, p_event, 'Reguler', '#5B8FA8', 1, false, false),
+    (p_tenant, p_event, 'Umum', '#8B939E', 2, true, false);
 end;
 $$;
 

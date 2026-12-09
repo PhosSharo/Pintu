@@ -60,6 +60,16 @@ export function CategoryBadge({
  * dari kategori (titik warna + teks pasif) supaya kedua dimensi terbaca sebagai
  * dua hal yang berbeda, bukan pengulangan.
  */
+function tierSoftFill(color: string | null | undefined, priority: boolean): React.CSSProperties | undefined {
+  if (priority) return undefined
+  if (!color) return undefined
+  return {
+    borderColor: `color-mix(in srgb, ${color} 42%, var(--line))`,
+    backgroundColor: `color-mix(in srgb, ${color} 14%, var(--bg-surface))`,
+    color: `color-mix(in srgb, ${color} 72%, var(--text-ink))`,
+  }
+}
+
 export function TierBadge({ name, color, priority = false, className = '' }: {
   name?: string | null
   color?: string | null
@@ -67,12 +77,13 @@ export function TierBadge({ name, color, priority = false, className = '' }: {
   className?: string
 }) {
   if (!name) return null
+  const soft = tierSoftFill(color, priority)
   return (
     <span
       className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-bold ${
-        priority ? 'bg-vip-bg text-vip-text' : 'bg-surface text-ink'
+        priority ? 'border-vip-text/25 bg-vip-bg text-vip-text' : 'border-line'
       } ${className}`}
-      style={priority ? undefined : { borderColor: color || 'var(--line)' }}
+      style={soft}
     >
       {priority && <Crown size={10} aria-hidden />}
       <span className="max-w-[7rem] truncate">{name}</span>

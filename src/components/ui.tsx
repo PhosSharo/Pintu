@@ -119,11 +119,13 @@ export function StatusPill({
   const status: AttendanceStatus =
     attendanceStatus === 'tidak_hadir' ? 'tidak_hadir' : arrived > 0 || attendanceStatus === 'hadir' ? 'hadir' : 'belum_hadir'
   return (
-    <span className="inline-flex items-center gap-1.5">
-      <AttendanceBadge status={status} arrived={arrived} invited={invited} />
-      {status === 'hadir' && arrivedAt && (
-        <span className="text-[11px] font-semibold tabular-nums text-mute">{relativeTime(arrivedAt)}</span>
-      )}
+    <span className="inline-flex flex-col items-end gap-0.5">
+      <span className="inline-flex items-center gap-1.5">
+        {status === 'hadir' && arrivedAt && (
+          <span className="text-[11px] font-semibold tabular-nums text-mute">{relativeTime(arrivedAt)}</span>
+        )}
+        <AttendanceBadge status={status} arrived={arrived} invited={invited} />
+      </span>
     </span>
   )
 }
