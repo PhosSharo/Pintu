@@ -173,6 +173,8 @@ export interface StaffMember {
   name: string
   role: Extract<Role, 'registration' | 'usher'>
   active: boolean
+  /** Penjaga tata letak denah: satu-satunya usher yang boleh mengubah geometri. */
+  isLeadUsher: boolean
   createdAt: string
 }
 

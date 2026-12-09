@@ -104,7 +104,25 @@ export const mapOccupancy = (r: Raw): ChairOccupancy => ({
   seatedUpdatedAt: (r.seated_updated_at as string | null) ?? null,
 })
 
+/**
+ * Kelompokkan `chair_occupancy` menurut kursi. Satu kursi hanya boleh melihat
+ * dudukannya sendiri — inilah invarian yang menjaga setiap kursi menampilkan
+ * tamu yang benar (termasuk kursi panjang dengan beberapa dudukan).
+ */
+export function indexOccupancyByChair(occupancy: ChairOccupancy[]): Map<string, ChairOccupancy[]> {
+  const byChair = new Map<string, ChairOccupancy[]>()
+  for (const occ of occupancy) {
+    const list = byChair.get(occ.chairId)
+    if (list) list.push(occ)
+    else byChair.set(occ.chairId, [occ])
+  }
+  return byChair
+}
+
 export const mapChair = (r: Raw, occupancy: ChairOccupancy[]): Chair => {
+  // Pelindung: hanya terima dudukan yang benar-benar milik kursi ini.
+  const chairId = String(r.id)
+  occupancy = occupancy.filter((o) => o.chairId === chairId)
   const seatCount = Math.max(1, num(r.seat_count, 1))
   const slots: { guestId: string | null; seatedState: SeatedState; seatedUpdatedAt?: string }[] = Array.from(
     { length: seatCount },
@@ -176,6 +194,7 @@ export const mapStaff = (r: Raw): StaffMember => ({
   name: str(r.name),
   role: r.role === 'usher' ? 'usher' : 'registration',
   active: Boolean(r.active),
+  isLeadUsher: Boolean(r.is_lead_usher),
   createdAt: String(r.created_at),
 })
 
@@ -291,7 +310,11 @@ export async function fetchEventSnapshot(
   const occupancy = (occupancyRes.data ?? []).map(mapOccupancy)
   const categories = (categoriesRes.data ?? []).map(mapCategory)
   const categoryById = new Map(categories.map((c) => [c.id, c]))
-  const chairs = (chairsRes.data ?? []).map((r) => mapChair(r, occupancy))
+  // Dudukan diindeks per kursi. Sebelumnya SELURUH acara diberikan ke setiap
+  // kursi, sehingga `mapChair` menimpa dudukan #0 dengan tamu mana pun yang
+  // kebetulan terakhir — itu penyebab semua kursi tampak milik satu keluarga.
+  const occupancyByChair = indexOccupancyByChair(occupancy)
+  const chairs = (chairsRes.data ?? []).map((r) => mapChair(r, occupancyByChair.get(String(r.id)) ?? []))
   const chairById = new Map(chairs.map((c) => [c.id, c]))
 
   let staff: StaffMember[] = []

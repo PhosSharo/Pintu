@@ -8,7 +8,8 @@
  *   hasil bertipe, bukan lemparan galat mentah.
  */
 import { getSupabase } from '../lib/supabase'
-import { refreshEventData } from './refresh'
+import { requestResync } from './refresh'
+import { isOptimisticId, optimisticPatch } from './optimistic'
 import type {
   AttendanceStatus,
   ChairKind,
@@ -61,9 +62,13 @@ function fail<T = undefined>(error: { message?: string | null; code?: string | n
   return { ok: false, code: mapped.code, message: mapped.message }
 }
 
-/** Hasil sukses standar: menyegarkan tampilan lalu mengembalikan data. */
+/**
+ * Hasil sukses standar: minta penyegaran (digabung) lalu kembalikan data.
+ * Layar sudah berubah lebih dulu lewat tambalan optimistis di `actions.ts`,
+ * jadi ini hanya memastikan kebenaran akhir dari server.
+ */
 function done<T>(data: T): ActionResult<T> {
-  refreshEventData()
+  requestResync()
   return { ok: true, data }
 }
 
@@ -139,7 +144,7 @@ export async function reorderCategories(ordered: { id: string; sortOrder: number
     ordered.map((item) => supabase.from('guest_categories').update({ sort_order: item.sortOrder }).eq('id', item.id)),
   )
   const failed = results.find((r) => r.error)
-  return failed?.error ? fail(failed.error) : { ok: true, data: undefined }
+  return failed?.error ? fail(failed.error) : done(undefined)
 }
 
 export async function deleteCategory(categoryId: string): Promise<ActionResult> {
@@ -173,7 +178,7 @@ export async function saveGuest(
   const supabase = getSupabase()
   if (id) {
     const { error } = await supabase.from('guests').update(body).eq('id', id)
-    return error ? fail(error) : { ok: true, data: { id } }
+    return error ? fail(error) : done({ id })
   }
   const { data, error } = await supabase
     .from('guests')
@@ -214,17 +219,14 @@ export async function checkInGuest(
   })
   if (error) return fail(error)
   const row = data as Record<string, unknown>
-  return {
-    ok: true,
-    data: {
-      status: row.status === 'already_checked_in' ? 'already_checked_in' : 'checked_in',
-      guestName: String(row.guest_name ?? ''),
-      arrivalId: row.arrival_id ? String(row.arrival_id) : undefined,
-      people: Number(row.people ?? people),
-      confirmedAt: String(row.confirmed_at ?? new Date().toISOString()),
-      confirmedBy: String(row.confirmed_by ?? ''),
-    },
-  }
+  return done({
+    status: row.status === 'already_checked_in' ? 'already_checked_in' : 'checked_in',
+    guestName: String(row.guest_name ?? ''),
+    arrivalId: row.arrival_id ? String(row.arrival_id) : undefined,
+    people: Number(row.people ?? people),
+    confirmedAt: String(row.confirmed_at ?? new Date().toISOString()),
+    confirmedBy: String(row.confirmed_by ?? ''),
+  })
 }
 
 export async function undoArrival(arrivalId: string): Promise<ActionResult> {
@@ -245,7 +247,7 @@ export async function markGuestTidakHadir(guestId: string): Promise<ActionResult
   if (error) return fail(error)
   const arrivalError = (await supabase.from('arrivals').delete().eq('guest_id', guestId)).error
   if (arrivalError) return fail(arrivalError)
-  return { ok: true, data: undefined }
+  return done(undefined)
 }
 
 export async function restoreGuestFromTidakHadir(guestId: string): Promise<ActionResult> {
@@ -312,7 +314,7 @@ export async function assignGuestSeats(
     p_release_guest: opts?.releaseGuest ?? true,
   })
   if (error) return fail(error)
-  return { ok: true, data: { chairIds: ((data as Record<string, unknown>).chair_ids as string[]) ?? [] } }
+  return done({ chairIds: ((data as Record<string, unknown>).chair_ids as string[]) ?? [] })
 }
 
 /** Menukar dudukan dua tamu sekaligus (dipakai fitur tukar tempat). */
@@ -342,7 +344,7 @@ export async function releaseGuestSeats(guestId: string): Promise<ActionResult> 
   const { error } = await supabase.from('chair_occupancy').delete().eq('guest_id', guestId)
   if (error) return fail(error)
   const { error: tableError } = await supabase.from('guests').update({ table_id: null }).eq('id', guestId)
-  return tableError ? fail(tableError) : { ok: true, data: undefined }
+  return tableError ? fail(tableError) : done(undefined)
 }
 
 export async function setChairSeatedState(
@@ -451,7 +453,10 @@ export interface NewChairRow {
   rotation?: number
 }
 
-export async function createChairs(rows: NewChairRow[]): Promise<ActionResult<{ ids: string[] }>> {
+export async function createChairs(
+  rows: NewChairRow[],
+  opts?: { optimistic?: boolean },
+): Promise<ActionResult<{ ids: string[] }>> {
   if (rows.length === 0) return { ok: true, data: { ids: [] } }
   const { data, error } = await getSupabase()
     .from('chairs')
@@ -472,7 +477,45 @@ export async function createChairs(rows: NewChairRow[]): Promise<ActionResult<{ 
     )
     .select('id')
   if (error) return fail(error)
-  return { ok: true, data: { ids: (data ?? []).map((r) => String(r.id)) } }
+  const ids = (data ?? []).map((r) => String(r.id))
+  if (opts?.optimistic && ids.length > 0) {
+    // Kursi baru muncul di kanvas tanpa menunggu penyegaran potret.
+    const now = new Date().toISOString()
+    optimisticPatch((snapshot) => {
+      const existing = new Set(snapshot.chairs.map((c) => c.id))
+      const added = ids
+        .map((id, index) => {
+          const row = rows[index]
+          if (!row || existing.has(id)) return null
+          return {
+            id,
+            eventId: row.eventId,
+            roomId: row.roomId ?? null,
+            tableId: row.tableId ?? null,
+            label: row.label,
+            kind: row.kind,
+            seatCount: Math.max(1, Math.round(row.seatCount)),
+            x: row.x,
+            y: row.y,
+            width: row.width,
+            height: row.height,
+            rotation: row.rotation ?? 0,
+            locked: false,
+            createdAt: now,
+            updatedAt: now,
+            slots: Array.from({ length: Math.max(1, Math.round(row.seatCount)) }, () => ({
+              guestId: null,
+              seatedState: 'untracked' as const,
+            })),
+            guestId: null,
+            seatedState: 'untracked' as const,
+          }
+        })
+        .filter((c): c is NonNullable<typeof c> => Boolean(c))
+      return added.length > 0 ? { ...snapshot, chairs: [...snapshot.chairs, ...added] } : snapshot
+    })
+  }
+  return { ok: true, data: { ids } }
 }
 
 export async function updateChair(
@@ -549,10 +592,14 @@ export interface GeometryPatch {
 }
 
 export async function applyGeometry(patch: GeometryPatch): Promise<ActionResult> {
+  // Buang baris sementara hasil tambalan optimistis: id-nya belum ada di server
+  // dan satu id tidak valid menggagalkan seluruh batch (uuid cast di Postgres).
+  const real = <T extends { id: string }>(list: T[] | undefined): T[] =>
+    (list ?? []).filter((item) => !isOptimisticId(item.id))
   const entities = [
-    ...(patch.tables ?? []).map((t) => ({ ...t, kind: 'table' as const })),
-    ...(patch.chairs ?? []).map((c) => ({ ...c, kind: 'chair' as const })),
-    ...(patch.blocks ?? []).map((b) => ({ ...b, kind: 'block' as const, block_kind: b.kind })),
+    ...real(patch.tables).map((t) => ({ ...t, kind: 'table' as const })),
+    ...real(patch.chairs).map((c) => ({ ...c, kind: 'chair' as const })),
+    ...real(patch.blocks).map((b) => ({ ...b, kind: 'block' as const, block_kind: b.kind })),
   ]
   if (entities.length === 0) return { ok: true, data: undefined }
   const { error } = await getSupabase().rpc('apply_geometry', { p_entities: entities })
@@ -670,7 +717,7 @@ export async function saveRundownItem(
   const supabase = getSupabase()
   if (id) {
     const { error } = await supabase.from('rundown_items').update(body).eq('id', id)
-    return error ? fail(error) : { ok: true, data: { id } }
+    return error ? fail(error) : done({ id })
   }
   const sortOrder = await nextSortOrder('rundown_items', eventId)
   const { data, error } = await supabase
@@ -726,7 +773,7 @@ export async function reorderRundownItems(ordered: { id: string; sortOrder: numb
     ordered.map((item) => supabase.from('rundown_items').update({ sort_order: item.sortOrder }).eq('id', item.id)),
   )
   const failed = results.find((r) => r.error)
-  return failed?.error ? fail(failed.error) : { ok: true, data: undefined }
+  return failed?.error ? fail(failed.error) : done(undefined)
 }
 
 /* ---------------------------------------- Staf ---------------------------------------- */
@@ -736,15 +783,18 @@ export async function addStaffMember(input: {
   name: string
   role: 'registration' | 'usher'
   pin: string
+  /** Usher Utama: satu-satunya usher yang boleh mengubah tata letak denah. */
+  isLeadUsher?: boolean
 }): Promise<ActionResult<{ id: string }>> {
   const { data, error } = await getSupabase().rpc('create_staff_member', {
     p_event_id: input.eventId,
     p_name: input.name.trim(),
     p_role: input.role,
     p_pin: input.pin,
+    p_is_lead_usher: Boolean(input.isLeadUsher),
   })
   if (error) return fail(error)
-  return { ok: true, data: { id: String((data as Record<string, unknown>).id) } }
+  return done({ id: String((data as Record<string, unknown>).id) })
 }
 
 export async function resetStaffPin(staffId: string, pin: string): Promise<ActionResult> {
@@ -759,12 +809,13 @@ export async function removeStaffMember(staffId: string): Promise<ActionResult> 
 
 export async function updateStaffMember(
   staffId: string,
-  patch: { name?: string; role?: 'registration' | 'usher'; active?: boolean },
+  patch: { name?: string; role?: 'registration' | 'usher'; active?: boolean; isLeadUsher?: boolean },
 ): Promise<ActionResult> {
   const body: Record<string, unknown> = {}
   if (patch.name !== undefined) body.name = patch.name.trim()
   if (patch.role !== undefined) body.role = patch.role
   if (patch.active !== undefined) body.active = patch.active
+  if (patch.isLeadUsher !== undefined) body.is_lead_usher = patch.isLeadUsher
   if (Object.keys(body).length === 0) return { ok: true, data: undefined }
   const { error } = await getSupabase().from('staff_members').update(body).eq('id', staffId)
   return error ? fail(error) : done(undefined)

@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Armchair,
   Check,
   CheckCheck,
+  ChevronRight,
+  DoorOpen,
+  Clock as ClockIcon,
   Info,
   Layers,
   Lock,
@@ -18,6 +22,7 @@ import {
   Undo2,
   Unlock,
   Users,
+  UserCheck,
   X,
   ZoomIn,
   ZoomOut,
@@ -65,7 +70,7 @@ import {
   updateFloorBlock,
   updateTableShape,
 } from '../../data/floorplan'
-import { markAllArrivedGuestsSeated, setSeatedTracking } from '../../data/actions'
+import { checkIn, markAllArrivedGuestsSeated, markChairSeated, setSeatedTracking } from '../../data/actions'
 import {
   canonicalizeChairGeometry,
   computeTableUnitBounds,
@@ -76,8 +81,11 @@ import {
   rotateChildChairWithTable,
   snapToGrid,
 } from '../../data/geometry'
+import { computeAlignDeltas, type AlignAction, type AlignBox } from '../../data/arrange'
 import { BottomSheet } from '../../components/AppChrome'
+import { useCanEditLayout } from '../../lib/permissions'
 import { useSession } from '../../lib/session'
+import { beginLayoutGesture } from '../../data/realtime'
 import { computeStats, formatDate, fullName, matchesQuery } from '../../lib/guests'
 import { SeatLegend } from '../overview/SeatDots'
 import FloorBlockNode, { type ResizeHandleDir } from './FloorBlockNode'
@@ -90,7 +98,7 @@ import FloorChairNode, {
 } from './FloorChairNode'
 import FloorTableNode, { type TableDropHighlight, type TableResizeDir } from './FloorTableNode'
 import ModularCreationDock from './ModularCreationDock'
-import SelectionToolbar, { type AlignAction, type MoveGuestScope } from './SelectionToolbar'
+import SelectionToolbar, { type MoveGuestScope } from './SelectionToolbar'
 import UnassignedGuestDrawer, { type DraggingGuestState } from './UnassignedGuestDrawer'
 
 export type DenahMode = 'atur' | 'pantau'
@@ -126,6 +134,10 @@ interface LiveGeom {
   height: number
   rotation: number
 }
+
+/** Lebar popover kontekstual: cukup untuk dua kolom tombol, tidak menutupi peta. */
+const POP_W = 344
+const POP_GAP = 12
 
 const MIN_ZOOM = 0.35
 const MAX_ZOOM = 2.0
@@ -272,9 +284,14 @@ export default function FloorPlanScreen({
   )
   const allChairsById = useMemo(() => new Map(allChairs.map((c) => [c.id, c])), [allChairs])
 
-  // Mode ditentukan otomatis dari tanggal acara sampai pengguna menggantinya manual
+  // Mode ditentukan otomatis dari tanggal acara sampai pengguna menggantinya manual.
+  // Usher biasa (bukan Usher Utama) selalu bekerja di Pantau Acara: mereka
+  // memegang penuh pelacakan lantai, tetapi tata letak dijaga Usher Utama.
+  const canEditLayout = useCanEditLayout()
   const [userModeOverride, setUserModeOverride] = useState<DenahMode | null>(null)
-  const denahMode: DenahMode = userModeOverride ?? resolveDefaultDenahMode(wedding?.date ?? undefined)
+  const denahMode: DenahMode = canEditLayout
+    ? (userModeOverride ?? resolveDefaultDenahMode(wedding?.date ?? undefined))
+    : 'pantau'
   const pantauMode = denahMode === 'pantau'
 
   const [pan, setPan] = useState({ x: 56, y: 48 })
@@ -292,7 +309,13 @@ export default function FloorPlanScreen({
   const [draggingGuest, setDraggingGuest] = useState<(DraggingGuestState & { fromChairId?: string }) | null>(null)
   const [movingGuest, setMovingGuest] = useState<MoveGuestScope | null>(null)
   const [selectedChairSlotIdx, setSelectedChairSlotIdx] = useState<number | null>(null)
-  const [showPartyRelations] = useState(false)
+  /**
+   * Relasi Rombongan: sorot seluruh kursi milik satu tamu (mis. Bpk. Hendri
+   * duduk di 4 kursi terpisah) dengan nomor urut, warna grup, dan garis
+   * penghubung. Default mati agar peta tetap tenang; dinyalakan usher saat
+   * menempatkan rombongan besar.
+   */
+  const [showPartyRelations, setShowPartyRelations] = useState(false)
   const [hoveredPartyGuestId, setHoveredPartyGuestId] = useState<string | null>(null)
   const [attachHoverTableId, setAttachHoverTableId] = useState<string | null>(null)
   const [canvasFeedback, setCanvasFeedback] = useState<string | null>(null)
@@ -362,6 +385,23 @@ export default function FloorPlanScreen({
   const canvasRef = useRef<HTMLDivElement>(null)
   const didInitialFit = useRef(false)
   const suppressClickRef = useRef(false)
+  const [viewport, setViewport] = useState({ w: 0, h: 0 })
+  const [cameraAnim, setCameraAnim] = useState(false)
+  const [spaceDown, setSpaceDown] = useState(false)
+  const [focusFilter, setFocusFilter] = useState<'none' | 'empty' | 'arrived' | 'pergi'>('none')
+  /** Penutup gestur Atur Denah: menahan gema Realtime sampai pointer terangkat. */
+  const endGestureRef = useRef<(() => void) | null>(null)
+
+  // Ukuran kanvas untuk menjepit popover kontekstual ke dalam layar.
+  useEffect(() => {
+    const el = canvasRef.current
+    if (!el) return
+    const measure = () => setViewport({ w: el.clientWidth, h: el.clientHeight })
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const interactionRef = useRef<
     | {
@@ -375,6 +415,8 @@ export default function FloorPlanScreen({
         latest: Map<SelectionKey, LiveGeom>
         others: BoxRect[]
         moved: boolean
+        /** true bila pointerdown ini menambah/menghapus dari pilihan (Shift). */
+        additive: boolean
         beforeSnapPromise: Promise<CanvasSnapshot>
       }
     | {
@@ -427,6 +469,27 @@ export default function FloorPlanScreen({
   const stats = useMemo(() => computeStats(guests, arrivals), [guests, arrivals])
   const guestById = useMemo(() => new Map(guests.map((g) => [g.id, g])), [guests])
   const latestRequestByGuest = useMemo(() => new Map<string, never>(), [])
+  /** Waktu duduk terbaru per tamu — dipakai agar sorotan rombongan mengikuti perubahan terakhir. */
+  const latestSeatedUpdateByGuest = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const c of allChairs) {
+      for (const s of c.slots) {
+        if (!s.guestId || !s.seatedUpdatedAt) continue
+        const prev = map.get(s.guestId)
+        if (!prev || s.seatedUpdatedAt > prev) map.set(s.guestId, s.seatedUpdatedAt)
+      }
+    }
+    return map
+  }, [allChairs])
+
+  const singleKey = selectedKeys.size === 1 ? [...selectedKeys][0] : null
+  const selectedTable =
+    singleKey?.startsWith('table:') ? (tables.find((t) => t.id === singleKey.slice(6)) ?? null) : null
+  const selectedChair =
+    singleKey?.startsWith('chair:') ? (chairs.find((c) => c.id === singleKey.slice(6)) ?? null) : null
+  const selectedChairGuest = selectedChair?.guestId ? guestById.get(selectedChair.guestId) : undefined
+  const selectedBlock =
+    singleKey?.startsWith('block:') ? (blocks.find((b) => b.id === singleKey.slice(6)) ?? null) : null
 
   useEffect(() => {
     if (interactionRef.current) return
@@ -511,7 +574,6 @@ export default function FloorPlanScreen({
   // Lompat langsung ke kursi/meja tamu saat Usher mengetuk tamu dari tab Tamu (otomatis pindah ke Lantai/Ruangan tempat kursi itu berada!)
   useEffect(() => {
     if (!seatFocusRequest) return
-    const el = canvasRef.current
     let targetX: number | null = null
     let targetY: number | null = null
     let keyToSelect: SelectionKey | null = null
@@ -553,15 +615,8 @@ export default function FloorPlanScreen({
       const isBlockTarget = keyToSelect.startsWith('block:')
       setUserModeOverride(isBlockTarget ? 'atur' : 'pantau')
       setSelectedKeys(new Set<SelectionKey>([keyToSelect]))
-      if (el && targetX !== null && targetY !== null) {
-        const nextZoom = Math.max(zoom, 1.05)
-        const leftW = 0
-        const availW = el.clientWidth - leftW - 332
-        setZoom(nextZoom)
-        setPan({
-          x: Math.round(leftW + availW / 2 - targetX * nextZoom),
-          y: Math.round(el.clientHeight / 2 - targetY * nextZoom),
-        })
+      if (targetX !== null && targetY !== null) {
+        focusWorldPoint(targetX, targetY, Math.max(zoom, 1.05), { rightReserve: POP_W + POP_GAP * 2 })
       }
     } else if (seatFocusRequest.guestId) {
       setUserModeOverride('pantau')
@@ -827,7 +882,7 @@ export default function FloorPlanScreen({
     const el = canvasRef.current
     if (!el) return
     const leftOffset = 0
-    const rightOffset = hasRightPanel ? 332 : 0
+    const rightOffset = hasRightPanel ? POP_W + POP_GAP * 2 : 0
     const vw = el.clientWidth - leftOffset - rightOffset
     const vh = el.clientHeight
     const availW = Math.max(320, vw - 64)
@@ -835,6 +890,8 @@ export default function FloorPlanScreen({
     const nextZoom = clampZoom(Math.min(1.1, availW / roomBounds.width, availH / roomBounds.height))
     const nextPanX = Math.round(leftOffset + (vw - roomBounds.width * nextZoom) / 2 - roomBounds.minX * nextZoom)
     const nextPanY = Math.round(32 + (vh - 100 - roomBounds.height * nextZoom) / 2 - roomBounds.minY * nextZoom)
+    setCameraAnim(true)
+    window.setTimeout(() => setCameraAnim(false), 280)
     setZoom(nextZoom)
     setPan({ x: nextPanX, y: nextPanY })
   }, [roomBounds, hasRightPanel])
@@ -853,15 +910,30 @@ export default function FloorPlanScreen({
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
 
+      // Spasi = tahan untuk menggeser peta (seperti Figma). Lepas di keyup.
+      if (e.code === 'Space' && !e.repeat && !pantauMode && canEditLayout) {
+        e.preventDefault()
+        setSpaceDown(true)
+        return
+      }
+      if (e.key === 'f' || e.key === 'F') {
+        if (!e.ctrlKey && !e.metaKey) {
+          e.preventDefault()
+          setSearchOpen(true)
+          return
+        }
+      }
+
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault()
+        if (!canEditLayout) return
         if (e.shiftKey) void handleRedo()
         else void handleUndo()
         return
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) {
         e.preventDefault()
-        void handleRedo()
+        if (canEditLayout) void handleRedo()
         return
       }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'l' || e.key === 'L')) {
@@ -893,17 +965,27 @@ export default function FloorPlanScreen({
         else if (!e.shiftKey && (e.key === 'h' || e.key === 'H')) setPointerTool('pan')
       }
       if (e.key === 'Escape') {
-        setSelectedKeys(new Set())
-        setMovingGuest(null)
+        // Esc bertingkat: batalkan mode pindah, tutup pencarian, lalu bersihkan pilihan.
+        if (movingGuest) setMovingGuest(null)
+        else if (searchOpen) setSearchOpen(false)
+        else if (focusFilter !== 'none') setFocusFilter('none')
+        else setSelectedKeys(new Set())
       } else if (e.key === '0' && !canvasLocked) {
         fitToScreen()
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedKeys.size > 0 && !pantauMode) {
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedKeys.size > 0 && !pantauMode && canEditLayout) {
         e.preventDefault()
         void handleDeleteSelected()
       }
     }
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpaceDown(false)
+    }
+    window.addEventListener('keyup', onKeyUp)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keyup', onKeyUp)
+    }
   })
 
   const { matchingTableIds, matchingChairIds } = useMemo(() => {
@@ -927,6 +1009,157 @@ export default function FloorPlanScreen({
     }
     return { matchingTableIds: tSet, matchingChairIds: cSet }
   }, [searchQuery, tables, chairs, guestById])
+
+  /**
+   * Posisi popover menempel pada objek terpilih: muncul di samping kanan bila
+   * ruang cukup, bercermin ke kiri bila tidak, lalu dijepit agar selalu di
+   * dalam kanvas dan tidak pernah menutup objek yang sedang diperiksa.
+   */
+  const anchoredPopover = useMemo(() => {
+    const el = canvasRef.current
+    if (!el || !viewport.w || selectedKeys.size === 0) return null
+    const single = selectedKeys.size === 1 ? [...selectedKeys][0] : null
+    const margin = 8
+    let left = viewport.w - POP_W - margin
+    let top = margin
+    let maxHeight = viewport.h - margin * 2
+    let anchorBottom = viewport.h - 56
+
+    if (single) {
+      const [kind, id] = single.split(':')
+      const rec =
+        kind === 'table'
+          ? resolvedTables.find((t) => t.table.id === id)
+          : kind === 'chair'
+            ? resolvedChairs.find((c) => c.chair.id === id)
+            : resolvedBlocks.find((b) => b.block.id === id)
+      if (rec) {
+        const cx = (rec.x + rec.w / 2) * zoom + pan.x
+        const cy = (rec.y + rec.h / 2) * zoom + pan.y
+        const halfW = (rec.w / 2) * zoom
+        const halfH = (rec.h / 2) * zoom
+        const rightRoom = viewport.w - (cx + halfW) - POP_GAP
+        const leftRoom = cx - halfW - POP_GAP
+        if (rightRoom >= POP_W) left = cx + halfW + POP_GAP
+        else if (leftRoom >= POP_W) left = cx - halfW - POP_GAP - POP_W
+        anchorBottom = cy + halfH + 8
+        const preferredTop = cy - Math.min(140, viewport.h * 0.12)
+        top = Math.min(Math.max(margin, preferredTop), viewport.h - margin - 200)
+        maxHeight = Math.max(220, viewport.h - top - margin)
+      }
+    }
+
+    // Kanvas sempit (tablet potret): popover menyusut, bukan keluar layar.
+    const width = Math.max(252, Math.min(POP_W, viewport.w - margin * 2))
+    return {
+      left: Math.round(Math.min(Math.max(margin, left), Math.max(margin, viewport.w - width - margin))),
+      top: Math.round(top),
+      width,
+      maxHeight: Math.round(Math.min(maxHeight, viewport.h - margin * 2)),
+      anchorBottom,
+    }
+  }, [selectedKeys, resolvedTables, resolvedChairs, resolvedBlocks, zoom, pan, viewport])
+
+  const popoverPlacement = anchoredPopover
+
+  /**
+   * Mode sorotan cepat (Pantau Acara): kursi yang harus menyala, sisanya
+   * diredupkan. Membuat gelombang tamu terlihat dalam sekali pandang tanpa
+   * mengubah apa pun di data.
+   */
+  const focusHighlight = useMemo(() => {
+    if (focusFilter === 'none') return null
+    const chairSet = new Set<string>()
+    const tableSet = new Set<string>()
+    for (const c of chairs) {
+      const ownerHint = c.guestId ? guestById.get(c.guestId)?.peopleInvited : undefined
+      const slots = getChairSlots(c, ownerHint)
+      if (focusFilter === 'empty') {
+        if (slots.some((s) => !s.guestId)) {
+          chairSet.add(c.id)
+          if (c.tableId) tableSet.add(c.tableId)
+        }
+        continue
+      }
+      const hit = slots.some((s) => {
+        const g = s.guestId ? guestById.get(s.guestId) : undefined
+        if (!g || g.attendanceStatus === 'tidak_hadir') return false
+        if (focusFilter === 'arrived') {
+          const arrived = stats.arrivedByGuest.get(g.id) ?? 0
+          return arrived > 0 && s.seatedState !== 'duduk'
+        }
+        return s.seatedState === 'sedang_pergi'
+      })
+      if (hit) {
+        chairSet.add(c.id)
+        if (c.tableId) tableSet.add(c.tableId)
+      }
+    }
+    return { chairs: chairSet, tables: tableSet }
+  }, [focusFilter, chairs, guestById, stats.arrivedByGuest])
+
+  type SearchHit = {
+    key: string
+    label: string
+    sub: string
+    roomId: string | null
+    world: { x: number; y: number }
+    select: SelectionKey | null
+  }
+
+  /**
+   * Hasil pencarian spasial: tamu (ke kursinya) lebih dulu, lalu meja, lalu
+   * kursi lepas. Dipakai untuk terbang ke kursi dan menyorotnya.
+   */
+  const searchHits = useMemo<SearchHit[]>(() => {
+    const q = searchQuery.trim()
+    if (!q) return []
+    const hits: SearchHit[] = []
+    for (const g of guests) {
+      if (!matchesQuery(g, q)) continue
+      const chair = g.chairIds.map((id) => allChairsById.get(id)).find((c) => Boolean(c))
+      const table = g.tableId ? tables.find((t) => t.id === g.tableId) : undefined
+      const world = chair
+        ? { x: chair.x + chair.width / 2, y: chair.y + chair.height / 2 }
+        : table
+          ? { x: table.x + table.width / 2, y: table.y + table.height / 2 }
+          : null
+      const roomId = chair?.roomId ?? table?.roomId ?? null
+      if (!world || !roomId) continue
+      hits.push({
+        key: `guest:${g.id}`,
+        label: fullName(g),
+        sub: chair ? `${chair.label}${table ? ` · ${table.name}` : ''}` : (table?.name ?? 'Belum ada kursi'),
+        roomId,
+        world,
+        select: chair ? `chair:${chair.id}` : table ? `table:${table.id}` : null,
+      })
+      if (hits.length >= 8) break
+    }
+    for (const t of tables) {
+      if (!matchesQuery({ title: null, name: t.name, category: 'Meja', note: '' }, q)) continue
+      hits.push({
+        key: `table:${t.id}`,
+        label: t.name,
+        sub: 'Meja',
+        roomId: t.roomId,
+        world: { x: t.x + t.width / 2, y: t.y + t.height / 2 },
+        select: `table:${t.id}`,
+      })
+      if (hits.length >= 14) break
+    }
+    return hits
+  }, [searchQuery, guests, allChairsById, tables])
+
+  const focusSearchHit = (hit: SearchHit) => {
+    if (hit.roomId && hit.roomId !== activeRoomId) setSelectedRoomId(hit.roomId)
+    if (hit.select) setSelectedKeys(new Set<SelectionKey>([hit.select]))
+    setSearchOpen(false)
+    // Tunggu satu frame agar ruangan baru terpasang sebelum kamera bergerak.
+    window.setTimeout(() => {
+      focusWorldPoint(hit.world.x, hit.world.y, Math.max(zoom, 1.4), { rightReserve: POP_W + POP_GAP * 2 })
+    }, 40)
+  }
 
   const clientToWorld = (clientX: number, clientY: number) => {
     const rect = canvasRef.current?.getBoundingClientRect()
@@ -961,17 +1194,52 @@ export default function FloorPlanScreen({
     zoomAroundPoint(zoom + delta, rect.left + rect.width / 2, rect.top + rect.height / 2)
   }
 
+  /** Animasi kamera (Fit ke layar, fokus tamu) memakai transisi transform singkat. */
+  const animateCamera = (fn: () => void) => {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      fn()
+      return
+    }
+    setCameraAnim(true)
+    window.setTimeout(() => setCameraAnim(false), 280)
+    fn()
+  }
+
+  /** Pusatkan kanvas ke satu titik dunia pada zoom tertentu, dengan animasi tenang. */
+  const focusWorldPoint = useCallback(
+    (wx: number, wy: number, nextZoom?: number, options?: { rightReserve?: number }) => {
+      const el = canvasRef.current
+      if (!el) return
+      const z = clampZoom(nextZoom ?? Math.max(zoom, 1.1))
+      const rightReserve = options?.rightReserve ?? 0
+      const availW = Math.max(240, el.clientWidth - rightReserve)
+      animateCamera(() => {
+        setZoom(z)
+        setPan({
+          x: Math.round(availW / 2 - wx * z),
+          y: Math.round(el.clientHeight / 2 - wy * z),
+        })
+      })
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [zoom],
+  )
+
   const wheelFnRef = useRef<(e: WheelEvent) => void>(() => {})
   wheelFnRef.current = (e: WheelEvent) => {
     const target = e.target as Element | null
     if (target?.closest('aside, [data-floor-overlay]')) return
     e.preventDefault()
-    if (canvasLocked) return
-    if (e.ctrlKey || e.metaKey) {
-      zoomAroundPoint(zoom * (e.deltaY < 0 ? 1.08 : 0.92), e.clientX, e.clientY)
-    } else {
-      setPan((p) => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }))
+    // Shift+roda = geser horizontal, seperti aplikasi desain lain.
+    if (e.shiftKey) {
+      setPan((p) => ({ x: p.x - (e.deltaY || e.deltaX), y: p.y }))
+      return
     }
+    // Ctrl/Cmd (pinch trackpad) dan roda biasa sama-sama memperbesar di titik kursor.
+    // Denah adalah peta, bukan dokumen: roda memperbesar lebih sering dipakai
+    // daripada menggulir, dan staf memegang tablet tanpa tombol tengah.
+    const step = e.ctrlKey || e.metaKey ? 1.09 : 1.06
+    zoomAroundPoint(zoom * (e.deltaY < 0 ? step : 1 / step), e.clientX, e.clientY)
   }
 
   useEffect(() => {
@@ -1099,10 +1367,11 @@ export default function FloorPlanScreen({
   }
 
   const startMoveNode = (rawKey: SelectionKey) => (e: React.PointerEvent<HTMLDivElement>) => {
-    if (pantauMode) return
+    if (!canEditLayout || pantauMode) return
     if (e.button !== 0 && e.pointerType === 'mouse') return
     if (interactionRef.current) return
 
+    endGestureRef.current = beginLayoutGesture()
     const leadKey = resolveUnitLeadKey(rawKey)
     e.stopPropagation()
     canvasRef.current?.setPointerCapture(e.pointerId)
@@ -1141,12 +1410,14 @@ export default function FloorPlanScreen({
       latest: new Map(items),
       others: collectOtherRects(new Set(items.keys())),
       moved: false,
+      additive: e.shiftKey,
       beforeSnapPromise: captureCanvasSnapshot(),
     }
   }
 
   const startRotateNode = (targetKey: SelectionKey) => (e: React.PointerEvent<HTMLDivElement>) => {
-    if (pantauMode || isKeyLocked(targetKey)) return
+    if (!canEditLayout || pantauMode || isKeyLocked(targetKey)) return
+    endGestureRef.current = beginLayoutGesture()
     e.stopPropagation()
     canvasRef.current?.setPointerCapture(e.pointerId)
 
@@ -1187,7 +1458,8 @@ export default function FloorPlanScreen({
 
   const startResizeNode =
     (targetKey: SelectionKey) => (dir: ResizeHandleDir | TableResizeDir, e: React.PointerEvent<HTMLDivElement>) => {
-      if (pantauMode || isKeyLocked(targetKey)) return
+      if (!canEditLayout || pantauMode || isKeyLocked(targetKey)) return
+      endGestureRef.current = beginLayoutGesture()
       e.stopPropagation()
       canvasRef.current?.setPointerCapture(e.pointerId)
       const orig = getLiveGeomForKey(targetKey)
@@ -1229,9 +1501,10 @@ export default function FloorPlanScreen({
 
     e.currentTarget.setPointerCapture(e.pointerId)
 
-    // Di Atur Denah: bila Kanvas Dikunci, ATAU alat kursor = 'select' (Pilih Multi-Objek), ATAU Shift ditekan -> tarik persegi multi-select!
+    // Di Atur Denah: bila kanvas dikunci, alat kursor = 'select', atau Shift
+    // ditekan -> tarik persegi multi-select. Di Pantau Acara tidak pernah.
     const shouldMarquee =
-      !pantauMode && e.button === 0 && (canvasLocked || pointerTool === 'select' || e.shiftKey)
+      canEditLayout && !pantauMode && e.button === 0 && (canvasLocked || pointerTool === 'select' || e.shiftKey)
 
     if (shouldMarquee) {
       const w = clientToWorld(e.clientX, e.clientY)
@@ -1434,6 +1707,8 @@ export default function FloorPlanScreen({
   }
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    endGestureRef.current?.()
+    endGestureRef.current = null
     if (e.pointerType === 'touch') {
       touchPointsRef.current.delete(e.pointerId)
       if (touchPointsRef.current.size < 2) pinchRef.current = null
@@ -1453,8 +1728,26 @@ export default function FloorPlanScreen({
     }
 
     if (sess.kind === 'pan') {
-      if (!sess.moved) setSelectedKeys(new Set())
+      if (!sess.moved) {
+        // Ketukan di Pantau Acara: pilih objek di bawah jari (inspektur terbuka).
+        // Ketukan di area kosong membersihkan pilihan.
+        const tapped = pantauMode ? resolveTapTarget(e.clientX, e.clientY) : null
+        setSelectedKeys(tapped ? new Set<SelectionKey>(tapped) : new Set())
+      }
       return
+    }
+
+    // Ketukan pada meja/kursi/blok: pemindahan dimulai di pointerdown, tetapi
+    // bila jari tidak bergeser, ini sebenarnya ketukan untuk memilih. Event
+    // `click` tidak dapat diandalkan karena kanvas memanggil setPointerCapture.
+    if (sess.kind === 'move' && !sess.moved) {
+      const tapped = resolveTapTarget(e.clientX, e.clientY)
+      if (tapped) {
+        // Ketukan memilih objek di bawah jari. Kursi milik meja dipetakan ke
+        // unit meja (sama seperti alur klik lama) agar inspektor per meja terbuka.
+        if (!sess.additive) setSelectedKeys(new Set<SelectionKey>(tapped))
+        return
+      }
     }
 
     if (sess.kind === 'marquee') {
@@ -1594,208 +1887,72 @@ export default function FloorPlanScreen({
   }
 
   /**
-   * Fitur Perataan (Align), Bagi Jarak (Distribute), & Susun Grid ala Figma untuk objek terpilih.
-   * Unit meja bergerak utuh bersama kursi-kursi anaknya.
+   * Perataan (Align), Bagi Jarak (Distribute), & Susun Grid.
+   *
+   * Perhitungan dipindahkan ke `data/arrange.ts` (murni & teruji) agar setiap
+   * aksi memakai kotak batas sebenarnya — termasuk rotasi — dan jarak yang
+   * benar-benar sama. Kursi anak meja ikut bergerak dengan delta yang sama.
    */
   const handleAlignSelected = async (action: AlignAction) => {
     if (selectedKeys.size < 2 || selectionLocked) return
     const before = captureCanvasSnapshot()
 
-    interface UnitBox {
-      key: SelectionKey
-      minX: number
-      minY: number
-      width: number
-      height: number
-      cx: number
-      cy: number
-    }
-
-    const units: UnitBox[] = []
+    const boxes: AlignBox[] = []
     for (const k of selectedKeys) {
       if (isKeyLocked(k)) continue
       if (k.startsWith('table:')) {
         const tid = k.slice(6)
         const rt = resolvedTables.find((x) => x.table.id === tid)
         if (!rt) continue
-        const childGeoms = resolvedChairs
-          .filter((rc) => rc.chair.tableId === tid)
-          .map((rc) => ({ x: rc.x, y: rc.y, width: rc.w, height: rc.h, rotation: rc.rot }))
-        const b = computeTableUnitBounds(
-          { x: rt.x, y: rt.y, width: rt.w, height: rt.h, rotation: rt.rot },
-          childGeoms,
-          0,
-        )
-        units.push({
+        boxes.push({
           key: k,
-          minX: b.x,
-          minY: b.y,
-          width: b.width,
-          height: b.height,
-          cx: b.x + b.width / 2,
-          cy: b.y + b.height / 2,
+          x: rt.x,
+          y: rt.y,
+          width: rt.w,
+          height: rt.h,
+          rotation: rt.rot,
+          children: resolvedChairs
+            .filter((rc) => rc.chair.tableId === tid)
+            .map((rc) => ({
+              key: `chair:${rc.chair.id}`,
+              x: rc.x,
+              y: rc.y,
+              width: rc.w,
+              height: rc.h,
+              rotation: rc.rot,
+            })),
         })
       } else {
         const g = getLiveGeomForKey(k)
         if (!g) continue
-        units.push({
-          key: k,
-          minX: g.x,
-          minY: g.y,
-          width: g.width,
-          height: g.height,
-          cx: g.x + g.width / 2,
-          cy: g.y + g.height / 2,
-        })
+        boxes.push({ key: k, x: g.x, y: g.y, width: g.width, height: g.height, rotation: g.rotation })
       }
     }
 
-    if (units.length < 2) return
-
-    const groupMinX = Math.min(...units.map((u) => u.minX))
-    const groupMaxX = Math.max(...units.map((u) => u.minX + u.width))
-    const groupMinY = Math.min(...units.map((u) => u.minY))
-    const groupMaxY = Math.max(...units.map((u) => u.minY + u.height))
-    const groupCenterX = (groupMinX + groupMaxX) / 2
-    const groupCenterY = (groupMinY + groupMaxY) / 2
-
-    const round1 = (v: number) => Math.round(v * 10) / 10
-    const deltas = new Map<SelectionKey, { dx: number; dy: number }>()
-
-    if (action === 'left') {
-      for (const u of units) deltas.set(u.key, { dx: round1(groupMinX - u.minX), dy: 0 })
-    } else if (action === 'center_x') {
-      for (const u of units) deltas.set(u.key, { dx: round1(groupCenterX - u.cx), dy: 0 })
-    } else if (action === 'right') {
-      for (const u of units) deltas.set(u.key, { dx: round1(groupMaxX - (u.minX + u.width)), dy: 0 })
-    } else if (action === 'top') {
-      for (const u of units) deltas.set(u.key, { dx: 0, dy: round1(groupMinY - u.minY) })
-    } else if (action === 'center_y') {
-      for (const u of units) deltas.set(u.key, { dx: 0, dy: round1(groupCenterY - u.cy) })
-    } else if (action === 'bottom') {
-      for (const u of units) deltas.set(u.key, { dx: 0, dy: round1(groupMaxY - (u.minY + u.height)) })
-    } else if (action === 'distribute_x' && units.length >= 3) {
-      const sorted = [...units].sort((a, b) => a.minX - b.minX || a.cx - b.cx)
-      const first = sorted[0]
-      const last = sorted[sorted.length - 1]
-      const totalSpan = last.minX + last.width - first.minX
-      const totalOccupied = sorted.reduce((sum, u) => sum + u.width, 0)
-      const equalGap = (totalSpan - totalOccupied) / (sorted.length - 1)
-      let cursor = first.minX + first.width + equalGap
-      for (let i = 1; i < sorted.length - 1; i++) {
-        const u = sorted[i]
-        deltas.set(u.key, { dx: round1(cursor - u.minX), dy: 0 })
-        cursor += u.width + equalGap
-      }
-    } else if (action === 'distribute_y' && units.length >= 3) {
-      const sorted = [...units].sort((a, b) => a.minY - b.minY || a.cy - b.cy)
-      const first = sorted[0]
-      const last = sorted[sorted.length - 1]
-      const totalSpan = last.minY + last.height - first.minY
-      const totalOccupied = sorted.reduce((sum, u) => sum + u.height, 0)
-      const equalGap = (totalSpan - totalOccupied) / (sorted.length - 1)
-      let cursor = first.minY + first.height + equalGap
-      for (let i = 1; i < sorted.length - 1; i++) {
-        const u = sorted[i]
-        deltas.set(u.key, { dx: 0, dy: round1(cursor - u.minY) })
-        cursor += u.height + equalGap
-      }
-    } else if (action === 'tidy_grid') {
-      const gap = 32
-      // Kelompokkan baris secara transitif menurut kedekatan titik tengah vertikal
-      const ySorted = [...units].sort((a, b) => a.cy - b.cy || a.minX - b.minX)
-      const visualRows: UnitBox[][] = []
-      for (const u of ySorted) {
-        const lastRow = visualRows[visualRows.length - 1]
-        if (!lastRow) {
-          visualRows.push([u])
-        } else {
-          const rowCy = lastRow.reduce((s, r) => s + r.cy, 0) / lastRow.length
-          const rowAvgH = lastRow.reduce((s, r) => s + r.height, 0) / lastRow.length
-          const rowThreshold = Math.max(20, Math.min(rowAvgH, u.height) * 0.65)
-          if (Math.abs(u.cy - rowCy) <= rowThreshold) {
-            lastRow.push(u)
-          } else {
-            visualRows.push([u])
-          }
-        }
-      }
-
-      const maxW = Math.max(...units.map((u) => u.width))
-      const isSingleRow = visualRows.length === 1
-      const isSingleCol =
-        visualRows.length === units.length &&
-        Math.max(...units.map((u) => u.cx)) - Math.min(...units.map((u) => u.cx)) <= maxW * 0.75
-
-      if (isSingleRow) {
-        const row = [...visualRows[0]].sort((a, b) => a.minX - b.minX || a.cx - b.cx)
-        let cursorX = groupMinX
-        for (const u of row) {
-          deltas.set(u.key, { dx: round1(cursorX - u.minX), dy: round1(groupCenterY - u.cy) })
-          cursorX += u.width + gap
-        }
-      } else if (isSingleCol) {
-        const col = [...ySorted]
-        let cursorY = groupMinY
-        for (const u of col) {
-          deltas.set(u.key, { dx: round1(groupCenterX - u.cx), dy: round1(cursorY - u.minY) })
-          cursorY += u.height + gap
-        }
-      } else {
-        const ordered = visualRows.flatMap((r) => [...r].sort((a, b) => a.minX - b.minX || a.cx - b.cx))
-        const cols = Math.ceil(Math.sqrt(ordered.length))
-        const rowsCount = Math.ceil(ordered.length / cols)
-        const colWidths = Array.from({ length: cols }, () => 0)
-        const rowHeights = Array.from({ length: rowsCount }, () => 0)
-
-        ordered.forEach((u, idx) => {
-          const c = idx % cols
-          const r = Math.floor(idx / cols)
-          colWidths[c] = Math.max(colWidths[c], u.width)
-          rowHeights[r] = Math.max(rowHeights[r], u.height)
-        })
-
-        const colStartX: number[] = []
-        let cxCur = groupMinX
-        for (let c = 0; c < cols; c++) {
-          colStartX.push(cxCur)
-          cxCur += colWidths[c] + gap
-        }
-        const rowStartY: number[] = []
-        let ryCur = groupMinY
-        for (let r = 0; r < rowsCount; r++) {
-          rowStartY.push(ryCur)
-          ryCur += rowHeights[r] + gap
-        }
-
-        ordered.forEach((u, idx) => {
-          const c = idx % cols
-          const r = Math.floor(idx / cols)
-          const targetMinX = colStartX[c] + (colWidths[c] - u.width) / 2
-          const targetMinY = rowStartY[r] + (rowHeights[r] - u.height) / 2
-          deltas.set(u.key, { dx: round1(targetMinX - u.minX), dy: round1(targetMinY - u.minY) })
-        })
-      }
-    }
+    if (boxes.length < 2) return
 
     const patchMap = new Map<SelectionKey, LiveGeom>()
-    for (const [k, { dx, dy }] of deltas.entries()) {
-      if (dx === 0 && dy === 0) continue
-      const g = getLiveGeomForKey(k)
+    for (const delta of computeAlignDeltas(boxes, action)) {
+      if (delta.dx === 0 && delta.dy === 0) continue
+      const g = getLiveGeomForKey(delta.key as SelectionKey)
       if (!g) continue
-      patchMap.set(k, { ...g, x: Math.round((g.x + dx) * 10) / 10, y: Math.round((g.y + dy) * 10) / 10 })
-      if (k.startsWith('table:')) {
-        const tid = k.slice(6)
+      patchMap.set(delta.key as SelectionKey, {
+        ...g,
+        x: Math.round((g.x + delta.dx) * 10) / 10,
+        y: Math.round((g.y + delta.dy) * 10) / 10,
+      })
+      // Kursi anak ikut bergerak dengan delta yang SAMA PERSIS.
+      if (delta.key.startsWith('table:')) {
+        const tid = delta.key.slice(6)
         for (const rc of resolvedChairs) {
-          if (rc.chair.tableId === tid) {
-            patchMap.set(`chair:${rc.chair.id}`, {
-              x: Math.round((rc.x + dx) * 10) / 10,
-              y: Math.round((rc.y + dy) * 10) / 10,
-              width: rc.w,
-              height: rc.h,
-              rotation: rc.rot,
-            })
-          }
+          if (rc.chair.tableId !== tid) continue
+          patchMap.set(`chair:${rc.chair.id}`, {
+            x: Math.round((rc.x + delta.dx) * 10) / 10,
+            y: Math.round((rc.y + delta.dy) * 10) / 10,
+            width: rc.w,
+            height: rc.h,
+            rotation: rc.rot,
+          })
         }
       }
     }
@@ -2244,6 +2401,49 @@ export default function FloorPlanScreen({
     }
   }, [draggingGuest, resolveGuestDropTarget, handleDropGuestOnTable, handleDropGuestOnChair, flashCanvasFeedback])
 
+  /**
+   * Ubah titik layar menjadi kunci pilihan objek teratas. Urutan mengikuti
+   * lapisan visual: kursi (paling atas) → meja → blok fasilitas/area.
+   * Dipakai karena kanvas memegang pointer capture, sehingga `click` pada
+   * elemen tidak pernah terjadi.
+   */
+  const resolveTapTarget = (clientX: number, clientY: number): SelectionKey[] | null => {
+    const el = document.elementFromPoint(clientX, clientY) as HTMLElement | null
+    if (!el) return null
+    const chairNode = el.closest('[data-chair-id]') as HTMLElement | null
+    if (chairNode?.dataset.chairId) {
+      const ch = chairs.find((c) => c.id === chairNode.dataset.chairId)
+      if (ch) return ch.tableId ? [`table:${ch.tableId}`] : [`chair:${ch.id}`]
+    }
+    const tableNode = el.closest('[data-table-id]') as HTMLElement | null
+    if (tableNode?.dataset.tableId) return [`table:${tableNode.dataset.tableId}`]
+    const blockNode = el.closest('[data-block-id]') as HTMLElement | null
+    if (blockNode?.dataset.blockId) return [`block:${blockNode.dataset.blockId}`]
+
+    // Toleransi sentuh: kursi kecil (28px) sulit ditepuk di tangan gemetar di
+    // ballroom. Bila jari mendarat di pita tipis antar kursi, ambil kursi atau
+    // meja terdekat dalam radius 18px supaya tidak perlu ketukan ulang.
+    const w = clientToWorld(clientX, clientY)
+    const reach = 18 / zoom
+    let best: { key: SelectionKey; d: number } | null = null
+    for (const c of chairs) {
+      const dx = Math.max(c.x - w.x, 0, w.x - (c.x + c.width))
+      const dy = Math.max(c.y - w.y, 0, w.y - (c.y + c.height))
+      const d = Math.hypot(dx, dy)
+      if (d <= reach && (!best || d < best.d)) {
+        best = { key: c.tableId ? `table:${c.tableId}` : `chair:${c.id}`, d }
+      }
+    }
+    if (best) return [best.key]
+    for (const t of tables) {
+      const dx = Math.max(t.x - w.x, 0, w.x - (t.x + t.width))
+      const dy = Math.max(t.y - w.y, 0, w.y - (t.y + t.height))
+      const d = Math.hypot(dx, dy)
+      if (d <= reach && (!best || d < best.d)) best = { key: `table:${t.id}`, d }
+    }
+    return best ? [best.key] : null
+  }
+
   const handleChairClick = async (chair: Chair) => {
     if (movingGuest) {
       const scope = movingGuest
@@ -2269,7 +2469,6 @@ export default function FloorPlanScreen({
 
   const focusGuestOnCanvas = useCallback(
     (g: Guest) => {
-      const el = canvasRef.current
       const cid = g.chairIds[0]
       const ch = cid ? allChairs.find((c) => c.id === cid) : undefined
       const tb = g.tableId ? allTables.find((t) => t.id === g.tableId) : undefined
@@ -2281,31 +2480,62 @@ export default function FloorPlanScreen({
       const ty = ch ? ch.y + ch.height / 2 : tb ? tb.y + tb.height / 2 : null
       if (ch) setSelectedKeys(new Set<SelectionKey>([`chair:${ch.id}`]))
       else if (tb) setSelectedKeys(new Set<SelectionKey>([`table:${tb.id}`]))
-      if (el && tx !== null && ty !== null) {
-        const leftW = 0
-        const availW = Math.max(260, el.clientWidth - leftW - 332)
-        const nextZoom = Math.max(zoom, 1.05)
-        setZoom(nextZoom)
-        setPan({
-          x: Math.round(leftW + availW / 2 - tx * nextZoom),
-          y: Math.round(el.clientHeight / 2 - ty * nextZoom),
-        })
-      }
+      if (tx !== null && ty !== null) focusWorldPoint(tx, ty, Math.max(zoom, 1.05), { rightReserve: POP_W + POP_GAP * 2 })
     },
-    [allChairs, allTables, activeRoomId, zoom],
+    [allChairs, allTables, activeRoomId, zoom, firstRoomId, focusWorldPoint],
   )
 
-  const singleKey = selectedKeys.size === 1 ? [...selectedKeys][0] : null
-  const selectedTable =
-    singleKey?.startsWith('table:') ? (tables.find((t) => t.id === singleKey.slice(6)) ?? null) : null
-  const selectedChair =
-    singleKey?.startsWith('chair:') ? (chairs.find((c) => c.id === singleKey.slice(6)) ?? null) : null
-  const selectedChairGuest = selectedChair?.guestId ? guestById.get(selectedChair.guestId) : undefined
-  const selectedBlock =
-    singleKey?.startsWith('block:') ? (blocks.find((b) => b.id === singleKey.slice(6)) ?? null) : null
+  /**
+   * Tamu yang rombongannya disorot tanpa hover.
+   *
+   * Rombongan mengikuti PERHATIAN, bukan rombongan pertama yang ditemukan:
+   * 1. hover (desktop), 2. kursi/meja yang sedang diperiksa, 3. rombongan yang
+   *    tamunya baru saja diubah di layar ini (mis. kursi terakhir yang disentuh),
+   * 4. hasil pencarian yang sedang tersorot.
+   * Dengan begitu usher dapat berpindah rombongan hanya dengan menyentuh kursi
+   * tamu lain — tidak terkunci pada satu keluarga sepanjang sesi.
+   */
+  const selectedPartyGuestId = useMemo(() => {
+    if (!showPartyRelations) return null
+    const isParty = (gid: string | undefined | null): string | null => {
+      if (!gid) return null
+      const g = guestById.get(gid)
+      return g && g.chairIds.length > 1 && g.attendanceStatus !== 'tidak_hadir' ? g.id : null
+    }
+    // 2a. kursi yang sedang diperiksa
+    const fromChair = isParty(selectedChairGuest?.id)
+    if (fromChair) return fromChair
+    // 2b. tamu yang kursinya termasuk dalam hasil pencarian
+    if (searchQuery.trim()) {
+      for (const cid of matchingChairIds ?? []) {
+        const ch = chairs.find((c) => c.id === cid)
+        const hit = isParty(ch?.guestId ?? undefined)
+        if (hit) return hit
+      }
+    }
+    // 2c. tamu pertama yang menempati meja yang dipilih
+    if (selectedTable) {
+      for (const c of chairs) {
+        if (c.tableId !== selectedTable.id) continue
+        const hit = isParty(c.guestId ?? undefined)
+        if (hit) return hit
+      }
+    }
+    // 3. rombongan yang paling terakhir diperbarui di perangkat ini
+    let latest: { id: string; at: string } | null = null
+    for (const g of guests) {
+      if (g.chairIds.length < 2 || g.attendanceStatus === 'tidak_hadir') continue
+      const at = latestSeatedUpdateByGuest.get(g.id) ?? g.updatedAt
+      if (!latest || at > latest.at) latest = { id: g.id, at }
+    }
+    // 4. tidak ada konteks: tetap tampilkan rombongan terbaru agar garis tidak hilang.
+    return latest?.id ?? isParty(guests.find((g) => g.chairIds.length > 1)?.id)
+  }, [showPartyRelations, guestById, selectedChairGuest?.id, searchQuery, matchingChairIds, chairs, selectedTable, guests, latestSeatedUpdateByGuest])
 
   // Rombongan aktif yang sedang disorot bersama-sama (HANYA bila sakelar Relasi Rombongan dinyalakan; default: mati)
-  const activePartyGuestId = showPartyRelations ? (hoveredPartyGuestId ?? selectedChairGuest?.id ?? null) : null
+  // Hover mengikuti kursor; tanpa hover, kursi yang sedang diperiksa tetap
+  // disorot agar usher dapat melihat posisi seluruh kursi rombongannya.
+  const activePartyGuestId = showPartyRelations ? (hoveredPartyGuestId ?? selectedPartyGuestId ?? null) : null
   const activePartyConnectorPoints = useMemo(() => {
     if (!pantauMode || !showPartyRelations || !activePartyGuestId) return []
     const g = guestById.get(activePartyGuestId)
@@ -2317,6 +2547,47 @@ export default function FloorPlanScreen({
     }
     return pts.length >= 2 ? pts : []
   }, [pantauMode, showPartyRelations, activePartyGuestId, guestById, resolvedChairs])
+
+  /**
+   * Tandai tamu hadir langsung dari Denah. Catatan kedatangan dibuat atas nama
+   * petugas yang sedang memegang tablet, dan jumlah orang mengikuti sisa
+   * undangan tamu tersebut.
+   */
+  const onQuickCheckIn = useCallback(
+    async (guestId: string, people: number) => {
+      const guest = guestById.get(guestId)
+      if (!guest) return { ok: false, message: 'Tamu tidak ditemukan.' }
+      const arrived = stats.arrivedByGuest.get(guestId) ?? 0
+      const remaining = Math.max(1, guest.peopleInvited - arrived)
+      const res = await checkIn(
+        { guests, arrivals },
+        guestId,
+        arrived > 0 ? remaining : Math.max(1, Math.min(people, guest.peopleInvited)),
+      )
+      return { ok: res.ok, message: res.message }
+    },
+    [guestById, guests, arrivals, stats.arrivedByGuest],
+  )
+
+  /** Ubah status duduk tamu pada kursi terpilih, sekalian mengaktifkan pelacakan. */
+  const onSetSeated = useCallback(
+    (chairId: string, state: 'duduk' | 'sedang_pergi' | 'untracked') => {
+      void (async () => {
+        if (state !== 'untracked' && !seatedTrackingEnabled && eventId) {
+          await setSeatedTracking({ eventId, tenantId: '' }, true)
+        }
+        await markChairSeated(chairId, state)
+      })()
+    },
+    [seatedTrackingEnabled, eventId],
+  )
+
+  /** Tandai hadir dari Denah tanpa berpindah layar (aksi satu ketukan di HUD). */
+  const handleMarkGuestCheckedIn = async (guest: Guest) => {
+    const remaining = Math.max(1, guest.peopleInvited)
+    const res = await onQuickCheckIn(guest.id, remaining)
+    flashCanvasFeedback(res.ok ? `${fullName(guest)} ditandai hadir` : res.message)
+  }
 
   const printScale = Math.min(1, 960 / Math.max(1, roomBounds.width), 620 / Math.max(1, roomBounds.height))
   const printVars = {
@@ -2346,50 +2617,129 @@ export default function FloorPlanScreen({
         </div>
       </div>
 
-      {/* BILAH MODE DENAH: Atur tata letak vs pantau lantai. Dua pekerjaan, dua wajah. */}
-      <div
-        className="no-print flex shrink-0 items-stretch gap-1 self-stretch rounded-2xl bg-subtle p-1 sm:self-auto"
-        role="tablist"
-        aria-label="Mode denah"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={denahMode === 'atur'}
-          onClick={() => {
-            setUserModeOverride('atur')
-            setMovingGuest(null)
-          }}
-          className={`flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl px-2.5 text-sm font-bold transition-[background-color,color,box-shadow] sm:px-4 ${
-            denahMode === 'atur'
-              ? 'bg-surface text-ink shadow-soft'
-              : 'text-mute hover:bg-surface/50 hover:text-ink'
-          }`}
+      {/* BILAH MODE DENAH — dua pekerjaan, dua wajah.
+          Usher biasa hanya melihat Pantau Acara; penjelas "Terkunci untuk Usher
+          Utama" muncul sekali agar mereka tahu ke siapa harus bertanya. */}
+      <div className="no-print flex shrink-0 flex-wrap items-center gap-2">
+        <div
+          className="flex flex-1 items-stretch gap-1 self-stretch rounded-2xl bg-subtle p-1 sm:self-auto"
+          role="tablist"
+          aria-label="Mode denah"
         >
-          <PencilRuler size={17} aria-hidden />
-          Atur Denah
-          <span className="hidden text-[11px] font-semibold text-mute lg:inline">ubah tata letak</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={denahMode === 'pantau'}
-          onClick={() => setUserModeOverride('pantau')}
-          className={`flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl px-2.5 text-sm font-bold transition-[background-color,color,box-shadow] sm:px-4 ${
-            denahMode === 'pantau'
-              ? 'bg-primary-text text-white shadow-soft'
-              : 'text-mute hover:bg-surface/50 hover:text-ink'
-          }`}
-        >
-          <Radio size={17} aria-hidden />
-          Pantau Acara
-          {arrivedUnseatedGuestsCount > 0 && (
-            <span className="rounded-full bg-warn-bg px-2 py-0.5 text-[11px] font-extrabold tabular-nums text-warn-text">
-              {arrivedUnseatedGuestsCount}
+          {canEditLayout ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={denahMode === 'atur'}
+              onClick={() => {
+                setUserModeOverride('atur')
+                setMovingGuest(null)
+              }}
+              className={`flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl px-2.5 text-sm font-bold transition-[background-color,color,box-shadow] sm:px-4 ${
+                denahMode === 'atur' ? 'bg-surface text-ink shadow-soft' : 'text-mute hover:bg-surface/50 hover:text-ink'
+              }`}
+            >
+              <PencilRuler size={17} aria-hidden />
+              Atur Denah
+              <span className="hidden text-[11px] font-semibold text-mute lg:inline">ubah tata letak</span>
+            </button>
+          ) : (
+            <span
+              className="flex min-h-[48px] flex-1 cursor-not-allowed items-center justify-center gap-2 rounded-xl px-2.5 text-sm font-bold text-mute/70 sm:px-4"
+              title="Tata letak dijaga Usher Utama. Anda tetap dapat menempatkan dan memindahkan tamu di Pantau Acara."
+            >
+              <Lock size={15} aria-hidden />
+              Atur Denah
+              <span className="hidden text-[11px] font-semibold lg:inline">Usher Utama</span>
             </span>
           )}
-          <span className="hidden text-[11px] font-semibold opacity-70 lg:inline">duduk dan kursi</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={denahMode === 'pantau'}
+            onClick={() => setUserModeOverride('pantau')}
+            className={`flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl px-2.5 text-sm font-bold transition-[background-color,color,box-shadow] sm:px-4 ${
+              denahMode === 'pantau' ? 'bg-primary-text text-white shadow-soft' : 'text-mute hover:bg-surface/50 hover:text-ink'
+            }`}
+          >
+            <Radio size={17} aria-hidden />
+            Pantau Acara
+            {arrivedUnseatedGuestsCount > 0 && (
+              <span className="rounded-full bg-warn-bg px-2 py-0.5 text-[11px] font-extrabold tabular-nums text-warn-text">
+                {arrivedUnseatedGuestsCount}
+              </span>
+            )}
+            <span className="hidden text-[11px] font-semibold opacity-70 lg:inline">duduk dan kursi</span>
+          </button>
+        </div>
+
+        {/* Pencarian & sorotan hanya hidup di Pantau Acara: alat lantai, bukan alat gambar. */}
+        {pantauMode && !isEmptyDenah && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSearchOpen((v) => !v)}
+              aria-pressed={searchOpen}
+              aria-label="Cari tamu atau meja di denah"
+              title="Cari tamu atau meja (F)"
+              className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold shadow-soft transition-colors ${
+                searchOpen
+                  ? 'border-primary-solid bg-primary-bg text-primary-text'
+                  : 'border-line bg-surface text-ink hover:bg-subtle'
+              }`}
+            >
+              <Search size={15} aria-hidden />
+              <span className="hidden sm:inline">Cari</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFocusFilter((v) => (v === 'arrived' ? 'none' : 'arrived'))}
+              aria-pressed={focusFilter === 'arrived'}
+              title="Sorot tamu yang sudah hadir tetapi belum duduk"
+              className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold shadow-soft transition-colors ${
+                focusFilter === 'arrived'
+                  ? 'border-warn-text/50 bg-warn-bg text-warn-text'
+                  : 'border-line bg-surface text-ink hover:bg-subtle'
+              }`}
+            >
+              <ClockIcon size={15} aria-hidden />
+              <span className="hidden sm:inline">Belum duduk</span>
+              {arrivedUnseatedGuestsCount > 0 && (
+                <span className="rounded-full bg-warn-bg px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums text-warn-text">
+                  {arrivedUnseatedGuestsCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setFocusFilter((v) => (v === 'empty' ? 'none' : 'empty'))}
+              aria-pressed={focusFilter === 'empty'}
+              title="Sorot semua kursi kosong"
+              className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold shadow-soft transition-colors ${
+                focusFilter === 'empty'
+                  ? 'border-primary-solid bg-primary-bg text-primary-text'
+                  : 'border-line bg-surface text-ink hover:bg-subtle'
+              }`}
+            >
+              <Armchair size={15} aria-hidden />
+              <span className="hidden sm:inline">Kursi kosong</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPartyRelations((v) => !v)}
+              aria-pressed={showPartyRelations}
+              title="Tampilkan garis dan nomor urut kursi milik tamu yang sama"
+              className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold shadow-soft transition-colors ${
+                showPartyRelations
+                  ? 'border-vip-text/60 bg-vip-bg text-vip-text'
+                  : 'border-line bg-surface text-ink hover:bg-subtle'
+              }`}
+            >
+              <Users size={15} aria-hidden />
+              <span className="hidden sm:inline">Rombongan</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Lembar bawah: tamu di lantai dan daftar ruangan. */}
@@ -2781,44 +3131,89 @@ export default function FloorPlanScreen({
         onPointerCancel={handleCanvasPointerUp}
         style={{ ...printVars, backgroundColor: 'var(--floor-viewport-bg)' }}
         className={`floor-viewport relative min-h-0 flex-1 select-none overflow-hidden rounded-2xl border border-ink/20 shadow-inner [touch-action:none] ${
-          canvasLocked
-            ? 'cursor-crosshair'
-            : pantauMode || pointerTool === 'pan'
-              ? 'cursor-grab active:cursor-grabbing'
+          spaceDown || pantauMode || pointerTool === 'pan'
+            ? 'cursor-grab active:cursor-grabbing'
+            : canvasLocked
+              ? 'cursor-crosshair'
               : 'cursor-default'
         }`}
       >
-        {/* Kotak pencarian kontekstual kecil */}
+        {/* Pencarian & sorotan spasial: ketik nama tamu → kamera terbang ke kursinya. */}
         {searchOpen && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="no-print absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-line bg-surface px-3 py-1 shadow-soft"
+            className="no-print absolute left-1/2 top-3 z-40 w-[min(26rem,calc(100%-1rem))] -translate-x-1/2 overflow-hidden rounded-2xl border border-line bg-surface shadow-soft"
+            role="dialog"
+            aria-label="Cari tamu atau meja di denah"
           >
-            <Search size={14} className="text-mute" aria-hidden />
-            <input
-              type="search"
-              autoFocus
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Sorot tamu / meja / kursi…"
-              className="h-8 w-56 bg-transparent text-xs font-semibold text-ink outline-none [&::-webkit-search-cancel-button]:hidden"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setSearchQuery('')
-                setSearchOpen(false)
-              }}
-              aria-label="Tutup pencarian"
-              className="rounded-lg p-1 text-mute hover:text-ink"
-            >
-              <X size={14} aria-hidden />
-            </button>
+            <div className="flex items-center gap-2 px-3 py-2">
+              <Search size={15} className="shrink-0 text-mute" aria-hidden />
+              <input
+                type="search"
+                autoFocus
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.stopPropagation()
+                    setSearchQuery('')
+                    setSearchOpen(false)
+                  }
+                  if (e.key === 'Enter') {
+                    const first = searchHits[0]
+                    if (first) {
+                      e.preventDefault()
+                      focusSearchHit(first)
+                    }
+                  }
+                }}
+                placeholder="Cari nama tamu, meja, atau kursi…"
+                className="h-8 min-w-0 flex-1 bg-transparent text-sm font-semibold text-ink outline-none [&::-webkit-search-cancel-button]:hidden"
+              />
+              {searchQuery && (
+                <span className="shrink-0 rounded-full bg-subtle px-2 py-0.5 text-[11px] font-extrabold tabular-nums text-mute">
+                  {searchHits.length}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('')
+                  setSearchOpen(false)
+                }}
+                aria-label="Tutup pencarian"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink"
+              >
+                <X size={15} aria-hidden />
+              </button>
+            </div>
+            {searchQuery.trim() && (
+              <ul className="max-h-[min(16rem,50dvh)] overflow-y-auto border-t border-line py-1 [overscroll-behavior:contain]">
+                {searchHits.length === 0 && (
+                  <li className="px-3.5 py-2.5 text-xs font-semibold text-mute">Tidak ada tamu atau meja yang cocok.</li>
+                )}
+                {searchHits.map((hit) => (
+                  <li key={hit.key}>
+                    <button
+                      type="button"
+                      onClick={() => focusSearchHit(hit)}
+                      className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs hover:bg-subtle"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-bold text-ink">{hit.label}</span>
+                        <span className="block truncate text-[11px] font-semibold text-mute">{hit.sub}</span>
+                      </span>
+                      <ChevronRight size={14} className="shrink-0 text-mute" aria-hidden />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 
         {/* Pita Mode Pindah Kursi / Status Aksi Kanvas Tenang */}
-        {(movingGuest || canvasFeedback) && !searchOpen && !canvasLocked && (
+        {(movingGuest || canvasFeedback) && !searchOpen && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className="no-print absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-primary-solid bg-surface px-4 py-2 text-xs font-bold text-ink shadow-soft"
@@ -2828,11 +3223,11 @@ export default function FloorPlanScreen({
                 <span>
                   {movingGuest.scope === 'single_seat' ? (
                     <>
-                      Memindahkan <strong className="text-primary-text">{fullName(movingGuest.guest)} #{movingGuest.seatIndex}/{movingGuest.seatTotal}</strong> — ketuk kursi tujuan
+                      Pindah kursi <strong className="text-primary-text">{fullName(movingGuest.guest)} #{movingGuest.seatIndex}/{movingGuest.seatTotal}</strong> — ketuk kursi tujuan
                     </>
                   ) : (
                     <>
-                      Memindahkan rombongan <strong className="text-primary-text">{fullName(movingGuest.guest)}</strong> — ketuk meja atau kursi tujuan
+                      Pindah rombongan <strong className="text-primary-text">{fullName(movingGuest.guest)}</strong> — ketuk meja atau kursi tujuan
                     </>
                   )}
                 </span>
@@ -2852,10 +3247,15 @@ export default function FloorPlanScreen({
 
         {/* KONTROL MELAYANG: zoom, pas layar, legenda, ruangan, dan tamu.
             Semua di satu sudut, tanpa bilah alat permanen di atas kanvas. */}
+        {/* Klaster kontrol kanvas (zoom, legenda, ruangan, alat) tinggal di
+            SUDUT KANAN ATAS. Sebelumnya ia di kanan bawah dan bertumpuk dengan
+            bilah dock; sudut atas selalu bebas karena pencarian & pita status
+            memakai tengah atas, dan dock memakai dasar. */}
         {!isEmptyDenah && (
           <div
+            data-zoom-cluster
             onPointerDown={(e) => e.stopPropagation()}
-            className="no-print absolute bottom-3 right-3 z-20 flex flex-col items-end gap-1.5 max-[1099px]:bottom-[4.5rem]"
+            className="no-print absolute right-3 top-3 z-20 flex flex-col items-end gap-1.5"
           >
             {legendOpen && (
               <div className="animate-pop flex w-[min(19rem,calc(100vw-2rem))] origin-bottom-right flex-col gap-1.5 rounded-xl border border-line bg-surface/95 p-2.5 text-[11px] font-semibold text-ink shadow-soft backdrop-blur-sm">
@@ -3004,41 +3404,63 @@ export default function FloorPlanScreen({
           </div>
         )}
 
-        {/* Bilah konteks atas: memindahkan tamu atau umpan balik aksi kanvas. */}
-        {(movingGuest || canvasFeedback) && !searchOpen && (
+        {/* HUD MENGAMBANG PANTAU ACARA — aksi cepat tamu terpilih tanpa modal.
+             Muncul tepat di atas popover sehingga mata tidak perlu berpindah. */}
+        {pantauMode && selectedChair && selectedChairGuest && anchoredPopover && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="no-print absolute left-1/2 top-3 z-40 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-2xl border border-primary-solid bg-surface px-3.5 py-2 text-xs font-bold text-ink shadow-soft"
+            style={{
+              left: Math.max(8, Math.min(anchoredPopover.left, viewport.w - anchoredPopover.width - 8)),
+              top: Math.max(8, anchoredPopover.top - 58),
+              width: anchoredPopover.width,
+            }}
+            className="no-print animate-pop absolute z-30 hidden items-center gap-1 rounded-2xl border border-line bg-surface/95 p-1 shadow-soft backdrop-blur-sm xl:flex"
           >
-            {movingGuest ? (
+            <span className="min-w-0 flex-1 truncate px-2 text-xs font-bold text-ink">
+              {fullName(selectedChairGuest)}
+            </span>
+            {!selectedChairGuest.attendanceStatus || selectedChairGuest.attendanceStatus !== 'tidak_hadir' ? (
               <>
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  {movingGuest.scope === 'single_seat' ? (
-                    <>
-                      Memindahkan{' '}
-                      <strong className="text-primary-text">
-                        {fullName(movingGuest.guest)} #{movingGuest.seatIndex}/{movingGuest.seatTotal}
-                      </strong>{' '}
-                      — ketuk kursi tujuan
-                    </>
-                  ) : (
-                    <>
-                      Memindahkan rombongan{' '}
-                      <strong className="text-primary-text">{fullName(movingGuest.guest)}</strong> — ketuk meja atau
-                      kursi tujuan
-                    </>
-                  )}
-                </span>
                 <button
                   type="button"
-                  onClick={() => setMovingGuest(null)}
-                  className="min-h-[36px] shrink-0 rounded-lg bg-subtle px-2.5 text-xs font-extrabold text-ink"
+                  onClick={() => void handleMarkGuestCheckedIn(selectedChairGuest)}
+                  disabled={Boolean(stats.arrivedByGuest.get(selectedChairGuest.id))}
+                  title="Tandai tamu ini hadir tanpa berpindah layar"
+                  className="flex min-h-[36px] items-center gap-1 rounded-lg bg-primary-bg px-2.5 text-[11px] font-extrabold text-primary-text disabled:opacity-40"
                 >
-                  Batal
+                  <UserCheck size={13} aria-hidden /> Hadir
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSetSeated?.(selectedChair.id, selectedChair.seatedState === 'duduk' ? 'untracked' : 'duduk')
+                  }
+                  aria-pressed={selectedChair.seatedState === 'duduk'}
+                  className={`flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-extrabold transition-colors ${
+                    selectedChair.seatedState === 'duduk' ? 'bg-primary-text text-white' : 'bg-subtle text-ink'
+                  }`}
+                >
+                  <CheckCheck size={13} aria-hidden /> Duduk
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSetSeated?.(selectedChair.id, selectedChair.seatedState === 'sedang_pergi' ? 'untracked' : 'sedang_pergi')
+                  }
+                  aria-pressed={selectedChair.seatedState === 'sedang_pergi'}
+                  className={`flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-extrabold transition-colors ${
+                    selectedChair.seatedState === 'sedang_pergi'
+                      ? 'bg-surface text-primary-text ring-1 ring-primary-text/50'
+                      : 'bg-subtle text-ink'
+                  }`}
+                >
+                  <DoorOpen size={13} aria-hidden /> Pergi
                 </button>
               </>
             ) : (
-              <span className="text-primary-text">{canvasFeedback}</span>
+              <span className="rounded-lg bg-absent-bg px-2.5 py-1.5 text-[11px] font-extrabold text-absent-text">
+                Tidak hadir (kursi merah)
+              </span>
             )}
           </div>
         )}
@@ -3046,6 +3468,7 @@ export default function FloorPlanScreen({
         {/* PANEL INSPEKTOR OBJEK TERPILIH (KANAN) */}
         <SelectionToolbar
           pantauMode={pantauMode}
+          popover={popoverPlacement}
           seatedTrackingEnabled={seatedTrackingEnabled}
           multiCount={selectedKeys.size}
           selectionLocked={selectionLocked}
@@ -3081,6 +3504,15 @@ export default function FloorPlanScreen({
           onStartMoveGuestMode={(mode) => setMovingGuest(mode)}
           onStartSeatDrag={startSeatDrag}
           onPushUndo={() => pushUndoSnapshot()}
+          onQuickCheckIn={onQuickCheckIn}
+          onSetSeated={(chairId, state) => {
+            void (async () => {
+              if (state !== 'untracked' && !seatedTrackingEnabled && eventId) {
+                await setSeatedTracking({ eventId, tenantId: '' }, true)
+              }
+              await markChairSeated(chairId, state)
+            })()
+          }}
           onRenameTable={async (tb, nextName) => {
             if (!nextName.trim()) return
             await saveTable({ name: nextName, capacity: tb.capacity }, tb.id)
@@ -3138,6 +3570,7 @@ export default function FloorPlanScreen({
           style={{
             transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
             transformOrigin: '0 0',
+            transition: cameraAnim ? 'transform 260ms var(--ease-out)' : undefined,
           }}
           className="floor-camera absolute left-0 top-0 will-change-transform"
         >
@@ -3269,7 +3702,8 @@ export default function FloorPlanScreen({
             const key: SelectionKey = `table:${table.id}`
             const m = tableMetrics.get(table.id)
             const isMatched = matchingTableIds ? matchingTableIds.has(table.id) : false
-            const isDimmed = matchingTableIds ? !isMatched : false
+            const focusMatch = focusHighlight ? focusHighlight.tables.has(table.id) : true
+            const isDimmed = matchingTableIds ? !isMatched : focusHighlight ? !focusMatch : false
             const isSel = selectedKeys.has(key)
 
             let dropHighlight: TableDropHighlight = null
@@ -3360,7 +3794,8 @@ export default function FloorPlanScreen({
                 : 'empty'
 
             const isMatched = matchingChairIds ? matchingChairIds.has(chair.id) : false
-            const isDimmed = matchingChairIds ? !isMatched : false
+            const focusMatch = focusHighlight ? focusHighlight.chairs.has(chair.id) : true
+            const isDimmed = matchingChairIds ? !isMatched : focusHighlight ? !focusMatch : false
             const individuallySelected = selectedKeys.has(key)
             const parentTableSelected = Boolean(chair.tableId && selectedKeys.has(`table:${chair.tableId}`))
             const partyGroupHighlighted = Boolean(
@@ -3429,13 +3864,15 @@ export default function FloorPlanScreen({
         {/* Denah kosong: satu arahan tenang, bukan kartu ramai. */}
         {isEmptyDenah && (
           <div className="no-print pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-            <div className="rounded-2xl border border-ink/20 bg-surface/95 px-5 py-4 text-center shadow-soft">
+            <div className="max-w-sm rounded-2xl border border-ink/20 bg-surface/95 px-5 py-4 text-center shadow-soft">
               <p className="text-base font-semibold text-ink">
                 {pantauMode ? 'Denah belum diisi untuk ruangan ini' : 'Mulai dengan menambah meja atau kursi'}
               </p>
               <p className="mt-0.5 text-sm text-mute">
                 {pantauMode
-                  ? 'Pindah ke mode Atur Denah untuk menyiapkan tata letak.'
+                  ? canEditLayout
+                    ? 'Pindah ke Atur Denah untuk menyiapkan tata letak, atau tambah meja dari layar Meja.'
+                    : 'Tata letak disiapkan Usher Utama. Anda dapat menempatkan tamu begitu meja tersedia — tambah undangan di layar Tamu.'
                   : 'Gunakan dock di bawah kanvas: Meja, Kursi, atau Fasilitas.'}
               </p>
             </div>

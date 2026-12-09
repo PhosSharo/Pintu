@@ -8,11 +8,11 @@ import {
   Minus,
   Plus,
   Search,
-  UserX,
   X,
 } from 'lucide-react'
 import type { AttendanceStatus, Guest, GuestCategory } from '../data/repository'
 import { relativeTime } from '../lib/format'
+import { AttendanceBadge, CategoryBadge, GuestSignals } from './badges'
 
 /* ------------------------------- Stepper ------------------------------- */
 
@@ -62,27 +62,18 @@ export function Stepper({
 
 export function VipPill() {
   return (
-    <span className="pill bg-vip-bg text-vip-text">
-      <Crown size={15} aria-hidden /> VIP
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-vip-bg px-2 py-0.5 text-xs font-bold text-vip-text">
+      <Crown size={13} aria-hidden /> VIP
     </span>
   )
 }
 
 /**
- * Pil kategori tamu. Warna mengikuti palet kategori acara (bukan merah —
- * merah hanya untuk status tidak hadir), dengan teks berwarna gelap agar
- * kontras tetap aman di atas latar terang.
+ * Kategori tamu sebagai **titik warna + nama**, bukan pil berisi.
+ * Lihat `components/badges.tsx` untuk tata bahasa lencana lengkap.
  */
 export function CategoryPill({ name, color }: { name?: string; color?: string }) {
-  if (!name) return null
-  return (
-    <span
-      className="pill border bg-subtle text-ink"
-      style={color ? { borderColor: `${color}55`, boxShadow: `inset 3px 0 0 ${color}` } : undefined}
-    >
-      <span className="max-w-[14rem] truncate">{name}</span>
-    </span>
-  )
+  return <CategoryBadge name={name} color={color} />
 }
 
 export function OverCapacity({ by }: { by: number }) {
@@ -93,16 +84,27 @@ export function OverCapacity({ by }: { by: number }) {
   )
 }
 
+/** Nomor meja: metadata netral dengan ikon kursi, bukan pil status. */
 export function TableBadge({ name }: { name?: string }) {
   return name ? (
-    <span className="pill bg-primary-bg text-primary-text">
-      <span className="max-w-[12rem] truncate">{name}</span>
+    <span className="inline-flex max-w-[14rem] shrink-0 items-center gap-1 whitespace-nowrap text-xs font-semibold text-ink">
+      <span className="text-mute" aria-hidden>
+        Meja
+      </span>
+      <span className="truncate">{name}</span>
     </span>
   ) : (
-    <span className="pill bg-warn-bg text-warn-text">Belum Ada Meja</span>
+    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-semibold text-warn-text">
+      Belum Ada Meja
+    </span>
   )
 }
 
+/**
+ * Status kehadiran dalam bentuk kanonis (lihat `badges.tsx`): ikon + label.
+ * Angka pax tidak lagi digabung di dalam pil agar tidak bertabrakan dengan
+ * metadata orang di baris yang sama.
+ */
 export function StatusPill({
   arrived,
   invited,
@@ -115,31 +117,21 @@ export function StatusPill({
   /** Waktu check-in terakhir; ditampilkan sebagai "baru saja" agar antrean terbaca cepat. */
   arrivedAt?: string
 }) {
-  if (attendanceStatus === 'tidak_hadir') {
-    return (
-      <span className="pill bg-absent-bg text-absent-text">
-        <UserX size={15} aria-hidden /> Tidak Hadir
-      </span>
-    )
-  }
-  return arrived > 0 ? (
-    <span className="pill bg-primary-bg text-primary-text">
-      <CheckCircle2 size={15} aria-hidden /> Hadir {arrived}/{invited}
-      {arrivedAt && <span className="font-medium opacity-75">· {relativeTime(arrivedAt)}</span>}
+  const status: AttendanceStatus =
+    attendanceStatus === 'tidak_hadir' ? 'tidak_hadir' : arrived > 0 || attendanceStatus === 'hadir' ? 'hadir' : 'belum_hadir'
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <AttendanceBadge status={status} arrived={arrived} invited={invited} />
+      {status === 'hadir' && arrivedAt && (
+        <span className="text-[11px] font-semibold tabular-nums text-mute">{relativeTime(arrivedAt)}</span>
+      )}
     </span>
-  ) : (
-    <span className="pill border border-line bg-surface text-mute">Belum Hadir</span>
   )
 }
 
+/** Sinyal tamu yang konsisten: kategori (titik warna), pax, dan walk-in. */
 export function GuestPills({ g }: { g: Guest }) {
-  return (
-    <>
-      {g.isVip && <VipPill />}
-      <CategoryPill name={g.category} color={g.categoryColor} />
-      {g.isWalkIn && <span className="pill bg-subtle text-ink">Walk-in</span>}
-    </>
-  )
+  return <GuestSignals g={g} />
 }
 
 /** Pilihan kategori aktif untuk filter dan formulir. */

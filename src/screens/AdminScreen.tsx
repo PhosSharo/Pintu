@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   Clock,
+  Crown,
   History,
   KeyRound,
   LogOut,
@@ -406,6 +407,7 @@ function StaffManagementPanel() {
 
   const [name, setName] = useState('')
   const [role, setRole] = useState<'registration' | 'usher'>('registration')
+  const [isLeadUsher, setIsLeadUsher] = useState(false)
   const [pin, setPin] = useState('')
   const [formErr, setFormErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -418,15 +420,20 @@ function StaffManagementPanel() {
     if (!eventId || busy) return
     setFormErr(null)
     setBusy(true)
-    const res = await addStaffMember({ eventId, name, role, pin })
+    const res = await addStaffMember({ eventId, name, role, pin, isLeadUsher: role === 'usher' && isLeadUsher })
     setBusy(false)
     if (!res.ok) {
       setFormErr(res.message)
       return
     }
-    toast(`Staf "${name.trim()}" ditambahkan`)
+    toast(
+      role === 'usher' && isLeadUsher
+        ? `Usher Utama "${name.trim()}" ditambahkan`
+        : `Staf "${name.trim()}" ditambahkan`,
+    )
     setName('')
     setPin('')
+    setIsLeadUsher(false)
   }
 
   return (
@@ -480,6 +487,37 @@ function StaffManagementPanel() {
               </div>
             </div>
 
+            {role === 'usher' && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isLeadUsher}
+                onClick={() => setIsLeadUsher((v) => !v)}
+                className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition-colors ${
+                  isLeadUsher ? 'border-primary-solid bg-primary-bg' : 'border-line bg-surface hover:bg-subtle'
+                }`}
+              >
+                <span
+                  className={`mt-0.5 flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                    isLeadUsher ? 'bg-primary-solid' : 'bg-line'
+                  }`}
+                >
+                  <span
+                    className={`h-4 w-4 rounded-full bg-white shadow-soft transition-transform duration-150 ${
+                      isLeadUsher ? 'translate-x-4' : ''
+                    }`}
+                  />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-bold text-ink">Jadikan Usher Utama</span>
+                  <span className="mt-0.5 block text-xs text-mute">
+                    Hanya Usher Utama yang dapat mengubah tata letak Denah. Usher lain tetap dapat menempatkan,
+                    memindahkan, dan menandai tamu. Satu acara punya satu Usher Utama.
+                  </span>
+                </span>
+              </button>
+            )}
+
             <div>
               <label className="label" htmlFor="st-pin">
                 PIN Unik (4–6 angka)
@@ -529,6 +567,11 @@ function StaffManagementPanel() {
                     >
                       {roleLabel(s.role)}
                     </span>
+                    {s.isLeadUsher && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-vip-bg px-2.5 py-0.5 text-xs font-bold text-vip-text">
+                        <Crown size={12} aria-hidden /> Usher Utama
+                      </span>
+                    )}
                     {!s.active && (
                       <span className="inline-flex rounded-full bg-warn-bg px-2 py-0.5 text-xs font-bold text-warn-text">
                         Nonaktif
@@ -537,7 +580,27 @@ function StaffManagementPanel() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {s.role === 'usher' && s.active && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await updateStaffMember(s.id, { isLeadUsher: !s.isLeadUsher })
+                        toast(
+                          res.ok
+                            ? s.isLeadUsher
+                              ? `${s.name} bukan lagi Usher Utama`
+                              : `${s.name} kini Usher Utama`
+                            : res.message,
+                        )
+                      }}
+                      className={`btn-soft !min-h-[44px] !px-3.5 text-sm ${
+                        s.isLeadUsher ? '!border-primary-solid !bg-primary-bg !text-primary-text' : ''
+                      }`}
+                    >
+                      <Crown size={15} aria-hidden /> {s.isLeadUsher ? 'Cabut Utama' : 'Jadikan Utama'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void updateStaffMember(s.id, { active: !s.active })}
@@ -581,7 +644,9 @@ function StaffManagementPanel() {
         <p className="text-sm text-mute">
           <strong className="text-ink">Meja Registrasi</strong> dapat menambah tamu, mencatat kehadiran, menandai tidak
           hadir, dan mengelola rundown. <strong className="text-ink">Usher</strong> mencakup semua itu ditambah Denah,
-          penempatan kursi, dan pelacakan duduk. Perubahan konfigurasi acara dan staf hanya untuk admin.
+          penempatan kursi, pemindahan tamu, dan pelacakan duduk. <strong className="text-ink">Usher Utama</strong>{' '}
+          satu tingkat di atasnya: hanya dirinya (dan admin) yang dapat mengubah tata letak Denah. Perubahan
+          konfigurasi acara dan staf hanya untuk admin.
         </p>
       </section>
 

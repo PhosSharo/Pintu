@@ -1,29 +1,83 @@
 /**
- * Saluran Realtime untuk satu acara. Setiap perubahan pada tabel acara
- * memicu pembaruan cache, sehingga tablet lain di lokasi acara langsung
- * mencerminkan perubahan tanpa memuat ulang halaman.
+ * Saluran Realtime untuk satu acara.
+ *
+ * Setiap siaran baris **ditambal langsung** ke potret lewat `realtime-patch.ts`.
+ * Sebelumnya setiap perubahan memicu muat ulang sepuluh tabel, sehingga satu
+ * ketukan usher membanjiri seluruh tablet di ballroom.
+ *
+ * Beberapa siaran yang tidak masuk akal ditambal per baris (mis. `staff_members`
+ * dari perangkat lain) tetap memakai muat ulang selektif — tetapi hanya tabel
+ * itu, bukan seluruh acara.
  */
 import { useEffect, useRef } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import { getSupabase } from '../lib/supabase'
 import { reportChannelStatus } from '../lib/connection'
+import { applyRealtimeChange, type RealtimeChange } from './realtime-patch'
 
 export const eventQueryKey = (eventId: string) => ['event', eventId, 'snapshot'] as const
 
 /** Tabel yang membentuk keadaan acara di layar. */
-const EVENT_TABLES = [
+export const EVENT_TABLES = [
   'events',
   'guest_categories',
   'rooms',
   'seat_tables',
   'chairs',
+  'floor_blocks',
   'guests',
   'chair_occupancy',
   'arrivals',
   'rundown_items',
   'staff_members',
-  'audit_logs',
 ] as const
+
+type Payload = { eventType?: string; new?: Record<string, unknown>; old?: Record<string, unknown> }
+
+/* ------------------------- Penjaga gestur Atur Denah ------------------------- */
+// Saat usher utama menyeret meja (atau menyimpan geometri), gema Realtime dari
+// perangkatnya sendiri bisa tiba di tengah gestur dan mengembalikan objek ke
+// posisi lama. Siaran geometri ditahan selama gestur dan diterapkan setelahnya.
+
+const GEOMETRY_TABLES = new Set(['seat_tables', 'chairs', 'floor_blocks', 'rooms'])
+let gestureDepth = 0
+let queued: { change: RealtimeChange; client: QueryClient }[] = []
+
+/** Mulai gestur kanvas; kembalikan fungsi penutup yang aman dipanggil sekali. */
+export function beginLayoutGesture(): () => void {
+  gestureDepth++
+  let done = false
+  return () => {
+    if (done) return
+    done = true
+    gestureDepth = Math.max(0, gestureDepth - 1)
+    if (gestureDepth === 0 && queued.length > 0) {
+      const pending = queued
+      queued = []
+      for (const item of pending) patchAllSnapshots(item.client, item.change)
+    }
+  }
+}
+
+/**
+ * Terapkan siaran ke SETIAP varian potret di cache (`{s,a}` berbeda antar
+ * layar). Mengembalikan jumlah entri yang berubah.
+ */
+export function patchAllSnapshots(client: QueryClient, change: RealtimeChange): number {
+  let patched = 0
+  for (const query of client.getQueryCache().getAll()) {
+    const key = query.queryKey
+    if (!Array.isArray(key) || key[0] !== 'event' || key[2] !== 'snapshot') continue
+    const prev = client.getQueryData(key)
+    if (!prev) continue
+    const next = applyRealtimeChange(prev as never, change)
+    if (next) {
+      client.setQueryData(key, next)
+      patched++
+    }
+  }
+  return patched
+}
 
 export function useEventRealtime(
   eventId: string | null | undefined,
@@ -41,24 +95,36 @@ export function useEventRealtime(
       config: { presence: { key: eventId } },
     })
 
+    const onRow = (table: string) => (payload: Payload) => {
+      const eventType = payload.eventType
+      if (eventType !== 'INSERT' && eventType !== 'UPDATE' && eventType !== 'DELETE') return
+      const change: RealtimeChange = {
+        table,
+        eventType,
+        new: payload.new ?? {},
+        old: payload.old ?? {},
+      }
+      // Gestur aktif: tahan siaran geometri sampai tangan pengguna terangkat.
+      if (gestureDepth > 0 && GEOMETRY_TABLES.has(table)) {
+        queued.push({ change, client: clientRef.current })
+        return
+      }
+      patchAllSnapshots(clientRef.current, change)
+    }
+
     for (const table of EVENT_TABLES) {
       channel.on(
         'postgres_changes',
         { event: '*', schema: 'public', table, filter: `event_id=eq.${eventId}` },
-        () => {
-          void clientRef.current.invalidateQueries({ queryKey: eventQueryKey(eventId) })
-        },
+        onRow(table),
       )
     }
 
-    // Konfigurasi acara sendiri disiarkan tanpa kolom event_id pada filter
-    // untuk UPDATE karena baris events memakai id sebagai kunci.
+    // Baris `events` memakai `id` sebagai kunci, bukan `event_id`.
     channel.on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'events', filter: `id=eq.${eventId}` },
-      () => {
-        void clientRef.current.invalidateQueries({ queryKey: eventQueryKey(eventId) })
-      },
+      onRow('events'),
     )
 
     channel.subscribe((status: string) => reportChannelStatus(status))

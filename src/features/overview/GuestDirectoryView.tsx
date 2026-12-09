@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, Check, Columns2, Crown, Layers, Table2
 import type { Chair, Guest, Room, SeatTable } from '../../data/repository'
 import { fullName } from '../../lib/guests'
 import { EmptyState } from '../../components/ui'
+import { CategoryBadge } from '../../components/badges'
 
 export type DirectoryLayout = 'dua-kolom' | 'tabel'
 export type GroupBy = 'semua' | 'meja' | 'ruangan' | 'kategori'
@@ -317,15 +318,12 @@ export default function GuestDirectoryView({
                             <Crown size={11} aria-hidden /> VIP
                           </span>
                         )}
-                        {g.category === 'Panitia' && (
-                          <span className="shrink-0 rounded-full border border-line bg-canvas px-1.5 py-0.5 text-[11px] font-semibold text-mute">
-                            Umum
-                          </span>
-                        )}
                         {g.category && groupBy !== 'kategori' && (
-                          <span className="hidden max-w-[8rem] shrink-0 truncate rounded-full bg-subtle px-2 py-0.5 text-xs text-mute xl:inline-block">
-                            {g.category}
-                          </span>
+                          <CategoryBadge
+                            className="shrink-0"
+                            name={g.category}
+                            color={g.categoryColor}
+                          />
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-2 tabular-nums">
@@ -429,11 +427,6 @@ export default function GuestDirectoryView({
                               {g.isVip && (
                                 <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-vip-bg px-1.5 py-0.5 text-[11px] font-bold text-vip-text">
                                   <Crown size={11} aria-hidden /> VIP
-                                </span>
-                              )}
-                              {g.category === 'Panitia' && (
-                                <span className="rounded-full border border-line bg-canvas px-1.5 py-0.5 text-[11px] font-semibold text-mute">
-                                  Umum
                                 </span>
                               )}
                               {g.isWalkIn && <span className="rounded-full bg-subtle px-1.5 py-0.5 text-[11px] font-semibold text-mute">Walk-in</span>}

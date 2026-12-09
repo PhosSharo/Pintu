@@ -445,6 +445,17 @@ export default function FloorChairNode({
         <span className="no-print pointer-events-none absolute -inset-1.5 rounded-xl ring-4 ring-primary-solid/70" />
       )}
 
+      {/* Lencana isi kursi panjang: "2/3" selalu terbaca bahkan saat zoom kecil. */}
+      {liveMode && hasPerSlotRender && sofaOccupants.occupiedCount > 0 && (
+        <span
+          className={`no-print pointer-events-none absolute -right-1 -top-2 rounded-full px-1.5 py-px text-[9px] font-extrabold tabular-nums ring-1 ring-white ${
+            sofaOccupants.occupiedCount === seats ? 'bg-primary-text text-white' : 'bg-surface text-primary-text ring-primary-text/40'
+          }`}
+        >
+          {sofaOccupants.occupiedCount}/{seats}
+        </span>
+      )}
+
       <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="pointer-events-none block overflow-visible" aria-hidden>
         {hasPerSlotRender && slotVisuals ? (
           <>
@@ -495,12 +506,27 @@ export default function FloorChairNode({
                       x={sx + segW / 2}
                       y={sy + segH / 2 + 3}
                       textAnchor="middle"
-                      fontSize={9}
+                      fontSize={Math.min(11, Math.max(8, Math.min(segW, segH) * 0.62))}
                       fontWeight={800}
                       fill={slotSt.isDarkFill ? '#FFFFFF' : 'var(--text-primary)'}
                       style={{ pointerEvents: 'none' }}
                     >
                       {initial}
+                    </text>
+                  )}
+                  {/* Nomor dudukan pada kursi panjang kosong: usher langsung tahu
+                      dudukan mana yang masih bebas tanpa membuka inspektor. */}
+                  {liveMode && !sv.guest && seats >= 2 && segW >= 12 && segH >= 12 && (
+                    <text
+                      x={sx + segW / 2}
+                      y={sy + segH / 2 + 3}
+                      textAnchor="middle"
+                      fontSize={8}
+                      fontWeight={700}
+                      fill="var(--text-secondary)"
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      {idx + 1}
                     </text>
                   )}
                   {liveMode && showPartyRelations && sv.guest && sv.groupSwatch && sv.visualState !== 'absent_red' && (

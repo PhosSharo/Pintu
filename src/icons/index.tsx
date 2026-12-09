@@ -15,6 +15,18 @@ const base = (size = 24): SVGProps<SVGSVGElement> => ({
   'aria-hidden': true,
 })
 
+/** Penjaga tata letak (Usher Utama) — cincin dengan kunci kecil. */
+export function LeadUsherIcon({ size, ...p }: P) {
+  return (
+    <svg {...base(size)} {...p}>
+      <circle cx="12" cy="9" r="4.2" />
+      <path d="M4.2 20.4a8 8 0 0 1 15.6 0" />
+      <rect x="16.4" y="13.4" width="5.2" height="4.4" rx="1.2" />
+      <path d="M17.8 13.4v-1.2a1.2 1.2 0 0 1 2.4 0v1.2" />
+    </svg>
+  )
+}
+
 /** Dua cincin bertaut - logo aplikasi. */
 export function RingsIcon({ size, ...p }: P) {
   return (

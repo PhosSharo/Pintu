@@ -28,6 +28,7 @@ import {
   seatGuestAtTable,
   unseatGuest,
 } from './actions'
+import { optimisticPatch } from './optimistic'
 import type { EventSnapshot } from './queries'
 import {
   computeLooseChairPlacements,
@@ -133,6 +134,33 @@ export async function saveTable(input: SaveTableInput, id?: string): Promise<str
     if (!existing) return id
     const shape = input.shape ?? existing.shape
     const dims = defaultTableDimensions(shape)
+    const next: SeatTable = {
+      ...existing,
+      name: name || existing.name,
+      capacity,
+      shape,
+      roomId: input.roomId ?? existing.roomId,
+      x: input.x !== undefined ? snapToGrid(input.x) : existing.x,
+      y: input.y !== undefined ? snapToGrid(input.y) : existing.y,
+      width: shape !== existing.shape ? dims.width : (input.width ?? existing.width),
+      height: shape !== existing.shape ? dims.height : (input.height ?? existing.height),
+      rotation: input.rotation !== undefined ? normalizeAngle(input.rotation) : existing.rotation,
+    }
+    // Bentuk berubah berarti geometri kursi ikut berubah: hitung ulang seketika.
+    const { layout, childChairs } = computeRelayout({ ...existing, shape }, snap.chairs)
+    const childPl = layout ? new Map(childChairs.map((c, i) => [c.id, layout.placements[i]])) : null
+    // Tampilkan perubahan pada frame yang sama; server tetap penentu akhir.
+    const optimistic = optimisticPatch((s) => ({
+      ...s,
+      tables: s.tables.map((t) =>
+        t.id !== id
+          ? t
+          : layout
+            ? { ...next, x: layout.tableX, y: layout.tableY, width: layout.tableWidth, height: layout.tableHeight }
+            : next,
+      ),
+      chairs: childPl ? s.chairs.map((c) => (childPl.get(c.id) ? { ...c, ...childPl.get(c.id) } : c)) : s.chairs,
+    }))
     await updateTable(id, {
       name: name || existing.name,
       capacity,
@@ -143,7 +171,15 @@ export async function saveTable(input: SaveTableInput, id?: string): Promise<str
       width: shape !== existing.shape ? dims.width : (input.width ?? existing.width),
       height: shape !== existing.shape ? dims.height : (input.height ?? existing.height),
       rotation: input.rotation !== undefined ? normalizeAngle(input.rotation) : undefined,
+    }).catch((err) => {
+      optimistic.undo()
+      throw err
     })
+    if (layout && childChairs.length > 0) {
+      await applyCanvasGeometryPatch({
+        chairs: childChairs.map((c, i) => ({ id: c.id, ...layout.placements[i] })),
+      })
+    }
     return id
   }
 
@@ -207,14 +243,124 @@ export async function saveTable(input: SaveTableInput, id?: string): Promise<str
 }
 
 export async function deleteTable(id: string): Promise<void> {
-  await deleteTableRecord(id)
+  const optimistic = optimisticPatch((snapshot) => {
+    const table = snapshot.tables.find((t) => t.id === id)
+    if (!table) return snapshot
+    // Dudukan di kursi meja ini ikut lepas (cascade di database).
+    const chairIds = new Set(snapshot.chairs.filter((c) => c.tableId === id).map((c) => c.id))
+    return {
+      ...snapshot,
+      tables: snapshot.tables.filter((t) => t.id !== id),
+      chairs: snapshot.chairs.filter((c) => c.tableId !== id),
+      guests: snapshot.guests.map((g) =>
+        g.tableId === id || g.chairIds.some((cid) => chairIds.has(cid))
+          ? { ...g, tableId: null, chairIds: g.chairIds.filter((cid) => !chairIds.has(cid)) }
+          : g,
+      ),
+    }
+  })
+  try {
+    await deleteTableRecord(id)
+  } catch (err) {
+    optimistic.undo()
+    throw err
+  }
 }
 
+/**
+ * Ubah bentuk meja dan SUSUN ULANG kursinya mengelilingi perimeter baru dalam
+ * satu tambalan optimistis. Sebelumnya bentuk berubah tetapi kursi tetap di
+ * posisi lama (menumpuk di luar meja baru), dan dua permintaan jaringan
+ * berurutan membuat layar terasa tersendat.
+ */
 export async function updateTableShape(id: string, shape: TableShape): Promise<void> {
   const snap = requireSnapshot()
   const table = snap.tables.find((t) => t.id === id)
   if (!table) return
-  await saveTable({ name: table.name, capacity: table.capacity, shape, roomId: table.roomId }, id)
+  const { layout, childChairs } = computeRelayout(table, snap.chairs)
+
+  const optimistic = optimisticPatch((snapshot) => {
+    const chairById = new Map(childChairs.map((c, i) => [c.id, layout?.placements[i]]))
+    return {
+      ...snapshot,
+      tables: snapshot.tables.map((t) =>
+        t.id !== id
+          ? t
+          : {
+              ...t,
+              shape,
+              x: layout ? layout.tableX : t.x,
+              y: layout ? layout.tableY : t.y,
+              width: layout ? layout.tableWidth : t.width,
+              height: layout ? layout.tableHeight : t.height,
+            },
+      ),
+      chairs: snapshot.chairs.map((c) => {
+        const pl = chairById.get(c.id)
+        return pl ? { ...c, ...pl } : c
+      }),
+    }
+  })
+
+  try {
+    // Satu permintaan untuk tabel + seluruh kursinya (batch `apply_geometry`).
+    const res = await applyGeometry({
+      tables: [
+        {
+          id,
+          x: layout ? layout.tableX : table.x,
+          y: layout ? layout.tableY : table.y,
+          width: layout ? layout.tableWidth : table.width,
+          height: layout ? layout.tableHeight : table.height,
+          rotation: table.rotation,
+        },
+      ],
+      chairs: layout
+        ? childChairs.map((c, i) => ({
+            id: c.id,
+            ...layout.placements[i],
+            label: `${table.name}-${i + 1}`,
+          }))
+        : [],
+    })
+    if (!res.ok) throw new Error(res.message)
+    await updateTable(id, { shape })
+  } catch (err) {
+    optimistic.undo()
+    throw err
+  }
+}
+
+/**
+ * Hitung tata letak kursi untuk sebuah meja tanpa menulis apa pun.
+ * Dipakai bentuk-ubah, auto-layout, dan tambah kursi agar semuanya memakai
+ * satu rumus yang sama (bundar = sudut merata, persegi = keliling berimbang).
+ */
+function computeRelayout(
+  table: SeatTable,
+  allChairs: Chair[],
+): {
+  layout: ReturnType<typeof computeSmartTableLayout> | null
+  childChairs: Chair[]
+} {
+  const childChairs = allChairs
+    .filter((c) => c.tableId === table.id)
+    .sort((a, b) => a.label.localeCompare(b.label, 'id', { numeric: true }))
+  if (childChairs.length === 0) return { layout: null, childChairs }
+  const layout = computeSmartTableLayout({
+    tableX: table.x,
+    tableY: table.y,
+    tableWidth: table.width,
+    tableHeight: table.height,
+    tableRotation: table.rotation,
+    shape: table.shape,
+    chairSizes: childChairs.map((c) =>
+      c.kind === 'sofa' || c.seatCount >= 2 ? sofaDimensionsForSeats(c.seatCount) : DEFAULT_CHAIR_SIZE,
+    ),
+    preset: 'around',
+    allowShrinkToDefault: true,
+  })
+  return { layout, childChairs }
 }
 
 /** Susun ulang kursi satu meja mengelilingi mejanya. */
@@ -241,7 +387,24 @@ export async function autoLayoutTableChairs(tableId: string, preset: AutoLayoutP
     allowShrinkToDefault: true,
   })
 
-  await applyGeometry({
+  // Terapkan seketika, lalu simpan sekali (bukan dua kali tunggu jaringan).
+  const optimistic = optimisticPatch((snapshot) => {
+    const plById = new Map(childChairs.map((c, i) => [c.id, layout.placements[i]]))
+    return {
+      ...snapshot,
+      tables: snapshot.tables.map((t) =>
+        t.id !== tableId
+          ? t
+          : { ...t, x: layout.tableX, y: layout.tableY, width: layout.tableWidth, height: layout.tableHeight },
+      ),
+      chairs: snapshot.chairs.map((c) => {
+        const pl = plById.get(c.id)
+        return pl ? { ...c, ...pl } : c
+      }),
+    }
+  })
+
+  const res = await applyGeometry({
     tables: [
       {
         id: tableId,
@@ -258,6 +421,10 @@ export async function autoLayoutTableChairs(tableId: string, preset: AutoLayoutP
       label: `${table.name}-${i + 1}`,
     })),
   })
+  if (!res.ok) {
+    optimistic.undo()
+    throw new Error(res.message)
+  }
 }
 
 /* ----------------------------------- Kursi ----------------------------------- */
@@ -331,6 +498,54 @@ export async function bulkAddSeatingElements(spec: BulkFloorAddSpec): Promise<Bu
     })
     if (!tableRes.ok) return { tableId: null, chairIds: [] }
 
+    // Tampilkan meja + kursinya seketika (lengkap dengan tata letak otomatis),
+    // sebelum kursi selesai ditulis ke server. Usher melihat hasilnya di frame
+    // yang sama, bukan setelah dua perjalanan jaringan.
+    if (chairCount > 0) {
+      const now = new Date().toISOString()
+      optimisticPatch((snapshot) => ({
+        ...snapshot,
+        tables: [
+          ...snapshot.tables,
+          {
+            id: tableRes.data.id,
+            eventId,
+            roomId,
+            name,
+            capacity: chairCount * seatCount,
+            shape,
+            x: layout.tableX,
+            y: layout.tableY,
+            width: layout.tableWidth,
+            height: layout.tableHeight,
+            rotation,
+            locked: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+        chairs: [
+          ...snapshot.chairs,
+          ...layout.placements.map((pl, idx) => ({
+            id: `optimis-chair-${tableRes.data.id}-${idx}`,
+            eventId,
+            roomId,
+            tableId: tableRes.data.id,
+            label: `${name}-${idx + 1}`,
+            kind: chairKind,
+            seatCount,
+            ...pl,
+            locked: false,
+            createdAt: now,
+            updatedAt: now,
+            slots: Array.from({ length: seatCount }, () => ({ guestId: null, seatedState: 'untracked' as const })),
+            guestId: null,
+            seatedState: 'untracked' as const,
+          })),
+        ],
+      }))
+    }
+
     let chairIds: string[] = []
     if (chairCount > 0) {
       const chairsRes = await createChairs(
@@ -376,7 +591,19 @@ export async function bulkAddSeatingElements(spec: BulkFloorAddSpec): Promise<Bu
 }
 
 export async function deleteChair(chairId: string): Promise<void> {
-  await deleteChairRecord(chairId)
+  const optimistic = optimisticPatch((snapshot) => ({
+    ...snapshot,
+    chairs: snapshot.chairs.filter((c) => c.id !== chairId),
+    guests: snapshot.guests.map((g) =>
+      g.chairIds.includes(chairId) ? { ...g, chairIds: g.chairIds.filter((id) => id !== chairId) } : g,
+    ),
+  }))
+  try {
+    await deleteChairRecord(chairId)
+  } catch (err) {
+    optimistic.undo()
+    throw err
+  }
 }
 
 /** Ubah jumlah dudukan kursi panjang, lalu rapikan tata letak mejanya. */
@@ -557,19 +784,45 @@ export async function addFloorBlock(input: AddBlockInput): Promise<string> {
     input.elementType ??
     (input.kind === 'stage' || input.kind === 'entrance' || input.kind === 'catering' ? 'fasilitas' : 'area')
   const fitted = ensureUnclippedBlockSize({ label, width: input.width, height: input.height, elementType })
+  const x = snapToGrid(input.x ?? 80)
+  const y = snapToGrid(input.y ?? 48)
+  const rotation = normalizeAngle(input.rotation ?? 0)
   const res = await addBlock({
     eventId,
     roomId,
     label,
     elementType,
     kind: input.kind,
-    x: snapToGrid(input.x ?? 80),
-    y: snapToGrid(input.y ?? 48),
+    x,
+    y,
     width: fitted.width,
     height: fitted.height,
-    rotation: normalizeAngle(input.rotation ?? 0),
+    rotation,
   })
-  return res.ok ? res.data.id : ''
+  if (!res.ok) return ''
+  optimisticPatch((snapshot) => ({
+    ...snapshot,
+    blocks: [
+      ...snapshot.blocks,
+      {
+        id: res.data.id,
+        eventId,
+        roomId,
+        label,
+        elementType,
+        kind: input.kind,
+        x,
+        y,
+        width: fitted.width,
+        height: fitted.height,
+        rotation,
+        locked: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ],
+  }))
+  return res.data.id
 }
 
 export async function updateFloorBlock(
@@ -584,16 +837,35 @@ export async function updateFloorBlock(
           height: patch.height ?? store.snapshot?.blocks.find((b) => b.id === id)?.height ?? 64,
         })
       : null
-  await updateBlock(id, {
+  const applied = {
     ...patch,
     ...(patch.x !== undefined ? { x: snapToGrid(patch.x) } : {}),
     ...(patch.y !== undefined ? { y: snapToGrid(patch.y) } : {}),
     ...(fitted ? { width: fitted.width, height: fitted.height } : {}),
-  })
+  }
+  const optimistic = optimisticPatch((snapshot) => ({
+    ...snapshot,
+    blocks: snapshot.blocks.map((b) => (b.id === id ? { ...b, ...applied } : b)),
+  }))
+  try {
+    await updateBlock(id, applied)
+  } catch (err) {
+    optimistic.undo()
+    throw err
+  }
 }
 
 export async function deleteFloorBlock(id: string): Promise<void> {
-  await deleteBlock(id)
+  const optimistic = optimisticPatch((snapshot) => ({
+    ...snapshot,
+    blocks: snapshot.blocks.filter((b) => b.id !== id),
+  }))
+  try {
+    await deleteBlock(id)
+  } catch (err) {
+    optimistic.undo()
+    throw err
+  }
 }
 
 export interface CanvasGeometryPatch {
@@ -611,9 +883,40 @@ export interface CanvasGeometryPatch {
   }[]
 }
 
-/** Terapkan batch perubahan geometri (seret, ubah ukuran, putar, multi-pilih). */
+/**
+ * Terapkan batch perubahan geometri (seret, ubah ukuran, putar, multi-pilih).
+ *
+ * Di sini tambalan optimistis adalah **satu-satunya** jalur sinkron selama
+ * sesi mengatur denah: server hanya menyimpan angka yang sudah tampil di layar,
+ * sehingga meja tidak pernah "melompat" ke posisi lama saat Resync datang.
+ * Selama sesi Atur Denah aktif (lihat `setLayoutSession`), siaran Realtime
+ * untuk baris ini juga diabaikan lewat `layoutSession` di `realtime.ts`.
+ */
 export async function applyCanvasGeometryPatch(patch: CanvasGeometryPatch): Promise<void> {
-  await applyGeometry(patch)
+  const optimistic = optimisticPatch((snapshot) => ({
+    ...snapshot,
+    tables: applyGeomToList(snapshot.tables, patch.tables),
+    chairs: applyGeomToList(snapshot.chairs, patch.chairs),
+    blocks: applyGeomToList(snapshot.blocks, patch.blocks),
+  }))
+  try {
+    await applyGeometry(patch)
+  } catch (err) {
+    optimistic.undo()
+    throw err
+  }
+}
+
+function applyGeomToList<T extends { id: string }>(
+  list: T[],
+  patch: { id: string; x: number; y: number; width: number; height: number; rotation: number }[] | undefined,
+): T[] {
+  if (!patch || patch.length === 0) return list
+  const byId = new Map(patch.map((p) => [p.id, p]))
+  return list.map((item) => {
+    const next = byId.get(item.id)
+    return next ? { ...item, ...next } : item
+  })
 }
 
 export async function moveTableWithChairs(tableId: string, nextX: number, nextY: number): Promise<void> {

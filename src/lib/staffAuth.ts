@@ -16,15 +16,45 @@ export interface StaffLoginResult {
   lockedForSeconds?: number
 }
 
+/** Batas tunggu fungsi login. Tanpa ini, tablet bisa "memutar" selamanya. */
+const LOGIN_TIMEOUT_MS = 12_000
+
 export async function loginStaffWithPin(params: { eventId: string; role: Role; pin: string }): Promise<StaffLoginResult> {
   if (!/^\d{4,6}$/.test(params.pin)) {
     return { ok: false, message: 'PIN harus terdiri dari 4 sampai 6 angka.' }
   }
 
   const supabase = getSupabase()
-  const { data, error } = await supabase.functions.invoke('staff-login', {
-    body: { event_id: params.eventId, role: params.role, pin: params.pin },
+
+  // Jaringan tenda bisa menggantung tanpa galat. Tanpa batas waktu, layar
+  // berhenti di "Memeriksa…" selamanya — itulah keluhan "gagal diam-diam".
+  let timedOut = false
+  const timeout = new Promise<never>((_, reject) => {
+    setTimeout(() => {
+      timedOut = true
+      reject(new Error('timeout'))
+    }, LOGIN_TIMEOUT_MS)
   })
+
+  let data: unknown
+  let error: unknown
+  try {
+    const res = await Promise.race([
+      supabase.functions.invoke('staff-login', {
+        body: { event_id: params.eventId, role: params.role, pin: params.pin },
+      }),
+      timeout,
+    ])
+    data = res.data
+    error = res.error
+  } catch {
+    return {
+      ok: false,
+      message: timedOut
+        ? 'Server tidak merespons. Periksa sambungan lalu coba lagi.'
+        : 'Gagal menghubungi server. Periksa sambungan lalu coba lagi.',
+    }
+  }
 
   if (error) {
     // Edge Function mengembalikan pesan ramah pada body galat bila tersedia.

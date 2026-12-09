@@ -4,7 +4,9 @@ import {
   ArrowUpRight,
   Check,
   CheckCheck,
+  CircleSlash,
   Clock,
+  Clock3,
   FileUp,
   MapPin,
   Pencil,
@@ -29,7 +31,7 @@ import {
   type Guest,
   type SeatedState,
 } from '../data/repository'
-import { markChairSeated } from '../data/actions'
+import { setGuestSeatedState } from '../data/actions'
 import { getChairSlots } from '../data/geometry'
 import { useCan } from '../lib/permissions'
 import { useEventSnapshot } from '../data/hooks'
@@ -146,11 +148,9 @@ export default function Guests({
     return 'untracked'
   }
 
+  // Satu permintaan untuk seluruh rombongan, tampilan berubah pada frame yang sama.
   const setAllGuestChairsSeated = async (g: Guest, next: SeatedState) => {
-    const myChairs = chairsByGuest.get(g.id) ?? []
-    for (const c of myChairs) {
-      await markChairSeated(c.id, next)
-    }
+    await setGuestSeatedState(g.id, next)
   }
 
   const list = useMemo(
@@ -473,29 +473,44 @@ export default function Guests({
                   {/* Kontrol Peran */}
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                     {canSeatedTracking && seatedTrackingEnabled && myChairs.length > 0 && !isTidakHadir && (
-                      <div className="inline-flex items-center rounded-xl border border-line bg-subtle p-0.5" role="group" aria-label={`Status duduk ${fullName(g)}`}>
-                        <button
-                          type="button"
-                          aria-pressed={seatedState === 'duduk'}
-                          onClick={() => void setAllGuestChairsSeated(g, seatedState === 'duduk' ? 'untracked' : 'duduk')}
-                          className={`min-h-[34px] rounded-lg px-2.5 text-xs font-bold transition-colors ${
-                            seatedState === 'duduk' ? 'bg-primary-text text-white shadow-soft' : 'text-mute hover:text-ink'
-                          }`}
-                        >
-                          Duduk
-                        </button>
-                        <button
-                          type="button"
-                          aria-pressed={seatedState === 'sedang_pergi'}
-                          onClick={() => void setAllGuestChairsSeated(g, seatedState === 'sedang_pergi' ? 'untracked' : 'sedang_pergi')}
-                          className={`min-h-[34px] rounded-lg px-2.5 text-xs font-bold transition-colors ${
-                            seatedState === 'sedang_pergi'
-                              ? 'border border-primary-text bg-surface text-primary-text shadow-soft'
-                              : 'text-mute hover:text-ink'
-                          }`}
-                        >
-                          Pergi
-                        </button>
+                      <div
+                        className="inline-flex items-center gap-0.5 rounded-xl bg-subtle p-0.5"
+                        role="group"
+                        aria-label={`Status duduk ${fullName(g)}`}
+                      >
+                        {(
+                          [
+                            { id: 'untracked', label: 'Belum', Icon: Clock3 },
+                            { id: 'duduk', label: 'Duduk', Icon: CheckCheck },
+                            { id: 'sedang_pergi', label: 'Pergi', Icon: CircleSlash },
+                          ] as { id: SeatedState; label: string; Icon: typeof Clock3 }[]
+                        ).map(({ id, label, Icon }) => {
+                          const active = seatedState === id
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              aria-pressed={active}
+                              disabled={active}
+                              onClick={() => {
+                                if (active) return
+                                void setAllGuestChairsSeated(g, id)
+                              }}
+                              className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition-colors disabled:cursor-default ${
+                                active
+                                  ? id === 'duduk'
+                                    ? 'bg-primary-text text-white shadow-soft'
+                                    : id === 'sedang_pergi'
+                                      ? 'bg-surface text-primary-text shadow-soft ring-1 ring-primary-text/40'
+                                      : 'bg-surface text-ink shadow-soft'
+                                  : 'text-mute hover:text-ink'
+                              }`}
+                            >
+                              <Icon size={12} aria-hidden />
+                              {label}
+                            </button>
+                          )
+                        })}
                       </div>
                     )}
 

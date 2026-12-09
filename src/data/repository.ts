@@ -136,6 +136,9 @@ export const CATEGORY_PALETTE = [
 export const CATEGORY_COLORS = CATEGORY_PALETTE.map((c) => c.value)
 
 export const EVENT_TYPE_PRESETS = {
-  pernikahan: { label: 'Pernikahan', hint: 'Kategori awal VIP, Reguler, Umum dan fasilitas Pelaminan.' },
-  acara_umum: { label: 'Acara Umum', hint: 'Kategori awal Tamu Undangan, Panitia, Umum tanpa fasilitas khusus.' },
+  pernikahan: {
+    label: 'Pernikahan',
+    hint: 'Kategori awal Pihak Wanita & Pihak Pria, plus fasilitas Pelaminan.',
+  },
+  acara_umum: { label: 'Acara Umum', hint: 'Kategori awal Tamu Undangan tanpa fasilitas khusus.' },
 } as const

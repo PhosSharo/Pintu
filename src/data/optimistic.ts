@@ -1,0 +1,309 @@
+/**
+ * Tambalan optimistis untuk potret acara.
+ *
+ * Prinsip tunggal: **potret ditambal pada data sumbernya** (`chairs[].slots`,
+ * `guests[]`, `arrivals[]`, `occupancy[]`), lalu semua kolom turunan dihitung
+ * ulang oleh helper yang sama dengan yang dipakai siaran Realtime
+ * (`realtime-patch.ts`). Dengan satu jalur derivasi, tampilan lokal dan
+ * tampilan perangkat lain tidak pernah berbeda bentuk.
+ *
+ * Setiap helper mengembalikan `{ undo }` yang dikunci ke potret **sebelum**
+ * tambalan — bukan ke potret saat ini — sehingga pembalikan (galat jaringan,
+ * bentrok kursi, kalah balapan check-in) mengembalikan tampilan tepat seperti
+ * semula walau ada tambalan lain di antaranya. Semua perubahan tetap
+ * divalidasi server; ini hanya lapisan kecepatan persepsi.
+ */
+import { patchSnapshot, readSnapshot } from './cache'
+import { deriveOccupancy, reseat } from './realtime-patch'
+import type { Arrival, Guest, SeatedState } from './types'
+import type { EventSnapshot } from './queries'
+
+/**
+ * Awalan id sementara. Baris berid seperti ini hanya hidup di cache sampai
+ * resync menggantinya dengan baris sungguhan, sehingga **tidak boleh** pernah
+ * dikirim ke database (Postgres menolak, dan satu galat uuid menggagalkan
+ * seluruh batch geometri).
+ */
+export const OPTIMISTIC_PREFIX = 'optimis-'
+
+/** Benar bila id ini hanya ada di cache dan belum ada di server. */
+export const isOptimisticId = (id: string): boolean => id.startsWith(OPTIMISTIC_PREFIX)
+
+let tempSeq = 0
+const tempId = (prefix: string) => `${OPTIMISTIC_PREFIX}${prefix}-${Date.now()}-${++tempSeq}`
+
+export interface OptimisticHandle {
+  /** Kembalikan tampilan ke keadaan sebelum tambalan. */
+  undo: () => void
+}
+
+/** Jaring pengaman: pembalikan tidak boleh menghapus tambalan perangkat lain. */
+function restore(before: EventSnapshot | undefined): void {
+  if (before) patchSnapshot(() => before)
+}
+
+function withGuests(snapshot: EventSnapshot, map: (g: Guest) => Guest): EventSnapshot {
+  let changed = false
+  const guests = snapshot.guests.map((g) => {
+    const next = map(g)
+    if (next !== g) changed = true
+    return next
+  })
+  return changed ? { ...snapshot, guests } : snapshot
+}
+
+/* ------------------------------- Kehadiran ------------------------------- */
+
+/**
+ * Tandai tamu hadir: tambahkan catatan kedatangan sementara + set status hadir.
+ * `people` adalah jumlah orang pada gelombang ini (bukan total).
+ */
+export function optimisticCheckIn(guestId: string, people: number, actorName: string): OptimisticHandle {
+  const before = readSnapshot()
+  const arrival: Arrival = {
+    id: tempId('arrival'),
+    eventId: before?.event.id ?? '',
+    guestId,
+    peopleArrived: Math.max(1, Math.round(people)),
+    arrivedAt: new Date().toISOString(),
+    createdByName: actorName,
+  }
+  patchSnapshot((snapshot) => ({
+    ...withGuests(snapshot, (g) =>
+      g.id === guestId && g.attendanceStatus !== 'tidak_hadir' ? { ...g, attendanceStatus: 'hadir' } : g,
+    ),
+    arrivals: [arrival, ...snapshot.arrivals],
+  }))
+  return { undo: () => restore(before) }
+}
+
+/** Batalkan satu gelombang kedatangan; tamu kembali "belum hadir" bila tidak bersisa. */
+export function optimisticUndoArrival(arrivalId: string): OptimisticHandle {
+  const before = readSnapshot()
+  const removed = before?.arrivals.find((a) => a.id === arrivalId)
+  const remainingArrivals = (before?.arrivals ?? []).filter(
+    (a) => a.guestId === removed?.guestId && a.id !== arrivalId,
+  )
+  if (removed && remainingArrivals.length === 0) {
+    patchSnapshot((snapshot) =>
+      withGuests(
+        {
+          ...snapshot,
+          arrivals: snapshot.arrivals.filter((a) => a.id !== arrivalId),
+        },
+        (g) =>
+          g.id === removed.guestId && g.attendanceStatus === 'hadir'
+            ? { ...g, attendanceStatus: 'belum_hadir' }
+            : g,
+      ),
+    )
+  } else {
+    patchSnapshot((snapshot) => ({
+      ...snapshot,
+      arrivals: snapshot.arrivals.filter((a) => a.id !== arrivalId),
+    }))
+  }
+  return { undo: () => restore(before) }
+}
+
+/** Ubah status kehadiran (hadir / belum hadir / tidak hadir). */
+export function optimisticAttendance(guestId: string, status: Guest['attendanceStatus']): OptimisticHandle {
+  const before = readSnapshot()
+  patchSnapshot((snapshot) => {
+    // Menandai "tidak hadir" membatalkan seluruh kedatangan tamu tersebut,
+    // sama seperti yang dilakukan database.
+    const base =
+      status === 'tidak_hadir'
+        ? { ...snapshot, arrivals: snapshot.arrivals.filter((a) => a.guestId !== guestId) }
+        : snapshot
+    return withGuests(base, (g) => (g.id === guestId ? { ...g, attendanceStatus: status } : g))
+  })
+  return { undo: () => restore(before) }
+}
+
+/* ------------------------------ Penempatan ------------------------------ */
+
+export interface SeatPlanEntry {
+  chairId: string
+  slotIndex: number
+  seatedState?: SeatedState
+}
+
+/**
+ * Terapkan rencana kursi secara optimistis: dudukan tujuan diisi, dan dudukan
+ * lain milik tamu itu dilepas (kecuali `releaseGuest === false`, yang dipakai
+ * saat menambah satu orang ke kursi panjang).
+ */
+export function optimisticSeat(args: {
+  guestId: string
+  tableId: string | null
+  entries: SeatPlanEntry[]
+  releaseGuest?: boolean
+}): OptimisticHandle {
+  const before = readSnapshot()
+  const targetChairIds = Array.from(new Set(args.entries.map((e) => e.chairId)))
+  const release = args.releaseGuest !== false
+
+  patchSnapshot((snapshot) => {
+    const entryByKey = new Map(args.entries.map((e) => [`${e.chairId}:${e.slotIndex}`, e]))
+    const chairs = snapshot.chairs.map((chair) => {
+      let touched = false
+      const slots = chair.slots.map((slot, idx) => {
+        const entry = entryByKey.get(`${chair.id}:${idx}`)
+        if (entry) {
+          touched = true
+          return {
+            guestId: args.guestId,
+            seatedState: entry.seatedState ?? 'untracked',
+            seatedUpdatedAt: new Date().toISOString(),
+          }
+        }
+        if (release && slot.guestId === args.guestId && !targetChairIds.includes(chair.id)) {
+          touched = true
+          return { guestId: null, seatedState: 'untracked' as const }
+        }
+        return slot
+      })
+      return touched ? { ...chair, slots } : chair
+    })
+
+    const moved = { ...snapshot, chairs, occupancy: deriveOccupancy(chairs, snapshot.event.id) }
+    return reseat({
+      ...withGuests(moved, (g) =>
+        g.id === args.guestId
+          ? {
+              ...g,
+              tableId: args.tableId,
+              chairIds: targetChairIds,
+              seatedState: args.entries[0]?.seatedState ?? g.seatedState,
+            }
+          : g,
+      ),
+    })
+  })
+  return { undo: () => restore(before) }
+}
+
+/** Lepas seluruh kursi tamu (tamu tetap ada, kembali ke daftar belum berkursi). */
+export function optimisticUnseat(guestId: string): OptimisticHandle {
+  const before = readSnapshot()
+  patchSnapshot((snapshot) => {
+    const chairs = snapshot.chairs.map((chair) =>
+      chair.slots.some((s) => s.guestId === guestId)
+        ? { ...chair, slots: chair.slots.map((s) => (s.guestId === guestId ? { guestId: null, seatedState: 'untracked' as const } : s)) }
+        : chair,
+    )
+    const cleared = { ...snapshot, chairs, occupancy: deriveOccupancy(chairs, snapshot.event.id) }
+    return reseat({
+      ...withGuests(cleared, (g) =>
+        g.id === guestId ? { ...g, tableId: null, chairIds: [], seatedState: 'untracked' } : g,
+      ),
+    })
+  })
+  return { undo: () => restore(before) }
+}
+
+/** Lengkapi satu dudukan kosong / alihkan dudukan merah tanpa memindah tamu lain. */
+export function optimisticFillSlot(guestId: string, chairId: string, slotIndex: number, tableId: string | null): OptimisticHandle {
+  return optimisticSeat({
+    guestId,
+    tableId,
+    entries: [{ chairId, slotIndex, seatedState: 'untracked' }],
+    releaseGuest: false,
+  })
+}
+
+/** Kosongkan seluruh dudukan sebuah kursi. */
+export function optimisticClearChair(chairId: string): OptimisticHandle {
+  const before = readSnapshot()
+  patchSnapshot((snapshot) => {
+    const chairs = snapshot.chairs.map((chair) =>
+      chair.id === chairId
+        ? { ...chair, slots: chair.slots.map(() => ({ guestId: null, seatedState: 'untracked' as const })) }
+        : chair,
+    )
+    const cleared = { ...snapshot, chairs, occupancy: deriveOccupancy(chairs, snapshot.event.id) }
+    // Tamu yang kehilangan seluruh kursinya kembali ke daftar belum berkursi.
+    const lostGuestIds = new Set(
+      before?.chairs.find((c) => c.id === chairId)?.slots.map((s) => s.guestId).filter((id): id is string => Boolean(id)) ?? [],
+    )
+    return reseat({
+      ...withGuests(cleared, (g) =>
+        lostGuestIds.has(g.id) && !chairs.some((c) => c.slots.some((s) => s.guestId === g.id))
+          ? { ...g, tableId: null, chairIds: [], seatedState: 'untracked' }
+          : g,
+      ),
+    })
+  })
+  return { undo: () => restore(before) }
+}
+
+/** Kosongkan satu dudukan saja (kursi panjang). */
+export function optimisticClearSlot(chairId: string, slotIndex: number): OptimisticHandle {
+  const before = readSnapshot()
+  patchSnapshot((snapshot) => {
+    const chairs = snapshot.chairs.map((chair) =>
+      chair.id === chairId
+        ? {
+            ...chair,
+            slots: chair.slots.map((s, idx) =>
+              idx === slotIndex ? { guestId: null, seatedState: 'untracked' as const } : s,
+            ),
+          }
+        : chair,
+    )
+    return reseat({ ...snapshot, chairs, occupancy: deriveOccupancy(chairs, snapshot.event.id) })
+  })
+  return { undo: () => restore(before) }
+}
+
+/** Tandai status duduk pada satu kursi (seluruh dudukan bila indeks kosong). */
+export function optimisticSeated(chairId: string, state: SeatedState, slotIndex?: number | null): OptimisticHandle {
+  const before = readSnapshot()
+  patchSnapshot((snapshot) => {
+    const chairs = snapshot.chairs.map((chair) => {
+      if (chair.id !== chairId) return chair
+      return {
+        ...chair,
+        slots: chair.slots.map((slot, idx) =>
+          slotIndex === null || slotIndex === undefined || idx === slotIndex
+            ? { ...slot, seatedState: state, seatedUpdatedAt: state === 'untracked' ? undefined : new Date().toISOString() }
+            : slot,
+        ),
+      }
+    })
+    // Status tamu diturunkan dari dudukannya oleh `reseat` (satu sumber).
+    return reseat({ ...snapshot, chairs, occupancy: deriveOccupancy(chairs, snapshot.event.id) })
+  })
+  return { undo: () => restore(before) }
+}
+
+/** Tandai status duduk untuk seluruh kursi milik satu tamu sekaligus. */
+export function optimisticSeatedForGuest(guestId: string, state: SeatedState): OptimisticHandle {
+  const before = readSnapshot()
+  patchSnapshot((snapshot) => {
+    const chairs = snapshot.chairs.map((chair) =>
+      chair.slots.some((s) => s.guestId === guestId)
+        ? {
+            ...chair,
+            slots: chair.slots.map((slot) =>
+              slot.guestId === guestId
+                ? { ...slot, seatedState: state, seatedUpdatedAt: state === 'untracked' ? undefined : new Date().toISOString() }
+                : slot,
+            ),
+          }
+        : chair,
+    )
+    return reseat({ ...snapshot, chairs, occupancy: deriveOccupancy(chairs, snapshot.event.id) })
+  })
+  return { undo: () => restore(before) }
+}
+
+/* --------------------------------- Isi lain --------------------------------- */
+
+/** Tambal potret secara bebas (dipakai layar Studio untuk meja, kursi, blok). */
+export function optimisticPatch(updater: (snapshot: EventSnapshot) => EventSnapshot): OptimisticHandle {
+  const before = readSnapshot()
+  patchSnapshot(updater)
+  return { undo: () => restore(before) }
+}

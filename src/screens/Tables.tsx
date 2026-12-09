@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Armchair,
   ArrowRightLeft,
@@ -8,13 +8,19 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Circle,
+  Clock3,
   Crown,
+  GripVertical,
   Layers,
+  LayoutGrid,
+  List,
+  MoveRight,
   Pencil,
   Plus,
   RectangleHorizontal,
   Trash2,
   UserMinus,
+  Users,
   X,
 } from 'lucide-react'
 import {
@@ -22,6 +28,7 @@ import {
   createTable,
   deleteTable as deleteTableRecord,
   updateTable,
+  useArrivals,
   useCategories,
   useChairs,
   useEventId,
@@ -31,9 +38,10 @@ import {
   type ChairKind,
   type Guest,
   type SeatTable,
+  type SeatedState,
   type TableShape,
 } from '../data/repository'
-import { seatGuestAtLooseChairs, seatGuestAtTable, unseatGuest, seatGuestOnChair } from '../data/actions'
+import { seatGuestAtLooseChairs, seatGuestAtTable, unseatGuest, seatGuestOnChair, setGuestSeatedState } from '../data/actions'
 import { DEFAULT_ROOM_ID } from '../lib/constants'
 import {
   computeSmartTableLayout,
@@ -54,9 +62,14 @@ import {
   Stepper,
   type SelectOption,
 } from '../components/ui'
+import { AttendanceBadge, CategoryBadge, MetaText } from '../components/badges'
+import { SeatedToggle } from '../features/overview/TableRowControls'
+import WideBoardView from '../features/overview/WideBoardView'
 import { SeatIcon } from '../icons'
 
 type TableCapacityFilter = 'all' | 'available' | 'full_or_over' | 'empty'
+type SeatedFilter = 'all' | 'belum_duduk' | 'pergi'
+type MejaView = 'detail' | 'papan'
 
 const LOOSE_TARGET_ID = '__loose_chairs__'
 
@@ -79,6 +92,7 @@ export default function Tables({
   const chairs = useChairs()
   const rooms = useRooms()
   const categories = useCategories()
+  const arrivals = useArrivals()
 
   // Pencarian & filter tamu belum ada meja (kiri)
   const [guestQuery, setGuestQuery] = useState('')
@@ -91,11 +105,19 @@ export default function Tables({
   const [tableCapFilter, setTableCapFilter] = useState<TableCapacityFilter>('all')
   const [roomFilter, setRoomFilter] = useState<string>('all')
 
+  const [view, setView] = useState<MejaView>('detail')
+  const [seatedFilter, setSeatedFilter] = useState<SeatedFilter>('all')
   const [activeId, setActiveId] = useState<string | null>(null)
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set())
   const [editing, setEditing] = useState<SeatTable | 'new' | null>(null)
   const [confirmDeleteTableId, setConfirmDeleteTableId] = useState<string | null>(null)
   const [movingGuestId, setMovingGuestId] = useState<string | null>(null)
+  /**
+   * Seret lewat gagang khusus. Meja tidak pernah menjadi target seret yang
+   * tersentuh saat menggulir layar karena hanya gagang kecil ini yang
+   * mengaktifkan mode seret (pola yang sama dipakai aplikasi kanban tablet).
+   */
+  const [dragging, setDragging] = useState<{ guest: Guest; x: number; y: number; targetTableId: string | null } | null>(null)
   const [inlineNotice, setInlineNotice] = useState<{
     text: string
     undo?: () => Promise<void>
@@ -110,6 +132,24 @@ export default function Tables({
   const roomNameById = useMemo(() => new Map(rooms.map((r) => [r.id, r.name])), [rooms])
   const loads = useMemo(() => computeTableLoads(tables, guests), [tables, guests])
   const active = loads.find((l) => l.table.id === activeId)
+
+  /** Peta kehadiran per tamu + status duduk turunan (dari dudukan kursi). */
+  const arrivedByGuest = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const a of arrivals) map.set(a.guestId, (map.get(a.guestId) ?? 0) + a.peopleArrived)
+    return map
+  }, [arrivals])
+  const seatedByGuest = useMemo(() => {
+    const map = new Map<string, SeatedState>()
+    for (const g of guests) map.set(g.id, g.seatedState)
+    return map
+  }, [guests])
+
+  /** Ubah status duduk seluruh kursi milik satu tamu (satu ketukan, 0ms). */
+  const setGuestSeated = async (guestId: string, next: SeatedState) => {
+    const res = await setGuestSeatedState(guestId, next)
+    if (!res.ok) flashNotice(res.message)
+  }
 
   useEffect(() => {
     if (!focusRequest) return
@@ -131,6 +171,56 @@ export default function Tables({
     }
     onFocusHandled?.()
   }, [focusRequest, onFocusHandled])
+
+  /** Pindah tamu ke meja lain dengan satu permintaan (dipakai seret & chip). */
+  const moveGuestToTable = useCallback(
+    async (g: Guest, tableId: string) => {
+      const res = await seatGuestAtTable({ chairs, guests, tables }, g.id, tableId)
+      flashNotice(res.message)
+    },
+    [chairs, guests, tables],
+  )
+
+  /**
+   * Seret-lepas tamu antar meja lewat gagang. Menjaga pergerakan 1:1 dengan jari
+   * (tanpa state render per frame selain posisi label yang sudah dibatasi rAF
+   * oleh browser) dan hanya melepas saat di atas kartu meja.
+   */
+  useEffect(() => {
+    if (!dragging) return
+    const guest = dragging.guest
+    let frame = 0
+    const onMove = (ev: PointerEvent) => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null
+        const card = el?.closest('[data-meja-table]') as HTMLElement | null
+        const targetTableId = card?.dataset.mejaTable || null
+        setDragging({ guest, x: ev.clientX, y: ev.clientY, targetTableId })
+      })
+    }
+    const onUp = (ev: PointerEvent) => {
+      cancelAnimationFrame(frame)
+      const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null
+      const card = el?.closest('[data-meja-table]') as HTMLElement | null
+      const targetTableId = card?.dataset.mejaTable || null
+      setDragging(null)
+      if (!targetTableId || targetTableId === guest.tableId) return
+      // Rencana diletakkan langsung: satu permintaan, tampilan berubah seketika.
+      void moveGuestToTable(guest, targetTableId)
+    }
+    const onCancel = () => setDragging(null)
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dragging?.guest.id, moveGuestToTable])
 
   const unassigned = useMemo(
     () => guests.filter((g) => !g.tableId && g.chairIds.length === 0),
@@ -255,23 +345,75 @@ export default function Tables({
   const isLooseActive = activeId === LOOSE_TARGET_ID
 
   // Filter & Pencarian Meja (mencari nama meja, ruangan, maupun nama tamu yang duduk di meja tsb!)
+  /** Filter status duduk per tamu; meja tetap tampil bila masih punya tamu yang cocok. */
+  const guestMatchesSeated = (g: Guest) => {
+    if (seatedFilter === 'all') return true
+    // Red (tidak hadir) tidak pernah dianggap "pergi" — ia sinyalnya sendiri.
+    if (g.attendanceStatus === 'tidak_hadir') return false
+    const st = seatedByGuest.get(g.id) ?? 'untracked'
+    if (seatedFilter === 'belum_duduk') return st !== 'duduk' && st !== 'sedang_pergi'
+    return st === 'sedang_pergi'
+  }
+
   const filteredLoads = useMemo(() => {
     const q = deferredTableQuery.trim()
-    return loads.filter((l) => {
-      const rId = l.table.roomId || DEFAULT_ROOM_ID
-      if (roomFilter !== 'all' && rId !== roomFilter) return false
+    return loads
+      .filter((l) => {
+        const rId = l.table.roomId || DEFAULT_ROOM_ID
+        if (roomFilter !== 'all' && rId !== roomFilter) return false
 
-      if (tableCapFilter === 'available' && l.remaining <= 0) return false
-      if (tableCapFilter === 'full_or_over' && l.remaining > 0) return false
-      if (tableCapFilter === 'empty' && l.people > 0) return false
+        if (tableCapFilter === 'available' && l.remaining <= 0) return false
+        if (tableCapFilter === 'full_or_over' && l.remaining > 0) return false
+        if (tableCapFilter === 'empty' && l.people > 0) return false
 
-      if (!q) return true
-      const rName = roomNameById.get(rId) ?? ''
-      const tableMatches = matchesQuery({ title: null, name: l.table.name, category: 'Meja', note: rName }, q)
-      if (tableMatches) return true
-      return l.guests.some((g) => matchesQuery(g, q))
-    })
-  }, [loads, deferredTableQuery, roomFilter, tableCapFilter, roomNameById])
+        if (seatedFilter !== 'all' && !l.guests.some(guestMatchesSeated)) return false
+
+        if (!q) return true
+        const rName = roomNameById.get(rId) ?? ''
+        const tableMatches = matchesQuery({ title: null, name: l.table.name, category: 'Meja', note: rName }, q)
+        if (tableMatches) return true
+        return l.guests.some((g) => matchesQuery(g, q))
+      })
+      .map((l) => ({
+        ...l,
+        // Saat filter duduk aktif, hanya tampilkan tamu yang cocok agar meja
+        // tetap rapi dan tidak menyisakan baris yang mengaburkan fokus.
+        visibleGuests: seatedFilter === 'all' ? l.guests : l.guests.filter(guestMatchesSeated),
+      }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loads, deferredTableQuery, roomFilter, tableCapFilter, roomNameById, seatedFilter, seatedByGuest])
+
+  /** Kelompok tamu per meja (untuk Papan Luas) — dihitung sekali, bukan per kartu. */
+  const guestsByTable = useMemo(() => {
+    const map = new Map<string, Guest[]>()
+    for (const g of guests) {
+      if (!g.tableId) continue
+      const list = map.get(g.tableId)
+      if (list) list.push(g)
+      else map.set(g.tableId, [g])
+    }
+    return map
+  }, [guests])
+
+  /** Ringkasan unit kursi per meja (total/terisi/kosong) tanpa memindai ulang per kartu. */
+  const seatsByTable = useMemo(() => {
+    const map = new Map<string, { totalUnits: number; occupiedUnits: number; freeUnits: number }>()
+    for (const t of tables) {
+      let totalUnits = 0
+      let occupiedUnits = 0
+      let freeUnits = 0
+      for (const c of chairs) {
+        if (c.tableId !== t.id) continue
+        const slots = getChairSlots(c)
+        totalUnits += slots.length
+        const occ = slots.filter((sl) => Boolean(sl.guestId)).length
+        occupiedUnits += occ
+        freeUnits += slots.length - occ
+      }
+      map.set(t.id, { totalUnits, occupiedUnits, freeUnits })
+    }
+    return map
+  }, [tables, chairs])
 
   const allCollapsed = useMemo(() => {
     const ids = [
@@ -365,8 +507,85 @@ export default function Tables({
     [rooms],
   )
 
+  // Boolean dihitung sebelum percabangan agar TypeScript tidak menyempitkan
+  // `view` menjadi 'detail' pada sisa fungsi (kita butuh tombol pindah tampilan).
+  const isBoard = view === 'papan'
+  if (isBoard) {
+    return (
+      <div className="flex h-full min-h-0 flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <h2 className="font-display text-2xl font-semibold text-ink">Papan Luas</h2>
+            <p className="text-sm font-medium text-mute">
+              Seluruh ballroom dalam satu layar. Ketuk ikon status untuk mengubah keadaan duduk.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <SearchBar
+              compact
+              className="w-[min(18rem,55vw)]"
+              value={tableQuery}
+              onChange={setTableQuery}
+              placeholder="Cari meja atau nama tamu…"
+            />
+            <button
+              type="button"
+              onClick={() => setView('detail')}
+              className="btn-soft !min-h-[42px] !px-3.5 text-sm"
+            >
+              <List size={16} aria-hidden /> Kembali ke Detail
+            </button>
+            <button
+              type="button"
+              className="btn-primary !min-h-[42px] !px-4 text-sm"
+              onClick={() => setEditing('new')}
+            >
+              <Plus size={18} aria-hidden /> Tambah Meja
+            </button>
+          </div>
+        </div>
+        {inlineNotice && (
+          <span className="inline-flex w-fit items-center gap-2 rounded-full bg-primary-bg px-3 py-1 text-xs font-bold text-primary-text">
+            {inlineNotice.text}
+          </span>
+        )}
+        {editing !== null && (
+          <TableFormModal
+            key={editing === 'new' ? 'new' : editing.id}
+            table={editing === 'new' ? undefined : editing}
+            rooms={rooms}
+            defaultRoomId={roomFilter !== 'all' ? roomFilter : (rooms[0]?.id ?? DEFAULT_ROOM_ID)}
+            onClose={() => setEditing(null)}
+            onSaved={(msg) => {
+              setEditing(null)
+              flashNotice(msg)
+            }}
+          />
+        )}
+        <WideBoardView
+          tables={tables}
+          rooms={rooms}
+          guestsByTable={guestsByTable}
+          seatsByTable={seatsByTable}
+          query={deferredTableQuery}
+          onSetGuestSeated={(guestId, next) => void setGuestSeated(guestId, next)}
+          onOpenTable={(tableId) => {
+            setActiveId(tableId)
+            setView('detail')
+          }}
+        />
+      </div>
+    )
+  }
+
   return (
-    <div className="grid h-full min-h-0 grid-cols-[minmax(0,0.95fr)_minmax(0,1.2fr)] gap-4">
+    <div
+      className={`grid h-full min-h-0 gap-4 ${
+        active || isLooseActive
+          ? 'grid-cols-1 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)]'
+          : 'grid-cols-1 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.2fr)]'
+      }`}
+    >
       {/* Kiri: Tamu belum dapat kursi */}
       <section className="card flex min-h-0 flex-col gap-3 p-4" aria-label="Tamu belum dapat kursi">
         <div className="flex items-baseline justify-between gap-2">
@@ -488,14 +707,43 @@ export default function Tables({
           </div>
         </div>
 
-        {/* Bilah Pencarian & Penyaring Meja */}
+        {/* Bilah Pencarian, Penyaring & Pilihan Tampilan */}
         <div className="card space-y-2.5 p-3">
-          <SearchBar
-            compact
-            value={tableQuery}
-            onChange={setTableQuery}
-            placeholder="Cari nama meja atau nama tamu di dalam meja…"
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <SearchBar
+              compact
+              className="min-w-[12rem] flex-1"
+              value={tableQuery}
+              onChange={setTableQuery}
+              placeholder="Cari meja, area, atau nama tamu…"
+            />
+            <div
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-xl bg-subtle p-0.5"
+              role="group"
+              aria-label="Tampilan daftar meja"
+            >
+              <button
+                type="button"
+                aria-pressed={!isBoard}
+                onClick={() => setView('detail')}
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${
+                  !isBoard ? 'bg-surface text-ink shadow-soft' : 'text-mute hover:text-ink'
+                }`}
+              >
+                <List size={14} aria-hidden /> Detail
+              </button>
+              <button
+                type="button"
+                aria-pressed={isBoard}
+                onClick={() => setView('papan')}
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${
+                  isBoard ? 'bg-surface text-ink shadow-soft' : 'text-mute hover:text-ink'
+                }`}
+              >
+                <LayoutGrid size={14} aria-hidden /> Papan Luas
+              </button>
+            </div>
+          </div>
           <div className={`grid gap-2 ${rooms.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
             <SelectDropdown<TableCapacityFilter>
               value={tableCapFilter}
@@ -514,6 +762,30 @@ export default function Tables({
                 compact
               />
             )}
+          </div>
+          {/* Filter cepat: keadaan duduk. Satu ketukan, tanpa membuka panel. */}
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter status duduk">
+            {(
+              [
+                { id: 'all', label: 'Semua tamu', Icon: Users },
+                { id: 'belum_duduk', label: 'Belum duduk', Icon: Clock3 },
+                { id: 'pergi', label: 'Pergi', Icon: MoveRight },
+              ] as { id: SeatedFilter; label: string; Icon: typeof Users }[]
+            ).map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={seatedFilter === id}
+                onClick={() => setSeatedFilter(id)}
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-3 text-[11px] font-bold transition-colors ${
+                  seatedFilter === id
+                    ? 'border-primary-solid bg-primary-bg text-primary-text'
+                    : 'border-line bg-surface text-mute hover:text-ink'
+                }`}
+              >
+                <Icon size={13} aria-hidden /> {label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -840,8 +1112,13 @@ export default function Tables({
                   if (el) cardRefs.current.set(l.table.id, el)
                   else cardRefs.current.delete(l.table.id)
                 }}
+                data-meja-table={l.table.id}
                 className={`card overflow-hidden transition-colors ${
-                  isActive ? 'border-primary-solid bg-subtle ring-2 ring-primary-solid' : ''
+                  isActive
+                    ? 'border-primary-solid bg-subtle ring-2 ring-primary-solid'
+                    : dragging?.targetTableId === l.table.id
+                      ? 'border-primary-solid ring-2 ring-primary-solid'
+                      : ''
                 }`}
               >
                 <div className="flex min-h-[64px] items-center gap-2 px-4 py-2.5">
@@ -912,39 +1189,107 @@ export default function Tables({
                 {!isCollapsed && (
                   <>
                     <ul className="space-y-2 px-4 pt-3">
-                      {l.guests.map((g) => {
+                      {l.visibleGuests.map((g) => {
                         const isMovingThis = movingGuestId === g.id
                         return (
                           <li
                             key={g.id}
                             className="space-y-2 rounded-xl border border-line bg-surface px-3 py-2"
                           >
-                            <div className="flex min-h-[44px] items-center gap-2.5">
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
                               <div className="min-w-0 flex-1">
-                                <p className="truncate text-sm font-bold text-ink xl:text-base">{fullName(g)}</p>
-                                <p className="text-xs text-mute tabular-nums">{g.peopleInvited} orang</p>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    role="button"
+                                    tabIndex={0}
+                                    aria-label={`Seret ${fullName(g)} ke meja lain`}
+                                    title="Seret ke meja lain"
+                                    onPointerDown={(e) => {
+                                      e.preventDefault()
+                                      e.stopPropagation()
+                                      setDragging({ guest: g, x: e.clientX, y: e.clientY, targetTableId: null })
+                                    }}
+                                    className="flex h-6 w-4 shrink-0 cursor-grab items-center justify-center text-mute hover:text-ink active:cursor-grabbing [touch-action:none]"
+                                  >
+                                    <GripVertical size={14} aria-hidden />
+                                  </span>
+                                  <p className="truncate text-sm font-bold text-ink xl:text-base">{fullName(g)}</p>
+                                  <MetaText>{g.peopleInvited} org</MetaText>
+                                </div>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <CategoryBadge name={g.category} color={g.categoryColor} vip={g.isVip} />
+                                  <AttendanceBadge
+                                    compact
+                                    status={
+                                      g.attendanceStatus === 'tidak_hadir'
+                                        ? 'tidak_hadir'
+                                        : (arrivedByGuest.get(g.id) ?? 0) > 0
+                                          ? 'hadir'
+                                          : 'belum_hadir'
+                                    }
+                                    arrived={arrivedByGuest.get(g.id) ?? 0}
+                                    invited={g.peopleInvited}
+                                  />
+                                </div>
                               </div>
-                              <button
-                                type="button"
-                                aria-expanded={isMovingThis}
-                                className={`btn-soft !min-h-[38px] !px-3 text-xs ${
-                                  isMovingThis ? 'border-primary-solid bg-primary-bg text-primary-text' : ''
-                                }`}
-                                onClick={() => setMovingGuestId(isMovingThis ? null : g.id)}
-                              >
-                                <ArrowRightLeft size={15} aria-hidden /> Pindah
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-soft !min-h-[38px] !px-3 text-xs"
-                                onClick={async () => {
-                                  const res = await unseatGuest({ chairs, guests, tables }, g.id)
+                              {/* Status duduk satu ketukan langsung di baris tamu. */}
+                              <SeatedToggle
+                                size="sm"
+                                disabled={g.attendanceStatus === 'tidak_hadir'}
+                                state={seatedByGuest.get(g.id) ?? 'untracked'}
+                                onChange={(next) => void setGuestSeated(g.id, next)}
+                              />
+                              <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  aria-expanded={isMovingThis}
+                                  aria-label={`Pindahkan ${fullName(g)}`}
+                                  title="Pindah ke kursi atau meja lain"
+                                  className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold ring-1 transition-colors ${
+                                    isMovingThis
+                                      ? 'bg-primary-bg text-primary-text ring-primary-solid'
+                                      : 'bg-surface text-ink ring-line hover:bg-subtle'
+                                  }`}
+                                  onClick={() => setMovingGuestId(isMovingThis ? null : g.id)}
+                                >
+                                  <ArrowRightLeft size={14} aria-hidden />
+                                  <span className="hidden sm:inline">Pindah</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Lepas kursi ${fullName(g)}`}
+                                  title="Kosongkan kursi tamu ini"
+                                  className="inline-flex min-h-[38px] items-center gap-1 rounded-xl bg-surface px-2.5 text-[11px] font-bold text-ink ring-1 ring-line transition-colors hover:bg-subtle"
+                                  onClick={async () => {
+                                    const res = await unseatGuest({ chairs, guests, tables }, g.id)
+                                    flashNotice(res.message)
+                                  }}
+                                >
+                                  <UserMinus size={14} aria-hidden />
+                                  <span className="hidden sm:inline">Lepas</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Pindah 2-ketuk: kursi & meja tujuan sebagai chip, tanpa seret. */}
+                            {isMovingThis && (
+                              <SeatTargetPicker
+                                guest={g}
+                                chairs={chairs}
+                                tables={tables}
+                                currentTableId={l.table.id}
+                                onPickChair={async (chairId) => {
+                                  setMovingGuestId(null)
+                                  const res = await seatGuestOnChair({ chairs, guests, tables }, g.id, chairId)
                                   flashNotice(res.message)
                                 }}
-                              >
-                                <UserMinus size={15} aria-hidden /> Lepas
-                              </button>
-                            </div>
+                                onPickTable={async (tableId) => {
+                                  setMovingGuestId(null)
+                                  await seat(g, tableId)
+                                }}
+                                onClose={() => setMovingGuestId(null)}
+                              />
+                            )}
 
                             {/* Pemilih meja tujuan inline saat tombol Pindah ditekan */}
                             {isMovingThis && (
@@ -1011,6 +1356,11 @@ export default function Tables({
                       {l.guests.length === 0 && (
                         <li className="py-1 text-sm text-mute">Belum ada tamu di meja ini.</li>
                       )}
+                      {l.guests.length > 0 && l.visibleGuests.length === 0 && (
+                        <li className="py-1 text-xs font-semibold text-mute">
+                          Tidak ada tamu yang cocok dengan filter status duduk di meja ini.
+                        </li>
+                      )}
                     </ul>
 
                     <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3">
@@ -1073,6 +1423,21 @@ export default function Tables({
           )}
         </div>
       </section>
+
+      {/* Label seret: satu-satunya elemen yang bergerak, diposisikan lewat transform. */}
+      {dragging && (
+        <div
+          style={{ transform: `translate3d(${dragging.x + 14}px, ${dragging.y - 20}px, 0)` }}
+          className="pointer-events-none fixed left-0 top-0 z-[80] flex items-center gap-2 rounded-2xl border-2 border-primary-solid bg-surface px-3 py-1.5 shadow-soft"
+        >
+          <span className="text-xs font-bold text-ink">{fullName(dragging.guest)}</span>
+          <span className="rounded-full bg-primary-bg px-2 py-0.5 text-[10px] font-extrabold text-primary-text">
+            {dragging.targetTableId
+              ? (tables.find((t) => t.id === dragging.targetTableId)?.name ?? 'Meja')
+              : 'Ke meja mana?'}
+          </span>
+        </div>
+      )}
     </div>
   )
 }
@@ -1349,5 +1714,100 @@ function TableFormModal({
         </div>
       </form>
     </Modal>
+  )
+}
+
+/**
+ * Pemilih tujuan pindah 2-ketuk.
+ *
+ * Usher memilih tujuan tanpa harus menyeret apa pun: daftar kursi kosong per
+ * meja (chip besar), lalu daftar meja sebagai jalan pintas ke "kursi kosong
+ * terdekat". Ini membuat pemindahan aman di tablet potret yang ruang
+ * sampingnya sempit, dan tidak pernah salah pindah karena seret tak sengaja.
+ */
+function SeatTargetPicker({
+  guest,
+  chairs,
+  tables,
+  currentTableId,
+  onPickChair,
+  onPickTable,
+  onClose,
+}: {
+  guest: Guest
+  chairs: Array<{ id: string; label: string; tableId: string | null; seatCount: number; slots: Array<{ guestId: string | null }> }>
+  tables: SeatTable[]
+  currentTableId: string
+  onPickChair: (chairId: string) => void
+  onPickTable: (tableId: string) => void
+  onClose: () => void
+}) {
+  const freeChairs = chairs
+    .filter((c) => c.id !== guest.chairIds[0])
+    .filter((c) => c.slots.some((s) => !s.guestId))
+  const tablesWithFree = tables.filter((t) =>
+    chairs.some((c) => c.tableId === t.id && c.slots.some((s) => !s.guestId)),
+  )
+
+  return (
+    <div className="space-y-2.5 rounded-xl border border-primary-solid/35 bg-primary-bg/25 p-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-bold text-ink">
+          Pindah {fullName(guest)} ke kursi kosong
+        </p>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-lg bg-surface px-2 py-1 text-[11px] font-bold text-mute ring-1 ring-line hover:text-ink"
+        >
+          Batal
+        </button>
+      </div>
+
+      {freeChairs.length === 0 ? (
+        <p className="rounded-lg bg-surface px-3 py-2 text-[11px] font-semibold text-mute ring-1 ring-line">
+          Tidak ada kursi kosong. Kosongkan kursi lain dulu, atau tambah kursi di Denah.
+        </p>
+      ) : (
+        <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto [overscroll-behavior:contain]">
+          {freeChairs.slice(0, 40).map((c) => {
+            const tableName = tables.find((t) => t.id === c.tableId)?.name
+            return (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => onPickChair(c.id)}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 text-[11px] font-bold text-ink hover:border-primary-solid hover:bg-subtle"
+              >
+                <Armchair size={12} className="text-primary-text" aria-hidden />
+                <span className="max-w-[9rem] truncate">{c.label}</span>
+                {tableName && c.tableId !== currentTableId && (
+                  <span className="max-w-[6rem] truncate text-[10px] font-semibold text-mute">{tableName}</span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {tablesWithFree.length > 0 && (
+        <div className="border-t border-primary-solid/20 pt-2">
+          <p className="mb-1.5 text-[11px] font-bold text-mute">Atau isi kursi kosong di meja:</p>
+          <div className="flex flex-wrap gap-1.5">
+            {tablesWithFree.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => onPickTable(t.id)}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 text-[11px] font-bold text-ink hover:border-primary-solid hover:bg-subtle"
+              >
+                {t.name}
+                {t.id === currentTableId && <span className="text-[10px] font-semibold text-mute">(meja ini)</span>}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
   )
 }

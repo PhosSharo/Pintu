@@ -4,6 +4,7 @@ dev-dist
 *.local
 node_modules
 .agents
+.verify
 # Lingkungan
 .env
 .env.*

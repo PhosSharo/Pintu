@@ -7,7 +7,6 @@ import { getSupabase } from '../lib/supabase'
 import {
   checkInGuest,
   createChairs,
-  updateTable,
   assignGuestSeats,
   releaseGuestSeats,
   saveGuest,
@@ -22,7 +21,19 @@ import {
   type SeatEntry,
 } from './mutations'
 import { planLooseSeating, planTableSeating, slotsOfGuest } from './seating'
+import {
+  optimisticAttendance,
+  optimisticCheckIn,
+  optimisticClearChair,
+  optimisticClearSlot,
+  optimisticSeat,
+  optimisticSeated,
+  optimisticSeatedForGuest,
+  optimisticUndoArrival,
+  optimisticUnseat,
+} from './optimistic'
 import { DEFAULT_CHAIR_SIZE, getChairFreeSlotCount, getChairSlots, sofaDimensionsForSeats } from './geometry'
+import { autoLayoutTableChairs } from './floorplan'
 import type { ActiveSession } from './types'
 
 export interface EventContext {
@@ -73,8 +84,10 @@ export async function seatGuestAtTable(
     seatedState: plan.seatedState,
   }))
 
+  const optimistic = optimisticSeat({ guestId, tableId, entries })
   const res = await assignGuestSeats(guestId, entries, tableId)
   if (!res.ok) {
+    optimistic.undo()
     return { ok: false, message: res.code === 'SEAT_TAKEN' ? CHAIR_TAKEN : res.message, code: res.code }
   }
   const labels = labelOf(data.chairs, res.data.chairIds)
@@ -96,12 +109,11 @@ export async function seatGuestAtLooseChairs(
     return { ok: false, message: 'Tidak ada kursi kosong tanpa meja di ruangan ini.' }
   }
 
-  const res = await assignGuestSeats(
-    guestId,
-    plan.choices.map((c) => ({ chairId: c.chairId, slotIndex: c.slotIndex, seatedState: plan.seatedState })),
-    null,
-  )
+  const entries = plan.choices.map((c) => ({ chairId: c.chairId, slotIndex: c.slotIndex, seatedState: plan.seatedState }))
+  const optimistic = optimisticSeat({ guestId, tableId: null, entries })
+  const res = await assignGuestSeats(guestId, entries, null)
   if (!res.ok) {
+    optimistic.undo()
     return { ok: false, message: res.code === 'SEAT_TAKEN' ? CHAIR_TAKEN : res.message, code: res.code }
   }
   const labels = labelOf(data.chairs, res.data.chairIds)
@@ -134,13 +146,16 @@ export async function seatGuestOnChair(
         return { ok: false, message: `Dudukan #${slotIndex + 1} sudah ditempati oleh ${other.name}.`, code: 'SEAT_TAKEN' }
       }
     }
-    const res = await assignGuestSeats(
+    const slotEntries = [{ chairId: chair.id, slotIndex, seatedState: 'duduk' as const }]
+    const optimisticSlot = optimisticSeat({
       guestId,
-      [{ chairId: chair.id, slotIndex, seatedState: 'duduk' }],
-      chair.tableId,
-      { releaseGuest: false },
-    )
+      tableId: chair.tableId,
+      entries: slotEntries,
+      releaseGuest: false,
+    })
+    const res = await assignGuestSeats(guestId, slotEntries, chair.tableId, { releaseGuest: false })
     if (!res.ok) {
+      optimisticSlot.undo()
       return { ok: false, message: res.code === 'SEAT_TAKEN' ? CHAIR_TAKEN : res.message, code: res.code }
     }
     return { ok: true, chairIds: [chair.id], message: `${guest.name} duduk di ${chair.label} dudukan #${slotIndex + 1}` }
@@ -186,8 +201,10 @@ export async function seatGuestOnChair(
     return { ok: false, message: `Kursi ${chair.label} sudah ditempati.`, code: 'SEAT_TAKEN' }
   }
 
+  const optimisticChair = optimisticSeat({ guestId, tableId: chair.tableId, entries })
   const res = await assignGuestSeats(guestId, entries, chair.tableId)
   if (!res.ok) {
+    optimisticChair.undo()
     return { ok: false, message: res.code === 'SEAT_TAKEN' ? CHAIR_TAKEN : res.message, code: res.code }
   }
   return {
@@ -240,8 +257,13 @@ export async function moveGuestSeat(
       ...entries,
     ]
     if (remainingMine < 0) all.length = Math.max(0, all.length)
-    const res = await assignGuestSeats(guestId, all, toChair.tableId ?? fromChair.tableId)
-    if (!res.ok) return { ok: false, message: res.code === 'SEAT_TAKEN' ? CHAIR_TAKEN : res.message, code: res.code }
+    const moveTargetTable = toChair.tableId ?? fromChair.tableId
+    const optimisticMove = optimisticSeat({ guestId, tableId: moveTargetTable, entries: all })
+    const res = await assignGuestSeats(guestId, all, moveTargetTable)
+    if (!res.ok) {
+      optimisticMove.undo()
+      return { ok: false, message: res.code === 'SEAT_TAKEN' ? CHAIR_TAKEN : res.message, code: res.code }
+    }
     return { ok: true, chairIds: res.data.chairIds, message: `${guest.name} dipindah ke ${toChair.label}` }
   }
 
@@ -265,19 +287,29 @@ export async function moveGuestSeat(
       : { chairId: s.chair.id, slotIndex: s.slotIndex, seatedState: s.slot.seatedState },
   )
 
+  const optimisticSwapMine = optimisticSeat({ guestId, tableId: toChair.tableId ?? fromChair.tableId, entries: mineSlots })
+  const optimisticSwapTheirs = optimisticSeat({ guestId: otherGuestId, tableId: fromChair.tableId ?? toChair.tableId, entries: theirsSlots })
   const res = await swapGuestSeats(
     { guestId, entries: mineSlots },
     { guestId: otherGuestId, entries: theirsSlots },
   )
-  if (!res.ok) return { ok: false, message: res.message, code: res.code }
+  if (!res.ok) {
+    optimisticSwapMine.undo()
+    optimisticSwapTheirs.undo()
+    return { ok: false, message: res.message, code: res.code }
+  }
   return { ok: true, chairIds: [toChair.id], message: `Kursi ${guest.name} ditukar dengan ${otherGuest.name}` }
 }
 
 /** Lepas seluruh kursi tamu. */
 export async function unseatGuest(data: SeatingSnapshot, guestId: string): Promise<SeatOutcome> {
   const guest = data.guests.find((g) => g.id === guestId)
+  const optimistic = optimisticUnseat(guestId)
   const res = await releaseGuestSeats(guestId)
-  if (!res.ok) return { ok: false, message: res.message, code: res.code }
+  if (!res.ok) {
+    optimistic.undo()
+    return { ok: false, message: res.message, code: res.code }
+  }
   return { ok: true, chairIds: [], message: `Kursi ${guest?.name ?? 'tamu'} dikosongkan` }
 }
 
@@ -293,10 +325,18 @@ export interface CheckInOutcome {
 
 export async function checkIn(data: { guests: import('./types').Guest[]; arrivals: import('./types').Arrival[] }, guestId: string, people: number): Promise<CheckInOutcome> {
   const guest = data.guests.find((g) => g.id === guestId)
+  // Tampilkan hasil pada frame yang sama; server tetap penentu akhir.
+  const optimistic = optimisticCheckIn(guestId, people, '')
   const res = await checkInGuest(guestId, people)
-  if (!res.ok) return { ok: false, message: res.message }
+  if (!res.ok) {
+    optimistic.undo()
+    return { ok: false, message: res.message }
+  }
 
   if (res.data.status === 'already_checked_in') {
+    // Perangkat lain lebih dulu: batalkan tambalan agar tidak menampilkan
+    // kedatangan yang tidak pernah tercatat.
+    optimistic.undo()
     return {
       ok: true,
       message: `${guest?.name ?? res.data.guestName} sudah dicatat hadir oleh ${res.data.confirmedBy || 'perangkat lain'}.`,
@@ -315,8 +355,12 @@ export async function checkIn(data: { guests: import('./types').Guest[]; arrival
 }
 
 export async function undoCheckIn(arrivalId: string): Promise<SeatOutcome> {
+  const optimistic = optimisticUndoArrival(arrivalId)
   const res = await undoArrival(arrivalId)
-  if (!res.ok) return { ok: false, message: res.message, code: res.code }
+  if (!res.ok) {
+    optimistic.undo()
+    return { ok: false, message: res.message, code: res.code }
+  }
   return { ok: true, chairIds: [], message: 'Check-in dibatalkan' }
 }
 
@@ -324,9 +368,13 @@ export async function setGuestAttendance(
   guestId: string,
   status: 'tidak_hadir' | 'belum_hadir',
 ): Promise<SeatOutcome> {
+  const optimistic = optimisticAttendance(guestId, status)
   const res =
     status === 'tidak_hadir' ? await markGuestTidakHadir(guestId) : await restoreGuestFromTidakHadir(guestId)
-  if (!res.ok) return { ok: false, message: res.message, code: res.code }
+  if (!res.ok) {
+    optimistic.undo()
+    return { ok: false, message: res.message, code: res.code }
+  }
   return {
     ok: true,
     chairIds: [],
@@ -334,6 +382,35 @@ export async function setGuestAttendance(
       status === 'tidak_hadir'
         ? 'Tamu ditandai tidak hadir. Kursinya tetap disimpan (merah di Denah).'
         : 'Tamu dipulihkan ke belum hadir',
+  }
+}
+
+/**
+ * Tandai status duduk untuk SEMUA kursi satu tamu dalam satu ketukan.
+ * Dipakai baris tamu di layar Tamu: satu ketukan mengubah seluruh rombongan,
+ * tanpa menunggu satu permintaan jaringan per kursi.
+ */
+export async function setGuestSeatedState(guestId: string, state: 'duduk' | 'sedang_pergi' | 'untracked'): Promise<SeatOutcome> {
+  const optimistic = optimisticSeatedForGuest(guestId, state)
+  const supabase = getSupabase()
+  const { data, error } = await supabase
+    .from('chair_occupancy')
+    .update({ seated_state: state, seated_updated_at: state === 'untracked' ? null : new Date().toISOString() })
+    .eq('guest_id', guestId)
+    .select('chair_id')
+  if (error) {
+    optimistic.undo()
+    return { ok: false, message: error.message, code: error.code ?? 'UNKNOWN' }
+  }
+  return {
+    ok: true,
+    chairIds: Array.from(new Set((data ?? []).map((row) => String(row.chair_id)))),
+    message:
+      state === 'duduk'
+        ? 'Ditandai sudah duduk'
+        : state === 'sedang_pergi'
+          ? 'Ditandai sedang pergi'
+          : 'Penanda duduk dibersihkan',
   }
 }
 
@@ -352,6 +429,8 @@ export async function markAllArrivedGuestsSeated(data: SeatingSnapshot, arrivedB
       break
     }
   }
+  // Seluruh meja berubah dalam satu frame: tandai semua kursi dulu, baru kirim.
+  for (const chairId of chairIds) optimisticSeated(chairId, 'duduk')
   let updated = 0
   for (const chairId of chairIds) {
     const res = await setChairSeatedState(chairId, 'duduk')
@@ -365,8 +444,12 @@ export async function setSeatedTracking(ctx: EventContext, enabled: boolean): Pr
 }
 
 export async function markChairSeated(chairId: string, state: 'duduk' | 'sedang_pergi' | 'untracked', slotIndex?: number): Promise<SeatOutcome> {
+  const optimistic = optimisticSeated(chairId, state, slotIndex)
   const res = await setChairSeatedState(chairId, state, slotIndex)
-  if (!res.ok) return { ok: false, message: res.message, code: res.code }
+  if (!res.ok) {
+    optimistic.undo()
+    return { ok: false, message: res.message, code: res.code }
+  }
   return {
     ok: true,
     chairIds: [chairId],
@@ -406,10 +489,18 @@ export async function saveGuestRecord(input: {
  */
 export async function releaseChairSeat(chairId: string, slotIndex?: number): Promise<SeatOutcome> {
   const supabase = getSupabase()
+  const optimistic =
+    slotIndex !== undefined
+      ? optimisticClearSlot(chairId, slotIndex)
+      : // Tanpa indeks: kosongkan semua dudukan kursi ini.
+        optimisticClearChair(chairId)
   let query = supabase.from('chair_occupancy').delete().eq('chair_id', chairId)
   if (slotIndex !== undefined) query = query.eq('slot_index', slotIndex)
   const { error } = await query
-  if (error) return { ok: false, message: error.message, code: 'UNKNOWN' }
+  if (error) {
+    optimistic.undo()
+    return { ok: false, message: error.message, code: 'UNKNOWN' }
+  }
   return {
     ok: true,
     chairIds: [chairId],
@@ -440,14 +531,26 @@ export async function addChairsToTable(params: {
       label: `Kursi baru ${index + 1}`,
       kind: params.chairKind,
       seatCount: seats,
+      // Titik awal di tengah meja. Setelah tersimpan, `autoLayoutTableChars`
+      // memindahkannya ke keliling meja — tidak pernah tertinggal menumpuk di
+      // sudut kanvas (0,0) seperti sebelumnya.
       x: 0,
       y: 0,
       width: size.width,
       height: size.height,
     })),
+    // Kursi baru langsung tampil di kanvas pada frame yang sama.
+    { optimistic: true },
   )
   if (!res.ok) return res
-  await updateTable(params.tableId, {})
+  // Kapasitas meja tidak perlu dihitung ulang manual: `autoLayoutTableChairs`
+  // menyusun ulang kursi DAN menyelaraskan kapasitas meja dengan jumlah
+  // dudukan. Tanpa panggilan ini kursi baru akan menumpuk di satu titik.
+  try {
+    await autoLayoutTableChairs(params.tableId, 'around')
+  } catch {
+    /* Tata letak gagal bukan alasan menggagalkan penambahan kursi. */
+  }
   return res
 }
 

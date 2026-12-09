@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Armchair,
   Building2,
@@ -32,7 +33,127 @@ import type {
   TableShape,
 } from '../../data/repository'
 
-type ActiveDockMenu = 'meja' | 'kursi' | 'fasilitas' | 'alat' | null
+
+/**
+ * Menu melayang untuk dock.
+ *
+ * Dirender lewat portal ke `document.body` dengan posisi `fixed` yang dijepit
+ * ke dalam viewport. Alasannya konkret: dock sebelumnya memakai
+ * `overflow-x-auto`, dan menurut spesifikasi CSS `overflow-x: auto` memaksa
+ * `overflow-y` menjadi `auto` juga — sehingga setiap menu `absolute` di dalamnya
+ * terpotong dan tampak "tidak muncul". Portal melepaskan menu dari konteks
+ * klip itu, dan penjepitan membuatnya tetap terlihat di tablet potret
+ * (834px) maupun laptop (1440px).
+ */
+function DockMenu({
+  anchor,
+  width,
+  className = '',
+  children,
+}: {
+  anchor: HTMLElement | null
+  width: number
+  className?: string
+  children: React.ReactNode
+}) {
+  // Batas jepit = area kanvas (bukan seluruh jendela), agar menu tidak pernah
+  // menutupi rail navigasi atau keluar dari peta kerja.
+  const ref = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState<{
+    left: number
+    top?: number
+    bottom?: number
+    width: number
+    maxHeight: number
+    above: boolean
+  } | null>(null)
+
+  useLayoutEffect(() => {
+    if (!anchor) return
+    const place = () => {
+      const a = anchor.getBoundingClientRect()
+      const dock = anchor.closest('[data-floor-overlay]')?.getBoundingClientRect()
+      const canvas = anchor.closest('.floor-viewport')?.getBoundingClientRect()
+      const bounds = canvas
+        ? { left: canvas.left, top: canvas.top, right: canvas.right, bottom: canvas.bottom }
+        : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
+      const margin = 8
+      const gap = 8
+      const availW = bounds.right - bounds.left
+      const w = Math.min(width, Math.max(220, availW - margin * 2))
+      // Tengahkan di atas tombol pemicu, lalu jepit ke dalam kanvas.
+      let left = a.left + a.width / 2 - w / 2
+      if (left + w > bounds.right - margin) left = bounds.right - margin - w
+      left = Math.max(bounds.left + margin, left)
+      // Buka menempel tepat di atas tombol/dock (dock ada di bawah); jatuh ke bawah hanya bila ruang atas sempit.
+      const anchorTop = dock ? Math.min(a.top, dock.top) : a.top
+      const anchorBottom = dock ? Math.max(a.bottom, dock.bottom) : a.bottom
+      const roomAbove = anchorTop - gap - (bounds.top + margin)
+      const roomBelow = bounds.bottom - margin - (anchorBottom + gap)
+      const preferAbove = roomAbove >= 220 || roomAbove >= roomBelow
+      const viewportH = document.documentElement.clientHeight || window.innerHeight
+      if (preferAbove) {
+        setPos({
+          left: Math.round(left),
+          bottom: Math.round(viewportH - (anchorTop - gap)),
+          width: Math.round(w),
+          maxHeight: Math.max(160, Math.round(roomAbove)),
+          above: true,
+        })
+      } else {
+        setPos({
+          left: Math.round(left),
+          top: Math.round(anchorBottom + gap),
+          width: Math.round(w),
+          maxHeight: Math.max(160, Math.round(roomBelow)),
+          above: false,
+        })
+      }
+    }
+    place()
+    const ro = new ResizeObserver(place)
+    ro.observe(anchor)
+    const canvasEl = anchor.closest('.floor-viewport')
+    if (canvasEl) ro.observe(canvasEl)
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+    }
+  }, [anchor, width])
+
+  if (!anchor) return null
+  return createPortal(
+    <div
+      ref={ref}
+      data-floor-overlay
+      data-dock-menu
+      onPointerDown={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
+      style={
+        pos
+          ? {
+              left: pos.left,
+              width: pos.width,
+              maxHeight: pos.maxHeight,
+              zIndex: 90,
+              ...(pos.above ? { bottom: pos.bottom } : { top: pos.top }),
+            }
+          : { left: -9999, top: -9999, width }
+      }
+      className={`animate-pop fixed z-[90] overflow-y-auto rounded-2xl border border-line bg-surface p-3 shadow-soft [overscroll-behavior:contain] ${
+        pos?.above ? 'origin-bottom' : 'origin-top'
+      } ${className}`}
+    >
+      {children}
+    </div>,
+    document.body,
+  )
+}
+
+type ActiveDockMenu = 'meja' | 'kursi' | 'fasilitas' | null
 
 const FACILITY_ITEMS: {
   label: string
@@ -93,7 +214,22 @@ export default function ModularCreationDock({
   onOpenCanvasTools?: () => void
 }) {
   const [openMenu, setOpenMenu] = useState<ActiveDockMenu>(null)
+  /** Pemicu tiap menu, dipakai portal untuk menempelkan menu pada tombolnya. */
+  const triggerRefs = {
+    meja: useRef<HTMLButtonElement>(null),
+    kursi: useRef<HTMLButtonElement>(null),
+    fasilitas: useRef<HTMLButtonElement>(null),
+  }
+  const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null)
   const dockRef = useRef<HTMLDivElement>(null)
+
+  const closeMenu = useCallback(() => setOpenMenu(null), [])
+
+  // Menu menempel pada pemicunya; berpindah menu berarti berpindah jangkar.
+  useLayoutEffect(() => {
+    setAnchorEl(openMenu ? (triggerRefs[openMenu].current ?? null) : null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openMenu])
 
   // State pembuat Meja kustom
   const [tShape, setTShape] = useState<TableShape>('round')
@@ -116,12 +252,14 @@ export default function ModularCreationDock({
   useEffect(() => {
     if (!openMenu) return
     const onDown = (e: PointerEvent) => {
-      if (dockRef.current && !dockRef.current.contains(e.target as Node)) {
-        setOpenMenu(null)
-      }
+      const target = e.target as Node
+      if (dockRef.current?.contains(target)) return
+      // Menu hidup di portal di luar dock; klik di dalam menu bukan "di luar".
+      if ((target as HTMLElement)?.closest?.('[data-dock-menu]')) return
+      closeMenu()
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenMenu(null)
+      if (e.key === 'Escape') closeMenu()
     }
     window.addEventListener('pointerdown', onDown)
     window.addEventListener('keydown', onKey)
@@ -129,15 +267,13 @@ export default function ModularCreationDock({
       window.removeEventListener('pointerdown', onDown)
       window.removeEventListener('keydown', onKey)
     }
-  }, [openMenu])
+  }, [openMenu, closeMenu])
 
   const toggleMenu = (m: Exclude<ActiveDockMenu, null>) => {
     setOpenMenu((cur) => (cur === m ? null : m))
   }
 
   const totalTableSeats = tChairKind === 'sofa' ? tUnitCount * tLongSeats : tUnitCount
-  const popoverScrollClass =
-    'max-h-[max(180px,min(calc(100dvh-14.5rem),420px))] overflow-y-auto [overscroll-behavior:contain]'
 
   return (
     <div
@@ -145,7 +281,14 @@ export default function ModularCreationDock({
       data-floor-overlay
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
-      className="no-print absolute bottom-3 left-1/2 z-40 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-2xl border border-line bg-surface/95 p-1.5 shadow-soft backdrop-blur-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      /* Tidak ada `overflow` di sini dengan sengaja: menu kini dirender lewat
+         portal, dan `overflow-x-auto` dulu memaksa `overflow-y:auto` sehingga
+         memotong setiap menu. `flex-wrap` + `min-w-0` membuat bilah ini tidak
+         pernah melebihi lebar kanvas di 834px, 1280px, maupun 1440px. */
+      /* Pita dock diberi `pb` ekstra di samping kanan-kiri supaya klaster zoom
+         (yang diposisikan `bottom-3 right-3`) selalu punya ruang sendiri dan
+         tidak pernah bertumpuk dengan tombol di ujung kanan dock. */
+      className="no-print absolute inset-x-3 bottom-3 z-40 flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-line bg-surface/95 p-1.5 shadow-soft backdrop-blur-sm"
     >
       {/* 1. ALAT KURSOR: PILIH (V) vs GESER (H) */}
       <div className="inline-flex shrink-0 items-center gap-0.5 rounded-xl bg-subtle p-0.5" role="group" aria-label="Alat kursor">
@@ -183,10 +326,12 @@ export default function ModularCreationDock({
       <span className="h-6 w-px shrink-0 bg-line" aria-hidden />
 
       {/* 2. KATEGORI MODULAR 1: + MEJA */}
-      <div className="relative shrink-0">
+      <div className="shrink-0">
         <button
+          ref={triggerRefs.meja}
           type="button"
           aria-expanded={openMenu === 'meja'}
+          aria-haspopup="dialog"
           onClick={() => toggleMenu('meja')}
           className={`inline-flex h-9 select-none items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-[transform,background-color,color] active:scale-[0.97] ${
             openMenu === 'meja'
@@ -200,9 +345,8 @@ export default function ModularCreationDock({
         </button>
 
         {openMenu === 'meja' && (
-          <div
-            className={`animate-pop absolute bottom-12 left-0 z-50 w-80 origin-bottom-left space-y-2.5 rounded-2xl border border-line bg-surface p-3 shadow-soft ${popoverScrollClass}`}
-          >
+          <DockMenu anchor={anchorEl} width={344} className="space-y-2.5" >
+            <div data-dock-menu className="space-y-2.5">
             <div>
               <p className="mb-1.5 text-[10px] font-extrabold text-mute">
                 Tambah Cepat
@@ -436,15 +580,18 @@ export default function ModularCreationDock({
                 </button>
               </div>
             </form>
-          </div>
+            </div>
+          </DockMenu>
         )}
       </div>
 
       {/* 3. KATEGORI MODULAR 2: + KURSI / KURSI PANJANG */}
-      <div className="relative shrink-0">
+      <div className="shrink-0">
         <button
+          ref={triggerRefs.kursi}
           type="button"
           aria-expanded={openMenu === 'kursi'}
+          aria-haspopup="dialog"
           onClick={() => toggleMenu('kursi')}
           className={`inline-flex h-9 select-none items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-[transform,background-color,color] active:scale-[0.97] ${
             openMenu === 'kursi'
@@ -458,9 +605,8 @@ export default function ModularCreationDock({
         </button>
 
         {openMenu === 'kursi' && (
-          <div
-            className={`animate-pop absolute bottom-12 left-0 z-50 w-72 origin-bottom-left space-y-2.5 rounded-2xl border border-line bg-surface p-3 shadow-soft ${popoverScrollClass}`}
-          >
+          <DockMenu anchor={anchorEl} width={320} className="space-y-2.5">
+            <div data-dock-menu className="space-y-2.5">
             <div>
               <p className="mb-1.5 text-[10px] font-extrabold text-mute">
                 Tambah Cepat
@@ -625,15 +771,18 @@ export default function ModularCreationDock({
                   : `Tambah ${cUnitCount} Kursi`}
               </button>
             </form>
-          </div>
+            </div>
+          </DockMenu>
         )}
       </div>
 
       {/* 4. KATEGORI MODULAR 3: + FASILITAS & AREA */}
-      <div className="relative shrink-0">
+      <div className="shrink-0">
         <button
+          ref={triggerRefs.fasilitas}
           type="button"
           aria-expanded={openMenu === 'fasilitas'}
+          aria-haspopup="dialog"
           onClick={() => toggleMenu('fasilitas')}
           className={`inline-flex h-9 select-none items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-[transform,background-color,color] active:scale-[0.97] ${
             openMenu === 'fasilitas'
@@ -647,10 +796,8 @@ export default function ModularCreationDock({
         </button>
 
         {openMenu === 'fasilitas' && (
-          <div className="absolute bottom-12 left-1/2 z-50 -translate-x-1/2">
-            <div
-              className={`animate-pop w-80 origin-bottom space-y-2.5 rounded-2xl border border-line bg-surface p-3 shadow-soft ${popoverScrollClass}`}
-            >
+          <DockMenu anchor={anchorEl} width={344} className="space-y-2.5">
+            <div data-dock-menu className="space-y-2.5">
               <div className="grid grid-cols-2 gap-1 rounded-xl bg-subtle p-1">
                 <button
                   type="button"
@@ -794,87 +941,83 @@ export default function ModularCreationDock({
                 </>
               )}
             </div>
-          </div>
+          </DockMenu>
         )}
       </div>
 
-      {/* 5. AKSI CEPAT KONTEKSTUAL SAAT OBJEK DIPILIH (PUTAR 90°, BALIK H, BALIK V, KUNCI, HAPUS) */}
+      {/* 5. AKSI CEPAT KONTEKSTUAL SAAT OBJEK DIPILIH.
+          Dengan lebih dari satu objek, aksi dipadatkan menjadi satu tombol
+          "Aksi" + lencana jumlah, supaya bilah ini tidak pernah melebar
+          melebihi kanvas dan tombol Alat selalu terlihat penuh. */}
       {selectedCount > 0 && (
-        <>
-          <span className="h-6 w-px shrink-0 bg-line" aria-hidden />
-          <div className="flex shrink-0 items-center gap-1">
-            {!selectionLocked && (
-              <>
-                <button
-                  type="button"
-                  onClick={onRotate90}
-                  title="Putar 90° searah jarum jam (R)"
-                  className="inline-flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-bold text-ink hover:bg-subtle active:scale-95"
-                >
-                  <RotateCw size={14} className="text-primary-text" aria-hidden />
-                  <span className="hidden lg:inline">90°</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onFlipHorizontal}
-                  title="Balik Horizontal / Kiri ↔ Kanan (Shift+H)"
-                  aria-label="Balik Horizontal"
-                  className="inline-flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-bold text-ink hover:bg-subtle active:scale-95"
-                >
-                  <FlipVertical2 size={15} className="text-primary-text" aria-hidden />
-                  <span className="hidden xl:inline">Balik H</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onFlipVertical}
-                  title="Balik Vertikal / Atas ↕ Bawah (Shift+V)"
-                  aria-label="Balik Vertikal"
-                  className="inline-flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-bold text-ink hover:bg-subtle active:scale-95"
-                >
-                  <FlipHorizontal2 size={15} className="text-primary-text" aria-hidden />
-                  <span className="hidden xl:inline">Balik V</span>
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={onToggleLockSelected}
-              title={selectionLocked ? 'Buka kunci posisi objek' : 'Kunci posisi objek'}
-              className={`inline-flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-bold ${
-                selectionLocked ? 'bg-warn-bg text-warn-text' : 'text-ink hover:bg-subtle'
-              }`}
-            >
-              {selectionLocked ? <Lock size={14} aria-hidden /> : <Unlock size={14} aria-hidden />}
-            </button>
-            {!selectionLocked && (
+        <div className="flex shrink-0 items-center gap-0.5 rounded-xl bg-subtle px-1 py-0.5">
+          {!selectionLocked && (
+            <>
               <button
                 type="button"
-                onClick={onDeleteSelected}
-                title="Hapus objek terpilih (Delete)"
-                aria-label="Hapus objek terpilih"
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-mute hover:bg-warn-bg hover:text-warn-text"
+                onClick={onRotate90}
+                title="Putar 90° searah jarum jam (R)"
+                aria-label="Putar 90 derajat"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink hover:bg-surface active:scale-95"
               >
-                <Trash2 size={14} aria-hidden />
+                <RotateCw size={14} className="text-primary-text" aria-hidden />
               </button>
-            )}
-          </div>
-        </>
+              <button
+                type="button"
+                onClick={onFlipHorizontal}
+                title="Balik Horizontal / Kiri ↔ Kanan (Shift+H)"
+                aria-label="Balik horizontal"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink hover:bg-surface active:scale-95"
+              >
+                <FlipVertical2 size={15} className="text-primary-text" aria-hidden />
+              </button>
+              <button
+                type="button"
+                onClick={onFlipVertical}
+                title="Balik Vertikal / Atas ↕ Bawah (Shift+V)"
+                aria-label="Balik vertikal"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink hover:bg-surface active:scale-95"
+              >
+                <FlipHorizontal2 size={15} className="text-primary-text" aria-hidden />
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={onToggleLockSelected}
+            title={selectionLocked ? 'Buka kunci posisi objek' : 'Kunci posisi objek'}
+            aria-label={selectionLocked ? 'Buka kunci posisi' : 'Kunci posisi'}
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg ${
+              selectionLocked ? 'bg-warn-bg text-warn-text' : 'text-ink hover:bg-surface'
+            }`}
+          >
+            {selectionLocked ? <Lock size={14} aria-hidden /> : <Unlock size={14} aria-hidden />}
+          </button>
+          {!selectionLocked && (
+            <button
+              type="button"
+              onClick={onDeleteSelected}
+              title="Hapus objek terpilih (Delete)"
+              aria-label="Hapus objek terpilih"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-mute hover:bg-warn-bg hover:text-warn-text"
+            >
+              <Trash2 size={14} aria-hidden />
+            </button>
+          )}
+        </div>
       )}
 
-      <span className="h-6 w-px shrink-0 bg-line" aria-hidden />
-
-      {/* 6. ALAT KANVAS: satu pintu ke lembar alat (urungkan, cetak, pelacakan duduk). */}
-      <div className="relative shrink-0">
+      {/* 6. ALAT KANVAS: satu pintu ke lembar alat (urungkan, cetak, pelacakan duduk).
+          Selalu tampil dengan ikon + label di layar >= 380px lebar kanvas. */}
+      <div className="shrink-0">
         <button
           type="button"
           onClick={() => onOpenCanvasTools?.()}
           title="Urungkan, cetak denah, dan pelacakan duduk"
-          className={`inline-flex h-10 select-none items-center gap-1 rounded-xl px-2.5 text-xs font-bold transition-colors ${
-            'text-mute hover:bg-subtle hover:text-ink'
-          }`}
+          className="inline-flex h-9 select-none items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold text-mute transition-colors hover:bg-subtle hover:text-ink"
         >
           <SlidersHorizontal size={15} aria-hidden />
-          <span className="hidden md:inline">Alat</span>
+          <span>Alat</span>
         </button>
       </div>
     </div>

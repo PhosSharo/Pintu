@@ -492,7 +492,9 @@ export default function Checkin({
                           <GuestPills g={g} />
                           {g.tableId && <TableBadge name={tableName.get(g.tableId)} />}
                           {!g.tableId && g.chairIds.length > 0 && (
-                            <span className="pill border border-line bg-canvas text-ink">Kursi lepas</span>
+                            <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-mute">
+                              <SeatIcon size={13} /> Kursi lepas
+                            </span>
                           )}
                         </div>
                       </div>
@@ -503,8 +505,8 @@ export default function Checkin({
                           attendanceStatus={g.attendanceStatus}
                           arrivedAt={a > 0 ? lastArrivedAt.get(g.id) : undefined}
                         />
-                        {a === 0 && !isAbsent && (
-                          <span className="text-xs text-mute tabular-nums">{g.peopleInvited} orang</span>
+                        {!isAbsent && (
+                          <span className="text-xs font-semibold text-mute tabular-nums">{g.peopleInvited} orang</span>
                         )}
                       </div>
                       <ChevronRight className="shrink-0 text-mute" size={18} aria-hidden />

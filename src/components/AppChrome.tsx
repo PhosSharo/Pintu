@@ -30,11 +30,11 @@ import {
   WifiOff,
   X,
 } from 'lucide-react'
-import { roleLabel, type Role } from '../lib/session'
+import { useIsLeadUsher, roleLabel, type Role } from '../lib/session'
 import { useCan } from '../lib/permissions'
 import { useConnection } from '../lib/connection'
 import { formatDateShort, initials } from '../lib/format'
-import { GateIcon, RingsIcon, RoundTableIcon } from '../icons'
+import { GateIcon, LeadUsherIcon, RingsIcon, RoundTableIcon } from '../icons'
 
 export type Tab = 'pintu' | 'tamu' | 'meja' | 'denah' | 'rundown' | 'ringkasan'
 
@@ -201,6 +201,7 @@ export function EventRail({
   canOpenAdmin: boolean
 }) {
   const [collapsed, setCollapsed] = useState(false)
+  const isLeadUsher = useIsLeadUsher()
 
   const groups = useMemo(() => {
     const order: NavSpec['group'][] = ['pelayanan', 'kursi', 'informasi']
@@ -366,8 +367,9 @@ export function EventRail({
             <>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-bold text-ink">{staffName}</span>
-                <span className="block truncate text-[11px] font-semibold text-primary-text">
-                  {role ? roleLabel(role) : 'Petugas'}
+                <span className="flex items-center gap-1 truncate text-[11px] font-semibold text-primary-text">
+                  {role ? (isLeadUsher && role === 'usher' ? 'Usher Utama' : roleLabel(role)) : 'Petugas'}
+                  {isLeadUsher && role === 'usher' && <LeadUsherIcon size={12} />}
                 </span>
               </span>
               <span className="shrink-0 rounded-lg bg-primary-bg px-2 py-1 text-[11px] font-bold text-primary-text">
@@ -410,7 +412,7 @@ export function BottomNav({
   return (
     <nav
       aria-label="Navigasi utama"
-      className="no-print chrome-glass flex shrink-0 items-stretch gap-0.5 border-t border-line px-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))] pt-1.5 lg:hidden"
+      className="no-print chrome-glass flex shrink-0 items-stretch gap-0.5 overflow-x-auto border-t border-line px-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))] pt-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:hidden"
     >
       {tabs.map(({ id, label, Icon }) => {
         const isCurrent = activeTab === id
@@ -420,7 +422,7 @@ export function BottomNav({
             type="button"
             onClick={() => onNavigate(id)}
             aria-current={isCurrent ? 'page' : undefined}
-            className={`relative flex min-h-[52px] flex-1 select-none flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-semibold transition-[background-color,color] active:scale-[0.97] ${
+            className={`relative flex min-h-[52px] min-w-[4.25rem] flex-1 select-none flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-semibold transition-[background-color,color] active:scale-[0.97] ${
               isCurrent ? 'bg-primary-bg text-primary-text' : 'text-mute hover:bg-subtle hover:text-ink'
             }`}
           >
@@ -979,20 +981,20 @@ export function StaffButton({
   role: Role | null
   onClick: () => void
 }) {
+  const isLeadUsher = useIsLeadUsher()
+  const shownRole = isLeadUsher && role === 'usher' ? 'Usher Utama' : role ? roleLabel(role) : 'Petugas'
   return (
     <button
       type="button"
       onClick={onClick}
       title="Ganti petugas"
-      aria-label={`Ganti petugas — sekarang ${name}, ${role ? roleLabel(role) : 'Petugas'}`}
+      aria-label={`Ganti petugas — sekarang ${name}, ${shownRole}`}
       className="flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl border border-line bg-surface pl-1 pr-2.5 transition-[background-color,transform] hover:bg-subtle active:scale-95"
     >
       <StaffAvatar name={name} size={32} />
       <span className="hidden min-w-0 text-left sm:block">
         <span className="block max-w-[7.5rem] truncate text-xs font-bold leading-tight text-ink">{name}</span>
-        <span className="block max-w-[7.5rem] truncate text-[10px] font-semibold text-primary-text">
-          Ganti petugas
-        </span>
+        <span className="block max-w-[7.5rem] truncate text-[10px] font-semibold text-primary-text">{shownRole}</span>
       </span>
     </button>
   )

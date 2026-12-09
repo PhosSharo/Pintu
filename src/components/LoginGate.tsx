@@ -118,15 +118,21 @@ function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: str
     if (!role || busy) return
     setBusy(true)
     setError(null)
-    const res = await loginStaffWithPin({ eventId, role, pin })
-    setBusy(false)
-    if (!res.ok) {
-      setError(res.message ?? 'Gagal masuk.')
-      if (res.lockedForSeconds) setLockSeconds(res.lockedForSeconds)
-      setPin('')
-      return
+    try {
+      const res = await loginStaffWithPin({ eventId, role, pin })
+      if (!res.ok) {
+        setError(res.message ?? 'Gagal masuk.')
+        if (res.lockedForSeconds) setLockSeconds(res.lockedForSeconds)
+        setPin('')
+        return
+      }
+      toast(`Selamat bertugas, ${roleLabel(role)}`)
+    } catch {
+      // Jaring terakhir: kegagalan tak terduga tetap terlihat, tidak menggantung.
+      setError('Gagal masuk. Periksa sambungan lalu coba lagi.')
+    } finally {
+      setBusy(false)
     }
-    toast(`Selamat bertugas, ${roleLabel(role)}`)
   }
 
   return (

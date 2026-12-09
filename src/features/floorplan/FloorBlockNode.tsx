@@ -59,6 +59,7 @@ export default function FloorBlockNode({
 
   return (
     <div
+      data-block-id={block.id}
       role={interactiveDrag ? 'button' : undefined}
       tabIndex={interactiveDrag ? 0 : -1}
       aria-label={`${isArea ? 'Area' : 'Fasilitas'} ${block.label}${isLocked ? ' (Terkunci)' : ''}`}

@@ -31,6 +31,7 @@ import {
   Trash2,
   Unlink2,
   Unlock,
+  UserCheck,
   UserMinus,
   Users,
   Utensils,
@@ -89,8 +90,16 @@ const SHAPE_OPTIONS: { shape: TableShape; label: string; Icon: React.ComponentTy
   { shape: 'long', label: 'Panjang', Icon: RectangleHorizontal },
 ]
 
+export interface PopoverPlacement {
+  left: number
+  top: number
+  width: number
+  maxHeight: number
+}
+
 export default function SelectionToolbar({
   pantauMode,
+  popover,
   seatedTrackingEnabled,
   multiCount,
   selectionLocked,
@@ -117,6 +126,8 @@ export default function SelectionToolbar({
   onStartSeatDrag,
   onPushUndo,
   onEnableSeatedTracking,
+  onQuickCheckIn,
+  onSetSeated,
   onRenameTable,
   onChangeTableShape,
   onChangeTableCapacity,
@@ -136,6 +147,13 @@ export default function SelectionToolbar({
   onClose,
 }: {
   pantauMode: boolean
+  /**
+   * Bila diisi, inspektor tampil sebagai popover kontekstual yang menempel pada
+   * objek terpilih (bukan panel setinggi layar di tepi kanan). Posisi sudah
+   * dijepit ke dalam kanvas oleh pemanggil sehingga objek terpilih tidak
+   * pernah tertutup dan peta tetap terbaca.
+   */
+  popover?: PopoverPlacement | null
   seatedTrackingEnabled: boolean
   multiCount: number
   selectionLocked: boolean
@@ -170,6 +188,10 @@ export default function SelectionToolbar({
   onPushUndo: () => Promise<void>
   /** Mengaktifkan pelacakan duduk saat Usher menandai kursi pertama kali. */
   onEnableSeatedTracking?: () => Promise<void>
+  /** Tandai tamu hadir langsung dari Denah (aksi satu ketukan). */
+  onQuickCheckIn?: (guestId: string, people: number) => Promise<{ ok: boolean; message: string }>
+  /** Tandai status duduk tamu pada kursi terpilih, dengan auto-aktifkan pelacakan. */
+  onSetSeated?: (chairId: string, state: SeatedState) => void
   onRenameTable: (table: SeatTable, name: string) => void
   onChangeTableShape: (table: SeatTable, shape: TableShape) => void
   onChangeTableCapacity: (table: SeatTable, capacity: number) => void
@@ -277,7 +299,16 @@ export default function SelectionToolbar({
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
       aria-label="Inspektor elemen terpilih"
-      className="no-print absolute bottom-14 right-3 top-3 z-30 flex min-h-0 w-80 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-soft"
+      style={
+        popover
+          ? { left: popover.left, top: popover.top, width: popover.width, maxHeight: popover.maxHeight }
+          : undefined
+      }
+      className={
+        popover
+          ? 'no-print animate-pop absolute z-30 flex min-h-0 flex-col overflow-hidden rounded-2xl border border-line bg-surface/98 shadow-soft backdrop-blur-[2px]'
+          : 'no-print absolute bottom-3 right-3 top-3 z-30 flex min-h-0 w-80 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-soft'
+      }
     >
       {/* Header tetap */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-3">
@@ -1264,42 +1295,55 @@ export default function SelectionToolbar({
                           )}
                         </button>
 
+                        {g && !isAbs && onQuickCheckIn && arr === 0 && (
+                          <button
+                            type="button"
+                            title={`Tandai ${fullName(g)} hadir`}
+                            onClick={async (e) => {
+                              e.stopPropagation()
+                              const res = await onQuickCheckIn(g.id, g.peopleInvited)
+                              flashNotice(res.message)
+                            }}
+                            className="flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg bg-primary-bg px-2 text-[10px] font-extrabold text-primary-text"
+                          >
+                            <UserCheck size={12} aria-hidden /> Hadir
+                          </button>
+                        )}
+
                         {g && !isAbs ? (
-                          <div className="inline-flex shrink-0 rounded-lg border border-line bg-subtle p-0.5">
-                            <button
-                              type="button"
-                              aria-pressed={ch.seatedState === 'duduk'}
-                              onClick={() =>
-                                void updateSeatedWithAutoEnable(
-                                  ch.id,
-                                  ch.seatedState === 'duduk' ? 'untracked' : 'duduk',
-                                )
-                              }
-                              className={`rounded-md px-2 py-1 text-[10px] font-extrabold ${
-                                ch.seatedState === 'duduk'
-                                  ? 'bg-primary-text text-white'
-                                  : 'text-mute hover:text-ink'
-                              }`}
-                            >
-                              Duduk
-                            </button>
-                            <button
-                              type="button"
-                              aria-pressed={ch.seatedState === 'sedang_pergi'}
-                              onClick={() =>
-                                void updateSeatedWithAutoEnable(
-                                  ch.id,
-                                  ch.seatedState === 'sedang_pergi' ? 'untracked' : 'sedang_pergi',
-                                )
-                              }
-                              className={`rounded-md px-2 py-1 text-[10px] font-extrabold ${
-                                ch.seatedState === 'sedang_pergi'
-                                  ? 'border border-primary-text bg-surface text-primary-text'
-                                  : 'text-mute hover:text-ink'
-                              }`}
-                            >
-                              Pergi
-                            </button>
+                          <div
+                            className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-subtle p-0.5"
+                            role="group"
+                            aria-label={`Status duduk ${fullName(g)}`}
+                          >
+                            {(
+                              [
+                                { id: 'untracked', label: 'Belum' },
+                                { id: 'duduk', label: 'Duduk' },
+                                { id: 'sedang_pergi', label: 'Pergi' },
+                              ] as { id: SeatedState; label: string }[]
+                            ).map((st) => (
+                              <button
+                                key={st.id}
+                                type="button"
+                                aria-pressed={ch.seatedState === st.id}
+                                // Ketukan ulang tidak membatalkan; pilih "Belum" untuk menghapus.
+                                onClick={() => {
+                                  if (ch.seatedState === st.id) return
+                                  if (onSetSeated) onSetSeated(ch.id, st.id)
+                                  else void updateSeatedWithAutoEnable(ch.id, st.id)
+                                }}
+                                className={`rounded-md px-2 py-1 text-[10px] font-extrabold transition-colors ${
+                                  ch.seatedState === st.id
+                                    ? st.id === 'duduk'
+                                      ? 'bg-primary-text text-white'
+                                      : 'bg-surface text-primary-text shadow-soft'
+                                    : 'text-mute hover:text-ink'
+                                }`}
+                              >
+                                {st.label}
+                              </button>
+                            ))}
                           </div>
                         ) : isAbs ? (
                           <button
@@ -1636,8 +1680,20 @@ export default function SelectionToolbar({
                         />
                       </div>
 
-                      <div className="mt-2 flex flex-wrap gap-1">
+                      <div className="mt-2 flex flex-wrap items-center gap-1">
                         <GuestPills g={selectedChairGuest} />
+                        {chairArrived === 0 && onQuickCheckIn && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await onQuickCheckIn(selectedChairGuest.id, selectedChairGuest.peopleInvited)
+                              flashNotice(res.message)
+                            }}
+                            className="inline-flex min-h-[30px] items-center gap-1 rounded-full bg-primary-bg px-2.5 text-[11px] font-extrabold text-primary-text"
+                          >
+                            <UserCheck size={12} aria-hidden /> Tandai Hadir
+                          </button>
+                        )}
                       </div>
 
                       {/* Navigasi antar kursi dalam 1 rombongan (Hendri #1, #2, #3, #4) */}
@@ -1708,7 +1764,13 @@ export default function SelectionToolbar({
                               key={st.id}
                               type="button"
                               aria-pressed={selectedChair.seatedState === st.id}
-                              onClick={() => void updateSeatedWithAutoEnable(selectedChair.id, st.id)}
+                              disabled={selectedChair.seatedState === st.id}
+                              onClick={() => {
+                                // Pilihan aktif tidak membatalkan dirinya sendiri.
+                                if (selectedChair.seatedState === st.id) return
+                                if (onSetSeated) onSetSeated(selectedChair.id, st.id)
+                                else void updateSeatedWithAutoEnable(selectedChair.id, st.id)
+                              }}
                               className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors ${
                                 selectedChair.seatedState === st.id
                                   ? st.id === 'duduk'

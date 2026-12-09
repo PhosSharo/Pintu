@@ -300,7 +300,7 @@ function AppShell() {
           {activeTab === 'meja' && canDo(role, 'view_meja') && (
             <Tables focusRequest={tableFocus} onFocusHandled={clearTableFocus} />
           )}
-          {activeTab === 'denah' && (
+          {activeTab === 'denah' && canDo(role, 'view_denah') && (
             <FloorPlanScreen
               seatFocusRequest={seatFocusRequest}
               onSeatFocusHandled={() => setSeatFocusRequest(null)}

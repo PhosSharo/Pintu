@@ -23,6 +23,11 @@ export interface AuthSnapshot {
   ready: boolean
   session: Session | null
   claims: SessionClaims
+  /**
+   * Hasil `public.is_lead_usher()` untuk sesi ini. Admin selalu boleh mengubah
+   * tata letak lewat perannya; nilai ini khusus membuka kunci untuk usher.
+   */
+  isLeadUsher: boolean
 }
 
 const ROLE_LABEL: Record<Role, string> = {
@@ -49,7 +54,7 @@ export function readClaims(session: Session | null): SessionClaims {
   }
 }
 
-let snapshot: AuthSnapshot = { ready: false, session: null, claims: readClaims(null) }
+let snapshot: AuthSnapshot = { ready: false, session: null, claims: readClaims(null), isLeadUsher: false }
 const listeners = new Set<() => void>()
 
 function publish(next: AuthSnapshot) {
@@ -59,17 +64,35 @@ function publish(next: AuthSnapshot) {
 
 let started = false
 
+/**
+ * Tanyakan status Usher Utama ke database. Daftar staf tidak terbaca oleh
+ * usher biasa (RLS admin saja), jadi status itu dibaca lewat fungsi yang aman.
+ * Bila jaringan gagal, tata letak tetap terkunci (gagal ke arah aman).
+ */
+async function resolveLeadUsher(session: Session | null): Promise<boolean> {
+  if (!session) return false
+  try {
+    const { data, error } = await getSupabase().rpc('is_lead_usher')
+    if (error) return false
+    return Boolean(data)
+  } catch {
+    return false
+  }
+}
+
+async function publishSession(session: Session | null): Promise<void> {
+  const claims = readClaims(session)
+  const isLeadUsher = await resolveLeadUsher(session)
+  publish({ ready: true, session, claims, isLeadUsher })
+}
+
 /** Mulai mendengarkan perubahan sesi; aman dipanggil berulang. */
 export function startSessionListener(): void {
   if (started) return
   started = true
   const supabase = getSupabase()
-  supabase.auth.getSession().then(({ data }) => {
-    publish({ ready: true, session: data.session, claims: readClaims(data.session) })
-  })
-  supabase.auth.onAuthStateChange((_event, session) => {
-    publish({ ready: true, session, claims: readClaims(session) })
-  })
+  void supabase.auth.getSession().then(({ data }) => void publishSession(data.session))
+  supabase.auth.onAuthStateChange((_event, session) => void publishSession(session))
 }
 
 const subscribe = (cb: () => void) => {
@@ -102,6 +125,11 @@ export function useSession(): ActiveSession | null {
 
 export function useRole(): Role | null {
   return useAuth().claims.role
+}
+
+/** Benar bila sesi ini berhak mengubah tata letak denah (admin atau Usher Utama). */
+export function useIsLeadUsher(): boolean {
+  return useAuth().isLeadUsher
 }
 
 export function canAct(role: Role | null, required: Role): boolean {

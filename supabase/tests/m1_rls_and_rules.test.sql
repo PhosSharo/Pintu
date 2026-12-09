@@ -295,7 +295,7 @@ select throws_ok(
 
 select throws_ok(
   $$ delete from public.guest_categories
-     where event_id = 'a0000000-0000-4000-8000-0000000000e1' and name = 'VIP' $$,
+     where event_id = 'a0000000-0000-4000-8000-0000000000e1' and name = 'Pihak Wanita' $$,
   'P0001',
   null,
   'Kategori yang masih dipakai tamu tidak boleh dihapus'
