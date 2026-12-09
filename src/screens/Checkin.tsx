@@ -38,11 +38,13 @@ import {
   useEventSnapshot,
   useFloorBlocks,
   useGuests,
+  useRooms,
   useTables,
   useTiers,
   type Guest,
 } from '../data/repository'
-import { createWalkIn, seatGuestAtTable } from '../data/actions'
+import { createWalkIn, seatGuestAtLooseChairs, seatGuestAtTable, seatGuestOnChair } from '../data/actions'
+import { getChairFreeSlotCount } from '../data/geometry'
 import { useCan } from '../lib/permissions'
 import { computeStats, computeTableLoads, fullName, matchesQuery } from '../lib/guests'
 import { formatTime, relativeTime } from '../lib/format'
@@ -93,6 +95,14 @@ export default function Checkin({
   const [walkIn, setWalkIn] = useState<string | null>(null)
   const [inlineFeedback, setInlineFeedback] = useState<{ text: string; undo?: () => Promise<void> } | null>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
+  /** Setelah staf mengetuk kosong / kartu aktif lagi, jangan paksa pilih satu-satunya hasil cari. */
+  const [selectionDismissed, setSelectionDismissed] = useState(false)
+
+  const clearGuestSelection = useCallback(() => {
+    setSelectedId(null)
+    setSelectionDismissed(true)
+    setWalkIn(null)
+  }, [])
 
   const flashInline = (text: string, undo?: () => Promise<void>) => setInlineFeedback({ text, undo })
 
@@ -104,6 +114,11 @@ export default function Checkin({
   }, [areaFilterRequest, onClearAreaFilter])
 
   const deferredQuery = useDeferredValue(query)
+
+  useEffect(() => {
+    setSelectionDismissed(false)
+  }, [deferredQuery, categoryFilter, statusFilter, areaFilter])
+
   const stats = useMemo(() => computeStats(guests, arrivals), [guests, arrivals])
   const loads = useMemo(() => computeTableLoads(tables, guests), [tables, guests])
   const tableName = useMemo(() => new Map(tables.map((t) => [t.id, t.name])), [tables])
@@ -138,7 +153,8 @@ export default function Checkin({
     return out
   }, [guests, deferredQuery, categoryFilter, statusFilter, areaFilter, stats, lastArrivedAt])
 
-  const soleMatch = query.trim() && deferredQuery === query && list.length === 1 ? list[0] : null
+  const soleMatch =
+    !selectionDismissed && query.trim() && deferredQuery === query && list.length === 1 ? list[0] : null
   const selected = (selectedId ? guestById.get(selectedId) : undefined) ?? soleMatch ?? null
   const selectedArrived =
     selected && selected.attendanceStatus !== 'tidak_hadir' ? (stats.arrivedByGuest.get(selected.id) ?? 0) : 0
@@ -324,11 +340,12 @@ export default function Checkin({
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto pr-0.5 md:landscape:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] md:landscape:overflow-hidden md:landscape:pr-0 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:overflow-hidden lg:pr-0">
           {/* Kiri: pencarian, walk-in, dan daftar tamu */}
           <section
-            className="card flex min-h-[22rem] max-h-[56dvh] flex-col gap-2.5 p-3.5 md:landscape:min-h-0 md:landscape:max-h-none lg:min-h-0 lg:max-h-none"
+            className="card flex max-md:min-h-0 max-md:max-h-[44dvh] flex-col gap-2 p-3 md:landscape:min-h-0 md:landscape:max-h-none md:landscape:gap-2.5 md:landscape:p-3.5 lg:min-h-0 lg:max-h-none"
             aria-label="Cari tamu"
           >
               <div className="flex min-w-0 items-center gap-2">
                 <SearchBar
+                  compact
                   className="min-w-0 flex-1"
                   inputRef={searchRef}
                   value={query}
@@ -337,7 +354,10 @@ export default function Checkin({
                     setSelectedId(null)
                   }}
                   onEnter={() => {
-                    if (list[0]) setSelectedId(list[0].id)
+                    if (list[0]) {
+                      setSelectionDismissed(false)
+                      setSelectedId(list[0].id)
+                    }
                   }}
                   placeholder="Cari nama, tipe, kategori, meja…"
                 />
@@ -345,7 +365,7 @@ export default function Checkin({
                   type="button"
                   onClick={() => setFiltersOpen((o) => !o)}
                   aria-expanded={filtersOpen}
-                  className={`btn-soft !min-h-[46px] shrink-0 !px-3 text-sm ${filtersActive ? '!border-primary-solid/50 !bg-primary-bg !text-primary-text' : ''}`}
+                  className={`btn-soft !min-h-[42px] shrink-0 !px-2.5 text-sm md:landscape:!min-h-[46px] md:landscape:!px-3 ${filtersActive ? '!border-primary-solid/50 !bg-primary-bg !text-primary-text' : ''}`}
                   title="Filter kategori dan status"
                 >
                   {filtersOpen ? <ChevronUp size={18} aria-hidden /> : <ChevronDown size={18} aria-hidden />}
@@ -354,7 +374,7 @@ export default function Checkin({
                 {canCheckIn && (
                   <button
                     type="button"
-                    className="btn-tint !min-h-[46px] shrink-0 !px-3 text-sm"
+                    className="btn-tint !min-h-[42px] shrink-0 !px-2.5 text-sm md:landscape:!min-h-[46px] md:landscape:!px-3"
                     onClick={() => setWalkIn(query.trim())}
                     title="Tamu walk-in"
                   >
@@ -412,7 +432,13 @@ export default function Checkin({
                 </div>
               )}
 
-              <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pt-1 [overscroll-behavior:contain] [scroll-padding-top:0.5rem] max-md:max-h-[17.75rem] md:landscape:max-h-none">
+              <div
+                className="min-h-0 flex-1 space-y-1 overflow-y-auto pt-0.5 pr-2.5 [overscroll-behavior:contain] [scroll-padding-top:0.35rem] max-md:max-h-[13.75rem] md:landscape:max-h-none md:landscape:pr-1.5"
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest('[data-guest-card]')) return
+                  clearGuestSelection()
+                }}
+              >
                 {list.map((g) => {
                   const isAbsent = g.attendanceStatus === 'tidak_hadir'
                   const a = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
@@ -422,12 +448,18 @@ export default function Checkin({
                     <button
                       key={g.id}
                       type="button"
+                      data-guest-card
                       onClick={() => {
+                        if (active) {
+                          clearGuestSelection()
+                          return
+                        }
+                        setSelectionDismissed(false)
                         setWalkIn(null)
                         setSelectedId(g.id)
                       }}
                       aria-pressed={active}
-                      className={`cv-row flex min-h-[76px] w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-[transform,background-color,border-color,box-shadow] duration-150 active:scale-[0.99] ${
+                      className={`cv-row flex min-h-[64px] w-full items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-[transform,background-color,border-color,box-shadow] duration-150 active:scale-[0.99] md:landscape:min-h-[72px] md:landscape:gap-2.5 md:landscape:px-3 md:landscape:py-2.5 ${
                         active
                           ? 'border-primary-solid bg-subtle shadow-[inset_0_0_0_2px_var(--color-primary-solid)]'
                           : isAbsent
@@ -436,9 +468,17 @@ export default function Checkin({
                       }`}
                     >
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-base font-semibold" title={fullName(g)}>
-                          {fullName(g)}
-                        </p>
+                        <div className="flex min-w-0 items-center gap-2">
+                          <p className="min-w-0 flex-1 truncate text-[15px] font-semibold leading-snug md:landscape:text-base" title={fullName(g)}>
+                            {fullName(g)}
+                          </p>
+                          <TierBadge
+                            className="shrink-0"
+                            name={g.tier}
+                            color={g.tierColor}
+                            priority={g.tierIsPriority}
+                          />
+                        </div>
                         <CheckinGuestMeta g={g} tableName={tb} />
                       </div>
                       <CheckinStatusColumn
@@ -532,7 +572,7 @@ export default function Checkin({
                       .sort((a, b) => b.arrivedAt.localeCompare(a.arrivedAt))}
                     onCheckIn={() => void doCheckIn(selected, count)}
                     onReset={() => {
-                      setSelectedId(null)
+                      clearGuestSelection()
                       setQuery('')
                       searchRef.current?.focus()
                     }}
@@ -672,9 +712,10 @@ function CheckinStats({
 }
 
 function CheckinGuestMeta({ g, tableName }: { g: Guest; tableName?: string }) {
+  const hasMeta = Boolean(g.category || tableName || (!g.tableId && g.chairIds.length > 0))
+  if (!hasMeta) return null
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-1.5">
-      <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
+    <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
       {g.category && (
         <CategoryBadge
           name={g.category}
@@ -688,7 +729,6 @@ function CheckinGuestMeta({ g, tableName }: { g: Guest; tableName?: string }) {
           <SeatIcon size={13} /> Kursi lepas
         </span>
       )}
-      {g.isWalkIn && <MetaText className="text-ink">Walk-in</MetaText>}
     </div>
   )
 }
@@ -705,17 +745,20 @@ function CheckinStatusColumn({
   const isAbsent = g.attendanceStatus === 'tidak_hadir'
   const status = isAbsent ? 'tidak_hadir' : arrived > 0 ? 'hadir' : 'belum_hadir'
   return (
-    <div className="flex shrink-0 flex-col items-end gap-0.5">
-      <div className="flex items-center gap-1.5">
+    <div className="flex shrink-0 flex-col items-end gap-0.5 pl-1">
+      <div className="flex items-center gap-3">
         {status === 'hadir' && arrivedAt && (
-          <span className="text-[11px] font-semibold tabular-nums text-mute">{relativeTime(arrivedAt)}</span>
+          <span className="text-[10px] font-normal tabular-nums text-mute/75">{relativeTime(arrivedAt)}</span>
         )}
         <AttendanceBadge status={status} arrived={arrived} invited={g.peopleInvited} />
       </div>
       {!isAbsent && (
-        <span className="text-xs font-semibold text-mute tabular-nums">
-          {arrived > 0 ? `${arrived}/${g.peopleInvited} hadir` : `${g.peopleInvited} orang`}
-        </span>
+        <div className="flex items-center gap-2.5">
+          {g.isWalkIn && <MetaText className="text-ink">Walk-in</MetaText>}
+          <span className="text-xs font-semibold text-mute tabular-nums">
+            {arrived > 0 ? `${arrived}/${g.peopleInvited} hadir` : `${g.peopleInvited} orang`}
+          </span>
+        </div>
       )}
     </div>
   )
