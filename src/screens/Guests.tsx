@@ -45,6 +45,7 @@ import {
   SearchBar,
   SelectDropdown,
   StatusPill,
+  useToast,
 } from '../components/ui'
 import GuestForm from '../components/GuestForm'
 
@@ -92,11 +93,10 @@ export default function Guests({
   const [editing, setEditing] = useState<Guest | 'new' | null>(null)
   const [importing, setImporting] = useState(false)
   const [confirmAction, setConfirmAction] = useState<{ guestId: string; type: GuestConfirmKind } | null>(null)
-  const [inlineNotice, setInlineNotice] = useState<string | null>(null)
+  const toast = useToast()
 
   const flashNotice = (msg: string) => {
-    setInlineNotice(msg)
-    window.setTimeout(() => setInlineNotice((cur) => (cur === msg ? null : cur)), 3200)
+    toast(msg)
   }
 
   useEffect(() => {
@@ -211,23 +211,18 @@ export default function Guests({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-baseline gap-2.5">
-          <h2 className="font-display text-xl font-semibold leading-tight text-ink">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5">
+        <div className="min-w-0">
+          <h2 className="whitespace-nowrap font-display text-xl font-semibold leading-tight text-ink">
             {isUsherView ? 'Tamu & tempat duduk' : 'Daftar tamu'}
           </h2>
-          <p className="text-sm font-medium text-mute tabular-nums">
+          <p className="mt-0.5 whitespace-nowrap text-sm font-medium text-mute tabular-nums">
             {list.length} undangan · {people} orang
-            {list.length !== guests.length && ` (dari ${guests.length})`}
+            {list.length !== guests.length ? ` (dari ${guests.length})` : ''}
           </p>
-          {inlineNotice && (
-            <span role="status" aria-live="polite" className="rounded-full bg-primary-bg px-3 py-0.5 text-xs font-bold text-primary-text">
-              {inlineNotice}
-            </span>
-          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           {canSeatedTracking && eventId && (
             <>
               <button
@@ -236,20 +231,24 @@ export default function Guests({
                 aria-checked={seatedTrackingEnabled}
                 onClick={() => void updateEvent(eventId, { seatedTrackingEnabled: !seatedTrackingEnabled })}
                 title="Pelacakan status duduk di kursi"
-                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
+                className={`inline-flex min-h-[44px] min-w-[12.25rem] items-center justify-between gap-2 whitespace-nowrap rounded-xl border px-3 text-xs font-bold tabular-nums transition-colors ${
                   seatedTrackingEnabled
                     ? 'border-primary-solid bg-primary-bg text-primary-text'
                     : 'border-line bg-surface text-mute hover:text-ink'
                 }`}
               >
-                <Armchair size={14} aria-hidden />
-                {seatedTrackingEnabled
-                  ? `Duduk ${seatedStats.seatedCount}/${seatedStats.arrivedPeople}`
-                  : 'Pelacakan duduk mati'}
+                <span className="inline-flex items-center gap-1.5">
+                  <Armchair size={14} className="shrink-0" aria-hidden />
+                  <span>Pelacakan duduk</span>
+                </span>
+                <span className="inline-block min-w-[5.5ch] text-right tabular-nums">
+                  {seatedTrackingEnabled ? `${seatedStats.seatedCount}/${seatedStats.arrivedPeople}` : 'Mati'}
+                </span>
               </button>
-              {seatedTrackingEnabled && seatedStats.arrivedPeople > seatedStats.seatedCount && (
+              {seatedTrackingEnabled && (
                 <button
                   type="button"
+                  disabled={seatedStats.arrivedPeople <= seatedStats.seatedCount}
                   onClick={async () => {
                     let updated = 0
                     for (const g of guests) {
@@ -262,9 +261,9 @@ export default function Guests({
                     }
                     flashNotice(`${updated} undangan ditandai sudah duduk`)
                   }}
-                  className="btn-tint !min-h-[44px] !px-3 text-xs"
+                  className="btn-tint !min-h-[44px] whitespace-nowrap !px-3 text-xs"
                 >
-                  <CheckCheck size={14} aria-hidden /> Tandai semua sudah duduk
+                  <CheckCheck size={14} className="shrink-0" aria-hidden /> Tandai semua sudah duduk
                 </button>
               )}
             </>

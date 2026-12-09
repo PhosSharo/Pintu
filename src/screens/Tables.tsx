@@ -12,12 +12,11 @@ import {
   Crown,
   GripVertical,
   Layers,
-  LayoutGrid,
-  List,
   MoveRight,
   Pencil,
   Plus,
   RectangleHorizontal,
+  SlidersHorizontal,
   Trash2,
   UserCheck,
   UserMinus,
@@ -68,12 +67,10 @@ import {
 } from '../components/ui'
 import { AttendanceBadge, CategoryBadge, MetaText } from '../components/badges'
 import { SeatedToggle } from '../features/overview/TableRowControls'
-import WideBoardView from '../features/overview/WideBoardView'
 import { SeatIcon } from '../icons'
 
 type TableCapacityFilter = 'all' | 'available' | 'full_or_over' | 'empty'
-type SeatedFilter = 'all' | 'belum_duduk' | 'pergi'
-type MejaView = 'detail' | 'papan'
+type SeatedFilter = 'all' | 'sudah_duduk' | 'belum_duduk' | 'pergi'
 
 const LOOSE_TARGET_ID = '__loose_chairs__'
 
@@ -110,8 +107,10 @@ export default function Tables({
   const [tableCapFilter, setTableCapFilter] = useState<TableCapacityFilter>('all')
   const [roomFilter, setRoomFilter] = useState<string>('all')
 
-  const [view, setView] = useState<MejaView>('detail')
   const [seatedFilter, setSeatedFilter] = useState<SeatedFilter>('all')
+  const [portraitSection, setPortraitSection] = useState<'meja' | 'belum'>('meja')
+  const [portraitShowAll, setPortraitShowAll] = useState(false)
+  const [portraitFiltersOpen, setPortraitFiltersOpen] = useState(false)
   const [activeId, setActiveId] = useState<string | null>(null)
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set())
   const [editing, setEditing] = useState<SeatTable | 'new' | null>(null)
@@ -166,6 +165,8 @@ export default function Tables({
     if (!focusRequest) return
     const tid = focusRequest.tableId
     setActiveId(tid)
+    setPortraitSection('meja')
+    setPortraitShowAll(false)
     if (tid) {
       setTableQuery('')
       setTableCapFilter('all')
@@ -362,6 +363,7 @@ export default function Tables({
     // Red (tidak hadir) tidak pernah dianggap "pergi" — ia sinyalnya sendiri.
     if (g.attendanceStatus === 'tidak_hadir') return false
     const st = seatedByGuest.get(g.id) ?? 'untracked'
+    if (seatedFilter === 'sudah_duduk') return st === 'duduk'
     if (seatedFilter === 'belum_duduk') return st !== 'duduk' && st !== 'sedang_pergi'
     return st === 'sedang_pergi'
   }
@@ -394,37 +396,18 @@ export default function Tables({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loads, deferredTableQuery, roomFilter, tableCapFilter, roomNameById, seatedFilter, seatedByGuest])
 
-  /** Kelompok tamu per meja (untuk Papan Luas) — dihitung sekali, bukan per kartu. */
-  const guestsByTable = useMemo(() => {
-    const map = new Map<string, Guest[]>()
-    for (const g of guests) {
-      if (!g.tableId) continue
-      const list = map.get(g.tableId)
-      if (list) list.push(g)
-      else map.set(g.tableId, [g])
-    }
-    return map
-  }, [guests])
+  const portraitSelectedId = useMemo(() => {
+    if (activeId === LOOSE_TARGET_ID && looseSummary.showCard) return LOOSE_TARGET_ID
+    if (activeId && filteredLoads.some((l) => l.table.id === activeId)) return activeId
+    if (filteredLoads.length > 0) return filteredLoads[0].table.id
+    if (looseSummary.showCard) return LOOSE_TARGET_ID
+    return null
+  }, [activeId, filteredLoads, looseSummary.showCard])
 
-  /** Ringkasan unit kursi per meja (total/terisi/kosong) tanpa memindai ulang per kartu. */
-  const seatsByTable = useMemo(() => {
-    const map = new Map<string, { totalUnits: number; occupiedUnits: number; freeUnits: number }>()
-    for (const t of tables) {
-      let totalUnits = 0
-      let occupiedUnits = 0
-      let freeUnits = 0
-      for (const c of chairs) {
-        if (c.tableId !== t.id) continue
-        const slots = getChairSlots(c)
-        totalUnits += slots.length
-        const occ = slots.filter((sl) => Boolean(sl.guestId)).length
-        occupiedUnits += occ
-        freeUnits += slots.length - occ
-      }
-      map.set(t.id, { totalUnits, occupiedUnits, freeUnits })
-    }
-    return map
-  }, [tables, chairs])
+  const portraitSelectedTable = useMemo(
+    () => filteredLoads.find((l) => l.table.id === portraitSelectedId) ?? null,
+    [filteredLoads, portraitSelectedId],
+  )
 
   const allCollapsed = useMemo(() => {
     const ids = [
@@ -518,89 +501,63 @@ export default function Tables({
     [rooms],
   )
 
-  // Boolean dihitung sebelum percabangan agar TypeScript tidak menyempitkan
-  // `view` menjadi 'detail' pada sisa fungsi (kita butuh tombol pindah tampilan).
-  const isBoard = view === 'papan'
-  if (isBoard) {
-    return (
-      <div className="flex h-full min-h-0 flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="min-w-0">
-            <h2 className="font-display text-2xl font-semibold text-ink">Papan Luas</h2>
-            <p className="text-sm font-medium text-mute">
-              Seluruh ballroom dalam satu layar. Ketuk ikon status untuk mengubah keadaan duduk.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <SearchBar
-              compact
-              className="w-[min(18rem,55vw)]"
-              value={tableQuery}
-              onChange={setTableQuery}
-              placeholder="Cari meja atau nama tamu…"
-            />
-            <button
-              type="button"
-              onClick={() => setView('detail')}
-              className="btn-soft !min-h-[42px] !px-3.5 text-sm"
-            >
-              <List size={16} aria-hidden /> Kembali ke Detail
-            </button>
-            <button
-              type="button"
-              className="btn-primary !min-h-[42px] !px-4 text-sm"
-              onClick={() => setEditing('new')}
-            >
-              <Plus size={18} aria-hidden /> Tambah Meja
-            </button>
-          </div>
-        </div>
-        {inlineNotice && (
-          <span className="inline-flex w-fit items-center gap-2 rounded-full bg-primary-bg px-3 py-1 text-xs font-bold text-primary-text">
-            {inlineNotice.text}
-          </span>
-        )}
-        {editing !== null && (
-          <TableFormModal
-            key={editing === 'new' ? 'new' : editing.id}
-            table={editing === 'new' ? undefined : editing}
-            rooms={rooms}
-            defaultRoomId={roomFilter !== 'all' ? roomFilter : (rooms[0]?.id ?? DEFAULT_ROOM_ID)}
-            onClose={() => setEditing(null)}
-            onSaved={(msg) => {
-              setEditing(null)
-              flashNotice(msg)
-            }}
-          />
-        )}
-        <WideBoardView
-          tables={tables}
-          rooms={rooms}
-          guestsByTable={guestsByTable}
-          seatsByTable={seatsByTable}
-          arrivedByGuest={arrivedByGuest}
-          query={deferredTableQuery}
-          onSetGuestSeated={(guestId, next) => void setGuestSeated(guestId, next)}
-          onOpenTable={(tableId) => {
-            setActiveId(tableId)
-            setView('detail')
-          }}
-        />
-      </div>
-    )
-  }
-
   return (
     <div
-      className={`grid h-full min-h-0 gap-4 overflow-y-auto pr-0.5 md:landscape:overflow-hidden md:landscape:pr-0 lg:overflow-hidden lg:pr-0 ${
+      className={`flex h-full min-h-0 flex-col gap-2.5 overflow-hidden md:landscape:grid md:landscape:gap-4 lg:grid lg:gap-4 ${
         active || isLooseActive
-          ? 'grid-cols-1 md:landscape:grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)] lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)]'
-          : 'grid-cols-1 md:landscape:grid-cols-[minmax(0,0.92fr)_minmax(0,1.15fr)] lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.15fr)]'
+          ? 'md:landscape:grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)] lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)]'
+          : 'md:landscape:grid-cols-[minmax(0,0.92fr)_minmax(0,1.15fr)] lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.15fr)]'
       }`}
     >
+      {/* Navigasi Potret: pisahkan Daftar Meja & Kursi vs Belum Dapat Kursi tanpa gulir panjang */}
+      <div
+        className="grid shrink-0 grid-cols-2 gap-1.5 rounded-2xl border border-line bg-surface p-1 shadow-soft md:landscape:hidden lg:hidden"
+        role="tablist"
+        aria-label="Navigasi tampilan meja"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={portraitSection === 'meja'}
+          onClick={() => setPortraitSection('meja')}
+          className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-colors ${
+            portraitSection === 'meja' ? 'bg-primary-solid text-white' : 'text-mute hover:text-ink'
+          }`}
+        >
+          <span className="truncate">Daftar Meja & Kursi</span>
+          <span
+            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
+              portraitSection === 'meja' ? 'bg-white/20 text-white' : 'bg-subtle text-ink'
+            }`}
+          >
+            {filteredLoads.length}
+          </span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={portraitSection === 'belum'}
+          onClick={() => setPortraitSection('belum')}
+          className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-colors ${
+            portraitSection === 'belum' ? 'bg-primary-solid text-white' : 'text-mute hover:text-ink'
+          }`}
+        >
+          <span className="truncate">Belum Dapat Kursi</span>
+          <span
+            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
+              portraitSection === 'belum' ? 'bg-white/20 text-white' : 'bg-subtle text-ink'
+            }`}
+          >
+            {unassigned.length}
+          </span>
+        </button>
+      </div>
+
       {/* Kiri: Tamu belum dapat kursi */}
       <section
-        className="card flex min-h-[20rem] max-h-[54dvh] min-w-0 flex-col gap-3 p-4 md:landscape:min-h-0 md:landscape:max-h-none lg:min-h-0 lg:max-h-none"
+        className={`card min-w-0 flex-col gap-3 p-4 md:landscape:flex md:landscape:min-h-0 lg:flex lg:min-h-0 ${
+          portraitSection === 'belum' ? 'flex min-h-0 flex-1' : 'hidden'
+        }`}
         aria-label="Tamu belum dapat kursi"
       >
         <div className="flex items-baseline justify-between gap-2">
@@ -610,7 +567,34 @@ export default function Tables({
               {unassigned.length} undangan · {unassignedPeople} orang
             </p>
           </div>
+          {(active || isLooseActive) && (
+            <button
+              type="button"
+              onClick={() => setPortraitSection('meja')}
+              className="btn-soft !min-h-[38px] shrink-0 !px-3 text-xs md:landscape:hidden lg:hidden"
+            >
+              Lihat Kursi
+            </button>
+          )}
         </div>
+
+        {(active || isLooseActive) && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-primary-solid/50 bg-primary-bg px-3 py-2 text-xs font-semibold text-primary-text md:landscape:hidden lg:hidden">
+            <span className="min-w-0 truncate">
+              Ketuk tamu untuk masuk ke{' '}
+              <strong className="font-bold">
+                {isLooseActive ? 'Kursi Tanpa Meja' : active?.table.name}
+              </strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => setActiveId(null)}
+              className="shrink-0 rounded-lg bg-surface px-2 py-1 text-[11px] font-bold text-ink"
+            >
+              Batal
+            </button>
+          </div>
+        )}
 
         <SearchBar compact value={guestQuery} onChange={setGuestQuery} placeholder="Cari tamu belum duduk…" />
         <SelectDropdown
@@ -666,15 +650,17 @@ export default function Tables({
 
       {/* Kanan: Pencarian & Daftar Meja */}
       <section
-        className="flex min-h-[24rem] min-w-0 flex-col gap-3 md:landscape:min-h-0 lg:min-h-0"
+        className={`min-w-0 flex-col gap-2.5 md:landscape:flex md:landscape:min-h-0 md:landscape:gap-3 lg:flex lg:min-h-0 lg:gap-3 ${
+          portraitSection === 'meja' ? 'flex min-h-0 flex-1' : 'hidden'
+        }`}
         aria-label="Daftar meja"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-baseline gap-2.5">
-            <h2 className="font-display text-2xl font-semibold text-ink">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
+            <h2 className="font-display text-xl font-semibold text-ink sm:text-2xl">
               Daftar Meja{' '}
               {tables.length > 0 && (
-                <span className="text-base font-normal text-mute tabular-nums">
+                <span className="text-sm font-normal text-mute tabular-nums sm:text-base">
                   ({filteredLoads.length}
                   {filteredLoads.length !== tables.length ? ` dari ${tables.length}` : ''})
                 </span>
@@ -700,9 +686,15 @@ export default function Tables({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {(tables.length > 0 || looseSummary.showCard) && (
-              <button type="button" className="btn-soft !min-h-[42px] !px-3.5 text-sm" onClick={toggleAllCollapsed}>
+              <button
+                type="button"
+                className={`btn-soft !min-h-[42px] !px-3.5 text-sm ${
+                  portraitShowAll ? '' : 'hidden md:landscape:inline-flex lg:inline-flex'
+                }`}
+                onClick={toggleAllCollapsed}
+              >
                 {allCollapsed ? (
                   <>
                     <ChevronsUpDown size={17} aria-hidden /> Buka Semua
@@ -714,7 +706,7 @@ export default function Tables({
                 )}
               </button>
             )}
-            
+
             <button
               type="button"
               className="btn-primary !min-h-[42px] !px-4 text-sm"
@@ -725,44 +717,34 @@ export default function Tables({
           </div>
         </div>
 
-        {/* Bilah Pencarian, Penyaring & Pilihan Tampilan */}
-        <div className="card space-y-2.5 p-3">
-          <div className="flex flex-wrap items-center gap-2">
+        {/* Bilah Pencarian & Penyaring */}
+        <div className="card shrink-0 space-y-2 p-2.5 md:landscape:space-y-2.5 md:landscape:p-3 lg:space-y-2.5 lg:p-3">
+          <div className="flex items-center gap-2">
             <SearchBar
               compact
-              className="min-w-[8rem] flex-1"
+              className="min-w-0 flex-1"
               value={tableQuery}
               onChange={setTableQuery}
               placeholder="Cari meja, area, atau nama tamu…"
             />
-            <div
-              className="inline-flex shrink-0 items-center gap-0.5 rounded-xl bg-subtle p-0.5"
-              role="group"
-              aria-label="Tampilan daftar meja"
+            <button
+              type="button"
+              aria-expanded={portraitFiltersOpen}
+              onClick={() => setPortraitFiltersOpen((v) => !v)}
+              className={`inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors md:landscape:hidden lg:hidden ${
+                portraitFiltersOpen || tableCapFilter !== 'all' || roomFilter !== 'all'
+                  ? 'border-primary-solid bg-primary-bg text-primary-text'
+                  : 'border-line bg-surface text-ink hover:bg-subtle'
+              }`}
             >
-              <button
-                type="button"
-                aria-pressed={!isBoard}
-                onClick={() => setView('detail')}
-                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${
-                  !isBoard ? 'bg-surface text-ink shadow-soft' : 'text-mute hover:text-ink'
-                }`}
-              >
-                <List size={14} aria-hidden /> Detail
-              </button>
-              <button
-                type="button"
-                aria-pressed={isBoard}
-                onClick={() => setView('papan')}
-                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${
-                  isBoard ? 'bg-surface text-ink shadow-soft' : 'text-mute hover:text-ink'
-                }`}
-              >
-                <LayoutGrid size={14} aria-hidden /> Papan Luas
-              </button>
-            </div>
+              <SlidersHorizontal size={14} aria-hidden /> Filter
+            </button>
           </div>
-          <div className={`grid gap-2 ${rooms.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+          <div
+            className={`gap-2 ${rooms.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'} ${
+              portraitFiltersOpen ? 'grid' : 'hidden md:landscape:grid lg:grid'
+            }`}
+          >
             <SelectDropdown<TableCapacityFilter>
               value={tableCapFilter}
               onChange={setTableCapFilter}
@@ -786,6 +768,7 @@ export default function Tables({
             {(
               [
                 { id: 'all', label: 'Semua tamu', Icon: Users },
+                { id: 'sudah_duduk', label: 'Sudah Duduk', Icon: CheckCircle2 },
                 { id: 'belum_duduk', label: 'Belum duduk', Icon: Clock3 },
                 { id: 'pergi', label: 'Pergi', Icon: MoveRight },
               ] as { id: SeatedFilter; label: string; Icon: typeof Users }[]
@@ -795,7 +778,7 @@ export default function Tables({
                 type="button"
                 aria-pressed={seatedFilter === id}
                 onClick={() => setSeatedFilter(id)}
-                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-3 text-[11px] font-bold transition-colors ${
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3 text-[11px] font-bold transition-colors ${
                   seatedFilter === id
                     ? 'border-primary-solid bg-primary-bg text-primary-text'
                     : 'border-line bg-surface text-mute hover:text-ink'
@@ -806,6 +789,114 @@ export default function Tables({
             ))}
           </div>
         </div>
+
+        {/* Potret: Pemilih Daftar Meja horizontal cepat + judul Daftar Kursi */}
+        {(filteredLoads.length > 0 || looseSummary.showCard) && (
+          <div className="shrink-0 space-y-1.5 md:landscape:hidden lg:hidden">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <span className="text-[11px] font-extrabold uppercase tracking-wide text-mute">
+                Pilih Meja
+              </span>
+              <span className="min-w-0 truncate text-xs font-semibold text-primary-text tabular-nums">
+                {portraitShowAll
+                  ? `Daftar Kursi · Semua (${filteredLoads.length})`
+                  : portraitSelectedTable
+                    ? `Daftar Kursi · ${portraitSelectedTable.table.name}`
+                    : looseSummary.showCard && portraitSelectedId === LOOSE_TARGET_ID
+                      ? 'Daftar Kursi · Kursi Tanpa Meja'
+                      : ''}
+              </span>
+            </div>
+            <div
+              className="flex w-full min-w-0 max-w-full gap-2 overflow-x-auto pb-1 [overscroll-behavior-x:contain]"
+              role="tablist"
+              aria-label="Pemilih cepat daftar meja"
+            >
+              {looseSummary.showCard && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!portraitShowAll && portraitSelectedId === LOOSE_TARGET_ID}
+                  onClick={() => {
+                    setPortraitShowAll(false)
+                    setActiveId(LOOSE_TARGET_ID)
+                    setCollapsedIds((prev) => {
+                      if (!prev.has(LOOSE_TARGET_ID)) return prev
+                      const next = new Set(prev)
+                      next.delete(LOOSE_TARGET_ID)
+                      return next
+                    })
+                  }}
+                  className={`inline-flex min-h-[48px] shrink-0 items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-xs font-bold transition-colors ${
+                    !portraitShowAll && portraitSelectedId === LOOSE_TARGET_ID
+                      ? 'border-primary-solid bg-primary-bg text-primary-text ring-2 ring-primary-solid'
+                      : 'border-dashed border-primary-solid/50 bg-surface text-ink hover:bg-subtle'
+                  }`}
+                >
+                  <Armchair size={15} className="shrink-0 text-primary-text" aria-hidden />
+                  <span className="max-w-[9rem] truncate">Kursi Tanpa Meja</span>
+                  <span className="rounded-full bg-canvas px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums text-mute">
+                    {looseSummary.occupiedSeats}/{looseSummary.totalSeats}
+                  </span>
+                </button>
+              )}
+              {filteredLoads.map((l) => {
+                const selectedPortrait = !portraitShowAll && portraitSelectedId === l.table.id
+                return (
+                  <button
+                    key={l.table.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selectedPortrait}
+                    onClick={() => {
+                      setPortraitShowAll(false)
+                      setActiveId(l.table.id)
+                      setCollapsedIds((prev) => {
+                        if (!prev.has(l.table.id)) return prev
+                        const next = new Set(prev)
+                        next.delete(l.table.id)
+                        return next
+                      })
+                    }}
+                    className={`inline-flex min-h-[48px] shrink-0 items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-xs font-bold transition-colors ${
+                      selectedPortrait
+                        ? 'border-primary-solid bg-primary-bg text-primary-text ring-2 ring-primary-solid'
+                        : 'border-line bg-surface text-ink hover:bg-subtle'
+                    }`}
+                  >
+                    <span className="max-w-[9.5rem] truncate">{l.table.name}</span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                        l.remaining < 0
+                          ? 'bg-warn-bg text-warn-text'
+                          : selectedPortrait
+                            ? 'bg-surface text-primary-text'
+                            : 'bg-subtle text-mute'
+                      }`}
+                    >
+                      {l.people}/{l.table.capacity}
+                    </span>
+                  </button>
+                )
+              })}
+              {filteredLoads.length > 1 && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={portraitShowAll}
+                  onClick={() => setPortraitShowAll(true)}
+                  className={`inline-flex min-h-[48px] shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
+                    portraitShowAll
+                      ? 'border-primary-solid bg-primary-solid text-white'
+                      : 'border-line bg-surface text-mute hover:text-ink'
+                  }`}
+                >
+                  Semua ({filteredLoads.length})
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Dialog Modal Tambah / Ubah Meja (dengan pilihan Kursi Biasa / Kursi Panjang) */}
         {editing !== null && (
@@ -824,14 +915,21 @@ export default function Tables({
 
         {isLooseActive ? (
           <div
-            className="flex items-center gap-3 rounded-2xl border-2 border-primary-solid bg-primary-bg px-4 py-2.5 text-primary-text"
+            className="flex shrink-0 items-center gap-2 rounded-2xl border-2 border-primary-solid bg-primary-bg px-3.5 py-2 text-primary-text md:landscape:gap-3 md:landscape:px-4 md:landscape:py-2.5 lg:gap-3 lg:px-4 lg:py-2.5"
             role="status"
           >
             <Armchair size={20} className="shrink-0" aria-hidden />
-            <p className="min-w-0 flex-1 text-sm font-semibold">
-              Mode Pilih: Ketuk tamu di kiri untuk duduk di <span className="font-bold">Kursi Tanpa Meja</span>
+            <p className="min-w-0 flex-1 text-xs font-semibold sm:text-sm">
+              Mode Pilih: <span className="font-bold">Kursi Tanpa Meja</span>
               <span className="ml-1 font-normal tabular-nums">(sisa {looseSummary.freeSeats} dudukan kosong)</span>
             </p>
+            <button
+              type="button"
+              className="btn-primary !min-h-[38px] shrink-0 !px-3 text-xs md:landscape:hidden lg:hidden"
+              onClick={() => setPortraitSection('belum')}
+            >
+              Pilih Tamu
+            </button>
             <button
               type="button"
               className="btn-soft !min-h-[38px] shrink-0 !px-3 text-xs"
@@ -842,14 +940,21 @@ export default function Tables({
           </div>
         ) : active ? (
           <div
-            className="flex items-center gap-3 rounded-2xl border-2 border-primary-solid bg-primary-bg px-4 py-2.5 text-primary-text"
+            className="flex shrink-0 items-center gap-2 rounded-2xl border-2 border-primary-solid bg-primary-bg px-3.5 py-2 text-primary-text md:landscape:gap-3 md:landscape:px-4 md:landscape:py-2.5 lg:gap-3 lg:px-4 lg:py-2.5"
             role="status"
           >
             <CheckCircle2 size={20} className="shrink-0" aria-hidden />
-            <p className="min-w-0 flex-1 text-sm font-semibold">
-              Mode Pilih: Ketuk tamu di kiri untuk masuk ke <span className="font-bold">{active.table.name}</span>
+            <p className="min-w-0 flex-1 text-xs font-semibold sm:text-sm">
+              Mode Pilih: <span className="font-bold">{active.table.name}</span>
               <span className="ml-1 font-normal tabular-nums">(sisa {Math.max(0, active.remaining)} kursi)</span>
             </p>
+            <button
+              type="button"
+              className="btn-primary !min-h-[38px] shrink-0 !px-3 text-xs md:landscape:hidden lg:hidden"
+              onClick={() => setPortraitSection('belum')}
+            >
+              Pilih Tamu
+            </button>
             <button
               type="button"
               className="btn-soft !min-h-[38px] shrink-0 !px-3 text-xs"
@@ -861,16 +966,17 @@ export default function Tables({
         ) : (
           (tables.length > 0 || looseSummary.showCard) &&
           !editing && (
-            <p className="rounded-2xl bg-subtle px-4 py-2.5 text-xs font-medium text-mute">
+            <p className="hidden rounded-2xl bg-subtle px-4 py-2.5 text-xs font-medium text-mute md:landscape:block lg:block">
               Ketuk kartu meja atau Kursi Tanpa Meja untuk mengaktifkan penempatan 1-ketukan dari daftar tamu di sebelah kiri.
             </p>
           )
         )}
 
-        {/* Daftar Kelompok Kursi Tanpa Meja + Kartu Meja */}
+        {/* Daftar Kelompok Kursi Tanpa Meja + Kartu Meja / Daftar Kursi */}
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden pr-0.5 pb-2 [overscroll-behavior:contain]">
           {looseSummary.showCard && (() => {
             const isCollapsed = collapsedIds.has(LOOSE_TARGET_ID) && !tableQuery.trim()
+            const hiddenInPortrait = !portraitShowAll && portraitSelectedId !== LOOSE_TARGET_ID
             const loosePct =
               looseSummary.totalSeats > 0
                 ? Math.min(1, looseSummary.occupiedSeats / looseSummary.totalSeats)
@@ -878,6 +984,8 @@ export default function Tables({
             return (
               <div
                 className={`overflow-hidden rounded-2xl border-2 border-dashed transition-colors ${
+                  hiddenInPortrait ? 'hidden md:landscape:block lg:block' : ''
+                } ${
                   isLooseActive
                     ? 'border-primary-solid bg-primary-bg/20 ring-2 ring-primary-solid'
                     : 'border-primary-solid/45 bg-canvas/90'
@@ -1110,7 +1218,7 @@ export default function Tables({
           })()}
 
           {looseSummary.showCard && filteredLoads.length > 0 && (
-            <div className="flex items-center gap-2 pt-1">
+            <div className={`items-center gap-2 pt-1 ${portraitShowAll ? 'flex' : 'hidden md:landscape:flex lg:flex'}`}>
               <span className="text-[11px] font-extrabold text-mute">
                 Daftar Meja ({filteredLoads.length})
               </span>
@@ -1120,6 +1228,7 @@ export default function Tables({
           {filteredLoads.map((l) => {
             const isActive = l.table.id === activeId
             const isCollapsed = collapsedIds.has(l.table.id) && !tableQuery.trim()
+            const hiddenInPortrait = !portraitShowAll && portraitSelectedId !== l.table.id
             const rName = rooms.length > 1 ? roomNameById.get(l.table.roomId || DEFAULT_ROOM_ID) : undefined
             const isConfirmingDelete = confirmDeleteTableId === l.table.id
 
@@ -1132,6 +1241,8 @@ export default function Tables({
                 }}
                 data-meja-table={l.table.id}
                 className={`card overflow-hidden transition-colors ${
+                  hiddenInPortrait ? 'hidden md:landscape:block lg:block' : ''
+                } ${
                   isActive
                     ? 'border-primary-solid bg-subtle ring-2 ring-primary-solid'
                     : dragging?.targetTableId === l.table.id

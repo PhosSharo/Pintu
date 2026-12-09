@@ -146,7 +146,7 @@ export default function Checkin({
     selected && selected.attendanceStatus !== 'tidak_hadir' ? (stats.arrivedByGuest.get(selected.id) ?? 0) : 0
 
   const countKey = selected ? `${selected.id}:${selectedArrived}` : ''
-  const defaultCount = selected ? Math.max(1, selected.peopleInvited - selectedArrived) : 1
+  const defaultCount = selected ? Math.max(0, selected.peopleInvited - selectedArrived) : 1
   const count = override?.key === countKey ? override.n : defaultCount
   const setCount = (n: number) => setOverride({ key: countKey, n })
 
@@ -162,6 +162,7 @@ export default function Checkin({
 
   const doCheckIn = useCallback(
     async (guest: Guest, people: number) => {
+      if (people < 1) return { ok: false as const }
       if (isStale) {
         flashInline('Tidak ada koneksi. Sambungkan tablet sebelum mencatat kehadiran.')
         return { ok: false as const }
@@ -865,35 +866,47 @@ function GreetingScreen({
 
               {canCheckIn && !isAbsent && (
                 <div className="space-y-3">
-                  {selected.peopleInvited > 1 && (
+                  {(selected.peopleInvited > 1 || arrived > 0) && (
                     <div>
-                      <p className="mb-1.5 text-sm font-semibold text-ink">Berapa orang hadir?</p>
+                      <p className="mb-1.5 text-sm font-semibold text-ink">
+                        {arrived >= selected.peopleInvited ? 'Tambah berapa orang?' : 'Berapa orang hadir?'}
+                      </p>
                       <div className="flex flex-wrap gap-1.5">
-                        {Array.from({ length: Math.min(12, Math.max(selected.peopleInvited, remaining + count)) }, (_, i) => i + 1).map(
-                          (n) => (
-                            <button
-                              key={n}
-                              type="button"
-                              aria-pressed={count === n}
-                              onClick={() => setCount(n)}
-                              className={`flex h-[52px] min-w-[52px] items-center justify-center rounded-xl border-2 text-lg font-bold tabular-nums transition-[background-color,border-color,transform] active:scale-95 ${
-                                count === n
-                                  ? 'border-primary-solid bg-primary-solid text-white'
-                                  : 'border-line bg-surface text-ink hover:bg-subtle'
-                              }`}
-                            >
-                              {n}
-                            </button>
-                          ),
-                        )}
+                        {Array.from(
+                          {
+                            length: Math.min(
+                              12,
+                              Math.max(selected.peopleInvited, remaining + count, arrived >= selected.peopleInvited ? 6 : 1),
+                            ),
+                          },
+                          (_, i) => i + 1,
+                        ).map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            aria-pressed={count === n}
+                            onClick={() => setCount(count === n && arrived >= selected.peopleInvited ? 0 : n)}
+                            className={`flex h-[52px] min-w-[52px] items-center justify-center rounded-xl border-2 text-lg font-bold tabular-nums transition-[background-color,border-color,transform] active:scale-95 ${
+                              count === n
+                                ? 'border-primary-solid bg-primary-solid text-white'
+                                : 'border-line bg-surface text-ink hover:bg-subtle'
+                            }`}
+                          >
+                            {n}
+                          </button>
+                        ))}
                       </div>
                     </div>
                   )}
                   <button
                     type="button"
                     onClick={onCheckIn}
-                    disabled={disabled}
-                    className="btn-primary min-h-[76px] w-full !text-xl"
+                    disabled={disabled || count < 1}
+                    className={`min-h-[76px] w-full !text-xl ${
+                      count < 1
+                        ? 'btn border border-line bg-[#E6E1DB] text-mute disabled:!opacity-80'
+                        : 'btn-primary'
+                    }`}
                   >
                     <CheckCircle2 size={28} aria-hidden />
                     {arrived > 0 ? 'Tambah Hadir' : 'Tandai Hadir'} ({count} orang)
@@ -1148,12 +1161,16 @@ function GuestPanel({
                 </div>
 
                 <div className="flex items-center gap-3">
-                  <Stepper big value={count} onChange={setCount} label="Jumlah orang hadir" />
+                  <Stepper big min={0} value={count} onChange={setCount} label="Jumlah orang hadir" />
                   <button
                     type="button"
-                    className="btn-primary min-h-[64px] flex-1 !text-lg"
+                    className={`min-h-[64px] flex-1 !text-lg ${
+                      count < 1
+                        ? 'btn border border-line bg-[#E6E1DB] text-mute disabled:!opacity-80'
+                        : 'btn-primary'
+                    }`}
                     onClick={onCheckIn}
-                    disabled={disabled}
+                    disabled={disabled || count < 1}
                   >
                     <CheckCircle2 size={24} aria-hidden /> {complete ? 'Tambah hadir' : 'Tandai hadir'} ({count})
                   </button>
