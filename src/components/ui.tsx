@@ -238,6 +238,7 @@ export function SelectDropdown<T extends string = string>({
   className = '',
   leadingIcon,
   disabled = false,
+  fitTrigger = false,
 }: {
   value: T
   onChange: (next: T) => void
@@ -248,6 +249,7 @@ export function SelectDropdown<T extends string = string>({
   className?: string
   leadingIcon?: ReactNode
   disabled?: boolean
+  fitTrigger?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [flipUp, setFlipUp] = useState(false)
@@ -314,7 +316,9 @@ export function SelectDropdown<T extends string = string>({
           role="listbox"
           aria-label={ariaLabel}
           onWheel={(e) => e.stopPropagation()}
-          className={`animate-pop absolute left-0 right-0 z-50 max-h-[17rem] min-w-[12.5rem] overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-soft [overscroll-behavior:contain] ${
+          className={`animate-pop absolute left-0 right-0 z-50 max-h-[17rem] overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-soft [overscroll-behavior:contain] ${
+            fitTrigger ? 'min-w-full' : 'min-w-[12.5rem]'
+          } ${
             flipUp ? 'bottom-[calc(100%+0.4rem)] origin-bottom' : 'top-[calc(100%+0.4rem)] origin-top'
           }`}
         >

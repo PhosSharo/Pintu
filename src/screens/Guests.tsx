@@ -42,6 +42,7 @@ import {
   EmptyState,
   FilterPills,
   GuestPills,
+  Modal,
   SearchBar,
   SelectDropdown,
   StatusPill,
@@ -93,6 +94,7 @@ export default function Guests({
   const [editing, setEditing] = useState<Guest | 'new' | null>(null)
   const [importing, setImporting] = useState(false)
   const [confirmAction, setConfirmAction] = useState<{ guestId: string; type: GuestConfirmKind } | null>(null)
+  const [confirmSeatAllOpen, setConfirmSeatAllOpen] = useState(false)
   const toast = useToast()
 
   const flashNotice = (msg: string) => {
@@ -245,27 +247,14 @@ export default function Guests({
                   {seatedTrackingEnabled ? `${seatedStats.seatedCount}/${seatedStats.arrivedPeople}` : 'Mati'}
                 </span>
               </button>
-              {seatedTrackingEnabled && (
-                <button
-                  type="button"
-                  disabled={seatedStats.arrivedPeople <= seatedStats.seatedCount}
-                  onClick={async () => {
-                    let updated = 0
-                    for (const g of guests) {
-                      if (g.attendanceStatus === 'tidak_hadir') continue
-                      if ((stats.arrivedByGuest.get(g.id) ?? 0) <= 0 && g.attendanceStatus !== 'hadir') continue
-                      if ((chairsByGuest.get(g.id)?.length ?? 0) === 0) continue
-                      if (getGuestSeatedSummary(g) === 'duduk') continue
-                      await setAllGuestChairsSeated(g, 'duduk')
-                      updated++
-                    }
-                    flashNotice(`${updated} undangan ditandai sudah duduk`)
-                  }}
-                  className="btn-tint !min-h-[44px] whitespace-nowrap !px-3 text-xs"
-                >
-                  <CheckCheck size={14} className="shrink-0" aria-hidden /> Tandai semua sudah duduk
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={!seatedTrackingEnabled || seatedStats.arrivedPeople <= seatedStats.seatedCount}
+                onClick={() => setConfirmSeatAllOpen(true)}
+                className="btn-tint !min-h-[44px] whitespace-nowrap !px-3 text-xs"
+              >
+                <CheckCheck size={14} className="shrink-0" aria-hidden /> Tandai semua sudah duduk
+              </button>
             </>
           )}
           {canEditGuests && (
@@ -702,6 +691,44 @@ export default function Guests({
           <Suspense fallback={null}>
             <CsvImportModal onClose={() => setImporting(false)} onImported={flashNotice} />
           </Suspense>
+        )}
+        {confirmSeatAllOpen && (
+          <Modal title="Tandai Semua Sudah Duduk?" onClose={() => setConfirmSeatAllOpen(false)}>
+            <div className="space-y-4">
+              <p className="text-sm leading-relaxed text-ink">
+                Semua tamu yang sudah tercatat hadir dan sudah memiliki kursi akan ditandai berstatus{' '}
+                <strong>Sudah Duduk</strong>. Tindakan ini mencegah perubahan massal akibat salah ketuk.
+              </p>
+              <div className="flex justify-end gap-2.5 border-t border-line pt-3">
+                <button
+                  type="button"
+                  onClick={() => setConfirmSeatAllOpen(false)}
+                  className="btn-soft !min-h-[42px] !px-4 text-sm"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setConfirmSeatAllOpen(false)
+                    let updated = 0
+                    for (const g of guests) {
+                      if (g.attendanceStatus === 'tidak_hadir') continue
+                      if ((stats.arrivedByGuest.get(g.id) ?? 0) <= 0 && g.attendanceStatus !== 'hadir') continue
+                      if ((chairsByGuest.get(g.id)?.length ?? 0) === 0) continue
+                      if (getGuestSeatedSummary(g) === 'duduk') continue
+                      await setAllGuestChairsSeated(g, 'duduk')
+                      updated++
+                    }
+                    flashNotice(`${updated} undangan ditandai sudah duduk`)
+                  }}
+                  className="btn-primary !min-h-[42px] !px-4 text-sm"
+                >
+                  <CheckCheck size={16} aria-hidden /> Ya, Tandai Semua
+                </button>
+              </div>
+            </div>
+          </Modal>
         )}
       </div>
     </div>

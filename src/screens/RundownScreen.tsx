@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   Clock,
   Copy,
-  FileSpreadsheet,
   MapPin,
   Pencil,
   Play,
@@ -19,6 +18,7 @@ import {
   Trash2,
   UserCheck,
   Users,
+  X,
 } from 'lucide-react'
 import {
   deleteRundownItem,
@@ -244,7 +244,6 @@ export default function RundownScreen() {
   // Mode panel editor kanan (null = tertutup, 'new' = tambah baru, RundownItem = ubah sesi)
   const [editorState, setEditorState] = useState<{ mode: 'new' } | { mode: 'edit'; item: RundownItem } | null>(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
-  const [confirmTemplateReplace, setConfirmTemplateReplace] = useState(false)
   const [confirmResetStatus, setConfirmResetStatus] = useState(false)
 
   useEffect(() => {
@@ -434,7 +433,7 @@ export default function RundownScreen() {
                   Susunan Acara Resepsi (Rundown)
                 </h2>
                 <p className="truncate text-xs text-mute xl:text-sm">
-                  Sinkron untuk Meja Registrasi & Usher · Susun jadwal dari nol atau muat template siap pakai.
+                  Sinkron untuk Meja Registrasi & Usher · Susun jadwal acara resepsi dengan cepat.
                 </p>
               </div>
             ) : stats.berlangsung ? (
@@ -556,7 +555,7 @@ export default function RundownScreen() {
           </div>
         </div>
 
-        {/* Konfirmasi inline tenang (tanpa popup) untuk Reset Status atau Ganti Template */}
+        {/* Konfirmasi inline tenang (tanpa popup) untuk Reset Status */}
         {confirmResetStatus && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warn-text/35 bg-warn-bg px-3.5 py-2.5 text-xs font-semibold text-warn-text">
             <span>Kembalikan seluruh status sesi menjadi Belum Mulai (misalnya seusai gladi bersih)?</span>
@@ -582,43 +581,6 @@ export default function RundownScreen() {
             </div>
           </div>
         )}
-
-        {confirmTemplateReplace && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary-solid/40 bg-primary-bg/45 px-3.5 py-2.5 text-xs font-semibold text-ink">
-            <span>
-              Muat template standar resepsi Indonesia (8 sesi)? Pilih apakah ingin menambahkan ke daftar atau mengganti daftar saat ini.
-            </span>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmTemplateReplace(false)}
-                className="btn-soft !min-h-[36px] !px-3 text-xs"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  setConfirmTemplateReplace(false)
-                  setEditorState({ mode: 'new' })
-                }}
-                className="btn-tint !min-h-[36px] !px-3 text-xs"
-              >
-                Tambahkan Saja
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  setConfirmTemplateReplace(false)
-                  setEditorState({ mode: 'new' })
-                }}
-                className="btn-primary !min-h-[36px] !px-3 text-xs"
-              >
-                Ganti Semua
-              </button>
-            </div>
-          </div>
-        )}
       </section>
 
       {/* ==================== BAR FILTER, PENCARIAN & TOMBOL AKSI ==================== */}
@@ -636,17 +598,6 @@ export default function RundownScreen() {
           />
 
           <div className="flex flex-wrap items-center gap-2">
-            {canManage && stats.total > 0 && (
-              <button
-                type="button"
-                onClick={() => setConfirmTemplateReplace((v) => !v)}
-                title="Muat template susunan acara resepsi"
-                className="btn-soft !min-h-[42px] !px-3.5 text-xs sm:text-sm"
-              >
-                <FileSpreadsheet size={16} aria-hidden /> Template
-              </button>
-            )}
-
             {stats.total > 0 && (
               <button
                 type="button"
@@ -1271,52 +1222,47 @@ function RundownFormModal({
         </div>
 
         {/* Baris 2: Waktu Mulai & Selesai + Chip Durasi Cepat */}
-        <div className="rounded-2xl border border-line bg-canvas/75 p-3">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-            <div>
-              <label className="mb-1 block text-xs font-bold text-ink" htmlFor="rd-start">
-                Waktu Mulai
-              </label>
-              <input
-                id="rd-start"
-                type="time"
-                required
+        <div className="space-y-2.5 rounded-2xl border border-line bg-canvas/75 p-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="min-w-0">
+              <span className="mb-1 block text-xs font-bold text-ink">Waktu Mulai</span>
+              <TimePicker24
+                ariaLabelPrefix="Waktu mulai"
                 value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
-                className="field !min-h-[42px] text-sm font-bold tabular-nums"
+                onChange={setStartTime}
               />
             </div>
-            <div>
-              <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-bold text-ink" htmlFor="rd-end">
-                  Waktu Selesai
-                </label>
+            <div className="min-w-0">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-ink">Waktu Selesai</span>
                 {durationPreview && (
-                  <span className="rounded-full bg-primary-bg px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-primary-text">
+                  <span className="shrink-0 rounded-full bg-primary-bg px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-primary-text">
                     {durationPreview}
                   </span>
                 )}
               </div>
-              <input
-                id="rd-end"
-                type="time"
+              <TimePicker24
+                ariaLabelPrefix="Waktu selesai"
                 value={endTime}
-                onChange={(e) => setEndTime(e.target.value)}
-                className="field !min-h-[42px] text-sm font-bold tabular-nums"
+                fallbackHour={startTime.split(':')[0] || '18'}
+                allowClear
+                onChange={setEndTime}
               />
             </div>
-            <div className="flex flex-wrap items-center gap-1 pb-0.5">
-              {[15, 30, 45, 60].map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => applyDurationMinutes(m)}
-                  className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs font-bold tabular-nums text-ink hover:border-primary-solid hover:bg-primary-bg/50"
-                >
-                  +{m}m
-                </button>
-              ))}
-            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-line/70 pt-2">
+            <span className="mr-1 text-[11px] font-semibold text-mute">Durasi cepat:</span>
+            {[15, 30, 45, 60].map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => applyDurationMinutes(m)}
+                className="min-h-[34px] rounded-lg border border-line bg-surface px-2.5 text-xs font-bold tabular-nums text-ink transition-colors hover:border-primary-solid hover:bg-primary-bg/50"
+              >
+                +{m} mnt
+              </button>
+            ))}
           </div>
         </div>
 
@@ -1491,5 +1437,82 @@ function RundownFormModal({
         </div>
       </form>
     </Modal>
+  )
+}
+
+const HOUR_OPTIONS = Array.from({ length: 24 }, (_, h) => {
+  const v = String(h).padStart(2, '0')
+  return { value: v, label: v }
+})
+
+const BASE_MINUTE_VALUES = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, '0'))
+
+/** Pemilih waktu 24 jam (Jam & Menit terpisah) agar dropdown tidak tumpang tindih di dialog modal. */
+function TimePicker24({
+  value,
+  onChange,
+  ariaLabelPrefix,
+  fallbackHour = '18',
+  allowClear = false,
+}: {
+  value: string
+  onChange: (next: string) => void
+  ariaLabelPrefix: string
+  fallbackHour?: string
+  allowClear?: boolean
+}) {
+  const [rawH = '', rawM = ''] = value ? value.split(':') : []
+  const hour = rawH ? rawH.padStart(2, '0') : ''
+  const minute = rawM ? rawM.padStart(2, '0') : ''
+
+  const minuteOptions = useMemo(() => {
+    const vals =
+      minute && !BASE_MINUTE_VALUES.includes(minute)
+        ? [...BASE_MINUTE_VALUES, minute].sort()
+        : BASE_MINUTE_VALUES
+    return vals.map((v) => ({ value: v, label: v }))
+  }, [minute])
+
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <div className="min-w-0 flex-1">
+        <SelectDropdown
+          compact
+          fitTrigger
+          ariaLabel={`${ariaLabelPrefix} — jam`}
+          placeholder="Jam"
+          value={hour}
+          options={HOUR_OPTIONS}
+          onChange={(nextH) => onChange(`${nextH}:${minute || '00'}`)}
+          className="tabular-nums"
+        />
+      </div>
+      <span className="shrink-0 font-bold text-mute" aria-hidden>
+        :
+      </span>
+      <div className="min-w-0 flex-1">
+        <SelectDropdown
+          compact
+          fitTrigger
+          ariaLabel={`${ariaLabelPrefix} — menit`}
+          placeholder="Mnt"
+          value={minute}
+          options={minuteOptions}
+          onChange={(nextM) => onChange(`${hour || fallbackHour}:${nextM}`)}
+          className="tabular-nums"
+        />
+      </div>
+      {allowClear && value && (
+        <button
+          type="button"
+          onClick={() => onChange('')}
+          aria-label={`Kosongkan ${ariaLabelPrefix.toLowerCase()}`}
+          title="Kosongkan waktu selesai"
+          className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-mute transition-colors hover:bg-subtle hover:text-ink"
+        >
+          <X size={15} aria-hidden />
+        </button>
+      )}
+    </div>
   )
 }
