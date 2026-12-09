@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { fetchEventSnapshot, type EventSnapshot } from './queries'
+import { fetchEventSnapshot, fetchEventStaffCounts, type EventSnapshot, type StaffRoleCounts } from './queries'
 import { useAdminEvent, usePairedDevice } from './device'
 import { useAuth, useRole, useSession } from '../lib/session'
 import { useConnection } from '../lib/connection'
@@ -148,6 +148,41 @@ export function useRundownItems(): RundownItem[] {
 export function useStaff(): StaffMember[] {
   const isAdmin = useRole() === 'customer_admin'
   return useEventSnapshot({ includeStaff: isAdmin }).snapshot?.staff ?? EMPTY
+}
+
+/**
+ * Jumlah staf aktif per peran untuk acara aktif atau acara yang dipasangkan.
+ * - Saat admin membuka panel: dihitung langsung dari potret `staff` (0ms setelah mutasi).
+ * - Saat tablet terkunci / mode staf: dibaca lewat RPC `event_staff_counts`.
+ */
+export function useStaffCounts(eventIdOverride?: string | null): StaffRoleCounts | null {
+  const activeEventId = useEventId()
+  const targetEventId = eventIdOverride ?? activeEventId
+  const isAdmin = useRole() === 'customer_admin'
+  const { ready } = useAuth()
+  const connection = useConnection()
+  const adminSnapshot = useEventSnapshot({ includeStaff: isAdmin })
+
+  const countsQuery = useQuery({
+    queryKey: ['event', targetEventId ?? 'none', 'staff-counts'],
+    queryFn: () => fetchEventStaffCounts(targetEventId as string),
+    enabled:
+      Boolean(targetEventId) &&
+      connection.network !== 'offline' &&
+      !(isAdmin && ready && adminSnapshot.snapshot !== undefined),
+    staleTime: 15_000,
+    retry: 1,
+  })
+
+  if (isAdmin && adminSnapshot.snapshot !== undefined && (!eventIdOverride || eventIdOverride === adminSnapshot.eventId)) {
+    const staff = adminSnapshot.snapshot.staff
+    return {
+      registration: staff.filter((s) => s.role === 'registration' && s.active).length,
+      usher: staff.filter((s) => s.role === 'usher' && s.active).length,
+    }
+  }
+
+  return countsQuery.data ?? null
 }
 
 export function useAuditLogs(): AuditLogEntry[] {

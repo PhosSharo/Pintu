@@ -13,6 +13,7 @@ import {
 import type { AttendanceStatus, Guest, GuestCategory } from '../data/repository'
 import { relativeTime } from '../lib/format'
 import { AttendanceBadge, CategoryBadge, GuestSignals } from './badges'
+import { SeatIcon } from '../icons'
 
 /* ------------------------------- Stepper ------------------------------- */
 
@@ -88,9 +89,7 @@ export function OverCapacity({ by }: { by: number }) {
 export function TableBadge({ name }: { name?: string }) {
   return name ? (
     <span className="inline-flex max-w-[14rem] shrink-0 items-center gap-1 whitespace-nowrap text-xs font-semibold text-ink">
-      <span className="text-mute" aria-hidden>
-        Meja
-      </span>
+      <SeatIcon size={13} className="shrink-0 text-mute" />
       <span className="truncate">{name}</span>
     </span>
   ) : (

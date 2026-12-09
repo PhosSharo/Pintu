@@ -4,6 +4,7 @@
  * ditampilkan (berhasil / bentrok / ditolak peran).
  */
 import { getSupabase } from '../lib/supabase'
+import { readSnapshot } from './cache'
 import {
   checkInGuest,
   createChairs,
@@ -30,7 +31,7 @@ import {
   optimisticSeat,
   optimisticSeated,
   optimisticSeatedForGuest,
-  optimisticSeatedMany,
+  optimisticSeatedSlots,
   optimisticUndoArrival,
   optimisticUnseat,
 } from './optimistic'
@@ -400,12 +401,34 @@ export async function checkIn(data: { guests: import('./types').Guest[]; arrival
   }
 }
 
+function isGuestArrivedInSnapshot(
+  snap: NonNullable<ReturnType<typeof readSnapshot>>,
+  guestId: string,
+): boolean {
+  const guest = snap.guests.find((g) => g.id === guestId)
+  if (!guest || guest.attendanceStatus === 'tidak_hadir') return false
+  return guest.attendanceStatus === 'hadir' || snap.arrivals.some((a) => a.guestId === guestId)
+}
+
 export async function undoCheckIn(arrivalId: string): Promise<SeatOutcome> {
+  const before = readSnapshot()
+  const removed = before?.arrivals.find((a) => a.id === arrivalId)
+  const remainingArrivals = removed
+    ? (before?.arrivals ?? []).filter((a) => a.guestId === removed.guestId && a.id !== arrivalId)
+    : []
+
   const optimistic = optimisticUndoArrival(arrivalId)
   const res = await undoArrival(arrivalId)
   if (!res.ok) {
     optimistic.undo()
     return { ok: false, message: res.message, code: res.code }
+  }
+  if (removed && remainingArrivals.length === 0) {
+    // Bila kedatangan terakhir dibatalkan, bersihkan juga status duduk/pergi di server.
+    await getSupabase()
+      .from('chair_occupancy')
+      .update({ seated_state: 'untracked', seated_updated_at: null })
+      .eq('guest_id', removed.guestId)
   }
   return { ok: true, chairIds: [], message: 'Check-in dibatalkan' }
 }
@@ -437,6 +460,12 @@ export async function setGuestAttendance(
  * tanpa menunggu satu permintaan jaringan per kursi.
  */
 export async function setGuestSeatedState(guestId: string, state: 'duduk' | 'sedang_pergi' | 'untracked'): Promise<SeatOutcome> {
+  if (state !== 'untracked') {
+    const snap = readSnapshot()
+    if (snap && !isGuestArrivedInSnapshot(snap, guestId)) {
+      return { ok: false, message: 'Tamu belum hadir — tandai hadir terlebih dahulu.' }
+    }
+  }
   const optimistic = optimisticSeatedForGuest(guestId, state)
   const supabase = getSupabase()
   const { data, error } = await supabase
@@ -463,23 +492,36 @@ export async function setGuestSeatedState(guestId: string, state: 'duduk' | 'sed
 
 /** Tandai semua tamu hadir yang duduknya belum ditandai sebagai sudah duduk. */
 export async function markAllArrivedGuestsSeated(data: SeatingSnapshot, arrivedByGuest: Map<string, number>): Promise<number> {
-  const chairIds = new Set<string>()
+  const targets: { chairId: string; slotIndex?: number }[] = []
   for (const chair of data.chairs) {
     const slots = getChairSlots(chair)
+    const arrivedSlots: number[] = []
+    let hasUnarrivedOccupied = false
     for (let i = 0; i < slots.length; i++) {
       const guestId = slots[i].guestId
-      if (!guestId || slots[i].seatedState === 'duduk') continue
+      if (!guestId) continue
       const guest = data.guests.find((g) => g.id === guestId)
-      if (!guest || guest.attendanceStatus === 'tidak_hadir') continue
-      if ((arrivedByGuest.get(guestId) ?? 0) <= 0 && guest.attendanceStatus !== 'hadir') continue
-      chairIds.add(chair.id)
-      break
+      const isArrived = Boolean(
+        guest &&
+          guest.attendanceStatus !== 'tidak_hadir' &&
+          ((arrivedByGuest.get(guestId) ?? 0) > 0 || guest.attendanceStatus === 'hadir'),
+      )
+      if (!isArrived) {
+        hasUnarrivedOccupied = true
+        continue
+      }
+      if (slots[i].seatedState !== 'duduk') arrivedSlots.push(i)
+    }
+    if (arrivedSlots.length === 0) continue
+    if (!hasUnarrivedOccupied && slots.length === 1) {
+      targets.push({ chairId: chair.id })
+    } else {
+      for (const slotIndex of arrivedSlots) targets.push({ chairId: chair.id, slotIndex })
     }
   }
-  if (chairIds.size === 0) return 0
-  // Seluruh meja berubah dalam satu frame: tandai semua kursi dulu, baru kirim paralel.
-  const optimistic = optimisticSeatedMany(chairIds, 'duduk')
-  const results = await Promise.all([...chairIds].map((chairId) => setChairSeatedState(chairId, 'duduk')))
+  if (targets.length === 0) return 0
+  const optimistic = optimisticSeatedSlots(targets, 'duduk')
+  const results = await Promise.all(targets.map((t) => setChairSeatedState(t.chairId, 'duduk', t.slotIndex)))
   const updated = results.filter((r) => r.ok).length
   if (updated === 0) optimistic.undo()
   return updated
@@ -496,6 +538,26 @@ export async function setSeatedTracking(ctx: EventContext, enabled: boolean): Pr
 }
 
 export async function markChairSeated(chairId: string, state: 'duduk' | 'sedang_pergi' | 'untracked', slotIndex?: number): Promise<SeatOutcome> {
+  if (state !== 'untracked') {
+    const snap = readSnapshot()
+    if (snap) {
+      const chair = snap.chairs.find((c) => c.id === chairId)
+      if (chair) {
+        const slots = getChairSlots(chair)
+        if (slotIndex !== undefined && slotIndex !== null) {
+          const gid = slots[slotIndex]?.guestId
+          if (!gid || !isGuestArrivedInSnapshot(snap, gid)) {
+            return { ok: false, message: 'Tamu belum hadir — tandai hadir terlebih dahulu.' }
+          }
+        } else {
+          const occupied = slots.filter((s) => Boolean(s.guestId))
+          if (occupied.length === 0 || occupied.some((s) => !s.guestId || !isGuestArrivedInSnapshot(snap, s.guestId))) {
+            return { ok: false, message: 'Tamu belum hadir — tandai hadir terlebih dahulu.' }
+          }
+        }
+      }
+    }
+  }
   const optimistic = optimisticSeated(chairId, state, slotIndex)
   const res = await setChairSeatedState(chairId, state, slotIndex)
   if (!res.ok) {

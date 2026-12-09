@@ -17,8 +17,9 @@ import { signOut, useAuth, roleLabel } from '../lib/session'
 import { createEvent, type EventType } from '../data/repository'
 import { EVENT_TYPE_PRESETS } from '../data/repository'
 import { useAdminEvents } from '../lib/adminEvents'
+import { setPairedDevice, usePairedDevice } from '../data/device'
 import { RingsIcon } from '../icons'
-import { LoadingBlock } from './ui'
+import { LoadingBlock, useToast } from './ui'
 
 type Path = 'choose' | 'activate' | 'signin'
 
@@ -28,14 +29,22 @@ function goToAdminPanel(): void {
 }
 
 export default function OnboardingFlow() {
-  const { session, claims } = useAuth()
+  const { ready, session, claims } = useAuth()
   const [path, setPath] = useState<Path>('choose')
 
   // Setelah sesi admin aktif, panel admin menjadi tujuan utama (termasuk tab
   // "Kelola Acara" untuk memasangkan tablet & membuat acara berikutnya).
   useEffect(() => {
-    if (session && claims.role === 'customer_admin') goToAdminPanel()
-  }, [session, claims.role])
+    if (ready && session && claims.role === 'customer_admin') goToAdminPanel()
+  }, [ready, session, claims.role])
+
+  if (!ready) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
+        <LoadingBlock label="Memeriksa sesi…" />
+      </main>
+    )
+  }
 
   if (!session) {
     if (path === 'activate') return <ActivateScreen onBack={() => setPath('choose')} onSuccess={goToAdminPanel} />
@@ -60,7 +69,11 @@ export default function OnboardingFlow() {
     )
   }
 
-  return null
+  return (
+    <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
+      <LoadingBlock label="Menyiapkan Panel Admin…" />
+    </main>
+  )
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
@@ -140,8 +153,8 @@ function ActivateScreen({ onBack, onSuccess }: { onBack: () => void; onSuccess: 
     }
     // Akun dibuat & terkonfirmasi server-side; langsung masuk.
     const signIn = await signInAdmin(email, password)
-    setBusy(false)
     if (!signIn.ok) {
+      setBusy(false)
       setError(signIn.message ?? 'Akun dibuat, tetapi gagal masuk. Coba masuk manual.')
       return
     }
@@ -234,9 +247,12 @@ function SignInScreen({ onBack, onSuccess }: { onBack: () => void; onSuccess: ()
           setBusy(true)
           setError(null)
           const res = await signInAdmin(email, password)
-          setBusy(false)
-          if (!res.ok) setError(res.message ?? 'Gagal masuk.')
-          else onSuccess()
+          if (!res.ok) {
+            setBusy(false)
+            setError(res.message ?? 'Gagal masuk.')
+          } else {
+            onSuccess()
+          }
         }}
       >
         <div>
@@ -299,6 +315,8 @@ export function AdminConsole({
   onNeedEvent?: () => void
 }) {
   const { session } = useAuth()
+  const paired = usePairedDevice()
+  const toast = useToast()
   const { events, usage, loading, error, reload: load, openEvent, selectedEventId } = useAdminEvents()
   const [creating, setCreating] = useState(false)
   const [eventName, setEventName] = useState('')
@@ -452,49 +470,87 @@ export function AdminConsole({
             </div>
           )}
 
-          {events.map((ev) => (
-            <div key={ev.id} className="card space-y-3 p-5">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <p className="font-display text-lg font-semibold text-ink">{ev.name}</p>
-                  <p className="text-xs text-mute">
-                    {ev.type === 'pernikahan' ? 'Pernikahan' : 'Acara Umum'} ·{' '}
-                    {ev.date ? new Date(ev.date).toLocaleDateString('id-ID', { dateStyle: 'long' }) : 'tanggal belum diisi'} ·{' '}
-                    {ev.status === 'aktif' ? 'Aktif' : 'Diarsipkan'}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    className="btn-soft !min-h-[44px] !px-4 text-sm"
-                    onClick={() => void openEvent(ev)}
-                    aria-pressed={selectedEventId === ev.id}
-                  >
-                    {selectedEventId === ev.id ? (
+          {events.map((ev) => {
+            const isPairedToThis = paired?.eventId === ev.id
+            return (
+              <div
+                key={ev.id}
+                className={`card space-y-3 p-5 transition-colors ${
+                  isPairedToThis ? 'border-primary-solid/60 bg-primary-bg/15' : ''
+                }`}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-display text-lg font-semibold text-ink">{ev.name}</p>
+                      {isPairedToThis && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-primary-bg px-2.5 py-0.5 text-[11px] font-extrabold text-primary-text">
+                          <Smartphone size={12} aria-hidden /> Tablet ini terpasang
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-mute">
+                      {ev.type === 'pernikahan' ? 'Pernikahan' : 'Acara Umum'} ·{' '}
+                      {ev.date ? new Date(ev.date).toLocaleDateString('id-ID', { dateStyle: 'long' }) : 'tanggal belum diisi'} ·{' '}
+                      {ev.status === 'aktif' ? 'Aktif' : 'Diarsipkan'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      className="btn-soft !min-h-[44px] !px-4 text-sm"
+                      onClick={() => void openEvent(ev)}
+                      aria-pressed={selectedEventId === ev.id}
+                    >
+                      {selectedEventId === ev.id ? (
+                        <>
+                          <Check size={17} aria-hidden /> Sedang dibuka
+                        </>
+                      ) : (
+                        <>
+                          <LayoutGrid size={17} aria-hidden /> Buka acara ini
+                        </>
+                      )}
+                    </button>
+                    {isPairedToThis ? (
                       <>
-                        <Check size={17} aria-hidden /> Sedang dibuka
+                        <button
+                          type="button"
+                          disabled
+                          aria-pressed="true"
+                          className="btn-soft !min-h-[44px] cursor-default !border-primary-solid/40 !bg-primary-bg !px-4 text-sm !text-primary-text opacity-95"
+                        >
+                          <Check size={17} aria-hidden /> Sudah Terpasang
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-soft !min-h-[44px] !px-3.5 text-xs"
+                          onClick={async () => {
+                            await setPairedDevice(null)
+                            toast(`Pasangan tablet untuk ${ev.name} dilepas`)
+                          }}
+                        >
+                          Lepas
+                        </button>
                       </>
                     ) : (
-                      <>
-                        <LayoutGrid size={17} aria-hidden /> Buka acara ini
-                      </>
+                      <button
+                        type="button"
+                        className="btn-primary !min-h-[44px] !px-4 text-sm"
+                        onClick={async () => {
+                          await pairDeviceToEvent({ tenantId: ev.tenantId, eventId: ev.id, eventName: ev.name })
+                          location.hash = '/'
+                          window.location.reload()
+                        }}
+                      >
+                        <Smartphone size={17} aria-hidden /> Pasangkan tablet ini ke acara
+                      </button>
                     )}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-primary !min-h-[44px] !px-4 text-sm"
-                    onClick={async () => {
-                      await pairDeviceToEvent({ tenantId: ev.tenantId, eventId: ev.id, eventName: ev.name })
-                      location.hash = '/'
-                      window.location.reload()
-                    }}
-                  >
-                    <Smartphone size={17} aria-hidden /> Pasangkan tablet ini ke acara
-                  </button>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            )
+          })}
 
           {canCreate && !creating && (
             <button type="button" className="btn-soft w-full" onClick={() => setCreating(true)}>

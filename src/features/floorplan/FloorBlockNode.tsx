@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { Building2, Crown, DoorOpen, Lock, MapPin, RotateCw, Sparkles, Utensils } from 'lucide-react'
 import type { FloorBlock, FloorBlockKind } from '../../data/repository'
 
@@ -22,7 +23,7 @@ const HANDLES: { dir: ResizeHandleDir; posClass: string; cursor: string }[] = [
   { dir: 'e', posClass: '-right-3 top-1/2 -translate-y-1/2', cursor: 'cursor-ew-resize' },
 ]
 
-export default function FloorBlockNode({
+function FloorBlockNode({
   block,
   x,
   y,
@@ -48,10 +49,10 @@ export default function FloorBlockNode({
   showFreeRotate: boolean
   selected: boolean
   singleSelected: boolean
-  onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void
-  onResizeStart: (dir: ResizeHandleDir, e: React.PointerEvent<HTMLDivElement>) => void
-  onRotateStart: (e: React.PointerEvent<HTMLDivElement>) => void
-  onClick: (e: React.MouseEvent<HTMLDivElement>) => void
+  onPointerDown: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
+  onResizeStart: (id: string, dir: ResizeHandleDir, e: React.PointerEvent<HTMLDivElement>) => void
+  onRotateStart: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
+  onClick: (id: string, e: React.MouseEvent<HTMLDivElement>) => void
 }) {
   const isArea = block.elementType === 'area'
   const isLocked = Boolean(block.locked)
@@ -64,11 +65,11 @@ export default function FloorBlockNode({
       tabIndex={interactiveDrag ? 0 : -1}
       aria-label={`${isArea ? 'Area' : 'Fasilitas'} ${block.label}${isLocked ? ' (Terkunci)' : ''}`}
       style={{
-        left: x,
-        top: y,
+        left: 0,
+        top: 0,
         width,
         height,
-        transform: `rotate(${rotation}deg)`,
+        transform: `translate3d(${x}px, ${y}px, 0) rotate(${rotation}deg)`,
         transformOrigin: '50% 50%',
         backgroundColor: isArea ? 'var(--floor-area-bg)' : 'var(--floor-facility-bg)',
         borderColor: selected
@@ -77,8 +78,8 @@ export default function FloorBlockNode({
             ? 'var(--floor-area-border)'
             : 'var(--floor-facility-border)',
       }}
-      onPointerDown={onPointerDown}
-      onClick={onClick}
+      onPointerDown={(e) => onPointerDown(block.id, e)}
+      onClick={(e) => onClick(block.id, e)}
       className={`floor-node print-card absolute flex select-none items-center justify-center rounded-2xl border-2 px-3 py-2 text-center text-ink shadow-soft outline-none ${
         isArea ? 'border-dashed' : 'border-solid'
       } ${
@@ -118,7 +119,7 @@ export default function FloorBlockNode({
         <>
           {showFreeRotate && (
             <div
-              onPointerDown={onRotateStart}
+              onPointerDown={(e) => onRotateStart(block.id, e)}
               title="Tarik untuk putar sudut bebas"
               className="no-print absolute -top-9 left-1/2 flex h-7 w-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border-2 border-primary-solid bg-surface text-primary-text shadow-soft active:cursor-grabbing [touch-action:none]"
             >
@@ -128,7 +129,7 @@ export default function FloorBlockNode({
           {HANDLES.map((h) => (
             <div
               key={h.dir}
-              onPointerDown={(e) => onResizeStart(h.dir, e)}
+              onPointerDown={(e) => onResizeStart(block.id, h.dir, e)}
               className={`no-print absolute ${h.posClass} ${h.cursor} flex h-6 w-6 items-center justify-center [touch-action:none]`}
             >
               <span className="h-3 w-3 rounded-sm border-2 border-primary-solid bg-surface shadow-soft" />
@@ -139,3 +140,5 @@ export default function FloorBlockNode({
     </div>
   )
 }
+
+export default memo(FloorBlockNode)

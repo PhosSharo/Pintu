@@ -19,11 +19,13 @@ import {
   Plus,
   RectangleHorizontal,
   Trash2,
+  UserCheck,
   UserMinus,
   Users,
   X,
 } from 'lucide-react'
 import {
+  checkIn,
   createChairs,
   createTable,
   deleteTable,
@@ -43,6 +45,7 @@ import {
 } from '../data/repository'
 import { optimisticPatch } from '../data/optimistic'
 import { seatGuestAtLooseChairs, seatGuestAtTable, unseatGuest, seatGuestOnChair, setGuestSeatedState } from '../data/actions'
+import { useCan } from '../lib/permissions'
 import { DEFAULT_ROOM_ID } from '../lib/constants'
 import {
   computeSmartTableLayout,
@@ -94,6 +97,7 @@ export default function Tables({
   const rooms = useRooms()
   const categories = useCategories()
   const arrivals = useArrivals()
+  const canCheckIn = useCan('checkin_guest')
 
   // Pencarian & filter tamu belum ada meja (kiri)
   const [guestQuery, setGuestQuery] = useState('')
@@ -150,6 +154,12 @@ export default function Tables({
   const setGuestSeated = async (guestId: string, next: SeatedState) => {
     const res = await setGuestSeatedState(guestId, next)
     if (!res.ok) flashNotice(res.message)
+  }
+
+  const quickCheckIn = async (g: Guest) => {
+    const remaining = Math.max(1, g.peopleInvited - (arrivedByGuest.get(g.id) ?? 0))
+    const res = await checkIn({ guests, arrivals }, g.id, remaining)
+    flashNotice(res.message)
   }
 
   useEffect(() => {
@@ -568,6 +578,7 @@ export default function Tables({
           rooms={rooms}
           guestsByTable={guestsByTable}
           seatsByTable={seatsByTable}
+          arrivedByGuest={arrivedByGuest}
           query={deferredTableQuery}
           onSetGuestSeated={(guestId, next) => void setGuestSeated(guestId, next)}
           onOpenTable={(tableId) => {
@@ -1233,13 +1244,33 @@ export default function Tables({
                                   />
                                 </div>
                               </div>
-                              {/* Status duduk satu ketukan langsung di baris tamu. */}
-                              <SeatedToggle
-                                size="sm"
-                                disabled={g.attendanceStatus === 'tidak_hadir'}
-                                state={seatedByGuest.get(g.id) ?? 'untracked'}
-                                onChange={(next) => void setGuestSeated(g.id, next)}
-                              />
+                              {/* Status duduk satu ketukan langsung di baris tamu — hanya aktif bila tamu sudah hadir. */}
+                              {g.attendanceStatus === 'tidak_hadir' ? (
+                                <span className="rounded-xl bg-absent-bg px-2.5 py-1.5 text-[11px] font-bold text-absent-text">
+                                  Tidak hadir
+                                </span>
+                              ) : (arrivedByGuest.get(g.id) ?? 0) > 0 || g.attendanceStatus === 'hadir' ? (
+                                <SeatedToggle
+                                  size="sm"
+                                  state={seatedByGuest.get(g.id) ?? 'untracked'}
+                                  onChange={(next) => void setGuestSeated(g.id, next)}
+                                />
+                              ) : (
+                                <div className="flex items-center gap-1.5">
+                                  <span className="rounded-xl bg-subtle px-2.5 py-1.5 text-[11px] font-semibold text-mute">
+                                    Belum hadir — tandai hadir dulu
+                                  </span>
+                                  {canCheckIn && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void quickCheckIn(g)}
+                                      className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-primary-bg px-2.5 text-[11px] font-extrabold text-primary-text transition-colors hover:brightness-95"
+                                    >
+                                      <UserCheck size={13} aria-hidden /> Tandai Hadir
+                                    </button>
+                                  )}
+                                </div>
+                              )}
                               <div className="flex shrink-0 items-center gap-1">
                                 <button
                                   type="button"

@@ -1163,7 +1163,7 @@ export default function SelectionToolbar({
                         if (g) flashNotice(`${fullName(g)} ditempatkan di ${selectedTable.name}`)
                       }}
                       options={candidates
-                        .filter((g) => g.chairIds.length === 0 && !g.tableId)
+                        .filter((g) => g.chairIds.length === 0 && (!g.tableId || g.tableId === selectedTable.id))
                         .map((g) => {
                           const arr = arrivedByGuest.get(g.id) ?? 0
                           return {
@@ -1314,40 +1314,46 @@ export default function SelectionToolbar({
                         )}
 
                         {g && !isAbs ? (
-                          <div
-                            className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-subtle p-0.5"
-                            role="group"
-                            aria-label={`Status duduk ${fullName(g)}`}
-                          >
-                            {(
-                              [
-                                { id: 'untracked', label: 'Belum' },
-                                { id: 'duduk', label: 'Duduk' },
-                                { id: 'sedang_pergi', label: 'Pergi' },
-                              ] as { id: SeatedState; label: string }[]
-                            ).map((st) => (
-                              <button
-                                key={st.id}
-                                type="button"
-                                aria-pressed={ch.seatedState === st.id}
-                                // Ketukan ulang tidak membatalkan; pilih "Belum" untuk menghapus.
-                                onClick={() => {
-                                  if (ch.seatedState === st.id) return
-                                  if (onSetSeated) onSetSeated(ch.id, st.id)
-                                  else void updateSeatedWithAutoEnable(ch.id, st.id)
-                                }}
-                                className={`rounded-md px-2 py-1 text-[10px] font-extrabold transition-colors ${
-                                  ch.seatedState === st.id
-                                    ? st.id === 'duduk'
-                                      ? 'bg-primary-text text-white'
-                                      : 'bg-surface text-primary-text shadow-soft'
-                                    : 'text-mute hover:text-ink'
-                                }`}
-                              >
-                                {st.label}
-                              </button>
-                            ))}
-                          </div>
+                          arr > 0 || g.attendanceStatus === 'hadir' ? (
+                            <div
+                              className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-subtle p-0.5"
+                              role="group"
+                              aria-label={`Status duduk ${fullName(g)}`}
+                            >
+                              {(
+                                [
+                                  { id: 'untracked', label: 'Belum' },
+                                  { id: 'duduk', label: 'Duduk' },
+                                  { id: 'sedang_pergi', label: 'Pergi' },
+                                ] as { id: SeatedState; label: string }[]
+                              ).map((st) => (
+                                <button
+                                  key={st.id}
+                                  type="button"
+                                  aria-pressed={ch.seatedState === st.id}
+                                  // Ketukan ulang tidak membatalkan; pilih "Belum" untuk menghapus.
+                                  onClick={() => {
+                                    if (ch.seatedState === st.id) return
+                                    if (onSetSeated) onSetSeated(ch.id, st.id)
+                                    else void updateSeatedWithAutoEnable(ch.id, st.id)
+                                  }}
+                                  className={`rounded-md px-2 py-1 text-[10px] font-extrabold transition-colors ${
+                                    ch.seatedState === st.id
+                                      ? st.id === 'duduk'
+                                        ? 'bg-primary-text text-white'
+                                        : 'bg-surface text-primary-text shadow-soft'
+                                      : 'text-mute hover:text-ink'
+                                  }`}
+                                >
+                                  {st.label}
+                                </button>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="shrink-0 rounded-lg bg-subtle px-2 py-1 text-[10px] font-semibold text-mute">
+                              Belum hadir
+                            </span>
+                          )
                         ) : isAbs ? (
                           <button
                             type="button"
@@ -1527,34 +1533,55 @@ export default function SelectionToolbar({
                             </span>
 
                             {!isAbs ? (
-                              <div className="inline-flex rounded-lg border border-line bg-subtle p-0.5">
-                                {(
-                                  [
-                                    { id: 'untracked', label: 'Blm' },
-                                    { id: 'duduk', label: 'Duduk' },
-                                    { id: 'sedang_pergi', label: 'Pergi' },
-                                  ] as { id: SeatedState; label: string }[]
-                                ).map((st) => (
-                                  <button
-                                    key={st.id}
-                                    type="button"
-                                    aria-pressed={sl.seatedState === st.id}
-                                    onClick={(e) => {
-                                      e.stopPropagation()
-                                      void updateSeatedWithAutoEnable(selectedChair.id, st.id, idx)
-                                    }}
-                                    className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${
-                                      sl.seatedState === st.id
-                                        ? st.id === 'duduk'
-                                          ? 'bg-primary-text text-white'
-                                          : 'bg-surface text-primary-text shadow-soft'
-                                        : 'text-mute hover:text-ink'
-                                    }`}
-                                  >
-                                    {st.label}
-                                  </button>
-                                ))}
-                              </div>
+                              sg && (arr > 0 || sg.attendanceStatus === 'hadir') ? (
+                                <div className="inline-flex rounded-lg border border-line bg-subtle p-0.5">
+                                  {(
+                                    [
+                                      { id: 'untracked', label: 'Blm' },
+                                      { id: 'duduk', label: 'Duduk' },
+                                      { id: 'sedang_pergi', label: 'Pergi' },
+                                    ] as { id: SeatedState; label: string }[]
+                                  ).map((st) => (
+                                    <button
+                                      key={st.id}
+                                      type="button"
+                                      aria-pressed={sl.seatedState === st.id}
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        void updateSeatedWithAutoEnable(selectedChair.id, st.id, idx)
+                                      }}
+                                      className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${
+                                        sl.seatedState === st.id
+                                          ? st.id === 'duduk'
+                                            ? 'bg-primary-text text-white'
+                                            : 'bg-surface text-primary-text shadow-soft'
+                                          : 'text-mute hover:text-ink'
+                                      }`}
+                                    >
+                                      {st.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-1.5">
+                                  <span className="rounded-lg bg-subtle px-2 py-0.5 text-[10px] font-semibold text-mute">
+                                    Belum hadir — tandai hadir dulu
+                                  </span>
+                                  {sg && onQuickCheckIn && (
+                                    <button
+                                      type="button"
+                                      onClick={async (e) => {
+                                        e.stopPropagation()
+                                        const res = await onQuickCheckIn(sg.id, sg.peopleInvited)
+                                        flashNotice(res.message)
+                                      }}
+                                      className="inline-flex min-h-[26px] items-center gap-1 rounded-lg bg-primary-bg px-2 text-[10px] font-extrabold text-primary-text"
+                                    >
+                                      <UserCheck size={11} aria-hidden /> Hadir
+                                    </button>
+                                  )}
+                                </div>
+                              )
                             ) : (
                               <button
                                 type="button"
@@ -1739,63 +1766,83 @@ export default function SelectionToolbar({
                       )}
                     </div>
 
-                    {/* Kondisi di Kursi (1 Kursi vs Seluruh Rombongan) */}
+                    {/* Kondisi di Kursi (1 Kursi vs Seluruh Rombongan) — hanya aktif bila tamu sudah hadir */}
                     {!isChairAbsent && (
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-mute">
-                            Kondisi {partySeatTotal > 1 ? `Kursi #${partySeatIndex}` : 'di Kursi'}
+                      chairArrived > 0 || selectedChairGuest.attendanceStatus === 'hadir' ? (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-mute">
+                              Kondisi {partySeatTotal > 1 ? `Kursi #${partySeatIndex}` : 'di Kursi'}
+                            </span>
+                            {partySeatTotal > 1 && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await Promise.all(partyChairIds.map((cid) => updateSeatedWithAutoEnable(cid, 'duduk')))
+                                  flashNotice(`Seluruh ${partySeatTotal} kursi ${selectedChairGuest.name} ditandai Duduk`)
+                                }}
+                                className="text-[11px] font-extrabold text-primary-text underline underline-offset-2"
+                              >
+                                Semua {partySeatTotal} Duduk
+                              </button>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-3 gap-1 rounded-xl bg-subtle p-1" role="group" aria-label="Status duduk">
+                            {(
+                              [
+                                { id: 'untracked', label: 'Blm Duduk' },
+                                { id: 'duduk', label: 'Duduk' },
+                                { id: 'sedang_pergi', label: 'Pergi' },
+                              ] as { id: SeatedState; label: string }[]
+                            ).map((st) => (
+                              <button
+                                key={st.id}
+                                type="button"
+                                aria-pressed={selectedChair.seatedState === st.id}
+                                disabled={selectedChair.seatedState === st.id}
+                                onClick={() => {
+                                  // Pilihan aktif tidak membatalkan dirinya sendiri.
+                                  if (selectedChair.seatedState === st.id) return
+                                  if (onSetSeated) onSetSeated(selectedChair.id, st.id)
+                                  else void updateSeatedWithAutoEnable(selectedChair.id, st.id)
+                                }}
+                                className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors ${
+                                  selectedChair.seatedState === st.id
+                                    ? st.id === 'duduk'
+                                      ? 'bg-primary-text text-white shadow-soft'
+                                      : 'bg-surface text-primary-text shadow-soft'
+                                    : 'text-mute hover:text-ink'
+                                }`}
+                              >
+                                {st.label}
+                              </button>
+                            ))}
+                          </div>
+                          {selectedChair.seatedUpdatedAt && selectedChair.seatedState !== 'untracked' && (
+                            <p className="inline-flex items-center gap-1 text-[11px] text-mute tabular-nums">
+                              <Clock size={11} aria-hidden /> Diperbarui {formatTime(selectedChair.seatedUpdatedAt)}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-subtle/60 px-3 py-2">
+                          <span className="text-[11px] font-semibold text-mute">
+                            Belum hadir — tandai hadir dulu
                           </span>
-                          {partySeatTotal > 1 && (
+                          {onQuickCheckIn && (
                             <button
                               type="button"
                               onClick={async () => {
-                                await Promise.all(partyChairIds.map((cid) => updateSeatedWithAutoEnable(cid, 'duduk')))
-                                flashNotice(`Seluruh ${partySeatTotal} kursi ${selectedChairGuest.name} ditandai Duduk`)
+                                const res = await onQuickCheckIn(selectedChairGuest.id, selectedChairGuest.peopleInvited)
+                                flashNotice(res.message)
                               }}
-                              className="text-[11px] font-extrabold text-primary-text underline underline-offset-2"
+                              className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg bg-primary-bg px-2.5 text-[11px] font-extrabold text-primary-text"
                             >
-                              Semua {partySeatTotal} Duduk
+                              <UserCheck size={12} aria-hidden /> Tandai Hadir
                             </button>
                           )}
                         </div>
-                        <div className="grid grid-cols-3 gap-1 rounded-xl bg-subtle p-1" role="group" aria-label="Status duduk">
-                          {(
-                            [
-                              { id: 'untracked', label: 'Blm Duduk' },
-                              { id: 'duduk', label: 'Duduk' },
-                              { id: 'sedang_pergi', label: 'Pergi' },
-                            ] as { id: SeatedState; label: string }[]
-                          ).map((st) => (
-                            <button
-                              key={st.id}
-                              type="button"
-                              aria-pressed={selectedChair.seatedState === st.id}
-                              disabled={selectedChair.seatedState === st.id}
-                              onClick={() => {
-                                // Pilihan aktif tidak membatalkan dirinya sendiri.
-                                if (selectedChair.seatedState === st.id) return
-                                if (onSetSeated) onSetSeated(selectedChair.id, st.id)
-                                else void updateSeatedWithAutoEnable(selectedChair.id, st.id)
-                              }}
-                              className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors ${
-                                selectedChair.seatedState === st.id
-                                  ? st.id === 'duduk'
-                                    ? 'bg-primary-text text-white shadow-soft'
-                                    : 'bg-surface text-primary-text shadow-soft'
-                                  : 'text-mute hover:text-ink'
-                              }`}
-                            >
-                              {st.label}
-                            </button>
-                          ))}
-                        </div>
-                        {selectedChair.seatedUpdatedAt && selectedChair.seatedState !== 'untracked' && (
-                          <p className="inline-flex items-center gap-1 text-[11px] text-mute tabular-nums">
-                            <Clock size={11} aria-hidden /> Diperbarui {formatTime(selectedChair.seatedUpdatedAt)}
-                          </p>
-                        )}
-                      </div>
+                      )
                     )}
 
                     {/* PINDAHKAN & KOSONGKAN: dibedakan secara eksplisit antara 1 kursi ini vs seluruh rombongan! */}

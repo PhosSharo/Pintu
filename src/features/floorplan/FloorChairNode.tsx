@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { memo, useRef } from 'react'
 import { Lock, RotateCw } from 'lucide-react'
 import type { Chair, Guest } from '../../data/repository'
 import { formatTime } from '../../lib/guests'
@@ -158,7 +158,7 @@ function summarizeSlotVisuals(slotVisuals?: ChairSlotVisual[], fallbackGuest?: G
   return { occupiedCount, namesLabel: names.join(', ') }
 }
 
-export default function FloorChairNode({
+function FloorChairNode({
   chair,
   x,
   y,
@@ -215,7 +215,7 @@ export default function FloorChairNode({
   dimmed?: boolean
   highlighted?: boolean
   dropHighlight?: ChairDropHighlight
-  onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void
+  onPointerDown: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
   onStartSeatDrag?: (
     guest: Guest,
     fromChairId: string,
@@ -224,11 +224,11 @@ export default function FloorChairNode({
     fromSlotIndex?: number,
   ) => void
   onHoverPartyGuest?: (guestId: string | null) => void
-  onRotateStart: (e: React.PointerEvent<HTMLDivElement>) => void
-  onResizeStart: (dir: 'w' | 'e' | 'se', e: React.PointerEvent<HTMLDivElement>) => void
-  onClick: (e: React.MouseEvent<HTMLDivElement>) => void
+  onRotateStart: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
+  onResizeStart: (id: string, dir: 'w' | 'e' | 'se', e: React.PointerEvent<HTMLDivElement>) => void
+  onClick: (chair: Chair, e: React.MouseEvent<HTMLDivElement>) => void
   onSlotClick?: (slotIndex: number) => void
-  onSelectIndividual: () => void
+  onSelectIndividual: (id: string) => void
 }) {
   const dragStartRef = useRef<{
     pointerId: number
@@ -308,11 +308,17 @@ export default function FloorChairNode({
       }
       aria-label={`Kursi ${chair.label}${anySlotOccupied && liveMode ? ` — ${sofaOccupants.namesLabel || guest?.name || ''}` : ''} (${statusText})`}
       style={{
-        left: x,
-        top: y,
+        left: 0,
+        top: 0,
         width,
         height,
-        transform: `rotate(${rotation}deg)`,
+        transform: `translate3d(${x}px, ${y}px, 0) rotate(${rotation}deg)${
+          individuallySelected || dropHighlight
+            ? ' scale(1.1)'
+            : partyGroupHighlighted
+              ? ' scale(1.05)'
+              : ''
+        }`,
         transformOrigin: '50% 50%',
       }}
       onPointerEnter={() => {
@@ -352,7 +358,7 @@ export default function FloorChairNode({
           }
           return
         }
-        onPointerDown(e)
+        onPointerDown(chair.id, e)
       }}
       onPointerMove={(e) => {
         if (!liveMode || !dragStartRef.current || !onStartSeatDrag) return
@@ -372,27 +378,27 @@ export default function FloorChairNode({
       onClick={(e) => {
         e.stopPropagation()
         if (!liveMode && parentTableSelected && !e.shiftKey) {
-          onSelectIndividual()
+          onSelectIndividual(chair.id)
           return
         }
         if (liveMode && hasPerSlotRender && onSlotClick) {
           const hitIdx = hitTestSofaSlot(e.currentTarget, e.clientX, e.clientY, width, height, rotation, seats)
           onSlotClick(hitIdx)
         }
-        onClick(e)
+        onClick(chair, e)
       }}
       onDoubleClick={(e) => {
         e.stopPropagation()
-        onSelectIndividual()
+        onSelectIndividual(chair.id)
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
-          if (liveMode) onClick(e as unknown as React.MouseEvent<HTMLDivElement>)
-          else onSelectIndividual()
+          if (liveMode) onClick(chair, e as unknown as React.MouseEvent<HTMLDivElement>)
+          else onSelectIndividual(chair.id)
         }
       }}
-      className={`floor-node group absolute select-none outline-none transition-[opacity,transform] duration-150 ${
+      className={`floor-node group absolute select-none outline-none transition-opacity duration-150 ${
         liveMode
           ? anySlotOccupied
             ? 'cursor-grab active:cursor-grabbing [touch-action:none]'
@@ -402,9 +408,9 @@ export default function FloorChairNode({
             : 'cursor-grab active:cursor-grabbing [touch-action:none]'
       } ${dimmed ? 'opacity-25' : 'opacity-100'} ${
         individuallySelected || dropHighlight
-          ? 'z-40 scale-110'
+          ? 'z-40'
           : partyGroupHighlighted
-            ? 'z-35 scale-105'
+            ? 'z-35'
             : highlighted
               ? 'z-30'
               : 'z-25'
@@ -722,7 +728,7 @@ export default function FloorChairNode({
         <>
           {showFreeRotate && (
             <div
-              onPointerDown={onRotateStart}
+              onPointerDown={(e) => onRotateStart(chair.id, e)}
               title="Tarik untuk memutar sudut bebas"
               className="no-print absolute -top-8 left-1/2 flex h-7 w-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border-2 border-primary-solid bg-surface text-primary-text shadow-soft active:cursor-grabbing [touch-action:none]"
             >
@@ -732,21 +738,21 @@ export default function FloorChairNode({
           {isSofa && (
             <>
               <div
-                onPointerDown={(e) => onResizeStart('w', e)}
+                onPointerDown={(e) => onResizeStart(chair.id, 'w', e)}
                 title="Lebarkan kursi panjang ke kiri"
                 className="no-print absolute -left-3 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-ew-resize items-center justify-center [touch-action:none]"
               >
                 <span className="h-3.5 w-2 rounded-sm border-2 border-primary-solid bg-surface shadow-soft" />
               </div>
               <div
-                onPointerDown={(e) => onResizeStart('e', e)}
+                onPointerDown={(e) => onResizeStart(chair.id, 'e', e)}
                 title="Lebarkan kursi panjang ke kanan"
                 className="no-print absolute -right-3 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-ew-resize items-center justify-center [touch-action:none]"
               >
                 <span className="h-3.5 w-2 rounded-sm border-2 border-primary-solid bg-surface shadow-soft" />
               </div>
               <div
-                onPointerDown={(e) => onResizeStart('se', e)}
+                onPointerDown={(e) => onResizeStart(chair.id, 'se', e)}
                 title="Tarik ukuran kursi panjang"
                 className="no-print absolute -bottom-2.5 -right-2.5 flex h-6 w-6 cursor-nwse-resize items-center justify-center [touch-action:none]"
               >
@@ -759,3 +765,5 @@ export default function FloorChairNode({
     </div>
   )
 }
+
+export default memo(FloorChairNode)

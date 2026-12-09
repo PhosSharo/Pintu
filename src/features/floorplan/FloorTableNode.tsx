@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { AlertTriangle, Crown, Link2, Lock, RotateCw } from 'lucide-react'
 import type { SeatTable, TableShape } from '../../data/repository'
 
@@ -11,7 +12,7 @@ const HANDLES: { dir: TableResizeDir; posClass: string; cursor: string }[] = [
   { dir: 'se', posClass: '-bottom-2.5 -right-2.5', cursor: 'cursor-nwse-resize' },
 ]
 
-export default function FloorTableNode({
+function FloorTableNode({
   table,
   x,
   y,
@@ -55,10 +56,10 @@ export default function FloorTableNode({
   dimmed?: boolean
   highlighted?: boolean
   dropHighlight?: TableDropHighlight
-  onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void
-  onResizeStart: (dir: TableResizeDir, e: React.PointerEvent<HTMLDivElement>) => void
-  onRotateStart: (e: React.PointerEvent<HTMLDivElement>) => void
-  onClick: (e: React.MouseEvent<HTMLDivElement>) => void
+  onPointerDown: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
+  onResizeStart: (id: string, dir: TableResizeDir, e: React.PointerEvent<HTMLDivElement>) => void
+  onRotateStart: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
+  onClick: (id: string, e: React.MouseEvent<HTMLDivElement>) => void
 }) {
   const shape: TableShape = table.shape ?? 'round'
   const isLocked = Boolean(table.locked)
@@ -85,19 +86,19 @@ export default function FloorTableNode({
       tabIndex={0}
       aria-label={`Meja ${table.name}, ${blueprintMode ? `${cap} kursi` : `${occupiedSeats} dari ${cap} kursi`}${isLocked ? ' (Terkunci)' : ''}`}
       style={{
-        left: x,
-        top: y,
+        left: 0,
+        top: 0,
         width,
         height,
-        transform: `rotate(${rotation}deg)`,
+        transform: `translate3d(${x}px, ${y}px, 0) rotate(${rotation}deg)`,
         transformOrigin: '50% 50%',
       }}
-      onPointerDown={onPointerDown}
-      onClick={onClick}
+      onPointerDown={(e) => onPointerDown(table.id, e)}
+      onClick={(e) => onClick(table.id, e)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
-          onClick(e as unknown as React.MouseEvent<HTMLDivElement>)
+          onClick(table.id, e as unknown as React.MouseEvent<HTMLDivElement>)
         }
       }}
       className={`floor-node group absolute select-none outline-none transition-opacity duration-150 ${
@@ -219,7 +220,7 @@ export default function FloorTableNode({
         <>
           {showFreeRotate && (
             <div
-              onPointerDown={onRotateStart}
+              onPointerDown={(e) => onRotateStart(table.id, e)}
               title="Tarik untuk memutar meja beserta kursinya"
               className="no-print absolute -top-11 left-1/2 flex h-7 w-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border-2 border-primary-solid bg-surface text-primary-text shadow-soft active:cursor-grabbing [touch-action:none]"
             >
@@ -229,7 +230,7 @@ export default function FloorTableNode({
           {HANDLES.map((h) => (
             <div
               key={h.dir}
-              onPointerDown={(e) => onResizeStart(h.dir, e)}
+              onPointerDown={(e) => onResizeStart(table.id, h.dir, e)}
               className={`no-print absolute ${h.posClass} ${h.cursor} flex h-6 w-6 items-center justify-center [touch-action:none]`}
             >
               <span className="h-3 w-3 rounded-sm border-2 border-primary-solid bg-surface shadow-soft" />
@@ -240,3 +241,5 @@ export default function FloorTableNode({
     </div>
   )
 }
+
+export default memo(FloorTableNode)

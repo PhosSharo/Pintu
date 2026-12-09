@@ -55,6 +55,7 @@ import {
   attachChairsToTable,
   bulkAddSeatingElements,
   captureCanvasSnapshot,
+  captureCanvasSnapshotSync,
   deleteChair,
   deleteFloorBlock,
   deleteFloorRoom,
@@ -73,13 +74,16 @@ import {
 import { checkIn, markAllArrivedGuestsSeated, markChairSeated, setSeatedTracking } from '../../data/actions'
 import {
   canonicalizeChairGeometry,
+  computeSmartTableLayout,
   computeTableUnitBounds,
+  DEFAULT_CHAIR_SIZE,
   flipAngle,
   getChairFreeSlotCount,
   getChairSlots,
   normalizeAngle,
   rotateChildChairWithTable,
   snapToGrid,
+  sofaDimensionsForSeats,
 } from '../../data/geometry'
 import { computeAlignDeltas, type AlignAction, type AlignBox } from '../../data/arrange'
 import { BottomSheet } from '../../components/AppChrome'
@@ -141,7 +145,7 @@ const POP_GAP = 12
 
 const MIN_ZOOM = 0.35
 const MAX_ZOOM = 2.0
-const MAX_HISTORY = 40
+const MAX_HISTORY = 25
 const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(z * 100) / 100))
 const snap8 = (v: number) => Math.round(v / 8) * 8
 
@@ -328,21 +332,22 @@ export default function FloorPlanScreen({
 
   const [liveOverrides, setLiveOverrides] = useState<Record<string, LiveGeom>>({})
 
-  // Riwayat Undo / Redo khusus sesi pengguna aktif saat ini
+  // Riwayat Undo / Redo khusus sesi pengguna, acara, dan ruangan aktif saat ini
   const actorStaffId = session?.staffId ?? session?.role ?? 'anon'
-  const undoStackRef = useRef<{ staffId: string; past: CanvasSnapshot[]; future: CanvasSnapshot[] }>({
-    staffId: actorStaffId,
+  const stackScope = `${actorStaffId}:${eventId ?? ''}:${activeRoomId}`
+  const undoStackRef = useRef<{ scope: string; past: CanvasSnapshot[]; future: CanvasSnapshot[] }>({
+    scope: stackScope,
     past: [],
     future: [],
   })
   const [historyCounts, setHistoryCounts] = useState({ undo: 0, redo: 0 })
 
   useEffect(() => {
-    if (undoStackRef.current.staffId !== actorStaffId) {
-      undoStackRef.current = { staffId: actorStaffId, past: [], future: [] }
+    if (undoStackRef.current.scope !== stackScope) {
+      undoStackRef.current = { scope: stackScope, past: [], future: [] }
       setHistoryCounts({ undo: 0, redo: 0 })
     }
-  }, [actorStaffId])
+  }, [stackScope])
 
   const syncHistoryCounts = () => {
     setHistoryCounts({
@@ -351,14 +356,18 @@ export default function FloorPlanScreen({
     })
   }
 
-  const pushUndoSnapshot = useCallback(async (preCaptured?: CanvasSnapshot) => {
-    const snap = preCaptured ?? (await captureCanvasSnapshot())
+  const pushUndoSnapshotSync = useCallback((preCaptured?: CanvasSnapshot) => {
+    const snap = preCaptured ?? captureCanvasSnapshotSync()
     const st = undoStackRef.current
     st.past.push(snap)
     if (st.past.length > MAX_HISTORY) st.past.shift()
     st.future = []
     syncHistoryCounts()
   }, [])
+
+  const pushUndoSnapshot = useCallback(async (preCaptured?: CanvasSnapshot) => {
+    pushUndoSnapshotSync(preCaptured)
+  }, [pushUndoSnapshotSync])
 
   const handleUndo = useCallback(async () => {
     const st = undoStackRef.current
@@ -431,7 +440,6 @@ export default function FloorPlanScreen({
         moved: boolean
         /** true bila pointerdown ini menambah/menghapus dari pilihan (Shift). */
         additive: boolean
-        beforeSnapPromise: Promise<CanvasSnapshot>
       }
     | {
         kind: 'rotate'
@@ -444,7 +452,6 @@ export default function FloorPlanScreen({
         childChairs: { id: string; orig: LiveGeom }[]
         latest: Map<SelectionKey, LiveGeom>
         moved: boolean
-        beforeSnapPromise: Promise<CanvasSnapshot>
       }
     | {
         kind: 'resize'
@@ -455,8 +462,10 @@ export default function FloorPlanScreen({
         startClientY: number
         orig: LiveGeom
         cur: LiveGeom
+        tableShape?: TableShape
+        childChairs: { id: string; sizeW: number; sizeH: number }[]
+        latest: Map<SelectionKey, LiveGeom>
         moved: boolean
-        beforeSnapPromise: Promise<CanvasSnapshot>
       }
     | {
         kind: 'marquee'
@@ -476,6 +485,17 @@ export default function FloorPlanScreen({
       }
     | null
   >(null)
+
+  const moveRafRef = useRef<number>(0)
+  const pendingMoveRef = useRef<{ pointerId: number; clientX: number; clientY: number; shiftKey: boolean } | null>(null)
+  const guidesCountRef = useRef(0)
+  const attachHoverRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (moveRafRef.current) cancelAnimationFrame(moveRafRef.current)
+    }
+  }, [])
 
   const touchPointsRef = useRef<Map<number, { x: number; y: number }>>(new Map())
   const pinchRef = useRef<{ dist: number; midX: number; midY: number; zoom: number; panX: number; panY: number } | null>(null)
@@ -839,7 +859,7 @@ export default function FloorPlanScreen({
     return out
   }, [selectedKeys, resolvedTables, resolvedChairs])
 
-  const isEmptyDenah = resolvedTables.length === 0 && resolvedBlocks.length === 0 && resolvedChairs.length === 0
+  const isEmptyDenah = tables.length === 0 && blocks.length === 0 && chairs.length === 0
 
   const roomBounds = useMemo(() => {
     if (isEmptyDenah) {
@@ -849,23 +869,23 @@ export default function FloorPlanScreen({
     let minY = Infinity
     let maxX = -Infinity
     let maxY = -Infinity
-    for (const t of resolvedTables) {
+    for (const t of tables) {
       minX = Math.min(minX, t.x - 44)
       minY = Math.min(minY, t.y - 44)
-      maxX = Math.max(maxX, t.x + t.w + 44)
-      maxY = Math.max(maxY, t.y + t.h + 44)
+      maxX = Math.max(maxX, t.x + t.width + 44)
+      maxY = Math.max(maxY, t.y + t.height + 44)
     }
-    for (const c of resolvedChairs) {
+    for (const c of chairs) {
       minX = Math.min(minX, c.x)
       minY = Math.min(minY, c.y)
-      maxX = Math.max(maxX, c.x + c.w)
-      maxY = Math.max(maxY, c.y + c.h)
+      maxX = Math.max(maxX, c.x + c.width)
+      maxY = Math.max(maxY, c.y + c.height)
     }
-    for (const b of resolvedBlocks) {
+    for (const b of blocks) {
       minX = Math.min(minX, b.x)
       minY = Math.min(minY, b.y)
-      maxX = Math.max(maxX, b.x + b.w)
-      maxY = Math.max(maxY, b.y + b.h)
+      maxX = Math.max(maxX, b.x + b.width)
+      maxY = Math.max(maxY, b.y + b.height)
     }
     const pad = 72
     const rx = Math.floor((minX - pad) / 16) * 16
@@ -873,7 +893,7 @@ export default function FloorPlanScreen({
     const rw = Math.max(920, Math.ceil((maxX + pad - rx) / 16) * 16)
     const rh = Math.max(600, Math.ceil((maxY + pad - ry) / 16) * 16)
     return { minX: rx, minY: ry, maxX: rx + rw, maxY: ry + rh, width: rw, height: rh }
-  }, [isEmptyDenah, resolvedTables, resolvedChairs, resolvedBlocks])
+  }, [isEmptyDenah, tables, chairs, blocks])
 
   // Meja dengan kursi kosong terbanyak — target "kursi" satu ketukan untuk usher.
   const bestFitTableId = useMemo(() => {
@@ -921,8 +941,9 @@ export default function FloorPlanScreen({
   // Pintasan papan ketik
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      const target = e.target as HTMLElement | null
+      const tag = target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return
 
       // Spasi = tahan untuk menggeser peta (seperti Figma). Lepas di keyup.
       if (e.code === 'Space' && !e.repeat && !pantauMode && canEditLayout) {
@@ -940,14 +961,14 @@ export default function FloorPlanScreen({
 
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault()
-        if (!canEditLayout) return
+        if (!canEditLayout || pantauMode) return
         if (e.shiftKey) void handleRedo()
         else void handleUndo()
         return
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) {
         e.preventDefault()
-        if (canEditLayout) void handleRedo()
+        if (canEditLayout && !pantauMode) void handleRedo()
         return
       }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'l' || e.key === 'L')) {
@@ -1380,16 +1401,13 @@ export default function FloorPlanScreen({
     return rawKey
   }
 
-  const startMoveNode = (rawKey: SelectionKey) => (e: React.PointerEvent<HTMLDivElement>) => {
+  const startMoveNode = (rawKey: SelectionKey, e: React.PointerEvent<HTMLDivElement>) => {
     if (!canEditLayout || pantauMode) return
     if (e.button !== 0 && e.pointerType === 'mouse') return
     if (interactionRef.current) return
 
-    endGestureRef.current?.()
-    endGestureRef.current = beginLayoutGesture()
     const leadKey = resolveUnitLeadKey(rawKey)
     e.stopPropagation()
-    canvasRef.current?.setPointerCapture(e.pointerId)
 
     let nextSelected: Set<SelectionKey>
     if (e.shiftKey) {
@@ -1414,6 +1432,10 @@ export default function FloorPlanScreen({
     const leadOrig = items.get(leadKey)
     if (!leadOrig) return
 
+    endGestureRef.current?.()
+    endGestureRef.current = beginLayoutGesture()
+    canvasRef.current?.setPointerCapture(e.pointerId)
+
     interactionRef.current = {
       kind: 'move',
       pointerId: e.pointerId,
@@ -1426,19 +1448,19 @@ export default function FloorPlanScreen({
       others: collectOtherRects(new Set(items.keys())),
       moved: false,
       additive: e.shiftKey,
-      beforeSnapPromise: captureCanvasSnapshot(),
     }
   }
 
-  const startRotateNode = (targetKey: SelectionKey) => (e: React.PointerEvent<HTMLDivElement>) => {
+  const startRotateNode = (targetKey: SelectionKey, e: React.PointerEvent<HTMLDivElement>) => {
     if (!canEditLayout || pantauMode || isKeyLocked(targetKey)) return
+    const orig = getLiveGeomForKey(targetKey)
+    if (!orig) return
+
     endGestureRef.current?.()
     endGestureRef.current = beginLayoutGesture()
     e.stopPropagation()
     canvasRef.current?.setPointerCapture(e.pointerId)
 
-    const orig = getLiveGeomForKey(targetKey)
-    if (!orig) return
     const cx = orig.x + orig.width / 2
     const cy = orig.y + orig.height / 2
     const pt = clientToWorld(e.clientX, e.clientY)
@@ -1468,33 +1490,55 @@ export default function FloorPlanScreen({
       childChairs,
       latest: new Map([[targetKey, orig]]),
       moved: false,
-      beforeSnapPromise: captureCanvasSnapshot(),
     }
   }
 
-  const startResizeNode =
-    (targetKey: SelectionKey) => (dir: ResizeHandleDir | TableResizeDir, e: React.PointerEvent<HTMLDivElement>) => {
-      if (!canEditLayout || pantauMode || isKeyLocked(targetKey)) return
-      endGestureRef.current?.()
-      endGestureRef.current = beginLayoutGesture()
-      e.stopPropagation()
-      canvasRef.current?.setPointerCapture(e.pointerId)
-      const orig = getLiveGeomForKey(targetKey)
-      if (!orig) return
+  const startResizeNode = (
+    targetKey: SelectionKey,
+    dir: ResizeHandleDir | TableResizeDir,
+    e: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (!canEditLayout || pantauMode || isKeyLocked(targetKey)) return
+    const orig = getLiveGeomForKey(targetKey)
+    if (!orig) return
 
-      interactionRef.current = {
-        kind: 'resize',
-        pointerId: e.pointerId,
-        targetKey,
-        dir,
-        startClientX: e.clientX,
-        startClientY: e.clientY,
-        orig,
-        cur: { ...orig },
-        moved: false,
-        beforeSnapPromise: captureCanvasSnapshot(),
+    endGestureRef.current?.()
+    endGestureRef.current = beginLayoutGesture()
+    e.stopPropagation()
+    canvasRef.current?.setPointerCapture(e.pointerId)
+
+    let tableShape: TableShape | undefined
+    const childChairs: { id: string; sizeW: number; sizeH: number }[] = []
+    if (targetKey.startsWith('table:')) {
+      const tid = targetKey.slice(6)
+      tableShape = tables.find((t) => t.id === tid)?.shape ?? 'round'
+      const sorted = resolvedChairs
+        .filter((rc) => rc.chair.tableId === tid)
+        .sort((a, b) => a.chair.label.localeCompare(b.chair.label, 'id', { numeric: true }))
+      for (const rc of sorted) {
+        const sz =
+          rc.chair.kind === 'sofa' || rc.chair.seatCount >= 2
+            ? sofaDimensionsForSeats(rc.chair.seatCount)
+            : DEFAULT_CHAIR_SIZE
+        childChairs.push({ id: rc.chair.id, sizeW: sz.width, sizeH: sz.height })
       }
     }
+
+    interactionRef.current = {
+      kind: 'resize',
+      pointerId: e.pointerId,
+      targetKey,
+      dir,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      orig,
+      cur: { ...orig },
+      tableShape,
+      childChairs,
+      latest: new Map([[targetKey, orig]]),
+      moved: false,
+    }
+  }
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'touch' && !canvasLocked) {
@@ -1554,28 +1598,7 @@ export default function FloorPlanScreen({
     }
   }
 
-  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'touch' && touchPointsRef.current.has(e.pointerId)) {
-      touchPointsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-      if (touchPointsRef.current.size === 2 && pinchRef.current && canvasRef.current) {
-        const pts = [...touchPointsRef.current.values()]
-        const dist = Math.max(20, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y))
-        const midX = (pts[0].x + pts[1].x) / 2
-        const midY = (pts[0].y + pts[1].y) / 2
-        const p = pinchRef.current
-        const nextZoom = clampZoom(p.zoom * (dist / p.dist))
-        const rect = canvasRef.current.getBoundingClientRect()
-        const worldX = (p.midX - rect.left - p.panX) / p.zoom
-        const worldY = (p.midY - rect.top - p.panY) / p.zoom
-        setZoom(nextZoom)
-        setPan({
-          x: Math.round(midX - rect.left - worldX * nextZoom),
-          y: Math.round(midY - rect.top - worldY * nextZoom),
-        })
-        return
-      }
-    }
-
+  const applyPointerMove = (e: { pointerId: number; clientX: number; clientY: number; shiftKey: boolean }) => {
     const sess = interactionRef.current
     if (!sess || e.pointerId !== sess.pointerId) return
 
@@ -1609,7 +1632,10 @@ export default function FloorPlanScreen({
       )
       const appliedDx = snappedLead.x - sess.leadOrig.x
       const appliedDy = snappedLead.y - sess.leadOrig.y
-      setGuides(snappedLead.guides)
+      if (snappedLead.guides.length > 0 || guidesCountRef.current > 0) {
+        guidesCountRef.current = snappedLead.guides.length
+        setGuides(snappedLead.guides)
+      }
 
       const patchObj: Record<string, LiveGeom> = {}
       sess.latest.clear()
@@ -1641,7 +1667,10 @@ export default function FloorPlanScreen({
           }
         }
       }
-      setAttachHoverTableId(hoverAttachTid)
+      if (hoverAttachTid !== attachHoverRef.current) {
+        attachHoverRef.current = hoverAttachTid
+        setAttachHoverTableId(hoverAttachTid)
+      }
       return
     }
 
@@ -1700,41 +1729,121 @@ export default function FloorPlanScreen({
         nextH = ph
       }
 
-      sess.cur = { ...sess.orig, x: nextX, y: nextY, width: nextW, height: nextH }
-      setLiveOverrides((prev) => ({ ...prev, [sess.targetKey]: sess.cur }))
+      const patchObj: Record<string, LiveGeom> = {}
+      sess.latest.clear()
+
+      if (sess.targetKey.startsWith('table:') && sess.childChairs.length > 0) {
+        const layout = computeSmartTableLayout({
+          tableX: nextX,
+          tableY: nextY,
+          tableWidth: nextW,
+          tableHeight: nextH,
+          tableRotation: sess.orig.rotation,
+          shape: sess.tableShape ?? 'round',
+          chairSizes: sess.childChairs.map((c) => ({ width: c.sizeW, height: c.sizeH })),
+          preset: 'around',
+          allowShrinkToDefault: false,
+        })
+        sess.cur = {
+          ...sess.orig,
+          x: layout.tableX,
+          y: layout.tableY,
+          width: layout.tableWidth,
+          height: layout.tableHeight,
+        }
+        sess.latest.set(sess.targetKey, sess.cur)
+        patchObj[sess.targetKey] = sess.cur
+        sess.childChairs.forEach((child, idx) => {
+          const pl = layout.placements[idx]
+          if (!pl) return
+          const ck: SelectionKey = `chair:${child.id}`
+          sess.latest.set(ck, pl)
+          patchObj[ck] = pl
+        })
+      } else {
+        sess.cur = { ...sess.orig, x: nextX, y: nextY, width: nextW, height: nextH }
+        sess.latest.set(sess.targetKey, sess.cur)
+        patchObj[sess.targetKey] = sess.cur
+      }
+      setLiveOverrides((prev) => ({ ...prev, ...patchObj }))
     }
   }
 
-  const commitGeometryMap = async (
-    beforeSnapPromise: Promise<CanvasSnapshot>,
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch' && touchPointsRef.current.has(e.pointerId)) {
+      touchPointsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (touchPointsRef.current.size === 2 && pinchRef.current && canvasRef.current) {
+        const pts = [...touchPointsRef.current.values()]
+        const dist = Math.max(20, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y))
+        const midX = (pts[0].x + pts[1].x) / 2
+        const midY = (pts[0].y + pts[1].y) / 2
+        const p = pinchRef.current
+        const nextZoom = clampZoom(p.zoom * (dist / p.dist))
+        const rect = canvasRef.current.getBoundingClientRect()
+        const worldX = (p.midX - rect.left - p.panX) / p.zoom
+        const worldY = (p.midY - rect.top - p.panY) / p.zoom
+        setZoom(nextZoom)
+        setPan({
+          x: Math.round(midX - rect.left - worldX * nextZoom),
+          y: Math.round(midY - rect.top - worldY * nextZoom),
+        })
+        return
+      }
+    }
+
+    const sess = interactionRef.current
+    if (!sess || e.pointerId !== sess.pointerId) return
+
+    pendingMoveRef.current = {
+      pointerId: e.pointerId,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      shiftKey: e.shiftKey,
+    }
+    if (!moveRafRef.current) {
+      moveRafRef.current = requestAnimationFrame(() => {
+        moveRafRef.current = 0
+        const pending = pendingMoveRef.current
+        pendingMoveRef.current = null
+        if (pending) applyPointerMove(pending)
+      })
+    }
+  }
+
+  const commitGeometryMap = (
+    beforeSnap: CanvasSnapshot,
     map: Map<SelectionKey, LiveGeom>,
     releaseGesture?: (() => void) | null,
-  ) => {
-    try {
-      const before = await beforeSnapPromise
-      await pushUndoSnapshot(before)
-      const tablesPatch: NonNullable<Parameters<typeof applyCanvasGeometryPatch>[0]['tables']> = []
-      const chairsPatch: NonNullable<Parameters<typeof applyCanvasGeometryPatch>[0]['chairs']> = []
-      const blocksPatch: NonNullable<Parameters<typeof applyCanvasGeometryPatch>[0]['blocks']> = []
+  ): Promise<void> => {
+    const tablesPatch: NonNullable<Parameters<typeof applyCanvasGeometryPatch>[0]['tables']> = []
+    const chairsPatch: NonNullable<Parameters<typeof applyCanvasGeometryPatch>[0]['chairs']> = []
+    const blocksPatch: NonNullable<Parameters<typeof applyCanvasGeometryPatch>[0]['blocks']> = []
 
-      for (const [k, g] of map.entries()) {
-        const [kind, id] = k.split(':')
-        const item = { id, x: g.x, y: g.y, width: g.width, height: g.height, rotation: g.rotation }
-        if (kind === 'table') tablesPatch.push(item)
-        else if (kind === 'chair') chairsPatch.push(item)
-        else blocksPatch.push(item)
-      }
-      await applyCanvasGeometryPatch({ tables: tablesPatch, chairs: chairsPatch, blocks: blocksPatch })
-    } catch (err) {
-      flashCanvasFeedback(err instanceof Error ? err.message : 'Gagal menyimpan tata letak')
-    } finally {
-      releaseGesture?.()
+    for (const [k, g] of map.entries()) {
+      const [kind, id] = k.split(':')
+      const item = { id, x: g.x, y: g.y, width: g.width, height: g.height, rotation: g.rotation }
+      if (kind === 'table') tablesPatch.push(item)
+      else if (kind === 'chair') chairsPatch.push(item)
+      else blocksPatch.push(item)
     }
+
+    pushUndoSnapshotSync(beforeSnap)
+    return applyCanvasGeometryPatch({ tables: tablesPatch, chairs: chairsPatch, blocks: blocksPatch })
+      .catch((err) => {
+        flashCanvasFeedback(err instanceof Error ? err.message : 'Gagal menyimpan tata letak')
+      })
+      .finally(() => {
+        releaseGesture?.()
+      })
   }
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const releaseGesture = endGestureRef.current
     endGestureRef.current = null
+    if (moveRafRef.current) {
+      cancelAnimationFrame(moveRafRef.current)
+      moveRafRef.current = 0
+    }
     if (e.pointerType === 'touch') {
       touchPointsRef.current.delete(e.pointerId)
       if (touchPointsRef.current.size < 2) pinchRef.current = null
@@ -1742,11 +1851,19 @@ export default function FloorPlanScreen({
 
     const sess = interactionRef.current
     if (!sess || e.pointerId !== sess.pointerId) {
+      pendingMoveRef.current = null
       releaseGesture?.()
       return
     }
+    if (pendingMoveRef.current && pendingMoveRef.current.pointerId === e.pointerId) {
+      pendingMoveRef.current = null
+      applyPointerMove({ pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey })
+    }
     interactionRef.current = null
-    setGuides([])
+    if (guidesCountRef.current > 0) {
+      guidesCountRef.current = 0
+      setGuides([])
+    }
 
     try {
       if (canvasRef.current?.hasPointerCapture(e.pointerId)) {
@@ -1808,8 +1925,11 @@ export default function FloorPlanScreen({
     }
 
     if (sess.kind === 'move' && sess.moved) {
-      const attachTid = attachHoverTableId
-      setAttachHoverTableId(null)
+      const attachTid = attachHoverRef.current
+      if (attachHoverRef.current !== null) {
+        attachHoverRef.current = null
+        setAttachHoverTableId(null)
+      }
       suppressClickRef.current = true
       setTimeout(() => {
         suppressClickRef.current = false
@@ -1825,11 +1945,11 @@ export default function FloorPlanScreen({
           }
         }
         if (draggedLooseIds.length > 0) {
+          const before = captureCanvasSnapshotSync()
+          pushUndoSnapshotSync(before)
+          setLiveOverrides({})
           void (async () => {
             try {
-              const before = await sess.beforeSnapPromise
-              await pushUndoSnapshot(before)
-              setLiveOverrides({})
               await attachChairsToTable(draggedLooseIds, attachTid, true)
               const tb = tables.find((t) => t.id === attachTid)
               setSelectedKeys(new Set<SelectionKey>([`table:${attachTid}`]))
@@ -1844,17 +1964,22 @@ export default function FloorPlanScreen({
         }
       }
 
-      void commitGeometryMap(sess.beforeSnapPromise, sess.latest, releaseGesture)
+      const before = captureCanvasSnapshotSync()
+      void commitGeometryMap(before, sess.latest, releaseGesture)
       return
     }
-    setAttachHoverTableId(null)
+    if (attachHoverRef.current !== null) {
+      attachHoverRef.current = null
+      setAttachHoverTableId(null)
+    }
 
     if (sess.kind === 'rotate' && sess.moved) {
       suppressClickRef.current = true
       setTimeout(() => {
         suppressClickRef.current = false
       }, 60)
-      void commitGeometryMap(sess.beforeSnapPromise, sess.latest, releaseGesture)
+      const before = captureCanvasSnapshotSync()
+      void commitGeometryMap(before, sess.latest, releaseGesture)
       return
     }
 
@@ -1863,7 +1988,8 @@ export default function FloorPlanScreen({
       setTimeout(() => {
         suppressClickRef.current = false
       }, 60)
-      void commitGeometryMap(sess.beforeSnapPromise, new Map([[sess.targetKey, sess.cur]]), releaseGesture)
+      const before = captureCanvasSnapshotSync()
+      void commitGeometryMap(before, sess.latest, releaseGesture)
       return
     }
 
@@ -1888,6 +2014,12 @@ export default function FloorPlanScreen({
       originX: center.x,
       originY: center.y,
     })
+    if (!res.tableId && res.chairIds.length === 0) {
+      undoStackRef.current.past.pop()
+      syncHistoryCounts()
+      flashCanvasFeedback('Gagal menambah elemen denah')
+      return
+    }
     setUserModeOverride('atur')
     if (res.tableId) {
       setSelectedKeys(new Set<SelectionKey>([`table:${res.tableId}`]))
@@ -1936,7 +2068,7 @@ export default function FloorPlanScreen({
    */
   const handleAlignSelected = async (action: AlignAction) => {
     if (selectedKeys.size < 2 || selectionLocked) return
-    const before = captureCanvasSnapshot()
+    const before = captureCanvasSnapshotSync()
 
     const boxes: AlignBox[] = []
     for (const k of selectedKeys) {
@@ -2005,7 +2137,7 @@ export default function FloorPlanScreen({
 
   const handleToggleOrientation90 = async () => {
     if (selectedKeys.size === 0 || selectionLocked) return
-    const before = captureCanvasSnapshot()
+    const before = captureCanvasSnapshotSync()
     const map = new Map<SelectionKey, LiveGeom>()
 
     for (const k of selectedKeys) {
@@ -2078,7 +2210,7 @@ export default function FloorPlanScreen({
     const unlockedKeys = [...selectedKeys].filter((k) => !isKeyLocked(k))
     if (unlockedKeys.length === 0) return
 
-    const before = captureCanvasSnapshot()
+    const before = captureCanvasSnapshotSync()
     const map = new Map<SelectionKey, LiveGeom>()
     const selectedTableSet = new Set(
       unlockedKeys.filter((k) => k.startsWith('table:')).map((k) => k.slice(6)),
@@ -2629,6 +2761,93 @@ export default function FloorPlanScreen({
     const res = await onQuickCheckIn(guest.id, remaining)
     flashCanvasFeedback(res.ok ? `${fullName(guest)} ditandai hadir` : res.message)
   }
+
+  // Referensi handler terbaru agar callback node stabil untuk React.memo saat drag 60fps.
+  const nodeHandlersRef = useRef({
+    startMoveNode,
+    startRotateNode,
+    startResizeNode,
+    handleChairClick,
+    handleDropGuestOnTable,
+    movingGuest,
+    pantauMode,
+  })
+  nodeHandlersRef.current = {
+    startMoveNode,
+    startRotateNode,
+    startResizeNode,
+    handleChairClick,
+    handleDropGuestOnTable,
+    movingGuest,
+    pantauMode,
+  }
+
+  const handleBlockPointerDown = useCallback((id: string, e: React.PointerEvent<HTMLDivElement>) => {
+    nodeHandlersRef.current.startMoveNode(`block:${id}`, e)
+  }, [])
+  const handleBlockResizeStart = useCallback(
+    (id: string, dir: ResizeHandleDir, e: React.PointerEvent<HTMLDivElement>) => {
+      nodeHandlersRef.current.startResizeNode(`block:${id}`, dir, e)
+    },
+    [],
+  )
+  const handleBlockRotateStart = useCallback((id: string, e: React.PointerEvent<HTMLDivElement>) => {
+    nodeHandlersRef.current.startRotateNode(`block:${id}`, e)
+  }, [])
+  const handleBlockClick = useCallback((id: string, e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation()
+    if (suppressClickRef.current || nodeHandlersRef.current.pantauMode) return
+    if (!e.shiftKey) setSelectedKeys(new Set<SelectionKey>([`block:${id}`]))
+  }, [])
+
+  const handleTablePointerDown = useCallback((id: string, e: React.PointerEvent<HTMLDivElement>) => {
+    nodeHandlersRef.current.startMoveNode(`table:${id}`, e)
+  }, [])
+  const handleTableResizeStart = useCallback(
+    (id: string, dir: TableResizeDir, e: React.PointerEvent<HTMLDivElement>) => {
+      nodeHandlersRef.current.startResizeNode(`table:${id}`, dir, e)
+    },
+    [],
+  )
+  const handleTableRotateStart = useCallback((id: string, e: React.PointerEvent<HTMLDivElement>) => {
+    nodeHandlersRef.current.startRotateNode(`table:${id}`, e)
+  }, [])
+  const handleTableClick = useCallback((id: string, e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation()
+    if (suppressClickRef.current) return
+    const h = nodeHandlersRef.current
+    if (h.movingGuest) {
+      const scope = h.movingGuest
+      setMovingGuest(null)
+      void h.handleDropGuestOnTable(scope.guest, id)
+      return
+    }
+    if (!e.shiftKey) setSelectedKeys(new Set<SelectionKey>([`table:${id}`]))
+  }, [])
+
+  const handleChairPointerDown = useCallback((id: string, e: React.PointerEvent<HTMLDivElement>) => {
+    nodeHandlersRef.current.startMoveNode(`chair:${id}`, e)
+  }, [])
+  const handleChairRotateStart = useCallback((id: string, e: React.PointerEvent<HTMLDivElement>) => {
+    nodeHandlersRef.current.startRotateNode(`chair:${id}`, e)
+  }, [])
+  const handleChairResizeStart = useCallback(
+    (id: string, dir: 'w' | 'e' | 'se', e: React.PointerEvent<HTMLDivElement>) => {
+      nodeHandlersRef.current.startResizeNode(`chair:${id}`, dir, e)
+    },
+    [],
+  )
+  const handleChairClickNode = useCallback((chair: Chair, e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation()
+    if (suppressClickRef.current) return
+    const isSofaChair = chair.kind === 'sofa' || (chair.seatCount ?? 1) >= 2
+    if (!isSofaChair) setSelectedChairSlotIdx(null)
+    void nodeHandlersRef.current.handleChairClick(chair)
+  }, [])
+  const handleChairSelectIndividual = useCallback((id: string) => {
+    setSelectedChairSlotIdx(null)
+    setSelectedKeys(new Set<SelectionKey>([`chair:${id}`]))
+  }, [])
 
   const printScale = Math.min(1, 960 / Math.max(1, roomBounds.width), 620 / Math.max(1, roomBounds.height))
   const printVars = {
@@ -3461,43 +3680,52 @@ export default function FloorPlanScreen({
               {fullName(selectedChairGuest)}
             </span>
             {!selectedChairGuest.attendanceStatus || selectedChairGuest.attendanceStatus !== 'tidak_hadir' ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void handleMarkGuestCheckedIn(selectedChairGuest)}
-                  disabled={Boolean(stats.arrivedByGuest.get(selectedChairGuest.id))}
-                  title="Tandai tamu ini hadir tanpa berpindah layar"
-                  className="flex min-h-[36px] items-center gap-1 rounded-lg bg-primary-bg px-2.5 text-[11px] font-extrabold text-primary-text disabled:opacity-40"
-                >
-                  <UserCheck size={13} aria-hidden /> Hadir
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSetSeated?.(selectedChair.id, selectedChair.seatedState === 'duduk' ? 'untracked' : 'duduk')
-                  }
-                  aria-pressed={selectedChair.seatedState === 'duduk'}
-                  className={`flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-extrabold transition-colors ${
-                    selectedChair.seatedState === 'duduk' ? 'bg-primary-text text-white' : 'bg-subtle text-ink'
-                  }`}
-                >
-                  <CheckCheck size={13} aria-hidden /> Duduk
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSetSeated?.(selectedChair.id, selectedChair.seatedState === 'sedang_pergi' ? 'untracked' : 'sedang_pergi')
-                  }
-                  aria-pressed={selectedChair.seatedState === 'sedang_pergi'}
-                  className={`flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-extrabold transition-colors ${
-                    selectedChair.seatedState === 'sedang_pergi'
-                      ? 'bg-surface text-primary-text ring-1 ring-primary-text/50'
-                      : 'bg-subtle text-ink'
-                  }`}
-                >
-                  <DoorOpen size={13} aria-hidden /> Pergi
-                </button>
-              </>
+              (stats.arrivedByGuest.get(selectedChairGuest.id) ?? 0) > 0 ||
+              selectedChairGuest.attendanceStatus === 'hadir' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSetSeated?.(selectedChair.id, selectedChair.seatedState === 'duduk' ? 'untracked' : 'duduk')
+                    }
+                    aria-pressed={selectedChair.seatedState === 'duduk'}
+                    className={`flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-extrabold transition-colors ${
+                      selectedChair.seatedState === 'duduk' ? 'bg-primary-text text-white' : 'bg-subtle text-ink'
+                    }`}
+                  >
+                    <CheckCheck size={13} aria-hidden /> Duduk
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSetSeated?.(
+                        selectedChair.id,
+                        selectedChair.seatedState === 'sedang_pergi' ? 'untracked' : 'sedang_pergi',
+                      )
+                    }
+                    aria-pressed={selectedChair.seatedState === 'sedang_pergi'}
+                    className={`flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-extrabold transition-colors ${
+                      selectedChair.seatedState === 'sedang_pergi'
+                        ? 'bg-surface text-primary-text ring-1 ring-primary-text/50'
+                        : 'bg-subtle text-ink'
+                    }`}
+                  >
+                    <DoorOpen size={13} aria-hidden /> Pergi
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="px-1.5 text-[11px] font-semibold text-mute">Belum hadir</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleMarkGuestCheckedIn(selectedChairGuest)}
+                    title="Tandai tamu ini hadir tanpa berpindah layar"
+                    className="flex min-h-[36px] items-center gap-1 rounded-lg bg-primary-bg px-2.5 text-[11px] font-extrabold text-primary-text"
+                  >
+                    <UserCheck size={13} aria-hidden /> Tandai Hadir
+                  </button>
+                </>
+              )
             ) : (
               <span className="rounded-lg bg-absent-bg px-2.5 py-1.5 text-[11px] font-extrabold text-absent-text">
                 Tidak hadir (kursi merah)
@@ -3722,14 +3950,10 @@ export default function FloorPlanScreen({
                 showFreeRotate={freeRotateEnabled}
                 selected={!pantauMode && isSel}
                 singleSelected={!pantauMode && isSel && selectedKeys.size === 1}
-                onPointerDown={startMoveNode(key)}
-                onResizeStart={startResizeNode(key)}
-                onRotateStart={startRotateNode(key)}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  if (suppressClickRef.current || pantauMode) return
-                  if (!e.shiftKey) setSelectedKeys(new Set<SelectionKey>([key]))
-                }}
+                onPointerDown={handleBlockPointerDown}
+                onResizeStart={handleBlockResizeStart}
+                onRotateStart={handleBlockRotateStart}
+                onClick={handleBlockClick}
               />
             )
           })}
@@ -3774,20 +3998,10 @@ export default function FloorPlanScreen({
                 dimmed={isDimmed}
                 highlighted={isMatched}
                 dropHighlight={dropHighlight}
-                onPointerDown={startMoveNode(key)}
-                onResizeStart={startResizeNode(key)}
-                onRotateStart={startRotateNode(key)}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  if (suppressClickRef.current) return
-                  if (movingGuest) {
-                    const scope = movingGuest
-                    setMovingGuest(null)
-                    void handleDropGuestOnTable(scope.guest, table.id)
-                    return
-                  }
-                  if (!e.shiftKey) setSelectedKeys(new Set<SelectionKey>([key]))
-                }}
+                onPointerDown={handleTablePointerDown}
+                onResizeStart={handleTableResizeStart}
+                onRotateStart={handleTableRotateStart}
+                onClick={handleTableClick}
               />
             )
           })}
@@ -3801,7 +4015,7 @@ export default function FloorPlanScreen({
             const rawSlots = getChairSlots(chair, owner?.peopleInvited)
 
             let slotVisuals: ChairSlotVisual[] | undefined
-            if (isSofaChair) {
+            if (isSofaChair && pantauMode) {
               slotVisuals = rawSlots.map((sl, idx) => {
                 const sg = sl.guestId ? guestById.get(sl.guestId) : undefined
                 const vs: ChairVisualState = !pantauMode
@@ -3875,24 +4089,14 @@ export default function FloorPlanScreen({
                 dimmed={isDimmed}
                 highlighted={isMatched}
                 dropHighlight={chairDropHighlight}
-                onPointerDown={startMoveNode(key)}
+                onPointerDown={handleChairPointerDown}
                 onStartSeatDrag={startSeatDrag}
                 onHoverPartyGuest={setHoveredPartyGuestId}
-                onRotateStart={startRotateNode(key)}
-                onResizeStart={(dir, ev) => startResizeNode(key)(dir, ev)}
-                onSlotClick={(slotIdx) => {
-                  setSelectedChairSlotIdx(slotIdx)
-                }}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  if (suppressClickRef.current) return
-                  if (!isSofaChair) setSelectedChairSlotIdx(null)
-                  void handleChairClick(chair)
-                }}
-                onSelectIndividual={() => {
-                  setSelectedChairSlotIdx(null)
-                  setSelectedKeys(new Set<SelectionKey>([key]))
-                }}
+                onRotateStart={handleChairRotateStart}
+                onResizeStart={handleChairResizeStart}
+                onSlotClick={setSelectedChairSlotIdx}
+                onClick={handleChairClickNode}
+                onSelectIndividual={handleChairSelectIndividual}
               />
             )
           })}
@@ -3931,6 +4135,10 @@ export default function FloorPlanScreen({
             onFlipVertical={() => void handleFlipSelected('vertical')}
             onToggleLockSelected={() => void handleToggleLockSelected()}
             onDeleteSelected={() => void handleDeleteSelected()}
+            onUndo={() => void handleUndo()}
+            onRedo={() => void handleRedo()}
+            canUndo={historyCounts.undo > 0}
+            canRedo={historyCounts.redo > 0}
             onOpenCanvasTools={() => setSheetOpen('alat')}
           />
         ) : null}

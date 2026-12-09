@@ -28,6 +28,7 @@ import {
   seatGuestAtTable,
   unseatGuest,
 } from './actions'
+import { readSnapshot } from './cache'
 import { optimisticPatch } from './optimistic'
 import { beginLayoutGesture, markLayoutEntitiesDirty } from './realtime'
 import { reseat } from './realtime-patch'
@@ -72,8 +73,9 @@ export function getFloorplanSnapshot(): EventSnapshot | null {
 }
 
 function requireSnapshot(): EventSnapshot {
-  if (!store.snapshot) throw new Error('Data acara belum siap.')
-  return store.snapshot
+  const snap = store.snapshot ?? readSnapshot() ?? null
+  if (!snap) throw new Error('Data acara belum siap.')
+  return snap
 }
 
 /* ---------------------------------- Ruangan ---------------------------------- */
@@ -144,55 +146,116 @@ export async function saveTable(input: SaveTableInput, id?: string): Promise<str
     const existing = snap.tables.find((t) => t.id === id)
     if (!existing) return id
     const shape = input.shape ?? existing.shape
+    const shapeChanged = shape !== existing.shape
     const dims = defaultTableDimensions(shape)
-    const next: SeatTable = {
+    const targetX = input.x !== undefined ? snapToGrid(input.x) : existing.x
+    const targetY = input.y !== undefined ? snapToGrid(input.y) : existing.y
+    const targetWidth = shapeChanged ? dims.width : (input.width ?? existing.width)
+    const targetHeight = shapeChanged ? dims.height : (input.height ?? existing.height)
+    const targetRot = input.rotation !== undefined ? normalizeAngle(input.rotation) : existing.rotation
+    const nextRoomId = input.roomId ?? existing.roomId
+    const nextName = name || existing.name
+
+    const { layout, childChairs } = shapeChanged
+      ? computeRelayout(
+          { ...existing, shape, x: targetX, y: targetY, width: targetWidth, height: targetHeight, rotation: targetRot },
+          snap.chairs,
+        )
+      : { layout: null, childChairs: snap.chairs.filter((c) => c.tableId === id) }
+
+    const dx = (layout ? layout.tableX : targetX) - existing.x
+    const dy = (layout ? layout.tableY : targetY) - existing.y
+    const dRot = targetRot - existing.rotation
+    const oldCx = existing.x + existing.width / 2
+    const oldCy = existing.y + existing.height / 2
+
+    const childPatches = layout
+      ? childChairs.map((c, i) => ({ id: c.id, ...layout.placements[i] }))
+      : dx !== 0 || dy !== 0 || dRot !== 0
+        ? childChairs.map((c) => {
+            const shifted = { ...c, x: Math.round((c.x + dx) * 10) / 10, y: Math.round((c.y + dy) * 10) / 10 }
+            const rotated =
+              dRot !== 0
+                ? rotateChildChairWithTable(shifted, oldCx + dx, oldCy + dy, dRot)
+                : { x: shifted.x, y: shifted.y, rotation: shifted.rotation }
+            return { id: c.id, x: rotated.x, y: rotated.y, width: c.width, height: c.height, rotation: rotated.rotation }
+          })
+        : []
+    const childPlMap = new Map(childPatches.map((p) => [p.id, p]))
+
+    const nextTable: SeatTable = {
       ...existing,
-      name: name || existing.name,
+      name: nextName,
       capacity,
       shape,
-      roomId: input.roomId ?? existing.roomId,
-      x: input.x !== undefined ? snapToGrid(input.x) : existing.x,
-      y: input.y !== undefined ? snapToGrid(input.y) : existing.y,
-      width: shape !== existing.shape ? dims.width : (input.width ?? existing.width),
-      height: shape !== existing.shape ? dims.height : (input.height ?? existing.height),
-      rotation: input.rotation !== undefined ? normalizeAngle(input.rotation) : existing.rotation,
+      roomId: nextRoomId,
+      x: layout ? layout.tableX : targetX,
+      y: layout ? layout.tableY : targetY,
+      width: layout ? layout.tableWidth : targetWidth,
+      height: layout ? layout.tableHeight : targetHeight,
+      rotation: targetRot,
     }
-    // Bentuk berubah berarti geometri kursi ikut berubah: hitung ulang seketika.
-    const { layout, childChairs } = computeRelayout({ ...existing, shape }, snap.chairs)
-    const childPl = layout ? new Map(childChairs.map((c, i) => [c.id, layout.placements[i]])) : null
-    // Tampilkan perubahan pada frame yang sama; server tetap penentu akhir.
+
+    const geomChanged =
+      nextTable.x !== existing.x ||
+      nextTable.y !== existing.y ||
+      nextTable.width !== existing.width ||
+      nextTable.height !== existing.height ||
+      nextTable.rotation !== existing.rotation ||
+      childPatches.length > 0
+    const metaChanged =
+      nextTable.name !== existing.name ||
+      nextTable.capacity !== existing.capacity ||
+      nextTable.shape !== existing.shape ||
+      nextTable.roomId !== existing.roomId
+
+    const endGesture = beginLayoutGesture()
     const optimistic = optimisticPatch((s) => ({
       ...s,
-      tables: s.tables.map((t) =>
-        t.id !== id
-          ? t
-          : layout
-            ? { ...next, x: layout.tableX, y: layout.tableY, width: layout.tableWidth, height: layout.tableHeight }
-            : next,
-      ),
-      chairs: childPl ? s.chairs.map((c) => (childPl.get(c.id) ? { ...c, ...childPl.get(c.id) } : c)) : s.chairs,
+      tables: s.tables.map((t) => (t.id !== id ? t : nextTable)),
+      chairs:
+        childPlMap.size > 0
+          ? s.chairs.map((c) => {
+              const p = childPlMap.get(c.id)
+              return p ? { ...c, ...p, roomId: nextRoomId } : c
+            })
+          : s.chairs,
     }))
-    const res = await updateTable(id, {
-      name: name || existing.name,
-      capacity,
-      shape,
-      roomId: input.roomId ?? existing.roomId,
-      x: input.x !== undefined ? snapToGrid(input.x) : undefined,
-      y: input.y !== undefined ? snapToGrid(input.y) : undefined,
-      width: shape !== existing.shape ? dims.width : (input.width ?? existing.width),
-      height: shape !== existing.shape ? dims.height : (input.height ?? existing.height),
-      rotation: input.rotation !== undefined ? normalizeAngle(input.rotation) : undefined,
-    })
-    if (!res.ok) {
+
+    try {
+      if (geomChanged) {
+        const geomRes = await applyGeometry({
+          tables: [
+            {
+              id,
+              x: nextTable.x,
+              y: nextTable.y,
+              width: nextTable.width,
+              height: nextTable.height,
+              rotation: nextTable.rotation,
+            },
+          ],
+          chairs: childPatches,
+        })
+        if (!geomRes.ok) throw new Error(geomRes.message)
+      }
+      if (metaChanged) {
+        const res = await updateTable(id, {
+          name: nextTable.name,
+          capacity: nextTable.capacity,
+          shape: nextTable.shape,
+          roomId: nextTable.roomId,
+        })
+        if (!res.ok) throw new Error(res.message)
+      }
+      markLayoutEntitiesDirty([`table:${id}`, ...childPatches.map((c) => `chair:${c.id}`)])
+      return id
+    } catch (err) {
       optimistic.undo()
-      throw new Error(res.message)
+      throw err
+    } finally {
+      endGesture()
     }
-    if (layout && childChairs.length > 0) {
-      await applyCanvasGeometryPatch({
-        chairs: childChairs.map((c, i) => ({ id: c.id, ...layout.placements[i] })),
-      })
-    }
-    return id
   }
 
   const roomId = input.roomId ?? snap.rooms[0]?.id ?? null
@@ -561,8 +624,9 @@ export async function bulkAddSeatingElements(spec: BulkFloorAddSpec): Promise<Bu
 
   if (chairCount <= 0) return { tableId: null, chairIds: [] }
 
-  const existingLoose = snap.chairs.filter((c) => !c.tableId).length
+  const looseLabels = new Set(snap.chairs.filter((c) => !c.tableId).map((c) => c.label.toLowerCase()))
   const prefix = chairKind === 'sofa' ? 'KP' : 'K'
+  let nextLooseNum = looseLabels.size + 1
   const placements = computeLooseChairPlacements({
     originX: snapToGrid(spec.originX),
     originY: snapToGrid(spec.originY),
@@ -571,12 +635,19 @@ export async function bulkAddSeatingElements(spec: BulkFloorAddSpec): Promise<Bu
     seatCountPerChair: seatCount,
     rotation,
   })
+  const labels = placements.map(() => {
+    while (looseLabels.has(`${prefix.toLowerCase()}-${nextLooseNum}`)) nextLooseNum++
+    const lbl = `${prefix}-${nextLooseNum}`
+    looseLabels.add(lbl.toLowerCase())
+    nextLooseNum++
+    return lbl
+  })
   const res = await createChairs(
     placements.map((pl, idx) => ({
       eventId,
       roomId,
       tableId: null,
-      label: `${prefix}-${existingLoose + idx + 1}`,
+      label: labels[idx],
       kind: chairKind,
       seatCount,
       ...pl,
@@ -911,12 +982,13 @@ export async function updateFloorBlock(
   id: string,
   patch: Partial<Pick<FloorBlock, 'label' | 'elementType' | 'kind' | 'x' | 'y' | 'width' | 'height' | 'rotation'>>,
 ): Promise<void> {
+  const baseSnap = store.snapshot ?? readSnapshot()
   const fitted =
     patch.label !== undefined || patch.width !== undefined || patch.height !== undefined
       ? ensureUnclippedBlockSize({
-          label: patch.label ?? store.snapshot?.blocks.find((b) => b.id === id)?.label ?? 'Area',
-          width: patch.width ?? store.snapshot?.blocks.find((b) => b.id === id)?.width ?? 200,
-          height: patch.height ?? store.snapshot?.blocks.find((b) => b.id === id)?.height ?? 64,
+          label: patch.label ?? baseSnap?.blocks.find((b) => b.id === id)?.label ?? 'Area',
+          width: patch.width ?? baseSnap?.blocks.find((b) => b.id === id)?.width ?? 200,
+          height: patch.height ?? baseSnap?.blocks.find((b) => b.id === id)?.height ?? 64,
         })
       : null
   const applied = {
@@ -925,14 +997,20 @@ export async function updateFloorBlock(
     ...(patch.y !== undefined ? { y: snapToGrid(patch.y) } : {}),
     ...(fitted ? { width: fitted.width, height: fitted.height } : {}),
   }
+  const endGesture = beginLayoutGesture()
   const optimistic = optimisticPatch((snapshot) => ({
     ...snapshot,
     blocks: snapshot.blocks.map((b) => (b.id === id ? { ...b, ...applied } : b)),
   }))
-  const res = await updateBlock(id, applied)
-  if (!res.ok) {
+  try {
+    const res = await updateBlock(id, applied)
+    if (!res.ok) throw new Error(res.message)
+    markLayoutEntitiesDirty([`block:${id}`])
+  } catch (err) {
     optimistic.undo()
-    throw new Error(res.message)
+    throw err
+  } finally {
+    endGesture()
   }
 }
 
@@ -1072,8 +1150,8 @@ export interface CanvasSnapshot {
   guests: { id: string; chairIds: string[]; tableId: string | null }[]
 }
 
-/** Potret geometri dari data di layar — cukup untuk membatalkan perubahan tata letak. */
-export async function captureCanvasSnapshot(): Promise<CanvasSnapshot> {
+/** Potret geometri dari data di layar secara sinkron — dipakai saat commit gestur tanpa jeda microtask. */
+export function captureCanvasSnapshotSync(): CanvasSnapshot {
   const snap = requireSnapshot()
   return {
     rooms: structuredClone(snap.rooms),
@@ -1082,6 +1160,11 @@ export async function captureCanvasSnapshot(): Promise<CanvasSnapshot> {
     blocks: structuredClone(snap.blocks),
     guests: snap.guests.map((g) => ({ id: g.id, chairIds: [...g.chairIds], tableId: g.tableId })),
   }
+}
+
+/** Potret geometri dari data di layar — cukup untuk membatalkan perubahan tata letak. */
+export async function captureCanvasSnapshot(): Promise<CanvasSnapshot> {
+  return captureCanvasSnapshotSync()
 }
 
 /** Pulihkan potret geometri (Undo/Redo tetap lokal di sesi tablet ini). */

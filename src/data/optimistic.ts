@@ -95,6 +95,23 @@ export function optimisticCheckIn(
   }
 }
 
+/** Bersihkan status duduk (`seatedState = 'untracked'`) di kursi milik tamu ini. */
+function resetGuestSeatedInSnapshot(snapshot: EventSnapshot, guestId: string): EventSnapshot {
+  let touchedAny = false
+  const chairs = snapshot.chairs.map((chair) => {
+    if (!chair.slots.some((s) => s.guestId === guestId && s.seatedState !== 'untracked')) return chair
+    touchedAny = true
+    return {
+      ...chair,
+      slots: chair.slots.map((slot) =>
+        slot.guestId === guestId ? { ...slot, seatedState: 'untracked' as const, seatedUpdatedAt: undefined } : slot,
+      ),
+    }
+  })
+  if (!touchedAny) return snapshot
+  return reseat({ ...snapshot, chairs, occupancy: deriveOccupancy(chairs, snapshot.event.id) })
+}
+
 /** Batalkan satu gelombang kedatangan; tamu kembali "belum hadir" bila tidak bersisa. */
 export function optimisticUndoArrival(arrivalId: string): OptimisticHandle {
   const before = readSnapshot()
@@ -103,8 +120,8 @@ export function optimisticUndoArrival(arrivalId: string): OptimisticHandle {
     (a) => a.guestId === removed?.guestId && a.id !== arrivalId,
   )
   if (removed && remainingArrivals.length === 0) {
-    patchSnapshot((snapshot) =>
-      withGuests(
+    patchSnapshot((snapshot) => {
+      const nextGuests = withGuests(
         {
           ...snapshot,
           arrivals: snapshot.arrivals.filter((a) => a.id !== arrivalId),
@@ -113,8 +130,9 @@ export function optimisticUndoArrival(arrivalId: string): OptimisticHandle {
           g.id === removed.guestId && g.attendanceStatus === 'hadir'
             ? { ...g, attendanceStatus: 'belum_hadir' }
             : g,
-      ),
-    )
+      )
+      return resetGuestSeatedInSnapshot(nextGuests, removed.guestId)
+    })
   } else {
     patchSnapshot((snapshot) => ({
       ...snapshot,
@@ -134,7 +152,10 @@ export function optimisticAttendance(guestId: string, status: Guest['attendanceS
       status === 'tidak_hadir'
         ? { ...snapshot, arrivals: snapshot.arrivals.filter((a) => a.guestId !== guestId) }
         : snapshot
-    return withGuests(base, (g) => (g.id === guestId ? { ...g, attendanceStatus: status } : g))
+    const next = withGuests(base, (g) => (g.id === guestId ? { ...g, attendanceStatus: status } : g))
+    return status === 'tidak_hadir' || status === 'belum_hadir'
+      ? resetGuestSeatedInSnapshot(next, guestId)
+      : next
   })
   return { undo: () => restore(before) }
 }
@@ -284,24 +305,40 @@ export function optimisticClearSlot(chairId: string, slotIndex: number): Optimis
   return { undo: () => restore(before) }
 }
 
-/** Tandai status duduk untuk banyak kursi sekaligus dalam satu tambalan. */
-export function optimisticSeatedMany(chairIds: Iterable<string>, state: SeatedState): OptimisticHandle {
+/** Tandai status duduk untuk banyak kursi atau dudukan spesifik dalam satu tambalan. */
+export function optimisticSeatedSlots(
+  targets: { chairId: string; slotIndex?: number }[],
+  state: SeatedState,
+): OptimisticHandle {
   const before = readSnapshot()
-  const targetIds = new Set(chairIds)
+  const wholeChairs = new Set(targets.filter((t) => t.slotIndex === undefined).map((t) => t.chairId))
+  const slotKeys = new Set(targets.filter((t) => t.slotIndex !== undefined).map((t) => `${t.chairId}:${t.slotIndex}`))
   const now = state === 'untracked' ? undefined : new Date().toISOString()
   patchSnapshot((snapshot) => {
     const chairs = snapshot.chairs.map((chair) => {
-      if (!targetIds.has(chair.id)) return chair
+      const whole = wholeChairs.has(chair.id)
+      const hasSpecific = chair.slots.some((_s, idx) => slotKeys.has(`${chair.id}:${idx}`))
+      if (!whole && !hasSpecific) return chair
       return {
         ...chair,
-        slots: chair.slots.map((slot) =>
-          slot.guestId ? { ...slot, seatedState: state, seatedUpdatedAt: now } : slot,
+        slots: chair.slots.map((slot, idx) =>
+          slot.guestId && (whole || slotKeys.has(`${chair.id}:${idx}`))
+            ? { ...slot, seatedState: state, seatedUpdatedAt: now }
+            : slot,
         ),
       }
     })
     return reseat({ ...snapshot, chairs, occupancy: deriveOccupancy(chairs, snapshot.event.id) })
   })
   return { undo: () => restore(before) }
+}
+
+/** Tandai status duduk untuk banyak kursi sekaligus dalam satu tambalan. */
+export function optimisticSeatedMany(chairIds: Iterable<string>, state: SeatedState): OptimisticHandle {
+  return optimisticSeatedSlots(
+    Array.from(chairIds, (chairId) => ({ chairId })),
+    state,
+  )
 }
 
 /** Tandai status duduk pada satu kursi (seluruh dudukan bila indeks kosong). */

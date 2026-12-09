@@ -56,6 +56,7 @@ export default function ChairInspectModal({
   const allArrivals = useArrivals()
 
   const isAbsentRed = guest?.attendanceStatus === 'tidak_hadir'
+  const isGuestArrived = !isAbsentRed && (arrivedCount > 0 || guest?.attendanceStatus === 'hadir')
 
   const candidateGuests = useMemo(() => {
     return allGuests
@@ -207,35 +208,43 @@ export default function ChairInspectModal({
                 {guest.note && <p className="mt-2.5 text-sm text-ink">Catatan: {guest.note}</p>}
               </div>
 
-              {/* Dropdown Status Duduk Kursi (saat pelacakan aktif) */}
+              {/* Dropdown Status Duduk Kursi (hanya aktif bila tamu sudah hadir) */}
               {seatedTrackingEnabled && !isAbsentRed && (
                 <div className="space-y-1.5 rounded-2xl border border-line bg-surface p-4">
                   <label className="label !mb-1" htmlFor="ci-seat-status">
                     Status Duduk di Kursi
                   </label>
-                  <select
-                    id="ci-seat-status"
-                    value={chair.seatedState}
-                    onChange={async (e) => {
-                      const next = e.target.value as SeatedState
-                      const res = await markChairSeated(chair.id, next)
-                      toast(
-                        res.ok
-                          ? `Kursi ${chair.label}: ${
-                              next === 'duduk' ? 'Sedang Duduk' : next === 'sedang_pergi' ? 'Sedang Pergi' : 'Belum Dilacak'
-                            }`
-                          : res.message,
-                      )
-                    }}
-                    className="field font-semibold"
-                  >
-                    <option value="untracked">Belum Dilacak</option>
-                    <option value="duduk">Sedang Duduk</option>
-                    <option value="sedang_pergi">Sedang Pergi</option>
-                  </select>
-                  {chair.seatedUpdatedAt && chair.seatedState !== 'untracked' && (
-                    <p className="inline-flex items-center gap-1 pt-1 text-xs text-mute tabular-nums">
-                      <Clock size={12} aria-hidden /> Terakhir diperbarui pukul {formatTime(chair.seatedUpdatedAt)}
+                  {isGuestArrived ? (
+                    <>
+                      <select
+                        id="ci-seat-status"
+                        value={chair.seatedState}
+                        onChange={async (e) => {
+                          const next = e.target.value as SeatedState
+                          const res = await markChairSeated(chair.id, next)
+                          toast(
+                            res.ok
+                              ? `Kursi ${chair.label}: ${
+                                  next === 'duduk' ? 'Sedang Duduk' : next === 'sedang_pergi' ? 'Sedang Pergi' : 'Belum Dilacak'
+                                }`
+                              : res.message,
+                          )
+                        }}
+                        className="field font-semibold"
+                      >
+                        <option value="untracked">Belum Dilacak</option>
+                        <option value="duduk">Sedang Duduk</option>
+                        <option value="sedang_pergi">Sedang Pergi</option>
+                      </select>
+                      {chair.seatedUpdatedAt && chair.seatedState !== 'untracked' && (
+                        <p className="inline-flex items-center gap-1 pt-1 text-xs text-mute tabular-nums">
+                          <Clock size={12} aria-hidden /> Terakhir diperbarui pukul {formatTime(chair.seatedUpdatedAt)}
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="rounded-xl bg-subtle px-3 py-2 text-xs font-semibold text-mute">
+                      Belum hadir — tandai hadir dulu sebelum mengatur status duduk atau pergi.
                     </p>
                   )}
                 </div>

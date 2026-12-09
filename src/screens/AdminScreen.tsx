@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getSupabase } from '../lib/supabase'
 import {
+  AlertTriangle,
   ArrowLeft,
   Building2 as BuildingIcon,
   CalendarClock,
@@ -39,7 +40,7 @@ import PinPad from '../components/PinPad'
 import RundownScreen from './RundownScreen'
 import { AdminConsole } from '../components/OnboardingFlow'
 import Settings from './Settings'
-import { ConfirmDialog, Modal, useToast } from '../components/ui'
+import { ConfirmDialog, LoadingBlock, Modal, useToast } from '../components/ui'
 import { RingsIcon } from '../icons'
 
 type AdminTab = 'staf' | 'rundown' | 'log' | 'pengaturan' | 'acara'
@@ -53,7 +54,7 @@ export default function AdminScreen() {
   const event = useEvent()
   const [tab, setTab] = useState<AdminTab>('staf')
   // Menentukan acara yang sedang dibuka admin untuk SELURUH tab panel.
-  useAdminEvents()
+  const adminEvents = useAdminEvents()
 
   // Panel admin juga berlangganan Realtime agar daftar staf, rundown, dan
   // kategori langsung mencerminkan perubahan dari perangkat lain.
@@ -64,13 +65,21 @@ export default function AdminScreen() {
   if (!ready) {
     return (
       <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
-        <p className="text-base text-mute">Memeriksa sesi admin…</p>
+        <LoadingBlock label="Memeriksa sesi admin…" />
       </main>
     )
   }
 
   if (!session || claims.role !== 'customer_admin') {
     return <AdminSignIn />
+  }
+
+  if (adminEvents.loading || (adminEvents.events.length > 0 && !adminEvents.selectedEventId)) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
+        <LoadingBlock label="Memuat Panel Admin…" />
+      </main>
+    )
   }
 
   return (
@@ -89,7 +98,9 @@ export default function AdminScreen() {
             <div className="min-w-0 flex-1 pt-0.5">
               <p className="text-[11px] font-semibold text-mute">Panel Admin</p>
               <h1 className="line-clamp-2 text-[15px] font-bold leading-snug text-ink">
-                {event?.name ?? 'Memuat acara…'}
+                {event?.name ??
+                  adminEvents.events.find((e) => e.id === adminEvents.selectedEventId)?.name ??
+                  'Belum ada acara'}
               </h1>
             </div>
           </div>
@@ -150,7 +161,11 @@ export default function AdminScreen() {
               </h1>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <EventSwitcher currentName={event?.name} />
+              <EventSwitcher
+                currentName={
+                  event?.name ?? adminEvents.events.find((e) => e.id === adminEvents.selectedEventId)?.name
+                }
+              />
               <a
                 href="#/denah"
                 className="btn-soft !min-h-[44px] !px-3 text-xs lg:hidden"
@@ -196,7 +211,7 @@ export default function AdminScreen() {
             tab === 'rundown' ? 'overflow-hidden p-2 sm:p-3' : 'overflow-y-auto p-3 sm:p-4 lg:p-5'
           }`}
         >
-          {tab === 'staf' && <StaffManagementPanel />}
+          {tab === 'staf' && <StaffManagementPanel onOpenEventsTab={() => setTab('acara')} />}
           {tab === 'rundown' && <RundownScreen />}
           {tab === 'log' && <AuditLogPanel />}
           {tab === 'pengaturan' && <Settings />}
@@ -320,8 +335,8 @@ function AdminSignIn() {
     setError(null)
     const supabase = getSupabase()
     const { error: authError } = await supabase.auth.signInWithPassword({ email: email.trim(), password })
-    setBusy(false)
     if (authError) {
+      setBusy(false)
       setError(
         authError.message.toLowerCase().includes('invalid')
           ? 'Email atau kata sandi salah.'
@@ -400,8 +415,9 @@ function AdminSignIn() {
 
 /* ------------------------------- Staf & PIN ------------------------------- */
 
-function StaffManagementPanel() {
+function StaffManagementPanel({ onOpenEventsTab }: { onOpenEventsTab: () => void }) {
   const eventId = useEventId()
+  const hasEvent = Boolean(eventId)
   const staff = useStaff()
   const toast = useToast()
 
@@ -438,8 +454,32 @@ function StaffManagementPanel() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
+      {!hasEvent && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-warn-text/45 bg-warn-bg px-4 py-3.5 text-warn-text"
+        >
+          <div className="flex min-w-0 items-start gap-2.5">
+            <AlertTriangle size={18} className="mt-0.5 shrink-0" aria-hidden />
+            <div className="min-w-0">
+              <p className="text-sm font-bold">Belum ada acara aktif</p>
+              <p className="text-xs font-medium">
+                Buat atau pilih acara terlebih dahulu sebelum menambahkan staf.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenEventsTab}
+            className="btn-soft !min-h-[40px] shrink-0 !border-warn-text/40 !bg-surface !px-3.5 text-xs font-bold text-ink"
+          >
+            <BuildingIcon size={15} aria-hidden /> Kelola Acara
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.05fr_1.35fr]">
-        <section className="card space-y-4 p-6">
+        <section className={`card space-y-4 p-6 ${!hasEvent ? 'opacity-75' : ''}`}>
           <div className="flex items-center gap-2.5">
             <UserCog size={22} className="text-primary-text" aria-hidden />
             <h2 className="font-display text-2xl font-semibold">Tambah Staf Acara</h2>
@@ -461,7 +501,8 @@ function StaffManagementPanel() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Contoh: Nadia (Registrasi Pagi)…"
-                className="field"
+                className="field disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={!hasEvent || busy}
                 required
               />
             </div>
@@ -474,8 +515,9 @@ function StaffManagementPanel() {
                     key={r}
                     type="button"
                     aria-pressed={role === r}
+                    disabled={!hasEvent || busy}
                     onClick={() => setRole(r)}
-                    className={`min-h-[48px] rounded-xl border px-4 text-sm font-bold transition-colors ${
+                    className={`min-h-[48px] rounded-xl border px-4 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                       role === r
                         ? 'border-primary-solid bg-primary-solid text-white'
                         : 'border-line bg-surface text-ink hover:bg-subtle'
@@ -492,8 +534,9 @@ function StaffManagementPanel() {
                 type="button"
                 role="switch"
                 aria-checked={isLeadUsher}
+                disabled={!hasEvent || busy}
                 onClick={() => setIsLeadUsher((v) => !v)}
-                className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition-colors ${
+                className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                   isLeadUsher ? 'border-primary-solid bg-primary-bg' : 'border-line bg-surface hover:bg-subtle'
                 }`}
               >
@@ -532,7 +575,8 @@ function StaffManagementPanel() {
                 value={pin}
                 onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="Contoh: 4821…"
-                className="field font-bold tracking-widest"
+                className="field font-bold tracking-widest disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={!hasEvent || busy}
                 required
               />
             </div>
@@ -543,7 +587,11 @@ function StaffManagementPanel() {
               </p>
             )}
 
-            <button type="submit" className="btn-primary w-full" disabled={!name.trim() || pin.length < 4 || busy}>
+            <button
+              type="submit"
+              className="btn-primary w-full"
+              disabled={!hasEvent || !name.trim() || pin.length < 4 || busy}
+            >
               <Plus size={20} aria-hidden /> {busy ? 'Menyimpan…' : 'Simpan Staf Baru'}
             </button>
           </form>

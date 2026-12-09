@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AlertTriangle, LogOut, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
-import { useEvent, useEventSnapshot, useRundownItems, useStaff } from './data/repository'
+import { useEvent, useEventSnapshot, useRundownItems, useStaff, useStaffCounts } from './data/repository'
 import { useSession, useRole, signOut, roleLabel, type Role } from './lib/session'
 import { canDo } from './lib/permissions'
 import { loginStaffWithPin } from './lib/staffAuth'
@@ -119,6 +119,7 @@ function AppShell() {
   const toast = useToast()
   const rundownItems = useRundownItems()
   const { eventId, isLoading } = useEventSnapshot()
+  const staffCounts = useStaffCounts(eventId)
   const rawTab = useSyncExternalStore(subscribeHash, readRawHashTab)
   const queryClient = useQueryClient()
   const connection = useConnection()
@@ -393,6 +394,7 @@ function AppShell() {
         currentName={staffName}
         currentRole={role}
         staff={switchableStaff}
+        staffCounts={staffCounts}
         eventName={eventName}
         onLogin={async (nextRole, pin) => {
           const res = await loginStaffWithPin({ eventId: eventId ?? '', role: nextRole, pin })
@@ -452,16 +454,16 @@ function AdminGateSheet({ open, onClose }: { open: boolean; onClose: () => void 
       email: email.trim(),
       password,
     })
-    setBusy(false)
     if (authError) {
+      setBusy(false)
       setError(
         authError.message.toLowerCase().includes('invalid') ? 'Email atau kata sandi salah.' : authError.message,
       )
       return
     }
     setPassword('')
-    onClose()
     location.hash = '/admin'
+    onClose()
   }
 
   return (

@@ -8,20 +8,26 @@
  *   hasil bertipe, bukan lemparan galat mentah.
  */
 import { getSupabase } from '../lib/supabase'
+import { readSnapshot } from './cache'
 import { requestResync } from './refresh'
-import { isOptimisticId, optimisticPatch } from './optimistic'
+import { isOptimisticId, optimisticPatch, optimisticSeat, optimisticUnseat } from './optimistic'
+import { reseat } from './realtime-patch'
+import { planTableSeating, slotsOfGuest } from './seating'
 import type {
   AttendanceStatus,
+  Chair,
   ChairKind,
   EventStatus,
   EventType,
   FloorBlockKind,
   FloorElementType,
+  Guest,
   GuestInput,
   RundownInput,
   RundownRoleTarget,
   RundownStatus,
   SeatedState,
+  StaffMember,
   TableShape,
 } from './types'
 
@@ -165,33 +171,174 @@ export async function saveGuest(
   input: GuestInput,
   id?: string,
 ): Promise<ActionResult<{ id: string }>> {
+  const beforeSnap = readSnapshot()
+  const prevGuest = id ? beforeSnap?.guests.find((g) => g.id === id) : undefined
+  const peopleInvited = Math.max(1, Math.round(input.peopleInvited) || 1)
+  const trimmedTitle = input.title?.trim() || null
+  const trimmedName = input.name.trim()
+  const categoryId = input.categoryId || null
+  const tableId = input.tableId ?? null
+  const areaId = input.areaId ?? null
+  const trimmedNote = input.note.trim()
+
   const body = {
     event_id: eventId,
-    title: input.title?.trim() || null,
-    name: input.name.trim(),
-    people_invited: Math.max(1, Math.round(input.peopleInvited) || 1),
-    category_id: input.categoryId || null,
-    table_id: input.tableId,
-    area_id: input.areaId ?? null,
-    note: input.note.trim(),
+    title: trimmedTitle,
+    name: trimmedName,
+    people_invited: peopleInvited,
+    category_id: categoryId,
+    table_id: tableId,
+    area_id: areaId,
+    note: trimmedNote,
   }
   const supabase = getSupabase()
-  if (id) {
-    const { error } = await supabase.from('guests').update(body).eq('id', id)
-    return error ? fail(error) : done({ id })
+  let guestId = id
+  const now = new Date().toISOString()
+
+  if (guestId) {
+    const { error } = await supabase.from('guests').update(body).eq('id', guestId)
+    if (error) return fail(error)
+  } else {
+    const { data, error } = await supabase
+      .from('guests')
+      .insert({ ...body, attendance_status: 'belum_hadir' })
+      .select('id')
+      .single()
+    if (error) return fail(error)
+    guestId = String(data.id)
   }
-  const { data, error } = await supabase
-    .from('guests')
-    .insert({ ...body, attendance_status: 'belum_hadir' })
-    .select('id')
-    .single()
-  if (error) return fail(error)
-  return done({ id: String(data.id) })
+
+  // Perbarui potret cache segera agar semua layar (Tamu, Meja, Denah) sinkron tanpa refresh manual.
+  optimisticPatch((snapshot) => {
+    const cat = categoryId ? snapshot.categories.find((c) => c.id === categoryId) : undefined
+    const exists = snapshot.guests.some((g) => g.id === guestId)
+    if (exists) {
+      return {
+        ...snapshot,
+        guests: snapshot.guests.map((g) =>
+          g.id === guestId
+            ? {
+                ...g,
+                title: trimmedTitle,
+                name: trimmedName,
+                peopleInvited,
+                categoryId,
+                category: cat?.name,
+                categoryColor: cat?.color,
+                tableId,
+                areaId,
+                isVip: Boolean(cat?.isVip),
+                note: trimmedNote,
+                updatedAt: now,
+              }
+            : g,
+        ),
+      }
+    }
+    const createdGuest: Guest = {
+      id: guestId,
+      eventId,
+      title: trimmedTitle,
+      name: trimmedName,
+      peopleInvited,
+      categoryId,
+      category: cat?.name,
+      categoryColor: cat?.color,
+      tableId,
+      areaId,
+      isVip: Boolean(cat?.isVip),
+      attendanceStatus: 'belum_hadir',
+      note: trimmedNote,
+      isWalkIn: false,
+      createdAt: now,
+      updatedAt: now,
+      chairIds: [],
+      seatedState: 'untracked',
+    }
+    return { ...snapshot, guests: [...snapshot.guests, createdGuest] }
+  })
+
+  // Selaraskan `chair_occupancy` dengan meja yang dipilih di Tambah/Ubah Tamu,
+  // memakai perencanaan kursi yang sama seperti tab Meja agar Denah langsung terisi.
+  const prevTableId = prevGuest?.tableId ?? null
+  const snap = readSnapshot()
+  const existingSlots = snap ? slotsOfGuest(snap.chairs, guestId) : []
+
+  if (tableId === null) {
+    if (id && existingSlots.length > 0) {
+      const opt = optimisticUnseat(guestId)
+      const relRes = await releaseGuestSeats(guestId)
+      if (!relRes.ok) opt.undo()
+    }
+  } else if (snap) {
+    const chairsOfTable = snap.chairs.filter((c) => c.tableId === tableId)
+    const existingOnTarget = existingSlots.filter((s) => s.chair.tableId === tableId)
+
+    if (!id || tableId !== prevTableId || existingOnTarget.length === 0) {
+      const plan = planTableSeating(chairsOfTable, guestId, peopleInvited)
+      if (plan.choices.length > 0) {
+        const entries: SeatEntry[] = plan.choices.map((c) => ({
+          chairId: c.chairId,
+          slotIndex: c.slotIndex,
+          seatedState: plan.seatedState,
+        }))
+        const opt = optimisticSeat({ guestId, tableId, entries })
+        const seatRes = await assignGuestSeats(guestId, entries, tableId)
+        if (!seatRes.ok) opt.undo()
+      } else if (existingSlots.length > 0 && tableId !== prevTableId) {
+        // Pindah ke meja penuh / belum berkursi: lepas kursi meja sebelumnya, tetap simpan table_id baru.
+        const opt = optimisticSeat({ guestId, tableId, entries: [] })
+        const seatRes = await assignGuestSeats(guestId, [], tableId)
+        if (!seatRes.ok) opt.undo()
+      }
+    } else if (prevGuest && prevGuest.peopleInvited !== peopleInvited && existingOnTarget.length > 0) {
+      const keptEntries: SeatEntry[] = existingOnTarget.slice(0, peopleInvited).map((s) => ({
+        chairId: s.chair.id,
+        slotIndex: s.slotIndex,
+        seatedState: s.slot.seatedState,
+      }))
+      let nextEntries = keptEntries
+      if (peopleInvited > existingOnTarget.length) {
+        const extra = planTableSeating(chairsOfTable, guestId, peopleInvited - existingOnTarget.length)
+        if (extra.choices.length > 0) {
+          nextEntries = [
+            ...keptEntries,
+            ...extra.choices.map((c) => ({
+              chairId: c.chairId,
+              slotIndex: c.slotIndex,
+              seatedState: extra.seatedState,
+            })),
+          ]
+        }
+      }
+      if (
+        nextEntries.length !== existingSlots.length ||
+        peopleInvited < existingSlots.length
+      ) {
+        const opt = optimisticSeat({ guestId, tableId, entries: nextEntries })
+        const seatRes = await assignGuestSeats(guestId, nextEntries, tableId)
+        if (!seatRes.ok) opt.undo()
+      }
+    }
+  }
+
+  return done({ id: guestId })
 }
 
 export async function deleteGuest(guestId: string): Promise<ActionResult> {
+  const optimistic = optimisticPatch((snapshot) => {
+    const guests = snapshot.guests.filter((g) => g.id !== guestId)
+    if (guests.length === snapshot.guests.length) return snapshot
+    const occupancy = snapshot.occupancy.filter((o) => o.guestId !== guestId)
+    const arrivals = snapshot.arrivals.filter((a) => a.guestId !== guestId)
+    return reseat({ ...snapshot, guests, occupancy, arrivals })
+  })
   const { error } = await getSupabase().from('guests').delete().eq('id', guestId)
-  return error ? fail(error) : done(undefined)
+  if (error) {
+    optimistic.undo()
+    return fail(error)
+  }
+  return done(undefined)
 }
 
 export interface GuestCheckInResult {
@@ -247,6 +394,11 @@ export async function markGuestTidakHadir(guestId: string): Promise<ActionResult
   if (error) return fail(error)
   const arrivalError = (await supabase.from('arrivals').delete().eq('guest_id', guestId)).error
   if (arrivalError) return fail(arrivalError)
+  // Bersihkan penanda duduk agar tamu yang tidak hadir tidak tertinggal berstatus duduk/pergi.
+  await supabase
+    .from('chair_occupancy')
+    .update({ seated_state: 'untracked', seated_updated_at: null })
+    .eq('guest_id', guestId)
   return done(undefined)
 }
 
@@ -287,35 +439,55 @@ export async function addWalkIn(input: {
   if (!checked.ok) return checked
 
   const now = new Date().toISOString()
+  const people = Math.max(1, Math.round(input.people) || 1)
   optimisticPatch((snapshot) => {
-    if (snapshot.guests.some((g) => g.id === created.data.id)) return snapshot
     const cat = input.categoryId ? snapshot.categories.find((c) => c.id === input.categoryId) : undefined
-    return {
-      ...snapshot,
-      guests: [
-        ...snapshot.guests,
-        {
-          id: created.data.id,
-          eventId: input.eventId,
-          title: input.title?.trim() || null,
-          name: input.name.trim(),
-          peopleInvited: Math.max(1, Math.round(input.people) || 1),
-          categoryId: input.categoryId ?? null,
-          category: cat?.name,
-          categoryColor: cat?.color,
-          tableId: input.tableId ?? null,
-          areaId: null,
-          isVip: Boolean(cat?.isVip),
-          attendanceStatus: 'hadir',
-          note: 'Tamu walk-in',
-          isWalkIn: true,
-          createdAt: now,
-          updatedAt: now,
-          chairIds: [],
-          seatedState: 'untracked',
-        },
-      ],
-    }
+    const existing = snapshot.guests.some((g) => g.id === created.data.id)
+    const guests = existing
+      ? snapshot.guests.map((g) =>
+          g.id === created.data.id
+            ? { ...g, isWalkIn: true, attendanceStatus: 'hadir' as const, updatedAt: now }
+            : g,
+        )
+      : [
+          ...snapshot.guests,
+          {
+            id: created.data.id,
+            eventId: input.eventId,
+            title: input.title?.trim() || null,
+            name: input.name.trim(),
+            peopleInvited: people,
+            categoryId: input.categoryId ?? null,
+            category: cat?.name,
+            categoryColor: cat?.color,
+            tableId: input.tableId ?? null,
+            areaId: null,
+            isVip: Boolean(cat?.isVip),
+            attendanceStatus: 'hadir' as const,
+            note: 'Tamu walk-in',
+            isWalkIn: true,
+            createdAt: now,
+            updatedAt: now,
+            chairIds: [],
+            seatedState: 'untracked' as const,
+          },
+        ]
+    const arrivalId = checked.data.arrivalId
+    const arrivals =
+      arrivalId && !snapshot.arrivals.some((a) => a.id === arrivalId)
+        ? [
+            {
+              id: arrivalId,
+              eventId: input.eventId,
+              guestId: created.data.id,
+              peopleArrived: checked.data.people,
+              arrivedAt: checked.data.confirmedAt,
+              createdByName: checked.data.confirmedBy,
+            },
+            ...snapshot.arrivals,
+          ]
+        : snapshot.arrivals
+    return { ...snapshot, guests, arrivals }
   })
 
   return created
@@ -486,11 +658,52 @@ export interface NewChairRow {
   rotation?: number
 }
 
+function buildOptimisticChair(row: NewChairRow, id: string, now: string): Chair {
+  const seatCount = Math.max(1, Math.round(row.seatCount))
+  return {
+    id,
+    eventId: row.eventId,
+    roomId: row.roomId ?? null,
+    tableId: row.tableId ?? null,
+    label: row.label,
+    kind: row.kind,
+    seatCount,
+    x: row.x,
+    y: row.y,
+    width: row.width,
+    height: row.height,
+    rotation: row.rotation ?? 0,
+    locked: false,
+    createdAt: now,
+    updatedAt: now,
+    slots: Array.from({ length: seatCount }, () => ({
+      guestId: null,
+      seatedState: 'untracked' as const,
+    })),
+    guestId: null,
+    seatedState: 'untracked' as const,
+  }
+}
+
 export async function createChairs(
   rows: NewChairRow[],
   opts?: { optimistic?: boolean },
 ): Promise<ActionResult<{ ids: string[] }>> {
   if (rows.length === 0) return { ok: true, data: { ids: [] } }
+  const now = new Date().toISOString()
+  const tempIds = opts?.optimistic
+    ? rows.map((_, i) => `optimis-chair-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${i}`)
+    : []
+  const tempIdSet = new Set(tempIds)
+
+  if (opts?.optimistic && tempIds.length > 0) {
+    // Tampilkan kursi di kanvas seketika sebelum permintaan jaringan selesai.
+    optimisticPatch((snapshot) => ({
+      ...snapshot,
+      chairs: [...snapshot.chairs, ...rows.map((r, i) => buildOptimisticChair(r, tempIds[i], now))],
+    }))
+  }
+
   const { data, error } = await getSupabase()
     .from('chairs')
     .insert(
@@ -509,43 +722,41 @@ export async function createChairs(
       })),
     )
     .select('id')
-  if (error) return fail(error)
+  if (error) {
+    if (opts?.optimistic && tempIdSet.size > 0) {
+      optimisticPatch((snapshot) => ({
+        ...snapshot,
+        chairs: snapshot.chairs.filter((c) => !tempIdSet.has(c.id)),
+      }))
+    }
+    return fail(error)
+  }
+
   const ids = (data ?? []).map((r) => String(r.id))
   if (opts?.optimistic && ids.length > 0) {
-    // Kursi baru muncul di kanvas tanpa menunggu penyegaran potret.
-    const now = new Date().toISOString()
+    // Rekonsiliasi ID sementara (`optimis-`) ke ID asli dari server, tanpa duplikasi bila Realtime lebih dulu tiba.
     optimisticPatch((snapshot) => {
-      const existing = new Set(snapshot.chairs.map((c) => c.id))
-      const added = ids
-        .map((id, index) => {
-          const row = rows[index]
-          if (!row || existing.has(id)) return null
-          return {
-            id,
-            eventId: row.eventId,
-            roomId: row.roomId ?? null,
-            tableId: row.tableId ?? null,
-            label: row.label,
-            kind: row.kind,
-            seatCount: Math.max(1, Math.round(row.seatCount)),
-            x: row.x,
-            y: row.y,
-            width: row.width,
-            height: row.height,
-            rotation: row.rotation ?? 0,
-            locked: false,
-            createdAt: now,
-            updatedAt: now,
-            slots: Array.from({ length: Math.max(1, Math.round(row.seatCount)) }, () => ({
-              guestId: null,
-              seatedState: 'untracked' as const,
-            })),
-            guestId: null,
-            seatedState: 'untracked' as const,
-          }
+      const realIdSet = new Set(snapshot.chairs.filter((c) => !tempIdSet.has(c.id)).map((c) => c.id))
+      const tempToReal = new Map<string, string>()
+      ids.forEach((id, i) => {
+        if (tempIds[i]) tempToReal.set(tempIds[i], id)
+      })
+      const nextChairs = snapshot.chairs
+        .map((c) => {
+          const realId = tempToReal.get(c.id)
+          if (!realId) return c
+          if (realIdSet.has(realId)) return null
+          realIdSet.add(realId)
+          return { ...c, id: realId }
         })
-        .filter((c): c is NonNullable<typeof c> => Boolean(c))
-      return added.length > 0 ? { ...snapshot, chairs: [...snapshot.chairs, ...added] } : snapshot
+        .filter((c): c is Chair => Boolean(c))
+      ids.forEach((id, i) => {
+        const row = rows[i]
+        if (!row || realIdSet.has(id)) return
+        realIdSet.add(id)
+        nextChairs.push(buildOptimisticChair(row, id, now))
+      })
+      return { ...snapshot, chairs: nextChairs }
     })
   }
   return { ok: true, data: { ids } }
@@ -819,15 +1030,37 @@ export async function addStaffMember(input: {
   /** Usher Utama: satu-satunya usher yang boleh mengubah tata letak denah. */
   isLeadUsher?: boolean
 }): Promise<ActionResult<{ id: string }>> {
+  const trimmedName = input.name.trim()
+  const isLead = input.role === 'usher' && Boolean(input.isLeadUsher)
   const { data, error } = await getSupabase().rpc('create_staff_member', {
     p_event_id: input.eventId,
-    p_name: input.name.trim(),
+    p_name: trimmedName,
     p_role: input.role,
     p_pin: input.pin,
-    p_is_lead_usher: Boolean(input.isLeadUsher),
+    p_is_lead_usher: isLead,
   })
   if (error) return fail(error)
-  return done({ id: String((data as Record<string, unknown>).id) })
+  const createdId = String((data as Record<string, unknown>).id)
+  const createdMember: StaffMember = {
+    id: createdId,
+    eventId: input.eventId,
+    name: trimmedName,
+    role: input.role,
+    active: true,
+    isLeadUsher: isLead,
+    createdAt: new Date().toISOString(),
+  }
+  optimisticPatch((snapshot) => {
+    if (snapshot.event.id !== input.eventId) return snapshot
+    const withoutDup = snapshot.staff.filter((s) => s.id !== createdId)
+    const base = isLead ? withoutDup.map((s) => (s.isLeadUsher ? { ...s, isLeadUsher: false } : s)) : withoutDup
+    return {
+      ...snapshot,
+      staff: [...base, createdMember].sort((a, b) => a.name.localeCompare(b.name, 'id')),
+    }
+  })
+  requestResync()
+  return done({ id: createdId })
 }
 
 export async function resetStaffPin(staffId: string, pin: string): Promise<ActionResult> {
@@ -836,8 +1069,17 @@ export async function resetStaffPin(staffId: string, pin: string): Promise<Actio
 }
 
 export async function removeStaffMember(staffId: string): Promise<ActionResult> {
+  const optimistic = optimisticPatch((snapshot) => {
+    const next = snapshot.staff.filter((s) => s.id !== staffId)
+    return next.length === snapshot.staff.length ? snapshot : { ...snapshot, staff: next }
+  })
   const { error } = await getSupabase().rpc('delete_staff_member', { p_staff_id: staffId })
-  return error ? fail(error) : done(undefined)
+  if (error) {
+    optimistic.undo()
+    return fail(error)
+  }
+  requestResync()
+  return done(undefined)
 }
 
 export async function updateStaffMember(
@@ -850,8 +1092,30 @@ export async function updateStaffMember(
   if (patch.active !== undefined) body.active = patch.active
   if (patch.isLeadUsher !== undefined) body.is_lead_usher = patch.isLeadUsher
   if (Object.keys(body).length === 0) return { ok: true, data: undefined }
+  const optimistic = optimisticPatch((snapshot) => ({
+    ...snapshot,
+    staff: snapshot.staff
+      .map((s) => {
+        if (s.id === staffId) {
+          return {
+            ...s,
+            ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+            ...(patch.role !== undefined ? { role: patch.role } : {}),
+            ...(patch.active !== undefined ? { active: patch.active } : {}),
+            ...(patch.isLeadUsher !== undefined ? { isLeadUsher: patch.isLeadUsher } : {}),
+          }
+        }
+        return patch.isLeadUsher && s.isLeadUsher ? { ...s, isLeadUsher: false } : s
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, 'id')),
+  }))
   const { error } = await getSupabase().from('staff_members').update(body).eq('id', staffId)
-  return error ? fail(error) : done(undefined)
+  if (error) {
+    optimistic.undo()
+    return fail(error)
+  }
+  requestResync()
+  return done(undefined)
 }
 
 /* ----------------------------------- Log aktivitas ----------------------------------- */

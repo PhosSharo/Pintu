@@ -18,10 +18,12 @@ import {
   MousePointer2,
   Plus,
   RectangleHorizontal,
+  Redo2,
   RotateCw,
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Undo2,
   Unlock,
   Utensils,
 } from 'lucide-react'
@@ -190,6 +192,10 @@ export default function ModularCreationDock({
   onFlipVertical,
   onToggleLockSelected,
   onDeleteSelected,
+  onUndo,
+  onRedo,
+  canUndo = false,
+  canRedo = false,
   onOpenCanvasTools,
 }: {
   pointerTool: 'select' | 'pan'
@@ -210,6 +216,10 @@ export default function ModularCreationDock({
   onFlipVertical: () => void
   onToggleLockSelected: () => void
   onDeleteSelected: () => void
+  onUndo?: () => void
+  onRedo?: () => void
+  canUndo?: boolean
+  canRedo?: boolean
   /** Membuka lembar alat kanvas (urungkan, cetak, pelacakan duduk). */
   onOpenCanvasTools?: () => void
 }) {
@@ -1007,9 +1017,32 @@ export default function ModularCreationDock({
         </div>
       )}
 
-      {/* 6. ALAT KANVAS: satu pintu ke lembar alat (urungkan, cetak, pelacakan duduk).
-          Selalu tampil dengan ikon + label di layar >= 380px lebar kanvas. */}
-      <div className="shrink-0">
+      {/* 6. UNDO/REDO & ALAT KANVAS */}
+      <div className="flex shrink-0 items-center gap-0.5">
+        {onUndo && (
+          <button
+            type="button"
+            onClick={onUndo}
+            disabled={!canUndo}
+            title="Urungkan (Ctrl+Z)"
+            aria-label="Urungkan"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-ink transition-colors hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            <Undo2 size={15} aria-hidden />
+          </button>
+        )}
+        {onRedo && (
+          <button
+            type="button"
+            onClick={onRedo}
+            disabled={!canRedo}
+            title="Ulangi (Ctrl+Shift+Z)"
+            aria-label="Ulangi"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-ink transition-colors hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            <Redo2 size={15} aria-hidden />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => onOpenCanvasTools?.()}

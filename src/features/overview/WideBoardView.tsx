@@ -42,6 +42,7 @@ export default function WideBoardView({
   rooms,
   guestsByTable,
   seatsByTable,
+  arrivedByGuest,
   query,
   onSetGuestSeated,
   onOpenTable,
@@ -52,6 +53,7 @@ export default function WideBoardView({
   guestsByTable: Map<string, Guest[]>
   /** Ringkasan unit kursi per meja. */
   seatsByTable: Map<string, { totalUnits: number; occupiedUnits: number; freeUnits: number }>
+  arrivedByGuest?: Map<string, number>
   query: string
   onSetGuestSeated: (guestId: string, state: SeatedState) => void
   onOpenTable: (tableId: string | null) => void
@@ -175,19 +177,33 @@ export default function WideBoardView({
                     <ul className="space-y-1">
                       {c.guests.slice(0, 6).map((g) => {
                         const Icon = SEATED_ICON[g.seatedState]
+                        const isArrived =
+                          g.attendanceStatus !== 'tidak_hadir' &&
+                          ((arrivedByGuest?.get(g.id) ?? 0) > 0 || g.attendanceStatus === 'hadir')
                         return (
                           <li key={g.id} className="flex items-center justify-between gap-1.5">
                             <span className="min-w-0 flex-1 truncate text-xs font-semibold text-ink">{fullName(g)}</span>
                             <button
                               type="button"
+                              disabled={!isArrived}
                               onClick={() => {
                                 // Ketukan pada ikon selalu menuju "Duduk"; "Belum" hanya lewat tampilan Detail.
-                                if (g.seatedState !== 'duduk') onSetGuestSeated(g.id, 'duduk')
+                                if (isArrived && g.seatedState !== 'duduk') onSetGuestSeated(g.id, 'duduk')
                               }}
-                              aria-pressed={g.seatedState === 'duduk'}
+                              aria-pressed={isArrived && g.seatedState === 'duduk'}
                               aria-label={`Status duduk ${fullName(g)}`}
-                              title={g.seatedState === 'duduk' ? 'Sudah duduk' : g.seatedState === 'sedang_pergi' ? 'Pergi' : 'Belum duduk'}
-                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${SEATED_TONE[g.seatedState]}`}
+                              title={
+                                !isArrived
+                                  ? g.attendanceStatus === 'tidak_hadir'
+                                    ? 'Tidak hadir'
+                                    : 'Belum hadir — tandai hadir dulu'
+                                  : g.seatedState === 'duduk'
+                                    ? 'Sudah duduk'
+                                    : g.seatedState === 'sedang_pergi'
+                                      ? 'Pergi'
+                                      : 'Belum duduk'
+                              }
+                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${SEATED_TONE[g.seatedState]}`}
                             >
                               <Icon size={13} aria-hidden />
                             </button>

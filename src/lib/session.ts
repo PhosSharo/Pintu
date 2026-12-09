@@ -63,6 +63,7 @@ function publish(next: AuthSnapshot) {
 }
 
 let started = false
+let publishSeq = 0
 
 /**
  * Tanyakan status Usher Utama ke database. Daftar staf tidak terbaca oleh
@@ -81,8 +82,15 @@ async function resolveLeadUsher(session: Session | null): Promise<boolean> {
 }
 
 async function publishSession(session: Session | null): Promise<void> {
+  const seq = ++publishSeq
   const claims = readClaims(session)
+  if (!session || claims.role !== 'usher') {
+    publish({ ready: true, session, claims, isLeadUsher: false })
+    return
+  }
+  publish({ ready: false, session, claims, isLeadUsher: false })
   const isLeadUsher = await resolveLeadUsher(session)
+  if (seq !== publishSeq) return
   publish({ ready: true, session, claims, isLeadUsher })
 }
 

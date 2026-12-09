@@ -5,11 +5,12 @@
  * Perangkat) selalu mengetahui acara yang sedang dikerjakan, tanpa bergantung
  * pada tab "Kelola Acara" yang kebetulan sedang terbuka.
  */
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { getSupabase } from './supabase'
 import { mapEvent } from '../data/queries'
-import { setAdminEvent, useAdminEvent } from '../data/device'
+import { getAdminEvent, setAdminEvent, useAdminEvent } from '../data/device'
 import { registerDataRefresher } from '../data/refresh'
+import { useAuth } from './session'
 import type { EventRecord } from '../data/types'
 
 export interface TenantUsage {
@@ -33,45 +34,72 @@ export interface AdminEventsState {
 }
 
 export function useAdminEvents(): AdminEventsState {
+  const { session, claims } = useAuth()
+  const isAdmin = Boolean(session && claims.role === 'customer_admin')
+  const userId = isAdmin ? (session?.user?.id ?? null) : null
+
   const [events, setEvents] = useState<EventRecord[]>([])
   const [usage, setUsage] = useState<TenantUsage | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loadedUserId, setLoadedUserId] = useState<string | null>(null)
+  const [fetching, setFetching] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const selected = useAdminEvent()
 
-  const reload = async () => {
+  const reload = useCallback(async () => {
+    if (!userId) return
+    setFetching(true)
     const supabase = getSupabase()
     const [eventsRes, usageRes] = await Promise.all([
       supabase.rpc('list_tenant_events'),
       supabase.rpc('my_tenant_usage'),
     ])
-    if (eventsRes.error) setError(eventsRes.error.message)
-    else setEvents((eventsRes.data ?? []).map((row: Record<string, unknown>) => mapEvent(row)))
+    const nextEvents: EventRecord[] = eventsRes.error
+      ? []
+      : (eventsRes.data ?? []).map((row: Record<string, unknown>) => mapEvent(row))
+    if (eventsRes.error) {
+      setError(eventsRes.error.message)
+    } else {
+      setError(null)
+      setEvents(nextEvents)
+    }
     if (!usageRes.error) setUsage((usageRes.data ?? null) as TenantUsage | null)
-    setLoading(false)
-  }
+
+    const cur = getAdminEvent()
+    if (nextEvents.length > 0) {
+      if (!cur || !nextEvents.some((e) => e.id === cur.eventId)) {
+        const fallback = nextEvents.find((e) => e.status === 'aktif') ?? nextEvents[0]
+        await setAdminEvent({ tenantId: fallback.tenantId, eventId: fallback.id, eventName: fallback.name })
+      }
+    } else if (cur) {
+      await setAdminEvent(null)
+    }
+
+    setLoadedUserId(userId)
+    setFetching(false)
+  }, [userId])
 
   useEffect(() => {
+    if (!userId) return
     void reload()
     // Daftar acara & kuota ikut segar setelah membuat / mengubah acara.
     return registerDataRefresher(reload)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [userId, reload])
 
   // Pastikan selalu ada acara yang terbuka begitu daftar tersedia.
   useEffect(() => {
-    if (events.length === 0) return
+    if (!userId || events.length === 0) return
     if (selected && events.some((e) => e.id === selected.eventId)) return
     const fallback = events.find((e) => e.status === 'aktif') ?? events[0]
     void setAdminEvent({ tenantId: fallback.tenantId, eventId: fallback.id, eventName: fallback.name })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [events, selected?.eventId])
+  }, [userId, events, selected])
+
+  const loading = isAdmin ? fetching || loadedUserId !== userId : false
 
   return {
-    events,
-    usage,
+    events: isAdmin ? events : [],
+    usage: isAdmin ? usage : null,
     loading,
-    error,
+    error: isAdmin ? error : null,
     reload,
     selectedEventId: selected?.eventId ?? null,
     openEvent: async (event) => {

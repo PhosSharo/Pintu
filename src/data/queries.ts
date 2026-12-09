@@ -348,3 +348,22 @@ export async function fetchEventSnapshot(
     auditLogs,
   }
 }
+
+export interface StaffRoleCounts {
+  registration: number
+  usher: number
+}
+
+/**
+ * Ambil jumlah staf aktif per peran untuk acara tertentu (aman dipanggil dari
+ * layar PIN sebelum login karena tidak mengembalikan nama maupun hash PIN).
+ */
+export async function fetchEventStaffCounts(eventId: string): Promise<StaffRoleCounts | null> {
+  const { data, error } = await getSupabase().rpc('event_staff_counts', { p_event_id: eventId })
+  if (error || !data || typeof data !== 'object') return null
+  const row = data as Record<string, unknown>
+  return {
+    registration: Math.max(0, Number(row.registration ?? 0) || 0),
+    usher: Math.max(0, Number(row.usher ?? 0) || 0),
+  }
+}

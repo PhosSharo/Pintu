@@ -643,6 +643,7 @@ export function StaffSwitcherSheet({
   currentName,
   currentRole,
   staff,
+  staffCounts,
   eventName,
   onLogin,
   onLock,
@@ -653,6 +654,7 @@ export function StaffSwitcherSheet({
   currentName: string
   currentRole: Role | null
   staff: SwitchableStaff[]
+  staffCounts?: { registration: number; usher: number } | null
   eventName: string
   onLogin: (
     role: Extract<Role, 'registration' | 'usher'>,
@@ -764,6 +766,7 @@ export function StaffSwitcherSheet({
             ).map((opt) => {
               const active = role === opt.id
               const people = staff.filter((s) => s.role === opt.id)
+              const count = people.length > 0 ? people.length : staffCounts ? staffCounts[opt.id] : null
               return (
                 <button
                   key={opt.id}
@@ -781,11 +784,11 @@ export function StaffSwitcherSheet({
                   </span>
                   <span className="text-[11px] font-medium text-mute">{opt.hint}</span>
                   <span className="text-[11px] font-semibold text-mute">
-                    {people.length > 0
-                      ? `${people.length} petugas terdaftar`
-                      : currentRole === 'customer_admin' || staff.length > 0
-                        ? 'Belum ada petugas'
-                        : 'Masukkan PIN Anda'}
+                    {count !== null
+                      ? count > 0
+                        ? `${count} petugas terdaftar`
+                        : 'Belum ada petugas'
+                      : 'Masukkan PIN Anda'}
                   </span>
                 </button>
               )

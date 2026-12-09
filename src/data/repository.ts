@@ -20,6 +20,7 @@ export {
   useFloorBlocks,
   useRundownItems,
   useStaff,
+  useStaffCounts,
   useAuditLogs,
   sortRundownItems,
 } from './hooks'
@@ -54,6 +55,7 @@ export {
   autoLayoutTableChairs,
   bulkAddSeatingElements,
   captureCanvasSnapshot,
+  captureCanvasSnapshotSync,
   deleteChair,
   deleteFloorBlock,
   deleteFloorRoom,

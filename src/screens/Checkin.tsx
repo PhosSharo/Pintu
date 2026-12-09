@@ -346,48 +346,12 @@ export default function Checkin({
           }
         />
       ) : (
-        <>
-          {/* Ringkasan pintu — satu baris, angka besar, tanpa kartu bertumpuk. */}
-          <div className="card grid shrink-0 grid-cols-2 gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-4">
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-mute">Total hadir</p>
-              <p className="font-display text-2xl font-semibold leading-tight tabular-nums">
-                {stats.totalArrived}
-                <span className="ml-1 text-sm font-medium text-mute">/ {stats.totalInvited} orang</span>
-              </p>
-              <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-subtle" aria-hidden>
-                <div
-                  className="h-full origin-left rounded-full bg-primary-solid transition-transform duration-300"
-                  style={{ transform: `scaleX(${pct})` }}
-                />
-              </div>
-            </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-mute">Undangan hadir</p>
-              <p className="font-display text-2xl font-semibold leading-tight tabular-nums">
-                {stats.invitedGuestsArrived}
-                <span className="ml-1 text-sm font-medium text-mute">/ {stats.invitedGuests} undangan</span>
-              </p>
-            </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-mute">Walk-in</p>
-              <p className="font-display text-2xl font-semibold leading-tight tabular-nums">
-                {stats.walkInPeople}
-                <span className="ml-1 text-sm font-medium text-mute">orang</span>
-              </p>
-            </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-mute">Tidak hadir</p>
-              <p className="font-display text-2xl font-semibold leading-tight tabular-nums text-absent-text">
-                {stats.tidakHadirGuests}
-                <span className="ml-1 text-sm font-medium text-mute">({stats.tidakHadirPeople} org)</span>
-              </p>
-            </div>
-          </div>
-
-          <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
-            {/* Kiri: pencarian + daftar */}
-            <section className="card flex min-h-0 flex-col gap-2.5 p-3.5" aria-label="Cari tamu">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto pr-0.5 md:landscape:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] md:landscape:overflow-hidden md:landscape:pr-0 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:overflow-hidden lg:pr-0">
+          {/* Kiri: pencarian, walk-in, dan daftar tamu */}
+          <section
+            className="card flex min-h-[22rem] max-h-[56dvh] flex-col gap-2.5 p-3.5 md:landscape:min-h-0 md:landscape:max-h-none lg:min-h-0 lg:max-h-none"
+            aria-label="Cari tamu"
+          >
               <div className="flex items-center gap-2">
                 <SearchBar
                   className="flex-1"
@@ -548,8 +512,50 @@ export default function Checkin({
               </div>
             </section>
 
-            {/* Kanan: panel check-in / walk-in */}
-            <section className="card flex min-h-0 flex-col overflow-hidden" aria-label="Panel check-in">
+          {/* Kanan: ringkasan pintu, rincian tamu/walk-in, dan kedatangan terbaru */}
+          <div className="flex min-h-0 flex-col gap-3">
+            <div className="card grid shrink-0 grid-cols-2 gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-4 md:landscape:grid-cols-2 xl:grid-cols-4">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-mute">Total hadir</p>
+                <p className="font-display text-2xl font-semibold leading-tight tabular-nums">
+                  {stats.totalArrived}
+                  <span className="ml-1 text-sm font-medium text-mute">/ {stats.totalInvited} orang</span>
+                </p>
+                <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-subtle" aria-hidden>
+                  <div
+                    className="h-full origin-left rounded-full bg-primary-solid transition-transform duration-300"
+                    style={{ transform: `scaleX(${pct})` }}
+                  />
+                </div>
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-mute">Undangan hadir</p>
+                <p className="font-display text-2xl font-semibold leading-tight tabular-nums">
+                  {stats.invitedGuestsArrived}
+                  <span className="ml-1 text-sm font-medium text-mute">/ {stats.invitedGuests} undangan</span>
+                </p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-mute">Walk-in</p>
+                <p className="font-display text-2xl font-semibold leading-tight tabular-nums">
+                  {stats.walkInPeople}
+                  <span className="ml-1 text-sm font-medium text-mute">orang</span>
+                </p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-mute">Tidak hadir</p>
+                <p className="font-display text-2xl font-semibold leading-tight tabular-nums text-absent-text">
+                  {stats.tidakHadirGuests}
+                  <span className="ml-1 text-sm font-medium text-mute">({stats.tidakHadirPeople} org)</span>
+                </p>
+              </div>
+            </div>
+
+            {/* Rincian tamu / walk-in + check-in terbaru */}
+            <section
+              className="card flex min-h-[20rem] flex-1 flex-col overflow-hidden md:landscape:min-h-0 lg:min-h-0"
+              aria-label="Panel check-in"
+            >
               <div className="min-h-0 flex-1 overflow-y-auto p-4 [overscroll-behavior:contain]">
                 {walkIn !== null && eventId ? (
                   <WalkInForm
@@ -673,7 +679,7 @@ export default function Checkin({
               </div>
             </section>
           </div>
-        </>
+        </div>
       )}
     </div>
   )

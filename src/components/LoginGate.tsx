@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowLeft, Check, ClipboardCheck, Compass, MapPin, WifiOff } from 'lucide-react'
-import { useEventSnapshot, useStaff } from '../data/hooks'
+import { useEventSnapshot, useStaff, useStaffCounts } from '../data/hooks'
 import { usePairedDevice } from '../data/device'
-import { useSession, signOut, roleLabel } from '../lib/session'
+import { useSession, useAuth, signOut, roleLabel } from '../lib/session'
 import { loginStaffWithPin } from '../lib/staffAuth'
 import { takePairNotice } from '../lib/pairing'
 import { useConnection } from '../lib/connection'
@@ -10,7 +10,7 @@ import AdminScreen from '../screens/AdminScreen'
 import ConsoleScreen from '../screens/ConsoleScreen'
 import OnboardingFlow from './OnboardingFlow'
 import PinPad from './PinPad'
-import { useToast } from './ui'
+import { LoadingBlock, useToast } from './ui'
 import { RingsIcon } from '../icons'
 
 /**
@@ -22,6 +22,7 @@ import { RingsIcon } from '../icons'
  * - Perangkat yang belum dipasangkan: arahkan ke aktivasi (M2) atau masuk admin.
  */
 export default function LoginGate({ children }: { children: ReactNode }) {
+  const { ready, claims } = useAuth()
   const session = useSession()
   const paired = usePairedDevice()
   const [adminRoute, setAdminRoute] = useState(isAdminRoute)
@@ -39,7 +40,20 @@ export default function LoginGate({ children }: { children: ReactNode }) {
 
   // Jalur khusus onboarding dapat dibuka meski perangkat sudah dipasangkan.
   const route = hashRoute()
+  const shouldRedirectAdmin = Boolean(ready && !paired && route === '' && !adminRoute && session && claims.role === 'customer_admin')
+  useEffect(() => {
+    if (shouldRedirectAdmin) location.hash = '/admin'
+  }, [shouldRedirectAdmin])
+
   if (route === 'console') return <ConsoleScreen />
+  if (!ready || shouldRedirectAdmin) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
+        <LoadingBlock label={shouldRedirectAdmin ? 'Menyiapkan Panel Admin…' : 'Memeriksa sesi…'} />
+      </main>
+    )
+  }
+
   if (route === 'aktivasi' || route === 'onboarding') return <OnboardingFlow />
 
   if (adminRoute) return <AdminScreen />
@@ -103,10 +117,19 @@ function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: str
   const offline = connection.network === 'offline'
   const resolvedName = snapshot?.event.name ?? eventName
   const staff = useStaff()
-  const registered = {
-    registration: staff.filter((s) => s.role === 'registration' && s.active).length,
-    usher: staff.filter((s) => s.role === 'usher' && s.active).length,
-  }
+  const staffCounts = useStaffCounts(eventId)
+  const registered: { registration: number | null; usher: number | null } =
+    staff.length > 0
+      ? {
+          registration: staff.filter((s) => s.role === 'registration' && s.active).length,
+          usher: staff.filter((s) => s.role === 'usher' && s.active).length,
+        }
+      : staffCounts
+        ? {
+            registration: staffCounts.registration,
+            usher: staffCounts.usher,
+          }
+        : { registration: null, usher: null }
 
   useEffect(() => {
     if (lockSeconds <= 0) return
@@ -192,10 +215,14 @@ function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: str
                     </span>
                     <span
                       className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                        count > 0 ? 'bg-primary-bg text-primary-text' : 'bg-warn-bg text-warn-text'
+                        count === null
+                          ? 'bg-subtle text-mute'
+                          : count > 0
+                            ? 'bg-primary-bg text-primary-text'
+                            : 'bg-warn-bg text-warn-text'
                       }`}
                     >
-                      {count > 0 ? `${count} petugas` : 'Belum ada petugas'}
+                      {count === null ? 'Masukkan PIN' : count > 0 ? `${count} petugas` : 'Belum ada petugas'}
                     </span>
                   </span>
                   <span>
