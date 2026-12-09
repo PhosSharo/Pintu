@@ -230,24 +230,34 @@ export default function Guests({
   const people = list.reduce((s, g) => s + g.peopleInvited, 0)
   const activeArea = areaFilter ? areaById.get(areaFilter) : undefined
   const tierFilterOptions = useMemo(
-    () => [{ value: ALL, label: 'Tipe: Semua' }, ...tiers.map((t) => ({ value: t.id, label: t.name }))],
+    () => [{ value: ALL, label: 'Tipe' }, ...tiers.map((t) => ({ value: t.id, label: t.name }))],
     [tiers],
   )
   const categoryFilterOptions = useMemo(
-    () => [{ value: ALL, label: 'Kategori: Semua' }, ...categories.map((c) => ({ value: c.id, label: c.name }))],
+    () => [{ value: ALL, label: 'Kategori' }, ...categories.map((c) => ({ value: c.id, label: c.name }))],
     [categories],
+  )
+  const attendanceFilterOptions = useMemo(
+    () =>
+      [
+        { value: 'all' as const, label: 'Kehadiran' },
+        { value: 'arrived' as const, label: 'Hadir' },
+        { value: 'pending' as const, label: 'Belum Hadir' },
+        { value: 'absent' as const, label: 'Tidak Hadir' },
+      ] satisfies { value: AttendanceFilter; label: string }[],
+    [],
   )
   const seatFilterOptions = useMemo(
     () =>
       [
-        { value: 'all', label: 'Kursi: Semua' },
+        { value: 'all', label: 'Kursi' },
         { value: 'assigned', label: 'Sudah Ada Kursi' },
         { value: 'unassigned', label: 'Belum Ada Kursi' },
         ...(seatedTrackingEnabled
           ? ([
-              { value: 'seated_duduk', label: 'Status: Sudah Duduk' },
-              { value: 'seated_belum', label: 'Status: Hadir · Blm Duduk' },
-              { value: 'seated_pergi', label: 'Status: Sedang Pergi' },
+              { value: 'seated_duduk', label: 'Sudah Duduk' },
+              { value: 'seated_belum', label: 'Hadir · Blm Duduk' },
+              { value: 'seated_pergi', label: 'Sedang Pergi' },
             ] as const)
           : []),
       ] satisfies { value: SeatFilter; label: string }[],
@@ -396,12 +406,7 @@ export default function Guests({
               ariaLabel="Filter kehadiran"
               compact
               className="min-w-[8.5rem] flex-1"
-              options={[
-                { value: 'all', label: 'Kehadiran: Semua' },
-                { value: 'arrived', label: 'Hadir' },
-                { value: 'pending', label: 'Belum Hadir' },
-                { value: 'absent', label: 'Tidak Hadir' },
-              ]}
+              options={attendanceFilterOptions}
             />
             <SelectDropdown<SeatFilter>
               value={seatFilter}
@@ -444,12 +449,7 @@ export default function Guests({
             ariaLabel="Filter kehadiran"
             compact
             className="w-[9.5rem] shrink-0"
-            options={[
-              { value: 'all', label: 'Kehadiran: Semua' },
-              { value: 'arrived', label: 'Hadir' },
-              { value: 'pending', label: 'Belum Hadir' },
-              { value: 'absent', label: 'Tidak Hadir' },
-            ]}
+            options={attendanceFilterOptions}
           />
           <SelectDropdown<SeatFilter>
             value={seatFilter}
@@ -513,14 +513,6 @@ export default function Guests({
                         <p className="max-w-full truncate text-base font-bold text-ink xl:text-lg" title={fullName(g)}>
                           {fullName(g)}
                         </p>
-                      )}
-                      <CategoryBadge
-                        name={g.category}
-                        color={g.categoryColor}
-                        vip={Boolean(g.category && g.isVip && !g.tierIsPriority)}
-                      />
-                      {g.isWalkIn && (
-                        <span className="shrink-0 text-xs font-normal text-mute/75">Tamu walk-in</span>
                       )}
                     </div>
                     <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5">
@@ -594,13 +586,12 @@ export default function Guests({
                       attendanceStatus={g.attendanceStatus}
                       arrivedAt={arrivedAt}
                     />
-                    {canTrackSeat && (
-                      <GuestSeatedDropdown
-                        state={seatedState}
-                        ariaLabel={`Status duduk ${fullName(g)}`}
-                        onChange={(next) => void setAllGuestChairsSeated(g, next)}
-                      />
-                    )}
+                    <CategoryBadge
+                      name={g.category}
+                      color={g.categoryColor}
+                      vip={Boolean(g.category && g.isVip && !g.tierIsPriority)}
+                      className="justify-end text-right"
+                    />
                   </div>
                 </div>
 
@@ -732,7 +723,14 @@ export default function Guests({
                             </button>
                           )}
                         </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="ml-auto flex shrink-0 items-center gap-2">
+                          {canTrackSeat && (
+                            <GuestSeatedDropdown
+                              state={seatedState}
+                              ariaLabel={`Status duduk ${fullName(g)}`}
+                              onChange={(next) => void setAllGuestChairsSeated(g, next)}
+                            />
+                          )}
                           {canEditGuests && (
                             <button
                               type="button"

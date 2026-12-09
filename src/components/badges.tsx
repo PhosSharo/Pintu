@@ -65,8 +65,26 @@ function tierIsNeutral(name?: string | null, priority?: boolean): boolean {
   return !name || name.trim().toLowerCase() === 'umum'
 }
 
-function tierSoftFill(color: string | null | undefined, priority: boolean, neutral: boolean): React.CSSProperties | undefined {
+function tierIsSoftStandard(name?: string | null, priority?: boolean): boolean {
+  if (priority || !name) return false
+  const n = name.trim().toLowerCase()
+  return n === 'reguler' || n === 'regular'
+}
+
+function tierSoftFill(
+  color: string | null | undefined,
+  priority: boolean,
+  neutral: boolean,
+  softStandard: boolean,
+): React.CSSProperties | undefined {
   if (priority || neutral) return undefined
+  if (softStandard && color) {
+    return {
+      borderColor: `color-mix(in srgb, ${color} 28%, transparent)`,
+      backgroundColor: `color-mix(in srgb, ${color} 12%, var(--bg-subtle))`,
+      color: `color-mix(in srgb, ${color} 58%, var(--text-mute))`,
+    }
+  }
   if (!color) return undefined
   return {
     borderColor: `color-mix(in srgb, ${color} 42%, var(--line))`,
@@ -83,7 +101,8 @@ export function TierBadge({ name, color, priority = false, className = '' }: {
 }) {
   if (!name) return null
   const neutral = tierIsNeutral(name, priority)
-  const soft = tierSoftFill(color, priority, neutral)
+  const softStandard = tierIsSoftStandard(name, priority)
+  const soft = tierSoftFill(color, priority, neutral, softStandard)
   return (
     <span
       className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-bold tabular-nums ${
@@ -91,7 +110,9 @@ export function TierBadge({ name, color, priority = false, className = '' }: {
           ? 'border-vip-text/25 bg-vip-bg text-vip-text'
           : neutral
             ? 'border-transparent bg-subtle text-mute'
-            : 'border-line'
+            : softStandard
+              ? 'border-transparent'
+              : 'border-line'
       } ${className}`}
       style={soft}
     >

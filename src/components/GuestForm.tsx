@@ -185,19 +185,32 @@ export default function GuestForm({
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3" role="group" aria-label="Tipe tamu">
             {tiers.map((t) => {
               const active = tierId === t.id
-              const neutralTier = !t.isPriority && t.name.trim().toLowerCase() === 'umum'
+              const tierKey = t.name.trim().toLowerCase()
+              const neutralTier = !t.isPriority && tierKey === 'umum'
+              const softTier = !t.isPriority && (tierKey === 'reguler' || tierKey === 'regular')
+              const softTierStyle: React.CSSProperties | undefined =
+                !active && softTier && t.color
+                  ? {
+                      borderColor: `color-mix(in srgb, ${t.color} 28%, transparent)`,
+                      backgroundColor: `color-mix(in srgb, ${t.color} 12%, var(--bg-subtle))`,
+                      color: `color-mix(in srgb, ${t.color} 58%, var(--text-mute))`,
+                    }
+                  : undefined
               return (
                 <button
                   key={t.id}
                   type="button"
                   aria-pressed={active}
                   onClick={() => setTierId(t.id)}
+                  style={softTierStyle}
                   className={`flex min-h-[44px] select-none items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors sm:text-sm ${
                     active
                       ? 'border-primary-solid bg-primary-solid text-white'
                       : neutralTier
                         ? 'border-transparent bg-subtle text-mute hover:bg-line/40'
-                        : 'border-line bg-surface text-ink hover:bg-subtle'
+                        : softTier
+                          ? 'border-transparent hover:brightness-[0.98]'
+                          : 'border-line bg-surface text-ink hover:bg-subtle'
                   }`}
                 >
                   <span
