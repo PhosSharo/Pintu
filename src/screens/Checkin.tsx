@@ -147,6 +147,10 @@ export default function Checkin({
         .sort((a, b) => a.label.localeCompare(b.label, 'id')),
     [chairs, hasMultiRoom, roomNameById, firstRoomId],
   )
+  const tableSelectOptions = useMemo(
+    () => checkinTableSelectOptions(loads, hasMultiRoom, roomNameById, firstRoomId),
+    [loads, hasMultiRoom, roomNameById, firstRoomId],
+  )
   const areaById = useMemo(
     () => new Map(blocks.filter((b) => b.elementType === 'area').map((b) => [b.id, b])),
     [blocks],
@@ -364,7 +368,7 @@ export default function Checkin({
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto pr-0.5 md:landscape:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] md:landscape:overflow-hidden md:landscape:pr-0 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:overflow-hidden lg:pr-0">
           {/* Kiri: pencarian, walk-in, dan daftar tamu */}
           <section
-            className="card flex max-md:min-h-0 max-md:max-h-[44dvh] flex-col gap-2 p-3 md:landscape:min-h-0 md:landscape:max-h-none md:landscape:gap-2.5 md:landscape:p-3.5 lg:min-h-0 lg:max-h-none"
+            className="card flex shrink-0 flex-col gap-2 overflow-hidden p-3 max-md:gap-2 md:landscape:min-h-0 md:landscape:shrink md:landscape:overflow-visible md:landscape:gap-2.5 md:landscape:p-3.5 lg:min-h-0 lg:shrink lg:overflow-visible lg:max-h-none"
             aria-label="Cari tamu"
           >
               <div className="flex min-w-0 items-center gap-2">
@@ -457,7 +461,7 @@ export default function Checkin({
               )}
 
               <div
-                className="min-h-0 flex-1 space-y-1 overflow-y-auto pt-0.5 pr-2.5 [overscroll-behavior:contain] [scroll-padding-top:0.35rem] max-md:max-h-[13.75rem] md:landscape:max-h-none md:landscape:pr-1.5"
+                className="min-h-0 flex-1 space-y-1 overflow-y-auto pt-0.5 pr-2.5 [overscroll-behavior:contain] [scroll-padding-top:0.35rem] max-md:max-h-[12.5rem] max-md:flex-none max-md:overflow-y-scroll md:landscape:max-h-none md:landscape:pr-1.5"
                 onClick={(e) => {
                   if ((e.target as HTMLElement).closest('[data-guest-card]')) return
                   clearGuestSelection()
@@ -485,7 +489,7 @@ export default function Checkin({
                         setSelectedId(g.id)
                       }}
                       aria-pressed={active}
-                      className={`cv-row flex min-h-[64px] w-full items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-[transform,background-color,border-color,box-shadow] duration-150 active:scale-[0.99] md:landscape:min-h-[72px] md:landscape:gap-2.5 md:landscape:px-3 md:landscape:py-2.5 ${
+                      className={`cv-row flex min-h-[64px] w-full items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-[transform,background-color,border-color,box-shadow] duration-150 active:scale-[0.99] max-md:h-16 max-md:min-h-16 max-md:max-h-16 max-md:py-1.5 md:landscape:h-auto md:landscape:min-h-[72px] md:landscape:max-h-none md:landscape:gap-2.5 md:landscape:px-3 md:landscape:py-2.5 ${
                         active
                           ? 'border-primary-solid bg-subtle shadow-[inset_0_0_0_2px_var(--color-primary-solid)]'
                           : isAbsent
@@ -493,18 +497,21 @@ export default function Checkin({
                             : 'border-line bg-surface hover:bg-subtle'
                       }`}
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <p className="min-w-0 flex-1 truncate text-[15px] font-semibold leading-snug md:landscape:text-base" title={fullName(g)}>
-                            {fullName(g)}
-                          </p>
-                          <TierBadge
-                            className="shrink-0"
-                            name={g.tier}
-                            color={g.tierColor}
-                            priority={g.tierIsPriority}
-                          />
-                        </div>
+                      <div className="min-w-0 flex-1 max-md:overflow-hidden">
+                        <p
+                          className="min-w-0 truncate text-[15px] font-semibold leading-snug md:landscape:text-base"
+                          title={`${fullName(g)}${g.tier ? ` · ${g.tier}` : ''}`}
+                        >
+                          <span className="align-middle">{fullName(g)}</span>
+                          {g.tier ? (
+                            <TierBadge
+                              className="ml-2 shrink-0 align-middle !inline-flex"
+                              name={g.tier}
+                              color={g.tierColor}
+                              priority={g.tierIsPriority}
+                            />
+                          ) : null}
+                        </p>
                         <CheckinGuestMeta
                           g={g}
                           tableName={tb}
@@ -603,7 +610,7 @@ export default function Checkin({
                     arrived={selectedArrived}
                     count={count}
                     setCount={setCount}
-                    loads={loads}
+                    tableSelectOptions={tableSelectOptions}
                     looseSeatOptions={looseSeatOptions}
                     canManageSeating={canManageSeating}
                     canMarkTidakHadir={canMarkTidakHadir}
@@ -793,6 +800,23 @@ function guestRoomLabel(
   return null
 }
 
+function checkinTableSelectOptions(
+  loads: ReturnType<typeof computeTableLoads>,
+  hasMultiRoom: boolean,
+  roomNameById: Map<string, string>,
+  firstRoomId: string,
+) {
+  return loads.map((l) => {
+    const cap = l.remaining >= 0 ? `sisa ${l.remaining}` : `+${-l.remaining}`
+    const room =
+      hasMultiRoom && l.table.roomId
+        ? (roomNameById.get(l.table.roomId) ?? roomNameById.get(firstRoomId))
+        : undefined
+    const badge = room ? `${room} · ${cap}` : cap
+    return { value: l.table.id, label: l.table.name, badge }
+  })
+}
+
 function CheckinGuestMeta({
   g,
   tableName,
@@ -858,7 +882,7 @@ function CheckinStatusColumn({
       </div>
       {!isAbsent && (
         <div className="flex items-center gap-2.5">
-          {g.isWalkIn && <MetaText className="text-ink">Walk-in</MetaText>}
+          {g.isWalkIn && <MetaText className="font-normal text-mute/75">Walk-in</MetaText>}
           <span className="text-xs font-semibold text-mute tabular-nums">
             {arrived > 0 ? `${arrived}/${g.peopleInvited} hadir` : `${g.peopleInvited} orang`}
           </span>
@@ -880,7 +904,7 @@ function GuestPanel({
   arrived,
   count,
   setCount,
-  loads,
+  tableSelectOptions,
   looseSeatOptions,
   canManageSeating,
   canMarkTidakHadir,
@@ -905,7 +929,7 @@ function GuestPanel({
   arrived: number
   count: number
   setCount: (n: number) => void
-  loads: ReturnType<typeof computeTableLoads>
+  tableSelectOptions: { value: string; label: string; badge?: string }[]
   looseSeatOptions: { value: string; label: string; badge?: string }[]
   canManageSeating: boolean
   canMarkTidakHadir: boolean
@@ -976,9 +1000,9 @@ function GuestPanel({
         ) : (
           <div className="rounded-2xl border-2 border-warn-text bg-warn-bg px-5 py-4 text-center text-warn-text">
             <p className="font-display text-2xl font-bold leading-none">Belum ada kursi</p>
-            {(loads.length > 0 || looseSeatOptions.length > 0) && (
+            {(tableSelectOptions.length > 0 || looseSeatOptions.length > 0) && (
               <div className="mx-auto mt-2.5 max-w-sm space-y-2.5 text-left text-ink">
-                {loads.length > 0 && (
+                {tableSelectOptions.length > 0 && (
                   <div>
                     <span className="mb-1.5 block text-xs font-semibold text-warn-text">Meja</span>
                     <SelectDropdown
@@ -988,11 +1012,7 @@ function GuestPanel({
                       onChange={(next) => {
                         if (next) void onAssign(next)
                       }}
-                      options={loads.map((l) => ({
-                        value: l.table.id,
-                        label: l.table.name,
-                        badge: l.remaining >= 0 ? `sisa ${l.remaining}` : `+${-l.remaining}`,
-                      }))}
+                      options={tableSelectOptions}
                     />
                   </div>
                 )}
@@ -1330,11 +1350,7 @@ function WalkInForm({
               }}
               options={[
                 { value: '', label: 'Belum ada meja' },
-                ...loads.map((l) => ({
-                  value: l.table.id,
-                  label: l.table.name,
-                  badge: l.remaining >= 0 ? `sisa ${l.remaining}` : `+${-l.remaining}`,
-                })),
+                ...checkinTableSelectOptions(loads, hasMultiRoom, roomNameById, firstRoomId),
               ]}
             />
           </div>
