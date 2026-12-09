@@ -369,11 +369,17 @@ export interface CheckInOutcome {
   conflict?: { confirmedBy: string; confirmedAt: string; people: number }
 }
 
-export async function checkIn(data: { guests: import('./types').Guest[]; arrivals: import('./types').Arrival[] }, guestId: string, people: number): Promise<CheckInOutcome> {
+export async function checkIn(
+  data: { guests: import('./types').Guest[]; arrivals: import('./types').Arrival[] },
+  guestId: string,
+  people: number,
+  /** `true` = kedatangan susulan ("Tambah hadir"): catatan ditumpuk, boleh melebihi undangan. */
+  add = false,
+): Promise<CheckInOutcome> {
   const guest = data.guests.find((g) => g.id === guestId)
   // Tampilkan hasil pada frame yang sama; server tetap penentu akhir.
   const optimistic = optimisticCheckIn(guestId, people, '')
-  const res = await checkInGuest(guestId, people)
+  const res = await checkInGuest(guestId, people, add)
   if (!res.ok) {
     optimistic.undo()
     return { ok: false, message: res.message }

@@ -81,6 +81,7 @@ export default function Checkin({
   const blocks = useFloorBlocks()
   const arrivals = useArrivals()
   const categories = useCategories()
+  const tiers = useTiers()
   const { eventId, isStale } = useEventSnapshotWithName()
 
   const canManageSeating = useCan('manage_seating')
@@ -91,6 +92,7 @@ export default function Checkin({
 
   const [query, setQuery] = useState('')
   const [categoryFilter, setCategoryFilter] = useState<string>(ALL)
+  const [tierFilter, setTierFilter] = useState<string>(ALL)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [areaFilter, setAreaFilter] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -120,7 +122,7 @@ export default function Checkin({
 
   useEffect(() => {
     setSelectionDismissed(false)
-  }, [deferredQuery, categoryFilter, statusFilter, areaFilter])
+  }, [deferredQuery, categoryFilter, tierFilter, statusFilter, areaFilter])
 
   const stats = useMemo(() => computeStats(guests, arrivals), [guests, arrivals])
   const loads = useMemo(() => computeTableLoads(tables, guests), [tables, guests])
@@ -163,9 +165,24 @@ export default function Checkin({
     return m
   }, [arrivals])
 
+  /** Tipe berurutan sesuai hierarki: tipe prioritas (VIP) di atas, lalu urutan admin. */
+  const orderedTiers = useMemo(() => {
+    return [...tiers].sort((a, b) => {
+      if (a.isPriority !== b.isPriority) return a.isPriority ? -1 : 1
+      return a.sortOrder - b.sortOrder
+    })
+  }, [tiers])
+
+  const tierRank = useMemo(() => {
+    const rank = new Map<string, number>()
+    orderedTiers.forEach((t, i) => rank.set(t.id, i))
+    return rank
+  }, [orderedTiers])
+
   const list = useMemo(() => {
     const out = guests.filter((g) => {
       if (categoryFilter !== ALL && g.categoryId !== categoryFilter) return false
+      if (tierFilter !== ALL && g.tierId !== tierFilter) return false
       if (areaFilter && g.areaId !== areaFilter) return false
       if (!matchesQuery(g, deferredQuery)) return false
       const isAbsent = g.attendanceStatus === 'tidak_hadir'
@@ -177,9 +194,17 @@ export default function Checkin({
     })
     if (statusFilter === 'arrived') {
       out.sort((a, b) => (lastArrivedAt.get(b.id) ?? '').localeCompare(lastArrivedAt.get(a.id) ?? ''))
+    } else {
+      // Hierarki tipe: VIP → Reguler → Umum, lalu nama.
+      out.sort((a, b) => {
+        const ra = a.tierId ? (tierRank.get(a.tierId) ?? 99) : 99
+        const rb = b.tierId ? (tierRank.get(b.tierId) ?? 99) : 99
+        if (ra !== rb) return ra - rb
+        return a.name.localeCompare(b.name, 'id', { numeric: true })
+      })
     }
     return out
-  }, [guests, deferredQuery, categoryFilter, statusFilter, areaFilter, stats, lastArrivedAt])
+  }, [guests, deferredQuery, categoryFilter, tierFilter, statusFilter, areaFilter, stats, lastArrivedAt, tierRank])
 
   const soleMatch =
     !selectionDismissed && query.trim() && deferredQuery === query && list.length === 1 ? list[0] : null
@@ -188,7 +213,8 @@ export default function Checkin({
     selected && selected.attendanceStatus !== 'tidak_hadir' ? (stats.arrivedByGuest.get(selected.id) ?? 0) : 0
 
   const countKey = selected ? `${selected.id}:${selectedArrived}` : ''
-  const defaultCount = selected ? Math.max(0, selected.peopleInvited - selectedArrived) : 1
+  /** Bila undangan sudah terpenuhi, "Tambah hadir" mulai dari 1 orang agar tombolnya langsung siap. */
+  const defaultCount = selected ? Math.max(1, selected.peopleInvited - selectedArrived) : 1
   const count = override?.key === countKey ? override.n : defaultCount
   const setCount = (n: number) => setOverride({ key: countKey, n })
 
@@ -203,14 +229,14 @@ export default function Checkin({
   }, [])
 
   const doCheckIn = useCallback(
-    async (guest: Guest, people: number) => {
+    async (guest: Guest, people: number, add = false) => {
       if (people < 1) return { ok: false as const }
       if (isStale) {
         flashInline('Tidak ada koneksi. Sambungkan tablet sebelum mencatat kehadiran.')
         return { ok: false as const }
       }
       const guestLabel = fullName(guest)
-      const res = await checkIn({ guests, arrivals }, guest.id, people)
+      const res = await checkIn({ guests, arrivals }, guest.id, people, add)
       if (!res.ok) {
         flashInline(res.message)
         return { ok: false as const }
@@ -251,6 +277,7 @@ export default function Checkin({
       const value = scanner.normalizeScanValue(raw)
       if (!value) return
       setCategoryFilter(ALL)
+      setTierFilter(ALL)
       setStatusFilter('all')
       setAreaFilter(null)
       setSelectedId(null)
@@ -284,7 +311,8 @@ export default function Checkin({
     [categories],
   )
 
-  const filtersActive = categoryFilter !== ALL || statusFilter !== 'all' || Boolean(areaFilter)
+  const filtersActive =
+    categoryFilter !== ALL || tierFilter !== ALL || statusFilter !== 'all' || Boolean(areaFilter)
 
   const categorySelectOptions = useMemo(
     () => categoryFilters.map((c) => ({ value: c.id, label: c.label })),
@@ -358,20 +386,20 @@ export default function Checkin({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 max-md:gap-2 md:landscape:gap-3">
+    <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden max-md:gap-2 md:landscape:gap-3 md:landscape:overflow-visible">
       <div className="shrink-0 md:landscape:hidden">
         <CheckinStats
           pct={pct}
           stats={stats}
           compact
-          className="card grid shrink-0 grid-cols-2 gap-x-3 gap-y-1.5 px-3 py-2 sm:grid-cols-4"
+          className="card grid shrink-0 grid-cols-2 gap-x-3 gap-y-1 px-3 py-1.5 sm:grid-cols-4 portrait:gap-y-1 portrait:py-1.5"
         />
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden max-md:gap-2 md:landscape:grid md:landscape:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] md:landscape:gap-3 md:landscape:overflow-hidden lg:grid lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden max-md:gap-2 md:landscape:grid md:landscape:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] md:landscape:gap-3 md:landscape:overflow-hidden lg:landscape:grid lg:landscape:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:landscape:overflow-hidden">
           {/* Kiri: pencarian, walk-in, dan daftar tamu */}
           <section
-            className="card flex max-md:shrink-0 flex-col gap-1.5 overflow-hidden p-2.5 max-md:gap-1.5 md:landscape:min-h-0 md:landscape:shrink md:landscape:gap-2.5 md:landscape:overflow-visible md:landscape:p-3.5 lg:min-h-0 lg:shrink lg:max-h-none lg:overflow-visible"
+            className="card flex shrink-0 flex-col gap-1.5 overflow-hidden p-2.5 max-md:gap-1.5 portrait:flex-none md:landscape:min-h-0 md:landscape:shrink md:landscape:gap-2.5 md:landscape:overflow-visible md:landscape:p-3.5 lg:landscape:min-h-0 lg:landscape:shrink lg:landscape:max-h-none lg:landscape:overflow-visible"
             aria-label="Cari tamu"
           >
               <div className="flex min-w-0 items-center gap-2">
@@ -415,6 +443,40 @@ export default function Checkin({
                 )}
               </div>
 
+              {orderedTiers.length > 1 && (
+                <div
+                  className="flex flex-wrap items-center gap-1.5"
+                  role="group"
+                  aria-label="Saring cepat tipe tamu"
+                >
+                  {[{ id: ALL, name: 'Semua tipe', color: undefined }, ...orderedTiers].map((t) => {
+                    const active = tierFilter === t.id
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setTierFilter(t.id)}
+                        className={`inline-flex min-h-[34px] shrink-0 select-none items-center gap-1.5 rounded-full border px-2.5 text-xs font-bold transition-colors ${
+                          active
+                            ? 'border-primary-solid bg-primary-solid text-white'
+                            : 'border-line bg-surface text-ink hover:bg-subtle'
+                        }`}
+                      >
+                        {'color' in t && t.color && (
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/10"
+                            style={{ backgroundColor: t.color }}
+                            aria-hidden
+                          />
+                        )}
+                        {t.name}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+
               {filtersOpen && (
                 <div className="flex flex-wrap items-center gap-2 border-t border-line/80 pt-2">
                   <SelectDropdown<string>
@@ -422,7 +484,7 @@ export default function Checkin({
                     onChange={setCategoryFilter}
                     ariaLabel="Filter kategori tamu"
                     compact
-                    className="min-w-[9.5rem] flex-1 sm:flex-none sm:w-44"
+                    className="min-w-[9.5rem] flex-1 sm:flex-none sm:w-40"
                     options={categorySelectOptions}
                   />
                   <SelectDropdown<StatusFilter>
@@ -464,7 +526,7 @@ export default function Checkin({
               )}
 
               <div
-                className="min-h-0 flex-1 space-y-1 overflow-y-auto pt-0.5 pr-2.5 [overscroll-behavior:contain] [scroll-padding-top:0.35rem] max-md:max-h-[8.75rem] max-md:flex-none max-md:overflow-y-auto md:landscape:max-h-none md:landscape:pr-1.5"
+                className="min-h-0 flex-1 space-y-1 overflow-y-auto pt-0.5 pr-2.5 [overscroll-behavior:contain] [scroll-padding-top:0.35rem] portrait:max-h-[13.5rem] md:landscape:max-h-none md:landscape:pr-1.5"
                 onClick={(e) => {
                   if ((e.target as HTMLElement).closest('[data-guest-card]')) return
                   clearGuestSelection()
@@ -492,7 +554,7 @@ export default function Checkin({
                         setSelectedId(g.id)
                       }}
                       aria-pressed={active}
-                      className={`cv-row flex min-h-[64px] w-full items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-[transform,background-color,border-color,box-shadow] duration-150 active:scale-[0.99] max-md:h-14 max-md:min-h-14 max-md:max-h-14 max-md:gap-1.5 max-md:px-2 max-md:py-1 md:landscape:h-auto md:landscape:min-h-[72px] md:landscape:max-h-none md:landscape:gap-2.5 md:landscape:px-3 md:landscape:py-2.5 ${
+                      className={`cv-row flex min-h-[64px] w-full items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-[transform,background-color,border-color,box-shadow] duration-150 active:scale-[0.99] portrait:h-16 portrait:min-h-16 portrait:max-h-16 portrait:gap-2 portrait:px-2.5 portrait:py-1 md:landscape:h-auto md:landscape:min-h-[72px] md:landscape:max-h-none md:landscape:gap-2.5 md:landscape:px-3 md:landscape:py-2.5 ${
                         active
                           ? 'border-primary-solid bg-subtle shadow-[inset_0_0_0_2px_var(--color-primary-solid)]'
                           : isAbsent
@@ -500,7 +562,7 @@ export default function Checkin({
                             : 'border-line bg-surface hover:bg-subtle'
                       }`}
                     >
-                      <div className="min-w-0 flex-1 max-md:overflow-hidden">
+                      <div className="min-w-0 flex-1 overflow-hidden">
                         <p
                           className="min-w-0 truncate text-[15px] font-semibold leading-snug md:landscape:text-base"
                           title={`${fullName(g)}${g.category ? ` · ${g.category}` : ''}`}
@@ -567,7 +629,7 @@ export default function Checkin({
               </div>
             </section>
 
-          <div className="flex min-h-0 flex-1 flex-col gap-2 max-md:min-h-0 max-md:overflow-hidden md:landscape:gap-3">
+          <div className="flex min-h-0 flex-1 flex-col gap-2 max-md:min-h-0 max-md:overflow-hidden portrait:min-h-0 portrait:flex-1 portrait:overflow-hidden md:landscape:gap-3">
             <div className="hidden shrink-0 md:landscape:block">
               <CheckinStats
                 pct={pct}
@@ -581,7 +643,7 @@ export default function Checkin({
               className="card flex min-h-0 flex-1 flex-col overflow-hidden max-md:min-h-0 md:landscape:min-h-0 lg:min-h-0"
               aria-label="Panel check-in"
             >
-              <div className="min-h-0 flex-1 overflow-y-auto p-3 [overscroll-behavior:contain] max-md:p-2.5 md:landscape:p-4">
+              <div className="min-h-0 flex-1 overflow-y-auto p-3 [overscroll-behavior:contain] max-md:p-2.5 portrait:p-2.5 md:landscape:p-4">
                 {walkIn !== null && eventId ? (
                   <WalkInForm
                     key={walkIn}
@@ -622,7 +684,16 @@ export default function Checkin({
                     history={(stats.arrivalsByGuest.get(selected.id) ?? [])
                       .slice()
                       .sort((a, b) => b.arrivedAt.localeCompare(a.arrivedAt))}
-                    onCheckIn={() => void doCheckIn(selected, count)}
+                    onCheckIn={() =>
+                      void doCheckIn(
+                        selected,
+                        count,
+                        // Tamu ini sudah punya catatan kedatangan → lanjutkan mencatat
+                        // (termasuk bila melebihi jumlah undangan). Pindai ganda tetap
+                        // aman karena jalur pemindai memakai add = false.
+                        selectedArrived > 0,
+                      )
+                    }
                     onReset={() => {
                       clearGuestSelection()
                       setQuery('')
@@ -956,7 +1027,7 @@ function GuestPanel({
   const complete = !isAbsent && arrived > 0 && remaining <= 0
 
   return (
-    <div className="space-y-3.5 max-md:space-y-2 md:landscape:space-y-3.5">
+    <div className="space-y-3.5 max-md:space-y-2 portrait:space-y-2 md:landscape:space-y-3.5">
       <div className="flex items-start justify-between gap-2 max-md:gap-2 md:landscape:gap-3">
         <div className="min-w-0">
           <h2
@@ -1109,8 +1180,8 @@ function GuestPanel({
             <>
               {complete && (
                 <p className="rounded-xl bg-primary-bg px-3.5 py-2.5 text-sm font-semibold text-primary-text">
-                  Semua {guest.peopleInvited} tamu undangan ini sudah tercatat hadir. Gunakan tombol di bawah hanya bila
-                  ada tambahan.
+                  Semua {guest.peopleInvited} tamu undangan ini sudah tercatat hadir. Jumlah kehadiran boleh melebihi
+                  undangan — tekan Tambah hadir bila ada tambahan.
                 </p>
               )}
 
