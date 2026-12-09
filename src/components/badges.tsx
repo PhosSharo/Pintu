@@ -60,8 +60,13 @@ export function CategoryBadge({
  * dari kategori (titik warna + teks pasif) supaya kedua dimensi terbaca sebagai
  * dua hal yang berbeda, bukan pengulangan.
  */
-function tierSoftFill(color: string | null | undefined, priority: boolean): React.CSSProperties | undefined {
-  if (priority) return undefined
+function tierIsNeutral(name?: string | null, priority?: boolean): boolean {
+  if (priority) return false
+  return !name || name.trim().toLowerCase() === 'umum'
+}
+
+function tierSoftFill(color: string | null | undefined, priority: boolean, neutral: boolean): React.CSSProperties | undefined {
+  if (priority || neutral) return undefined
   if (!color) return undefined
   return {
     borderColor: `color-mix(in srgb, ${color} 42%, var(--line))`,
@@ -77,11 +82,16 @@ export function TierBadge({ name, color, priority = false, className = '' }: {
   className?: string
 }) {
   if (!name) return null
-  const soft = tierSoftFill(color, priority)
+  const neutral = tierIsNeutral(name, priority)
+  const soft = tierSoftFill(color, priority, neutral)
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-bold ${
-        priority ? 'border-vip-text/25 bg-vip-bg text-vip-text' : 'border-line'
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-bold tabular-nums ${
+        priority
+          ? 'border-vip-text/25 bg-vip-bg text-vip-text'
+          : neutral
+            ? 'border-transparent bg-subtle text-mute'
+            : 'border-line'
       } ${className}`}
       style={soft}
     >

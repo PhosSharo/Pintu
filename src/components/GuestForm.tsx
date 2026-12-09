@@ -185,6 +185,7 @@ export default function GuestForm({
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3" role="group" aria-label="Tipe tamu">
             {tiers.map((t) => {
               const active = tierId === t.id
+              const neutralTier = !t.isPriority && t.name.trim().toLowerCase() === 'umum'
               return (
                 <button
                   key={t.id}
@@ -194,7 +195,9 @@ export default function GuestForm({
                   className={`flex min-h-[44px] select-none items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors sm:text-sm ${
                     active
                       ? 'border-primary-solid bg-primary-solid text-white'
-                      : 'border-line bg-surface text-ink hover:bg-subtle'
+                      : neutralTier
+                        ? 'border-transparent bg-subtle text-mute hover:bg-line/40'
+                        : 'border-line bg-surface text-ink hover:bg-subtle'
                   }`}
                 >
                   <span

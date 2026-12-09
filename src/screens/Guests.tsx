@@ -1,8 +1,10 @@
-import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Armchair,
   ArrowUpRight,
   Check,
+  ChevronDown,
   FileUp,
   Layers,
   ListFilter,
@@ -495,7 +497,6 @@ export default function Guests({
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                      <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
                       {canEditGuests ? (
                         <button
                           type="button"
@@ -519,12 +520,11 @@ export default function Guests({
                         vip={Boolean(g.category && g.isVip && !g.tierIsPriority)}
                       />
                       {g.isWalkIn && (
-                        <span className="inline-flex shrink-0 rounded-full bg-subtle px-2 py-0.5 text-[11px] font-bold text-mute">
-                          Walk-in
-                        </span>
+                        <span className="shrink-0 text-xs font-normal text-mute/75">Tamu walk-in</span>
                       )}
                     </div>
                     <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5">
+                      <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
                       <span className="inline-flex shrink-0 items-center rounded-full bg-subtle px-2.5 py-0.5 text-xs font-bold tabular-nums text-ink">
                         {g.peopleInvited} orang
                       </span>
@@ -595,7 +595,7 @@ export default function Guests({
                       arrivedAt={arrivedAt}
                     />
                     {canTrackSeat && (
-                      <SeatedSegmentToggle
+                      <GuestSeatedDropdown
                         state={seatedState}
                         ariaLabel={`Status duduk ${fullName(g)}`}
                         onChange={(next) => void setAllGuestChairsSeated(g, next)}
@@ -800,13 +800,14 @@ export default function Guests({
   )
 }
 
-const SEATED_SEGMENT: { id: SeatedState; label: string }[] = [
+const GUEST_SEATED_OPTS: { id: SeatedState; label: string }[] = [
   { id: 'untracked', label: 'Blm Duduk' },
   { id: 'duduk', label: 'Duduk' },
   { id: 'sedang_pergi', label: 'Pergi' },
 ]
 
-function SeatedSegmentToggle({
+/** Dropdown status duduk ringkas, selaras dengan pil "X orang". */
+function GuestSeatedDropdown({
   state,
   onChange,
   ariaLabel,
@@ -815,33 +816,116 @@ function SeatedSegmentToggle({
   onChange: (next: SeatedState) => void
   ariaLabel: string
 }) {
+  const [menuPos, setMenuPos] = useState<{ left: number; top?: number; bottom?: number; width: number } | null>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const open = menuPos !== null
+  const current = GUEST_SEATED_OPTS.find((o) => o.id === state) ?? GUEST_SEATED_OPTS[0]
+
+  const toggleOpen = () => {
+    if (open) {
+      setMenuPos(null)
+      return
+    }
+    const rect = rootRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const spaceBelow = window.innerHeight - rect.bottom
+    const flipUp = spaceBelow < 160 && rect.top > 160
+    setMenuPos({
+      left: Math.max(8, Math.min(rect.right - 128, window.innerWidth - 136)),
+      width: Math.max(rect.width, 128),
+      ...(flipUp ? { bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 }),
+    })
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node
+      if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return
+      setMenuPos(null)
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuPos(null)
+    }
+    const onScrollOrResize = (e: Event) => {
+      if (e.type === 'scroll' && menuRef.current?.contains(e.target as Node)) return
+      setMenuPos(null)
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('scroll', onScrollOrResize, true)
+    window.addEventListener('resize', onScrollOrResize)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('scroll', onScrollOrResize, true)
+      window.removeEventListener('resize', onScrollOrResize)
+    }
+  }, [open])
+
+  const triggerTone =
+    state === 'duduk'
+      ? 'bg-primary-bg text-primary-text'
+      : state === 'sedang_pergi'
+        ? 'bg-surface text-primary-text ring-1 ring-primary-text/35'
+        : 'bg-subtle text-ink'
+
   return (
-    <div role="radiogroup" aria-label={ariaLabel} className="inline-flex rounded-xl border border-line bg-subtle/40 p-0.5">
-      {SEATED_SEGMENT.map(({ id, label }) => {
-        const active = state === id
-        return (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            onClick={() => {
-              if (!active) onChange(id)
+    <div ref={rootRef} className="relative shrink-0">
+      <button
+        type="button"
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={toggleOpen}
+        className={`inline-flex max-w-[7.5rem] select-none items-center gap-0.5 rounded-full px-2.5 py-0.5 text-xs font-bold transition-colors ${triggerTone}`}
+      >
+        <span className="truncate">{current.label}</span>
+        <ChevronDown size={12} className={`shrink-0 opacity-70 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
+      </button>
+      {menuPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="listbox"
+            aria-label={ariaLabel}
+            style={{
+              position: 'fixed',
+              left: menuPos.left,
+              top: menuPos.top,
+              bottom: menuPos.bottom,
+              width: menuPos.width,
             }}
-            className={`min-h-[36px] rounded-[10px] px-2 text-[11px] font-extrabold transition-colors sm:px-2.5 ${
-              active
-                ? id === 'duduk'
-                  ? 'bg-primary-text text-white shadow-sm'
-                  : id === 'sedang_pergi'
-                    ? 'bg-primary-bg text-primary-text'
-                    : 'bg-surface text-ink shadow-sm'
-                : 'text-mute hover:text-ink'
+            className={`animate-pop z-[80] rounded-xl border border-line bg-surface p-1 shadow-soft ${
+              menuPos.bottom !== undefined ? 'origin-bottom' : 'origin-top'
             }`}
           >
-            {label}
-          </button>
-        )
-      })}
+            {GUEST_SEATED_OPTS.map(({ id, label }) => {
+              const active = state === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  onClick={() => {
+                    setMenuPos(null)
+                    if (!active) onChange(id)
+                  }}
+                  className={`flex min-h-[40px] w-full select-none items-center justify-between gap-2 rounded-lg px-2.5 text-left text-xs font-bold transition-colors ${
+                    active ? 'bg-primary-bg text-primary-text' : 'text-ink hover:bg-subtle'
+                  }`}
+                >
+                  {label}
+                  {active && <Check size={13} className="shrink-0" aria-hidden />}
+                </button>
+              )
+            })}
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }
