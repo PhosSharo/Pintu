@@ -24,6 +24,7 @@ import {
   UserPlus,
   UserX,
   Users,
+  Wand2,
   X,
 } from 'lucide-react'
 import {
@@ -319,6 +320,11 @@ export default function Checkin({
     [categoryFilters],
   )
 
+  const tierSelectOptions = useMemo(
+    () => [{ value: ALL, label: 'Semua tipe' }, ...orderedTiers.map((t) => ({ value: t.id, label: t.name }))],
+    [orderedTiers],
+  )
+
   if (!hasAnyData) {
     return (
       <div className="mx-auto flex h-full w-full max-w-2xl flex-col justify-center gap-5 overflow-y-auto py-4">
@@ -443,42 +449,16 @@ export default function Checkin({
                 )}
               </div>
 
-              {orderedTiers.length > 1 && (
-                <div
-                  className="flex flex-wrap items-center gap-1.5"
-                  role="group"
-                  aria-label="Saring cepat tipe tamu"
-                >
-                  {[{ id: ALL, name: 'Semua tipe', color: undefined }, ...orderedTiers].map((t) => {
-                    const active = tierFilter === t.id
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setTierFilter(t.id)}
-                        className={`inline-flex min-h-[34px] shrink-0 select-none items-center gap-1.5 rounded-full border px-2.5 text-xs font-bold transition-colors ${
-                          active
-                            ? 'border-primary-solid bg-primary-solid text-white'
-                            : 'border-line bg-surface text-ink hover:bg-subtle'
-                        }`}
-                      >
-                        {'color' in t && t.color && (
-                          <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/10"
-                            style={{ backgroundColor: t.color }}
-                            aria-hidden
-                          />
-                        )}
-                        {t.name}
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-
               {filtersOpen && (
                 <div className="flex flex-wrap items-center gap-2 border-t border-line/80 pt-2">
+                  <SelectDropdown<string>
+                    value={tierFilter}
+                    onChange={setTierFilter}
+                    ariaLabel="Filter tipe tamu"
+                    compact
+                    className="min-w-[8.5rem] flex-1 sm:flex-none sm:w-36"
+                    options={tierSelectOptions}
+                  />
                   <SelectDropdown<string>
                     value={categoryFilter}
                     onChange={setCategoryFilter}
@@ -1092,42 +1072,53 @@ function GuestPanel({
           <div className="rounded-2xl border-2 border-warn-text bg-warn-bg px-3 py-2.5 text-center text-warn-text max-md:rounded-xl max-md:px-3 max-md:py-2 md:landscape:px-5 md:landscape:py-4">
             <p className="font-display text-lg font-bold leading-none max-md:text-base md:landscape:text-2xl">Belum ada kursi</p>
             {(tableSelectOptions.length > 0 || looseSeatOptions.length > 0) && (
-              <div className="mx-auto mt-2.5 max-w-sm space-y-2.5 text-left text-ink">
-                {tableSelectOptions.length > 0 && (
-                  <div>
-                    <span className="mb-1.5 block text-xs font-semibold text-warn-text">Meja</span>
-                    <SelectDropdown
-                      ariaLabel="Tentukan meja sekarang"
-                      value=""
-                      placeholder="Pilih meja…"
-                      onChange={(next) => {
-                        if (next) void onAssign(next)
-                      }}
-                      options={tableSelectOptions}
-                    />
-                  </div>
-                )}
-                {looseSeatOptions.length > 0 && (
-                  <div>
-                    <span className="mb-1.5 block text-xs font-semibold text-warn-text">Kursi tanpa meja</span>
-                    <SelectDropdown
-                      ariaLabel="Pilih kursi tanpa meja"
-                      value=""
-                      placeholder="Pilih kursi bebas…"
-                      onChange={(next) => {
-                        if (next) void onAssignLooseChair(next)
-                      }}
-                      options={looseSeatOptions}
-                    />
+              <div className="mx-auto mt-2.5 max-w-sm space-y-2.5 text-left text-ink portrait:mt-1.5 portrait:space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2 portrait:flex-nowrap portrait:gap-1.5">
+                  {tableSelectOptions.length > 0 && (
+                    <div className="min-w-0 flex-1">
+                      <span className="mb-1.5 block text-xs font-semibold text-warn-text portrait:sr-only">Meja</span>
+                      <SelectDropdown
+                        ariaLabel="Tentukan meja sekarang"
+                        value=""
+                        placeholder="Pilih meja…"
+                        compact
+                        onChange={(next) => {
+                          if (next) void onAssign(next)
+                        }}
+                        options={tableSelectOptions}
+                      />
+                    </div>
+                  )}
+                  {looseSeatOptions.length > 0 && (
+                    <div className="min-w-0 flex-1">
+                      <span className="mb-1.5 block text-xs font-semibold text-warn-text portrait:sr-only">
+                        Kursi tanpa meja
+                      </span>
+                      <SelectDropdown
+                        ariaLabel="Pilih kursi tanpa meja"
+                        value=""
+                        placeholder="Pilih kursi bebas…"
+                        compact
+                        onChange={(next) => {
+                          if (next) void onAssignLooseChair(next)
+                        }}
+                        options={looseSeatOptions}
+                      />
+                    </div>
+                  )}
+                  {looseSeatOptions.length > 0 && (
                     <button
                       type="button"
-                      className="btn-soft mt-2 w-full !min-h-[44px] text-sm"
+                      title="Tempatkan otomatis di kursi bebas"
+                      aria-label="Tempatkan otomatis di kursi bebas"
+                      className="btn-soft shrink-0 !min-h-[40px] !px-2.5 text-xs"
                       onClick={() => void onAssignLooseAuto()}
                     >
-                      Tempatkan otomatis di kursi bebas
+                      <Wand2 size={16} aria-hidden />
+                      <span className="max-md:hidden">Otomatis</span>
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             )}
           </div>
