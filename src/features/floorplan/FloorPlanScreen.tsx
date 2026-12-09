@@ -10,6 +10,7 @@ import {
   Layers,
   Lock,
   Maximize2,
+  Minimize2,
   MoreHorizontal,
   Pencil,
   PencilRuler,
@@ -87,6 +88,7 @@ import {
 } from '../../data/geometry'
 import { computeAlignDeltas, type AlignAction, type AlignBox } from '../../data/arrange'
 import { BottomSheet } from '../../components/AppChrome'
+import { useFullScreen } from '../../components/ui'
 import { useCanEditLayout } from '../../lib/permissions'
 import { useSession } from '../../lib/session'
 import { beginLayoutGesture } from '../../data/realtime'
@@ -256,6 +258,7 @@ export default function FloorPlanScreen({
     setFloorplanSnapshot(snapshot ?? null)
   }, [snapshot])
   const session = useSession()
+  const { isFullScreen, toggleFullScreen } = useFullScreen()
 
   const seatedTrackingEnabled = Boolean(wedding?.seatedTrackingEnabled)
 
@@ -3000,6 +3003,22 @@ export default function FloorPlanScreen({
             </button>
           </div>
         )}
+
+        <button
+          type="button"
+          onClick={toggleFullScreen}
+          aria-pressed={isFullScreen}
+          aria-label={isFullScreen ? 'Keluar dari mode layar penuh' : 'Buka mode layar penuh'}
+          title={isFullScreen ? 'Keluar dari mode layar penuh' : 'Layar penuh tanpa navigasi'}
+          className={`ml-auto inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl border px-3.5 text-xs font-extrabold shadow-soft transition-colors active:scale-[0.98] ${
+            isFullScreen
+              ? 'border-ink bg-ink text-white hover:opacity-90'
+              : 'border-ink/25 bg-surface text-ink hover:bg-subtle'
+          }`}
+        >
+          {isFullScreen ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
+          <span>{isFullScreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}</span>
+        </button>
       </div>
 
       {/* Lembar bawah: tamu di lantai dan daftar ruangan. */}

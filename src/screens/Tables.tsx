@@ -592,14 +592,17 @@ export default function Tables({
 
   return (
     <div
-      className={`grid h-full min-h-0 gap-4 ${
+      className={`grid h-full min-h-0 gap-4 overflow-y-auto pr-0.5 md:landscape:overflow-hidden md:landscape:pr-0 lg:overflow-hidden lg:pr-0 ${
         active || isLooseActive
-          ? 'grid-cols-1 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)]'
-          : 'grid-cols-1 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.2fr)]'
+          ? 'grid-cols-1 md:landscape:grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)] lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)]'
+          : 'grid-cols-1 md:landscape:grid-cols-[minmax(0,0.92fr)_minmax(0,1.15fr)] lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.15fr)]'
       }`}
     >
       {/* Kiri: Tamu belum dapat kursi */}
-      <section className="card flex min-h-0 flex-col gap-3 p-4" aria-label="Tamu belum dapat kursi">
+      <section
+        className="card flex min-h-[20rem] max-h-[54dvh] min-w-0 flex-col gap-3 p-4 md:landscape:min-h-0 md:landscape:max-h-none lg:min-h-0 lg:max-h-none"
+        aria-label="Tamu belum dapat kursi"
+      >
         <div className="flex items-baseline justify-between gap-2">
           <div>
             <h2 className="font-display text-2xl font-semibold text-ink">Belum Dapat Kursi</h2>
@@ -618,7 +621,7 @@ export default function Tables({
           compact
         />
 
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5 pb-1 [overscroll-behavior:contain]">
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overflow-x-hidden pr-0.5 pb-1 [overscroll-behavior:contain]">
           {filteredUnassigned.map((g) => (
             <button
               key={g.id}
@@ -662,7 +665,10 @@ export default function Tables({
       </section>
 
       {/* Kanan: Pencarian & Daftar Meja */}
-      <section className="flex min-h-0 flex-col gap-3" aria-label="Daftar meja">
+      <section
+        className="flex min-h-[24rem] min-w-0 flex-col gap-3 md:landscape:min-h-0 lg:min-h-0"
+        aria-label="Daftar meja"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-baseline gap-2.5">
             <h2 className="font-display text-2xl font-semibold text-ink">
@@ -724,7 +730,7 @@ export default function Tables({
           <div className="flex flex-wrap items-center gap-2">
             <SearchBar
               compact
-              className="min-w-[12rem] flex-1"
+              className="min-w-[8rem] flex-1"
               value={tableQuery}
               onChange={setTableQuery}
               placeholder="Cari meja, area, atau nama tamu…"
@@ -862,7 +868,7 @@ export default function Tables({
         )}
 
         {/* Daftar Kelompok Kursi Tanpa Meja + Kartu Meja */}
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-0.5 pb-2 [overscroll-behavior:contain]">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden pr-0.5 pb-2 [overscroll-behavior:contain]">
           {looseSummary.showCard && (() => {
             const isCollapsed = collapsedIds.has(LOOSE_TARGET_ID) && !tableQuery.trim()
             const loosePct =

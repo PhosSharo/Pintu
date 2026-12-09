@@ -1,6 +1,7 @@
 import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import {
   Armchair,
+  ArrowRightLeft,
   ArrowUpRight,
   Check,
   CheckCheck,
@@ -9,10 +10,13 @@ import {
   Clock3,
   FileUp,
   MapPin,
+  MoreHorizontal,
   Pencil,
   Plus,
   RotateCcw,
   Trash2,
+  Undo2,
+  UserMinus,
   UserX,
   X,
 } from 'lucide-react'
@@ -20,6 +24,7 @@ import {
   checkIn,
   deleteGuest,
   setGuestAttendance,
+  undoCheckIn,
   useArrivals,
   useCategories,
   useChairs,
@@ -31,12 +36,13 @@ import {
   type Guest,
   type SeatedState,
 } from '../data/repository'
-import { setGuestSeatedState } from '../data/actions'
+import { seatGuestAtTable, setGuestSeatedState, unseatGuest } from '../data/actions'
 import { getChairSlots } from '../data/geometry'
 import { useCan } from '../lib/permissions'
 import { useEventSnapshot } from '../data/hooks'
 import { updateEvent } from '../data/mutations'
-import { computeSeatedStats, computeStats, formatTime, fullName, matchesQuery } from '../lib/guests'
+import { computeSeatedStats, computeStats, computeTableLoads, formatTime, fullName, matchesQuery } from '../lib/guests'
+import { BottomSheet } from '../components/AppChrome'
 import {
   EmptyState,
   FilterPills,
@@ -89,8 +95,22 @@ export default function Guests({
 
   const [editing, setEditing] = useState<Guest | 'new' | null>(null)
   const [importing, setImporting] = useState(false)
+  const [menuGuestId, setMenuGuestId] = useState<string | null>(null)
+  const [showTablePicker, setShowTablePicker] = useState(false)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [inlineNotice, setInlineNotice] = useState<string | null>(null)
+
+  const openGuestMenu = (guestId: string) => {
+    setMenuGuestId(guestId)
+    setShowTablePicker(false)
+    setConfirmDeleteId(null)
+  }
+
+  const closeGuestMenu = () => {
+    setMenuGuestId(null)
+    setShowTablePicker(false)
+    setConfirmDeleteId(null)
+  }
 
   const flashNotice = (msg: string) => {
     setInlineNotice(msg)
@@ -115,11 +135,13 @@ export default function Guests({
     [chairs, guests, stats.arrivedByGuest],
   )
 
-  const latestArrivalTimeByGuest = useMemo(() => {
-    const m = new Map<string, string>()
+  const tableLoads = useMemo(() => computeTableLoads(tables, guests), [tables, guests])
+
+  const latestArrivalByGuest = useMemo(() => {
+    const m = new Map<string, { id: string; arrivedAt: string }>()
     for (const a of arrivals) {
       const prev = m.get(a.guestId)
-      if (!prev || a.arrivedAt > prev) m.set(a.guestId, a.arrivedAt)
+      if (!prev || a.arrivedAt > prev.arrivedAt) m.set(a.guestId, { id: a.id, arrivedAt: a.arrivedAt })
     }
     return m
   }, [arrivals])
@@ -202,6 +224,10 @@ export default function Guests({
 
   const people = list.reduce((s, g) => s + g.peopleInvited, 0)
   const activeArea = areaFilter ? areaById.get(areaFilter) : undefined
+  const menuGuest = useMemo(
+    () => (menuGuestId ? (guests.find((g) => g.id === menuGuestId) ?? null) : null),
+    [guests, menuGuestId],
+  )
   const categoryFilters = useMemo(
     () => [{ id: ALL, label: 'Semua' }, ...categories.map((c) => ({ id: c.id, label: c.name }))],
     [categories],
@@ -362,7 +388,8 @@ export default function Guests({
           {list.map((g) => {
             const isTidakHadir = g.attendanceStatus === 'tidak_hadir'
             const arrived = isTidakHadir ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
-            const arrivedAt = !isTidakHadir && arrived > 0 ? latestArrivalTimeByGuest.get(g.id) : undefined
+            const isArrived = !isTidakHadir && (arrived > 0 || g.attendanceStatus === 'hadir')
+            const arrivedAt = !isTidakHadir && arrived > 0 ? latestArrivalByGuest.get(g.id)?.arrivedAt : undefined
             const areaLabel = g.areaId ? areaById.get(g.areaId)?.label : undefined
             const tName = g.tableId ? tableNameById.get(g.tableId) : undefined
             const myChairs = chairsByGuest.get(g.id) ?? []
@@ -382,157 +409,136 @@ export default function Guests({
                   ? looseLabels.join(', ')
                   : null
             const seatedState = getGuestSeatedSummary(g)
-            const isDeletingThis = confirmDeleteId === g.id
+            const canTrackSeat = canSeatedTracking && seatedTrackingEnabled && myChairs.length > 0 && isArrived
+            const hasOverflowActions =
+              canEditGuests ||
+              canCheckIn ||
+              canMarkTidakHadir ||
+              Boolean(onJumpToSeat) ||
+              canTrackSeat
 
             return (
               <div key={g.id} className={`card cv-row px-4 py-3 ${isTidakHadir ? 'border-absent-text/45 bg-absent-bg/30' : ''}`}>
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {canEditGuests ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setImporting(false)
-                              setEditing(g)
-                            }}
-                            className="truncate text-left text-base font-bold text-ink transition-colors hover:text-primary-text xl:text-lg"
-                            title={fullName(g)}
-                          >
-                            {fullName(g)}
-                          </button>
-                        ) : (
-                          <p className="truncate text-base font-bold text-ink xl:text-lg" title={fullName(g)}>
-                            {fullName(g)}
-                          </p>
-                        )}
-                        {arrivedAt && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-subtle px-2 py-0.5 text-xs font-semibold tabular-nums text-ink">
-                            <Clock size={12} aria-hidden /> {formatTime(arrivedAt)}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        <GuestPills g={g} />
-                        {onJumpToSeat ? (
-                          <button
-                            type="button"
-                            onClick={() => onJumpToSeat(g)}
-                            title={seatSummaryLabel ? `Lihat kursi ${fullName(g)} di Denah` : `Tempatkan ${fullName(g)} di Denah`}
-                            className={
-                              seatSummaryLabel
-                                ? 'inline-flex items-center gap-1 rounded-full border border-primary-solid/35 bg-primary-bg/55 px-2.5 py-0.5 text-xs font-bold text-primary-text transition-colors hover:bg-primary-bg'
-                                : 'inline-flex items-center gap-1 rounded-full bg-warn-bg px-2.5 py-0.5 text-xs font-bold text-warn-text transition-colors hover:brightness-95'
-                            }
-                          >
-                            {seatSummaryLabel ? (
-                              <>
-                                <Armchair size={12} aria-hidden />
-                                <span className="max-w-[16rem] truncate">{seatSummaryLabel}</span>
-                              </>
-                            ) : (
-                              'Belum Ada Kursi'
-                            )}
-                            <ArrowUpRight size={12} aria-hidden />
-                          </button>
-                        ) : seatSummaryLabel ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-primary-solid/35 bg-primary-bg/55 px-2.5 py-0.5 text-xs font-bold text-primary-text">
-                            <Armchair size={12} aria-hidden />
-                            <span className="max-w-[16rem] truncate">{seatSummaryLabel}</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-warn-bg px-2.5 py-0.5 text-xs font-bold text-warn-text">
-                            Belum Ada Kursi
-                          </span>
-                        )}
-                        {areaLabel && (
-                          <span className="pill border border-line bg-canvas text-ink">
-                            <MapPin size={12} aria-hidden /> {areaLabel}
-                          </span>
-                        )}
-                        {g.note && (
-                          <span className="max-w-[18rem] truncate text-xs text-mute" title={g.note}>
-                            {g.note}
-                          </span>
-                        )}
-                      </div>
+                <div className="flex items-center justify-between gap-3">
+                  {/* Blok Info (Prioritas): nama, pax, kategori, meja/kursi, status hadir & duduk */}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      {canEditGuests ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setImporting(false)
+                            setEditing(g)
+                          }}
+                          className="max-w-full truncate text-left text-base font-bold text-ink transition-colors hover:text-primary-text xl:text-lg"
+                          title={fullName(g)}
+                        >
+                          {fullName(g)}
+                        </button>
+                      ) : (
+                        <p className="max-w-full truncate text-base font-bold text-ink xl:text-lg" title={fullName(g)}>
+                          {fullName(g)}
+                        </p>
+                      )}
+                      <span className="inline-flex shrink-0 items-center rounded-full bg-subtle px-2.5 py-0.5 text-xs font-bold tabular-nums text-ink">
+                        {g.peopleInvited} org
+                      </span>
+                      <GuestPills g={g} />
                     </div>
 
-                    <div className="shrink-0 text-right">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      {onJumpToSeat ? (
+                        <button
+                          type="button"
+                          onClick={() => onJumpToSeat(g)}
+                          title={seatSummaryLabel ? `Lihat kursi ${fullName(g)} di Denah` : `Tempatkan ${fullName(g)} di Denah`}
+                          className={
+                            seatSummaryLabel
+                              ? 'inline-flex items-center gap-1 rounded-full border border-primary-solid/35 bg-primary-bg/55 px-2.5 py-0.5 text-xs font-bold text-primary-text transition-colors hover:bg-primary-bg'
+                              : 'inline-flex items-center gap-1 rounded-full bg-warn-bg px-2.5 py-0.5 text-xs font-bold text-warn-text transition-colors hover:brightness-95'
+                          }
+                        >
+                          {seatSummaryLabel ? (
+                            <>
+                              <Armchair size={12} aria-hidden />
+                              <span className="max-w-[14rem] truncate">{seatSummaryLabel}</span>
+                            </>
+                          ) : (
+                            'Belum Ada Kursi'
+                          )}
+                          <ArrowUpRight size={12} aria-hidden />
+                        </button>
+                      ) : seatSummaryLabel ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-primary-solid/35 bg-primary-bg/55 px-2.5 py-0.5 text-xs font-bold text-primary-text">
+                          <Armchair size={12} aria-hidden />
+                          <span className="max-w-[14rem] truncate">{seatSummaryLabel}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-warn-bg px-2.5 py-0.5 text-xs font-bold text-warn-text">
+                          Belum Ada Kursi
+                        </span>
+                      )}
+
                       <StatusPill
                         arrived={arrived}
                         invited={g.peopleInvited}
                         attendanceStatus={g.attendanceStatus}
                         arrivedAt={arrivedAt}
                       />
-                      <p className="mt-1 text-xs font-semibold tabular-nums text-mute">{g.peopleInvited} orang</p>
+
+                      {canTrackSeat && (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                            seatedState === 'duduk'
+                              ? 'bg-primary-text text-white'
+                              : seatedState === 'sedang_pergi'
+                                ? 'border border-primary-text/50 bg-surface text-primary-text'
+                                : 'bg-subtle text-mute'
+                          }`}
+                        >
+                          {seatedState === 'duduk' ? (
+                            <>
+                              <CheckCheck size={12} aria-hidden /> Sudah Duduk
+                            </>
+                          ) : seatedState === 'sedang_pergi' ? (
+                            <>
+                              <CircleSlash size={12} aria-hidden /> Sedang Pergi
+                            </>
+                          ) : (
+                            <>
+                              <Clock3 size={12} aria-hidden /> Belum Duduk
+                            </>
+                          )}
+                        </span>
+                      )}
+
+                      {arrivedAt && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-subtle px-2 py-0.5 text-xs font-semibold tabular-nums text-ink">
+                          <Clock size={12} aria-hidden /> {formatTime(arrivedAt)}
+                        </span>
+                      )}
+
+                      {areaLabel && (
+                        <span className="pill border border-line bg-canvas text-ink">
+                          <MapPin size={12} aria-hidden /> {areaLabel}
+                        </span>
+                      )}
+
+                      {g.note && (
+                        <span className="max-w-[16rem] truncate text-xs text-mute" title={g.note}>
+                          {g.note}
+                        </span>
+                      )}
                     </div>
                   </div>
 
-                  {/* Kontrol Peran */}
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                    {canSeatedTracking && seatedTrackingEnabled && myChairs.length > 0 && !isTidakHadir && (arrived > 0 || g.attendanceStatus === 'hadir') && (
-                      <div
-                        className="inline-flex items-center gap-0.5 rounded-xl border border-line bg-subtle p-0.5"
-                        role="group"
-                        aria-label={`Status duduk ${fullName(g)}`}
-                      >
-                        {(
-                          [
-                            { id: 'untracked', label: 'Belum', Icon: Clock3 },
-                            { id: 'duduk', label: 'Duduk', Icon: CheckCheck },
-                            { id: 'sedang_pergi', label: 'Pergi', Icon: CircleSlash },
-                          ] as { id: SeatedState; label: string; Icon: typeof Clock3 }[]
-                        ).map(({ id, label, Icon }) => {
-                          const active = seatedState === id
-                          return (
-                            <button
-                              key={id}
-                              type="button"
-                              aria-pressed={active}
-                              onClick={() => {
-                                if (active) return
-                                void setAllGuestChairsSeated(g, id)
-                              }}
-                              className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition-colors ${
-                                active
-                                  ? id === 'duduk'
-                                    ? 'cursor-default bg-primary-text text-white shadow-soft'
-                                    : id === 'sedang_pergi'
-                                      ? 'cursor-default bg-surface text-primary-text shadow-soft ring-1 ring-primary-text/50'
-                                      : 'cursor-default bg-surface text-ink shadow-soft ring-1 ring-line'
-                                  : 'text-ink/75 hover:bg-surface/60 hover:text-ink'
-                              }`}
-                            >
-                              <Icon size={12} aria-hidden />
-                              {label}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    )}
-
-                    {canCheckIn && arrived < g.peopleInvited && (
-                      <button
-                        type="button"
-                        className="btn-primary !min-h-[44px] !px-3 text-xs"
-                        onClick={async () => {
-                          const addCount = Math.max(1, g.peopleInvited - arrived)
-                          const res = await checkIn({ guests, arrivals }, g.id, addCount)
-                          flashNotice(res.message)
-                        }}
-                      >
-                        <Check size={15} aria-hidden /> Hadir
-                      </button>
-                    )}
-
-                    {canMarkTidakHadir &&
-                      (isTidakHadir ? (
+                  {/* Aksi Baris: maksimal 1 aksi kontekstual utama + tombol menu ⋯ */}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {isTidakHadir ? (
+                      canMarkTidakHadir && (
                         <button
                           type="button"
-                          className="btn-soft !min-h-[44px] !px-3 text-xs"
+                          className="btn-soft !min-h-[44px] !px-3.5 text-xs"
                           onClick={async () => {
                             const res = await setGuestAttendance(g.id, 'belum_hadir')
                             flashNotice(res.message)
@@ -540,69 +546,66 @@ export default function Guests({
                         >
                           <RotateCcw size={15} aria-hidden /> Pulihkan
                         </button>
-                      ) : (
+                      )
+                    ) : !isArrived ? (
+                      canCheckIn && (
                         <button
                           type="button"
-                          className="btn-absent !min-h-[44px] !px-3 text-xs"
+                          className="btn-primary !min-h-[44px] !px-3.5 text-xs"
                           onClick={async () => {
-                            const res = await setGuestAttendance(g.id, 'tidak_hadir')
+                            const addCount = Math.max(1, g.peopleInvited - arrived)
+                            const res = await checkIn({ guests, arrivals }, g.id, addCount)
                             flashNotice(res.message)
                           }}
                         >
-                          <UserX size={15} aria-hidden /> Tidak Hadir
+                          <Check size={15} aria-hidden /> Hadir
                         </button>
-                      ))}
-
-                    {canEditGuests && (
-                      <>
+                      )
+                    ) : canTrackSeat ? (
+                      seatedState === 'duduk' ? (
                         <button
                           type="button"
-                          className="btn-soft !min-h-[38px] !px-3 text-xs"
-                          onClick={() => {
-                            setImporting(false)
-                            setEditing(g)
-                          }}
-                          aria-label={`Ubah ${fullName(g)}`}
+                          className="btn-soft !min-h-[44px] !px-3.5 text-xs"
+                          onClick={() => void setAllGuestChairsSeated(g, 'sedang_pergi')}
                         >
-                          <Pencil size={15} /> Ubah
+                          <CircleSlash size={15} aria-hidden /> Pergi
                         </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn-primary !min-h-[44px] !px-3.5 text-xs"
+                          onClick={() => void setAllGuestChairsSeated(g, 'duduk')}
+                        >
+                          <CheckCheck size={15} aria-hidden /> Duduk
+                        </button>
+                      )
+                    ) : (
+                      canCheckIn &&
+                      arrived < g.peopleInvited && (
+                        <button
+                          type="button"
+                          className="btn-primary !min-h-[44px] !px-3.5 text-xs"
+                          onClick={async () => {
+                            const addCount = Math.max(1, g.peopleInvited - arrived)
+                            const res = await checkIn({ guests, arrivals }, g.id, addCount)
+                            flashNotice(res.message)
+                          }}
+                        >
+                          <Check size={15} aria-hidden /> Hadir
+                        </button>
+                      )
+                    )}
 
-                        {isDeletingThis ? (
-                          <div className="inline-flex items-center gap-1 rounded-xl border border-warn-text/45 bg-warn-bg px-2 py-1">
-                            <span className="px-1 text-xs font-bold text-warn-text">Hapus?</span>
-                            <button
-                              type="button"
-                              className="rounded-lg bg-warn-text px-2.5 py-1 text-xs font-bold text-white"
-                              onClick={async () => {
-                                setConfirmDeleteId(null)
-                                if (editing !== 'new' && editing?.id === g.id) setEditing(null)
-                                const res = await deleteGuest(g.id)
-                                flashNotice(res.ok ? `Tamu ${g.name} dihapus` : res.message)
-                              }}
-                            >
-                              Ya
-                            </button>
-                            <button
-                              type="button"
-                              className="rounded-lg bg-surface px-2 py-1 text-xs font-bold text-ink"
-                              onClick={() => setConfirmDeleteId(null)}
-                            >
-                              Batal
-                            </button>
-                          </div>
-                        ) : (
-                          canSeatedTracking && (
-                            <button
-                              type="button"
-                              className="btn-danger !min-h-[44px] !px-3 text-xs"
-                              onClick={() => setConfirmDeleteId(g.id)}
-                              aria-label={`Hapus ${fullName(g)}`}
-                            >
-                              <Trash2 size={15} /> Hapus
-                            </button>
-                          )
-                        )}
-                      </>
+                    {hasOverflowActions && (
+                      <button
+                        type="button"
+                        onClick={() => openGuestMenu(g.id)}
+                        aria-label={`Aksi lainnya untuk ${fullName(g)}`}
+                        title="Aksi lainnya"
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-ink transition-colors hover:bg-subtle active:scale-95"
+                      >
+                        <MoreHorizontal size={18} aria-hidden />
+                      </button>
                     )}
                   </div>
                 </div>
@@ -623,6 +626,257 @@ export default function Guests({
             />
           )}
         </div>
+
+        {menuGuest && (() => {
+          const menuIsTidakHadir = menuGuest.attendanceStatus === 'tidak_hadir'
+          const menuArrived = menuIsTidakHadir ? 0 : (stats.arrivedByGuest.get(menuGuest.id) ?? 0)
+          const menuIsArrived = !menuIsTidakHadir && (menuArrived > 0 || menuGuest.attendanceStatus === 'hadir')
+          const menuLatestArrival = !menuIsTidakHadir ? latestArrivalByGuest.get(menuGuest.id) : undefined
+          const menuChairs = chairsByGuest.get(menuGuest.id) ?? []
+          const menuHasSeat = Boolean(menuGuest.tableId) || menuChairs.length > 0
+          const menuSeatedState = getGuestSeatedSummary(menuGuest)
+          const menuTableName = menuGuest.tableId ? tableNameById.get(menuGuest.tableId) : undefined
+          const isConfirmingDelete = confirmDeleteId === menuGuest.id
+
+          return (
+            <BottomSheet
+              open
+              onClose={closeGuestMenu}
+              title={fullName(menuGuest)}
+              hint={`${menuGuest.peopleInvited} orang · ${menuGuest.category}${menuTableName ? ` · ${menuTableName}` : ''}`}
+            >
+              <div className="space-y-3">
+                {canSeatedTracking && seatedTrackingEnabled && menuChairs.length > 0 && menuIsArrived && (
+                  <div className="space-y-1.5 rounded-2xl border border-line bg-subtle/60 p-3">
+                    <p className="text-xs font-bold text-mute">Status duduk</p>
+                    <div className="grid grid-cols-3 gap-1.5" role="group" aria-label={`Status duduk ${fullName(menuGuest)}`}>
+                      {(
+                        [
+                          { id: 'untracked', label: 'Belum Duduk', Icon: Clock3 },
+                          { id: 'duduk', label: 'Duduk', Icon: CheckCheck },
+                          { id: 'sedang_pergi', label: 'Pergi', Icon: CircleSlash },
+                        ] as { id: SeatedState; label: string; Icon: typeof Clock3 }[]
+                      ).map(({ id, label, Icon }) => {
+                        const active = menuSeatedState === id
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => {
+                              if (!active) void setAllGuestChairsSeated(menuGuest, id)
+                              closeGuestMenu()
+                            }}
+                            className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition-colors ${
+                              active
+                                ? 'bg-primary-text text-white shadow-soft'
+                                : 'border border-line bg-surface text-ink hover:bg-subtle'
+                            }`}
+                          >
+                            <Icon size={14} aria-hidden /> {label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  {canCheckIn && !menuIsTidakHadir && menuArrived < menuGuest.peopleInvited && (
+                    <button
+                      type="button"
+                      className="btn-primary !min-h-[48px] w-full justify-start text-sm"
+                      onClick={async () => {
+                        const addCount = Math.max(1, menuGuest.peopleInvited - menuArrived)
+                        const res = await checkIn({ guests, arrivals }, menuGuest.id, addCount)
+                        flashNotice(res.message)
+                        closeGuestMenu()
+                      }}
+                    >
+                      <Check size={17} aria-hidden /> Catat Hadir ({menuGuest.peopleInvited - menuArrived} orang)
+                    </button>
+                  )}
+
+                  {canCheckIn && menuLatestArrival && (
+                    <button
+                      type="button"
+                      className="btn-soft !min-h-[48px] w-full justify-start text-sm"
+                      onClick={async () => {
+                        const res = await undoCheckIn(menuLatestArrival.id)
+                        flashNotice(res.message)
+                        closeGuestMenu()
+                      }}
+                    >
+                      <Undo2 size={17} aria-hidden /> Batal Hadir
+                    </button>
+                  )}
+
+                  {onJumpToSeat && (
+                    <>
+                      <button
+                        type="button"
+                        aria-expanded={showTablePicker}
+                        className="btn-soft !min-h-[48px] w-full justify-start text-sm"
+                        onClick={() => setShowTablePicker((v) => !v)}
+                      >
+                        <ArrowRightLeft size={17} aria-hidden /> Ubah Meja
+                      </button>
+
+                      {showTablePicker && (
+                        <div className="space-y-2 rounded-2xl border border-primary-solid/35 bg-primary-bg/20 p-3">
+                          <p className="text-xs font-bold text-ink">
+                            Pilih meja tujuan untuk {fullName(menuGuest)} ({menuGuest.peopleInvited} org):
+                          </p>
+                          <div className="flex max-h-48 flex-wrap gap-1.5 overflow-y-auto">
+                            {tableLoads.map((dest) => {
+                              const isCurrent = dest.table.id === menuGuest.tableId
+                              const after = dest.remaining - (isCurrent ? 0 : menuGuest.peopleInvited)
+                              return (
+                                <button
+                                  key={dest.table.id}
+                                  type="button"
+                                  disabled={isCurrent}
+                                  onClick={async () => {
+                                    const res = await seatGuestAtTable({ chairs, guests, tables }, menuGuest.id, dest.table.id)
+                                    flashNotice(res.message)
+                                    closeGuestMenu()
+                                  }}
+                                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
+                                    isCurrent
+                                      ? 'border-primary-solid bg-primary-bg text-primary-text'
+                                      : 'border-line bg-surface text-ink hover:border-primary-solid hover:bg-subtle'
+                                  }`}
+                                >
+                                  <span>{dest.table.name}</span>
+                                  <span
+                                    className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
+                                      after < 0 ? 'bg-warn-bg text-warn-text' : 'bg-primary-bg text-primary-text'
+                                    }`}
+                                  >
+                                    {isCurrent ? 'Saat ini' : after < 0 ? `+${-after}` : `sisa ${after}`}
+                                  </span>
+                                </button>
+                              )
+                            })}
+                            {tableLoads.length === 0 && (
+                              <span className="text-xs text-mute">Belum ada meja tersedia.</span>
+                            )}
+                          </div>
+                          {menuHasSeat && (
+                            <button
+                              type="button"
+                              className="btn-soft !min-h-[44px] w-full justify-start text-xs"
+                              onClick={async () => {
+                                const res = await unseatGuest({ chairs, guests, tables }, menuGuest.id)
+                                flashNotice(res.message)
+                                closeGuestMenu()
+                              }}
+                            >
+                              <UserMinus size={15} aria-hidden /> Lepas dari Meja &amp; Kursi
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        className="btn-soft !min-h-[48px] w-full justify-start text-sm"
+                        onClick={() => {
+                          const target = menuGuest
+                          closeGuestMenu()
+                          onJumpToSeat(target)
+                        }}
+                      >
+                        <Armchair size={17} aria-hidden /> Lihat Kursi di Denah
+                      </button>
+                    </>
+                  )}
+
+                  {canEditGuests && (
+                    <button
+                      type="button"
+                      className="btn-soft !min-h-[48px] w-full justify-start text-sm"
+                      onClick={() => {
+                        const target = menuGuest
+                        closeGuestMenu()
+                        setImporting(false)
+                        setEditing(target)
+                      }}
+                    >
+                      <Pencil size={17} aria-hidden /> Ubah Data Tamu
+                    </button>
+                  )}
+
+                  {canMarkTidakHadir &&
+                    (menuIsTidakHadir ? (
+                      <button
+                        type="button"
+                        className="btn-soft !min-h-[48px] w-full justify-start text-sm"
+                        onClick={async () => {
+                          const res = await setGuestAttendance(menuGuest.id, 'belum_hadir')
+                          flashNotice(res.message)
+                          closeGuestMenu()
+                        }}
+                      >
+                        <RotateCcw size={17} aria-hidden /> Pulihkan ke Belum Hadir
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-absent !min-h-[48px] w-full justify-start text-sm"
+                        onClick={async () => {
+                          const res = await setGuestAttendance(menuGuest.id, 'tidak_hadir')
+                          flashNotice(res.message)
+                          closeGuestMenu()
+                        }}
+                      >
+                        <UserX size={17} aria-hidden /> Tandai Tidak Hadir
+                      </button>
+                    ))}
+
+                  {canEditGuests &&
+                    canSeatedTracking &&
+                    (isConfirmingDelete ? (
+                      <div className="flex items-center justify-between gap-2 rounded-2xl border border-warn-text/45 bg-warn-bg px-3.5 py-2.5">
+                        <span className="text-xs font-bold text-warn-text">Hapus tamu ini?</span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            className="min-h-[44px] rounded-xl bg-warn-text px-3.5 text-xs font-bold text-white"
+                            onClick={async () => {
+                              const id = menuGuest.id
+                              const name = menuGuest.name
+                              closeGuestMenu()
+                              if (editing !== 'new' && editing?.id === id) setEditing(null)
+                              const res = await deleteGuest(id)
+                              flashNotice(res.ok ? `Tamu ${name} dihapus` : res.message)
+                            }}
+                          >
+                            Ya, Hapus
+                          </button>
+                          <button
+                            type="button"
+                            className="min-h-[44px] rounded-xl bg-surface px-3.5 text-xs font-bold text-ink"
+                            onClick={() => setConfirmDeleteId(null)}
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-danger !min-h-[48px] w-full justify-start text-sm"
+                        onClick={() => setConfirmDeleteId(menuGuest.id)}
+                      >
+                        <Trash2 size={17} aria-hidden /> Hapus Tamu
+                      </button>
+                    ))}
+                </div>
+              </div>
+            </BottomSheet>
+          )
+        })()}
 
         {canEditGuests && editing !== null && (
           <GuestForm

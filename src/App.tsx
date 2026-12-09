@@ -375,7 +375,7 @@ function AppShell() {
             </header>
           )}
 
-          {isFullScreen && (
+          {isFullScreen && activeTab !== 'denah' && (
             <div className="no-print flex shrink-0 items-center justify-between gap-2 px-3 pt-[max(0.45rem,env(safe-area-inset-top))]">
               <span className="min-w-0 truncate text-xs font-semibold text-mute" translate="no">
                 {eventName}
@@ -384,9 +384,9 @@ function AppShell() {
                 type="button"
                 onClick={exitFullScreen}
                 aria-label="Keluar dari layar penuh"
-                className="btn-soft !min-h-[40px] shrink-0 !px-3 text-xs font-bold"
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-ink bg-ink px-3.5 text-xs font-extrabold text-white shadow-soft transition-opacity hover:opacity-90 active:scale-[0.98]"
               >
-                <Minimize2 size={15} aria-hidden /> Keluar layar penuh
+                <Minimize2 size={16} aria-hidden /> Keluar Layar Penuh
               </button>
             </div>
           )}
