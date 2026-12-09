@@ -34,15 +34,130 @@ import { usePairedDevice } from '../data/device'
 import { unpairDevice } from '../lib/pairing'
 import { signOut, fetchTenantInfo } from '../lib/session'
 import { formatDate } from '../lib/guests'
-import { ConfirmDialog, Modal, useToast } from '../components/ui'
+import { ConfirmDialog, Modal, SelectDropdown, useToast } from '../components/ui'
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
-    <section className="card min-w-0 overflow-hidden p-4 sm:p-6">
+    <section className="card min-w-0 p-4 sm:p-6">
       <h2 className="font-display text-2xl font-semibold">{title}</h2>
       {hint ? <p className="mb-4 mt-1 text-base text-mute">{hint}</p> : <div className="mb-4" />}
       {children}
     </section>
+  )
+}
+
+const MONTH_OPTIONS = [
+  { value: '01', label: 'Januari' },
+  { value: '02', label: 'Februari' },
+  { value: '03', label: 'Maret' },
+  { value: '04', label: 'April' },
+  { value: '05', label: 'Mei' },
+  { value: '06', label: 'Juni' },
+  { value: '07', label: 'Juli' },
+  { value: '08', label: 'Agustus' },
+  { value: '09', label: 'September' },
+  { value: '10', label: 'Oktober' },
+  { value: '11', label: 'November' },
+  { value: '12', label: 'Desember' },
+]
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(year, month, 0).getDate()
+}
+
+/** Pemilih tanggal acara berbahasa Indonesia agar kotak tanggal rapi di semua perangkat. */
+function DatePickerId({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string
+  onChange: (next: string) => void
+  disabled?: boolean
+}) {
+  const [rawY = '', rawM = '', rawD = ''] = value ? value.split('-') : []
+  const now = new Date()
+  const baseYear = now.getFullYear()
+  const parsedYear = Number.parseInt(rawY, 10)
+  const effectiveYear = Number.isFinite(parsedYear) ? parsedYear : baseYear
+  const parsedMonth = Number.parseInt(rawM, 10)
+  const effectiveMonth = Number.isFinite(parsedMonth) && parsedMonth >= 1 && parsedMonth <= 12 ? parsedMonth : 1
+
+  const maxDay = daysInMonth(effectiveYear, effectiveMonth)
+  const dayOptions = useMemo(
+    () =>
+      Array.from({ length: maxDay }, (_, i) => {
+        const v = String(i + 1).padStart(2, '0')
+        return { value: v, label: String(i + 1) }
+      }),
+    [maxDay],
+  )
+
+  const yearOptions = useMemo(() => {
+    const years = new Set<number>()
+    for (let y = baseYear - 1; y <= baseYear + 5; y++) years.add(y)
+    if (Number.isFinite(parsedYear)) years.add(parsedYear)
+    return Array.from(years)
+      .sort((a, b) => a - b)
+      .map((y) => ({ value: String(y), label: String(y) }))
+  }, [baseYear, parsedYear])
+
+  const commit = (nextY: string, nextM: string, nextD: string) => {
+    const yNum = Number.parseInt(nextY, 10)
+    const mNum = Number.parseInt(nextM, 10)
+    const dNum = Number.parseInt(nextD, 10)
+    const clampedD = Math.min(dNum, daysInMonth(yNum, mNum))
+    onChange(`${yNum}-${String(mNum).padStart(2, '0')}-${String(clampedD).padStart(2, '0')}`)
+  }
+
+  const fallbackM = String(now.getMonth() + 1).padStart(2, '0')
+  const fallbackD = String(now.getDate()).padStart(2, '0')
+
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <div className="grid min-w-0 flex-1 grid-cols-[minmax(4.5rem,0.7fr)_minmax(7.25rem,1.4fr)_minmax(5.5rem,0.9fr)] gap-2">
+        <SelectDropdown
+          fitTrigger
+          ariaLabel="Tanggal acara"
+          placeholder="Tgl"
+          value={rawD}
+          options={dayOptions}
+          disabled={disabled}
+          onChange={(nextD) => commit(rawY || String(baseYear), rawM || fallbackM, nextD)}
+          className="tabular-nums"
+        />
+        <SelectDropdown
+          fitTrigger
+          ariaLabel="Bulan acara"
+          placeholder="Bulan"
+          value={rawM}
+          options={MONTH_OPTIONS}
+          disabled={disabled}
+          onChange={(nextM) => commit(rawY || String(baseYear), nextM, rawD || fallbackD)}
+        />
+        <SelectDropdown
+          fitTrigger
+          ariaLabel="Tahun acara"
+          placeholder="Tahun"
+          value={rawY}
+          options={yearOptions}
+          disabled={disabled}
+          onChange={(nextY) => commit(nextY, rawM || fallbackM, rawD || fallbackD)}
+          className="tabular-nums"
+        />
+      </div>
+      {value && !disabled && (
+        <button
+          type="button"
+          onClick={() => onChange('')}
+          aria-label="Kosongkan tanggal acara"
+          title="Kosongkan tanggal acara"
+          className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-mute transition-colors hover:bg-subtle hover:text-ink"
+        >
+          <X size={16} aria-hidden />
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -111,15 +226,10 @@ export default function Settings() {
               />
             </div>
             <div className="min-w-0">
-              <label className="label" htmlFor="s-date">
-                Tanggal Acara
-              </label>
-              <input
-                id="s-date"
-                type="date"
-                className="field min-w-0 max-w-full"
+              <span className="label">Tanggal Acara</span>
+              <DatePickerId
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
+                onChange={setDate}
                 disabled={!canManageEvent}
               />
             </div>

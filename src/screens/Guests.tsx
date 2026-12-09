@@ -213,27 +213,28 @@ export default function Guests({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5">
+      <div className="flex min-w-0 shrink-0 flex-nowrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="whitespace-nowrap font-display text-xl font-semibold leading-tight text-ink">
+          <h2 className="truncate font-display text-lg font-semibold leading-tight text-ink sm:text-xl">
             {isUsherView ? 'Tamu & tempat duduk' : 'Daftar tamu'}
           </h2>
-          <p className="mt-0.5 whitespace-nowrap text-sm font-medium text-mute tabular-nums">
+          <p className="mt-0.5 truncate text-xs font-medium text-mute tabular-nums sm:text-sm">
             {list.length} undangan · {people} orang
             {list.length !== guests.length ? ` (dari ${guests.length})` : ''}
           </p>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1.5 sm:gap-2">
           {canSeatedTracking && eventId && (
             <>
               <button
                 type="button"
                 role="switch"
                 aria-checked={seatedTrackingEnabled}
+                aria-label="Pelacakan status duduk di kursi"
                 onClick={() => void updateEvent(eventId, { seatedTrackingEnabled: !seatedTrackingEnabled })}
                 title="Pelacakan status duduk di kursi"
-                className={`inline-flex min-h-[44px] min-w-[12.25rem] items-center justify-between gap-2 whitespace-nowrap rounded-xl border px-3 text-xs font-bold tabular-nums transition-colors ${
+                className={`inline-flex min-h-[44px] w-[8.75rem] shrink-0 items-center justify-between gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs font-bold tabular-nums transition-colors sm:w-[9.25rem] sm:px-3 ${
                   seatedTrackingEnabled
                     ? 'border-primary-solid bg-primary-bg text-primary-text'
                     : 'border-line bg-surface text-mute hover:text-ink'
@@ -241,9 +242,9 @@ export default function Guests({
               >
                 <span className="inline-flex items-center gap-1.5">
                   <Armchair size={14} className="shrink-0" aria-hidden />
-                  <span>Pelacakan duduk</span>
+                  <span>Duduk</span>
                 </span>
-                <span className="inline-block min-w-[5.5ch] text-right tabular-nums">
+                <span className="inline-block min-w-[6ch] text-right tabular-nums">
                   {seatedTrackingEnabled ? `${seatedStats.seatedCount}/${seatedStats.arrivedPeople}` : 'Mati'}
                 </span>
               </button>
@@ -251,9 +252,11 @@ export default function Guests({
                 type="button"
                 disabled={!seatedTrackingEnabled || seatedStats.arrivedPeople <= seatedStats.seatedCount}
                 onClick={() => setConfirmSeatAllOpen(true)}
-                className="btn-tint !min-h-[44px] whitespace-nowrap !px-3 text-xs"
+                title="Tandai semua tamu hadir sudah duduk"
+                aria-label="Tandai semua sudah duduk"
+                className="btn-tint !min-h-[44px] shrink-0 whitespace-nowrap !px-2.5 text-xs sm:!px-3"
               >
-                <CheckCheck size={14} className="shrink-0" aria-hidden /> Tandai semua sudah duduk
+                <CheckCheck size={14} className="shrink-0" aria-hidden /> Semua duduk
               </button>
             </>
           )}
@@ -261,7 +264,7 @@ export default function Guests({
             <>
               <button
                 type="button"
-                className="btn-soft !min-h-[44px] !px-3.5 text-sm"
+                className="btn-soft !min-h-[44px] shrink-0 whitespace-nowrap !px-2.5 text-xs sm:!px-3.5 sm:text-sm"
                 onClick={() => {
                   setEditing(null)
                   setImporting(true)
@@ -271,7 +274,7 @@ export default function Guests({
               </button>
               <button
                 type="button"
-                className="btn-primary !min-h-[44px] !px-4 text-sm"
+                className="btn-primary !min-h-[44px] shrink-0 whitespace-nowrap !px-3 text-xs sm:!px-4 sm:text-sm"
                 onClick={() => {
                   setImporting(false)
                   setEditing('new')
