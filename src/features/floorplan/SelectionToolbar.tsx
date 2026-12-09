@@ -256,9 +256,10 @@ export default function SelectionToolbar({
 
   const updateSeatedWithAutoEnable = async (chairId: string, nextState: SeatedState, slotIndex?: number) => {
     if (nextState !== 'untracked' && !seatedTrackingEnabled && onEnableSeatedTracking) {
-      await onEnableSeatedTracking()
+      void onEnableSeatedTracking()
     }
-    await markChairSeated(chairId, nextState, slotIndex)
+    const res = await markChairSeated(chairId, nextState, slotIndex)
+    if (!res.ok) flashNotice(res.message)
   }
 
   const chairArrived = selectedChairGuest ? (arrivedByGuest.get(selectedChairGuest.id) ?? 0) : 0
@@ -1122,6 +1123,7 @@ export default function SelectionToolbar({
                     <button
                       type="button"
                       onClick={async () => {
+                        const tasks: Promise<void>[] = []
                         for (const ch of selectedTableChairs) {
                           const ownerHint = ch.guestId ? guestById.get(ch.guestId)?.peopleInvited : undefined
                           const slots = getChairSlots(ch, ownerHint)
@@ -1129,10 +1131,11 @@ export default function SelectionToolbar({
                             const sl = slots[sIdx]
                             const g = sl.guestId ? guestById.get(sl.guestId) : undefined
                             if (g && g.attendanceStatus !== 'tidak_hadir' && (arrivedByGuest.get(g.id) ?? 0) > 0) {
-                              await updateSeatedWithAutoEnable(ch.id, 'duduk', sIdx)
+                              tasks.push(updateSeatedWithAutoEnable(ch.id, 'duduk', sIdx))
                             }
                           }
                         }
+                        await Promise.all(tasks)
                         flashNotice(`Tamu hadir di ${selectedTable.name} ditandai Sudah Duduk`)
                       }}
                       className="font-extrabold text-primary-text underline underline-offset-2"
@@ -1406,12 +1409,14 @@ export default function SelectionToolbar({
                       <button
                         type="button"
                         onClick={async () => {
+                          const tasks: Promise<void>[] = []
                           for (let i = 0; i < slots.length; i++) {
                             const sg = slots[i].guestId ? guestById.get(slots[i].guestId!) : undefined
                             if (sg && sg.attendanceStatus !== 'tidak_hadir' && (arrivedByGuest.get(sg.id) ?? 0) > 0 && slots[i].seatedState !== 'duduk') {
-                              await updateSeatedWithAutoEnable(selectedChair.id, 'duduk', i)
+                              tasks.push(updateSeatedWithAutoEnable(selectedChair.id, 'duduk', i))
                             }
                           }
+                          await Promise.all(tasks)
                           flashNotice(`Tamu hadir di ${selectedChair.label} ditandai Duduk`)
                         }}
                         className="font-extrabold text-primary-text underline underline-offset-2"
@@ -1497,8 +1502,8 @@ export default function SelectionToolbar({
                                 onClick={async (e) => {
                                   e.stopPropagation()
                                   await onPushUndo()
-                                  await releaseChairSeat(selectedChair.id, idx)
-                                  flashNotice(`Dudukan #${idx + 1} (${selectedChair.label}) dikosongkan`)
+                                  const res = await releaseChairSeat(selectedChair.id, idx)
+                                  flashNotice(res.ok ? `Dudukan #${idx + 1} (${selectedChair.label}) dikosongkan` : res.message)
                                 }}
                                 title={`Kosongkan dudukan #${idx + 1}`}
                                 className="rounded-lg border border-line bg-surface px-2 py-1 text-[10px] font-bold text-mute hover:bg-warn-bg hover:text-warn-text"
@@ -1599,8 +1604,12 @@ export default function SelectionToolbar({
                                     await assignGuestToChairSlot(g.id, selectedChair.id, targetFillSlotIdx)
                                     flashNotice(`${fullName(g)} masuk dudukan #${targetFillSlotIdx + 1}`)
                                   } else {
-                                    await moveOrSwapGuestChair(g.id, selectedChair.id)
-                                    flashNotice(`${fullName(g)} ditempatkan di ${selectedChair.label}`)
+                                    const moveRes = await moveOrSwapGuestChair(g.id, selectedChair.id)
+                                    flashNotice(
+                                      moveRes.status === 'occupied'
+                                        ? `Kursi sudah ditempati oleh ${moveRes.occupiedBy}`
+                                        : `${fullName(g)} ditempatkan di ${selectedChair.label}`,
+                                    )
                                   }
                                 }}
                                 className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2.5 py-2 text-left text-xs hover:border-primary-solid hover:bg-subtle"
@@ -1741,9 +1750,7 @@ export default function SelectionToolbar({
                             <button
                               type="button"
                               onClick={async () => {
-                                for (const cid of partyChairIds) {
-                                  await updateSeatedWithAutoEnable(cid, 'duduk')
-                                }
+                                await Promise.all(partyChairIds.map((cid) => updateSeatedWithAutoEnable(cid, 'duduk')))
                                 flashNotice(`Seluruh ${partySeatTotal} kursi ${selectedChairGuest.name} ditandai Duduk`)
                               }}
                               className="text-[11px] font-extrabold text-primary-text underline underline-offset-2"
@@ -1834,8 +1841,8 @@ export default function SelectionToolbar({
                               type="button"
                               onClick={async () => {
                                 await onPushUndo()
-                                await releaseChairSeat(selectedChair.id)
-                                flashNotice(`Kursi #${partySeatIndex} (${selectedChair.label}) dikosongkan`)
+                                const res = await releaseChairSeat(selectedChair.id)
+                                flashNotice(res.ok ? `Kursi #${partySeatIndex} (${selectedChair.label}) dikosongkan` : res.message)
                               }}
                               className="btn-soft !min-h-[38px] !px-2 text-[11px]"
                             >
@@ -1874,8 +1881,8 @@ export default function SelectionToolbar({
                             type="button"
                             onClick={async () => {
                               await onPushUndo()
-                              await releaseChairSeat(selectedChair.id)
-                              flashNotice(`Kursi ${selectedChair.label} dikosongkan`)
+                              const res = await releaseChairSeat(selectedChair.id)
+                              flashNotice(res.ok ? `Kursi ${selectedChair.label} dikosongkan` : res.message)
                             }}
                             className="btn-soft !min-h-[38px] !px-2.5 text-xs"
                           >
@@ -1911,8 +1918,12 @@ export default function SelectionToolbar({
                             type="button"
                             onClick={async () => {
                               await onPushUndo()
-                              await moveOrSwapGuestChair(g.id, selectedChair.id)
-                              flashNotice(`${fullName(g)} ditempatkan di ${selectedChair.label}`)
+                              const moveRes = await moveOrSwapGuestChair(g.id, selectedChair.id)
+                              flashNotice(
+                                moveRes.status === 'occupied'
+                                  ? `Kursi sudah ditempati oleh ${moveRes.occupiedBy}`
+                                  : `${fullName(g)} ditempatkan di ${selectedChair.label}`,
+                              )
                             }}
                             className="flex w-full items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2.5 py-2 text-left text-xs hover:border-primary-solid hover:bg-subtle"
                           >

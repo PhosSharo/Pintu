@@ -26,8 +26,8 @@ import {
 import {
   createChairs,
   createTable,
-  deleteTable as deleteTableRecord,
-  updateTable,
+  deleteTable,
+  saveTable,
   useArrivals,
   useCategories,
   useChairs,
@@ -41,6 +41,7 @@ import {
   type SeatedState,
   type TableShape,
 } from '../data/repository'
+import { optimisticPatch } from '../data/optimistic'
 import { seatGuestAtLooseChairs, seatGuestAtTable, unseatGuest, seatGuestOnChair, setGuestSeatedState } from '../data/actions'
 import { DEFAULT_ROOM_ID } from '../lib/constants'
 import {
@@ -1380,8 +1381,12 @@ export default function Tables({
                             onClick={async () => {
                               setConfirmDeleteTableId(null)
                               if (activeId === l.table.id) setActiveId(null)
-                              await deleteTableRecord(l.table.id)
-                              flashNotice(`Meja ${l.table.name} dihapus`)
+                              try {
+                                await deleteTable(l.table.id)
+                                flashNotice(`Meja ${l.table.name} dihapus`)
+                              } catch (err) {
+                                flashNotice(err instanceof Error ? err.message : 'Gagal menghapus meja')
+                              }
                             }}
                             className="rounded-lg bg-warn-text px-2.5 py-1 text-xs font-bold text-white"
                           >
@@ -1492,10 +1497,12 @@ function TableFormModal({
           setError(null)
 
           if (table) {
-            const res = await updateTable(table.id, { name, capacity: unitCount, shape, roomId })
-            setBusy(false)
-            if (!res.ok) {
-              setError(res.message)
+            try {
+              await saveTable({ name, capacity: unitCount, shape, roomId }, table.id)
+              setBusy(false)
+            } catch (err) {
+              setBusy(false)
+              setError(err instanceof Error ? err.message : 'Gagal menyimpan perubahan meja')
               return
             }
           } else {
@@ -1532,6 +1539,33 @@ function TableFormModal({
               setError(tableRes.message)
               return
             }
+            const now = new Date().toISOString()
+            optimisticPatch((snapshot) =>
+              snapshot.tables.some((t) => t.id === tableRes.data.id)
+                ? snapshot
+                : {
+                    ...snapshot,
+                    tables: [
+                      ...snapshot.tables,
+                      {
+                        id: tableRes.data.id,
+                        eventId,
+                        roomId,
+                        name: name.trim(),
+                        capacity: computedTotalSeats,
+                        shape,
+                        x: layout.tableX,
+                        y: layout.tableY,
+                        width: layout.tableWidth,
+                        height: layout.tableHeight,
+                        rotation: 0,
+                        locked: false,
+                        createdAt: now,
+                        updatedAt: now,
+                      },
+                    ],
+                  },
+            )
             if (unitCount > 0) {
               const chairsRes = await createChairs(
                 layout.placements.map((pl, idx) => ({
@@ -1543,6 +1577,7 @@ function TableFormModal({
                   seatCount: chairKind === 'sofa' ? seatsPerLongChair : 1,
                   ...pl,
                 })),
+                { optimistic: true },
               )
               if (!chairsRes.ok) {
                 setBusy(false)

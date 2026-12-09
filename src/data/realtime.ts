@@ -17,9 +17,8 @@ import { applyRealtimeChange, type RealtimeChange } from './realtime-patch'
 
 export const eventQueryKey = (eventId: string) => ['event', eventId, 'snapshot'] as const
 
-/** Tabel yang membentuk keadaan acara di layar. */
+/** Tabel yang membentuk keadaan acara di layar (semua memakai `event_id`). */
 export const EVENT_TABLES = [
-  'events',
   'guest_categories',
   'rooms',
   'seat_tables',
@@ -42,6 +41,23 @@ type Payload = { eventType?: string; new?: Record<string, unknown>; old?: Record
 const GEOMETRY_TABLES = new Set(['seat_tables', 'chairs', 'floor_blocks', 'rooms'])
 let gestureDepth = 0
 let queued: { change: RealtimeChange; client: QueryClient }[] = []
+let dirtyGeomEntities = new Set<string>()
+
+function geomEntityKey(table: string, row: Record<string, unknown>): string | null {
+  const id = row.id != null ? String(row.id) : ''
+  if (!id) return null
+  if (table === 'seat_tables') return `table:${id}`
+  if (table === 'chairs') return `chair:${id}`
+  if (table === 'floor_blocks') return `block:${id}`
+  if (table === 'rooms') return `room:${id}`
+  return null
+}
+
+/** Tandai objek yang baru disimpan selama gestur agar gema UPDATE lama tidak menimpa. */
+export function markLayoutEntitiesDirty(keys: Iterable<string>): void {
+  if (gestureDepth === 0) return
+  for (const k of keys) dirtyGeomEntities.add(k)
+}
 
 /** Mulai gestur kanvas; kembalikan fungsi penutup yang aman dipanggil sekali. */
 export function beginLayoutGesture(): () => void {
@@ -51,10 +67,18 @@ export function beginLayoutGesture(): () => void {
     if (done) return
     done = true
     gestureDepth = Math.max(0, gestureDepth - 1)
-    if (gestureDepth === 0 && queued.length > 0) {
+    if (gestureDepth === 0) {
       const pending = queued
+      const dirty = dirtyGeomEntities
       queued = []
-      for (const item of pending) patchAllSnapshots(item.client, item.change)
+      dirtyGeomEntities = new Set()
+      for (const item of pending) {
+        if (item.change.eventType === 'UPDATE') {
+          const k = geomEntityKey(item.change.table, item.change.new)
+          if (k && dirty.has(k)) continue
+        }
+        patchAllSnapshots(item.client, item.change)
+      }
     }
   }
 }

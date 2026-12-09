@@ -11,6 +11,7 @@
  * (atau `null` bila siaran tidak mengubah apa pun). Ia tidak menyentuh React.
  */
 import { mapArrival, mapBlock, mapCategory, mapChair, mapEvent, mapOccupancy, mapRoom, mapRundown, mapStaff, type EventSnapshot } from './queries'
+import { isOptimisticId } from './optimistic'
 import type { Guest, GuestCategory, SeatTable } from './types'
 
 type Row = Record<string, unknown>
@@ -186,7 +187,18 @@ export function applyRealtimeChange(snapshot: EventSnapshot, change: RealtimeCha
     case 'seat_tables': {
       if (isDelete) {
         const tables = removeById(snapshot.tables, id)
-        return tables.length === snapshot.tables.length ? null : { ...snapshot, tables }
+        if (tables.length === snapshot.tables.length) return null
+        const droppedChairIds = new Set(snapshot.chairs.filter((c) => c.tableId === id).map((c) => c.id))
+        const chairs = droppedChairIds.size > 0 ? snapshot.chairs.filter((c) => !droppedChairIds.has(c.id)) : snapshot.chairs
+        const occupancy = droppedChairIds.size > 0 ? snapshot.occupancy.filter((o) => !droppedChairIds.has(o.chairId)) : snapshot.occupancy
+        const guestsWithNullTable = snapshot.guests.map((g) => (g.tableId === id ? { ...g, tableId: null } : g))
+        return {
+          ...snapshot,
+          tables,
+          chairs,
+          occupancy,
+          guests: reclotheGuests({ ...snapshot, guests: guestsWithNullTable }, occupancy, chairs),
+        }
       }
       const table = mapTableRow(change.new)
       if (table.eventId !== eventId) return null
@@ -197,14 +209,23 @@ export function applyRealtimeChange(snapshot: EventSnapshot, change: RealtimeCha
       if (isDelete) {
         const chairs = removeById(snapshot.chairs, id)
         if (chairs.length === snapshot.chairs.length) return null
-        return { ...snapshot, chairs }
+        const occupancy = snapshot.occupancy.filter((o) => o.chairId !== id)
+        return {
+          ...snapshot,
+          chairs,
+          occupancy,
+          guests: reclotheGuests(snapshot, occupancy, chairs),
+        }
       }
       const chair = mapChair(
         change.new,
         snapshot.occupancy.filter((o) => o.chairId === id),
       )
       if (chair.eventId !== eventId) return null
-      return { ...snapshot, chairs: replaceById(snapshot.chairs, chair) }
+      const withoutOptimistic = snapshot.chairs.filter(
+        (c) => !(isOptimisticId(c.id) && c.tableId === chair.tableId && c.label === chair.label),
+      )
+      return { ...snapshot, chairs: replaceById(withoutOptimistic, chair) }
     }
 
     case 'floor_blocks': {
@@ -220,7 +241,11 @@ export function applyRealtimeChange(snapshot: EventSnapshot, change: RealtimeCha
     case 'guests': {
       if (isDelete) {
         const guests = snapshot.guests.filter((g) => g.id !== id)
-        return guests.length === snapshot.guests.length ? null : { ...snapshot, guests }
+        if (guests.length === snapshot.guests.length) return null
+        const occupancy = snapshot.occupancy.filter((o) => o.guestId !== id)
+        const arrivals = snapshot.arrivals.filter((a) => a.guestId !== id)
+        const chairs = reclotheChairs(snapshot.chairs, occupancy)
+        return { ...snapshot, guests, occupancy, arrivals, chairs }
       }
       const guest = mapGuestRow(change.new, snapshot.categories)
       if (!guest || guest.eventId !== eventId) return null
@@ -241,8 +266,11 @@ export function applyRealtimeChange(snapshot: EventSnapshot, change: RealtimeCha
       } else {
         const occ = mapOccupancy(change.new)
         if (occ.eventId !== eventId) return null
-        // UPDATE boleh mengubah (chair, slot) — buang baris lama dengan id sama.
-        occupancy = replaceById(removeById(occupancy, occ.id), occ)
+        // Ganti baris dengan id sama ATAU slot sama (termasuk entri sintetis tambalan optimistis).
+        occupancy = [
+          ...occupancy.filter((o) => o.id !== occ.id && !(o.chairId === occ.chairId && o.slotIndex === occ.slotIndex)),
+          occ,
+        ]
       }
       const chairs = reclotheChairs(snapshot.chairs, occupancy)
       return { ...snapshot, occupancy, chairs, guests: reclotheGuests(snapshot, occupancy, chairs) }
@@ -255,9 +283,13 @@ export function applyRealtimeChange(snapshot: EventSnapshot, change: RealtimeCha
       }
       const arrival = mapArrival(change.new)
       if (arrival.eventId !== eventId) return null
+      // Buang catatan sementara optimistis milik tamu ini agar jumlah hadir tidak ganda.
+      const withoutOptimistic = snapshot.arrivals.filter(
+        (a) => !(isOptimisticId(a.id) && a.guestId === arrival.guestId),
+      )
       return {
         ...snapshot,
-        arrivals: replaceById(snapshot.arrivals, arrival).sort((a, b) => b.arrivedAt.localeCompare(a.arrivedAt)),
+        arrivals: replaceById(withoutOptimistic, arrival).sort((a, b) => b.arrivedAt.localeCompare(a.arrivedAt)),
       }
     }
 
@@ -296,7 +328,16 @@ function reclotheChairs(chairs: EventSnapshot['chairs'], occupancy: EventSnapsho
   }
   return chairs.map((chair) => {
     const map = byChair.get(chair.id)
-    if (!map) return chair
+    if (!map) {
+      if (chair.guestId === null && chair.slots.every((s) => !s.guestId)) return chair
+      return {
+        ...chair,
+        slots: chair.slots.map(() => ({ guestId: null, seatedState: 'untracked' as const, seatedUpdatedAt: undefined })),
+        guestId: null,
+        seatedState: 'untracked' as const,
+        seatedUpdatedAt: undefined,
+      }
+    }
     const slots = chair.slots.map((_slot, idx) => {
       const occ = map.get(idx)
       return occ

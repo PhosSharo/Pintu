@@ -285,6 +285,39 @@ export async function addWalkIn(input: {
 
   const checked = await checkInGuest(created.data.id, Math.max(1, input.people), true)
   if (!checked.ok) return checked
+
+  const now = new Date().toISOString()
+  optimisticPatch((snapshot) => {
+    if (snapshot.guests.some((g) => g.id === created.data.id)) return snapshot
+    const cat = input.categoryId ? snapshot.categories.find((c) => c.id === input.categoryId) : undefined
+    return {
+      ...snapshot,
+      guests: [
+        ...snapshot.guests,
+        {
+          id: created.data.id,
+          eventId: input.eventId,
+          title: input.title?.trim() || null,
+          name: input.name.trim(),
+          peopleInvited: Math.max(1, Math.round(input.people) || 1),
+          categoryId: input.categoryId ?? null,
+          category: cat?.name,
+          categoryColor: cat?.color,
+          tableId: input.tableId ?? null,
+          areaId: null,
+          isVip: Boolean(cat?.isVip),
+          attendanceStatus: 'hadir',
+          note: 'Tamu walk-in',
+          isWalkIn: true,
+          createdAt: now,
+          updatedAt: now,
+          chairIds: [],
+          seatedState: 'untracked',
+        },
+      ],
+    }
+  })
+
   return created
 }
 

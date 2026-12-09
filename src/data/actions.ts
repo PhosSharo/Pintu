@@ -26,12 +26,15 @@ import {
   optimisticCheckIn,
   optimisticClearChair,
   optimisticClearSlot,
+  optimisticPatch,
   optimisticSeat,
   optimisticSeated,
   optimisticSeatedForGuest,
+  optimisticSeatedMany,
   optimisticUndoArrival,
   optimisticUnseat,
 } from './optimistic'
+import { requestResync } from './refresh'
 import { DEFAULT_CHAIR_SIZE, getChairFreeSlotCount, getChairSlots, sofaDimensionsForSeats } from './geometry'
 import { autoLayoutTableChairs } from './floorplan'
 import type { ActiveSession } from './types'
@@ -153,6 +156,18 @@ export async function seatGuestOnChair(
       entries: slotEntries,
       releaseGuest: false,
     })
+    if (occupant && occupant !== guestId) {
+      const { error: clearErr } = await getSupabase()
+        .from('chair_occupancy')
+        .delete()
+        .eq('chair_id', chair.id)
+        .eq('slot_index', slotIndex)
+      if (clearErr) {
+        optimisticSlot.undo()
+        return { ok: false, message: clearErr.message, code: clearErr.code ?? 'UNKNOWN' }
+      }
+      await getSupabase().rpc('sync_guest_table', { p_guest_id: occupant })
+    }
     const res = await assignGuestSeats(guestId, slotEntries, chair.tableId, { releaseGuest: false })
     if (!res.ok) {
       optimisticSlot.undo()
@@ -166,7 +181,37 @@ export async function seatGuestOnChair(
     const activeOther = slots
       .map((s) => (s.guestId && s.guestId !== guestId ? data.guests.find((g) => g.id === s.guestId) : undefined))
       .find((g) => g && g.attendanceStatus !== 'tidak_hadir')
-    return { ok: false, message: `Kursi ${chair.label} sudah ditempati oleh ${activeOther?.name ?? 'tamu lain'}.`, code: 'SEAT_TAKEN' }
+    if (activeOther) {
+      return { ok: false, message: `Kursi ${chair.label} sudah ditempati oleh ${activeOther.name}.`, code: 'SEAT_TAKEN' }
+    }
+    // Kursi ditempati tamu Tidak Hadir (merah): alihkan dudukan pertama yang merah.
+    const redSlotIdx = slots.findIndex((s) => {
+      if (!s.guestId || s.guestId === guestId) return false
+      const g = data.guests.find((x) => x.id === s.guestId)
+      return !g || g.attendanceStatus === 'tidak_hadir'
+    })
+    if (redSlotIdx >= 0) {
+      const absentGuestId = slots[redSlotIdx].guestId!
+      const redEntries = [{ chairId: chair.id, slotIndex: redSlotIdx, seatedState: 'duduk' as const }]
+      const optimisticRed = optimisticSeat({ guestId, tableId: chair.tableId, entries: redEntries })
+      const { error: clearErr } = await getSupabase()
+        .from('chair_occupancy')
+        .delete()
+        .eq('chair_id', chair.id)
+        .eq('slot_index', redSlotIdx)
+      if (clearErr) {
+        optimisticRed.undo()
+        return { ok: false, message: clearErr.message, code: clearErr.code ?? 'UNKNOWN' }
+      }
+      await getSupabase().rpc('sync_guest_table', { p_guest_id: absentGuestId })
+      const res = await assignGuestSeats(guestId, redEntries, chair.tableId)
+      if (!res.ok) {
+        optimisticRed.undo()
+        return { ok: false, message: res.code === 'SEAT_TAKEN' ? CHAIR_TAKEN : res.message, code: res.code }
+      }
+      return { ok: true, chairIds: res.data.chairIds, message: `${guest.name} dialihkan ke ${chair.label}` }
+    }
+    return { ok: false, message: `Kursi ${chair.label} sudah ditempati oleh tamu lain.`, code: 'SEAT_TAKEN' }
   }
 
   // Isi dudukan kosong pada kursi ini, lalu sambung ke kursi lain di meja yang sama bila rombongan lebih besar.
@@ -294,8 +339,8 @@ export async function moveGuestSeat(
     { guestId: otherGuestId, entries: theirsSlots },
   )
   if (!res.ok) {
-    optimisticSwapMine.undo()
     optimisticSwapTheirs.undo()
+    optimisticSwapMine.undo()
     return { ok: false, message: res.message, code: res.code }
   }
   return { ok: true, chairIds: [toChair.id], message: `Kursi ${guest.name} ditukar dengan ${otherGuest.name}` }
@@ -347,6 +392,7 @@ export async function checkIn(data: { guests: import('./types').Guest[]; arrival
       },
     }
   }
+  if (res.data.arrivalId) optimistic.confirmId(res.data.arrivalId)
   return {
     ok: true,
     message: `${guest?.name ?? res.data.guestName} hadir (${res.data.people} orang)`,
@@ -402,6 +448,7 @@ export async function setGuestSeatedState(guestId: string, state: 'duduk' | 'sed
     optimistic.undo()
     return { ok: false, message: error.message, code: error.code ?? 'UNKNOWN' }
   }
+  requestResync()
   return {
     ok: true,
     chairIds: Array.from(new Set((data ?? []).map((row) => String(row.chair_id)))),
@@ -429,18 +476,23 @@ export async function markAllArrivedGuestsSeated(data: SeatingSnapshot, arrivedB
       break
     }
   }
-  // Seluruh meja berubah dalam satu frame: tandai semua kursi dulu, baru kirim.
-  for (const chairId of chairIds) optimisticSeated(chairId, 'duduk')
-  let updated = 0
-  for (const chairId of chairIds) {
-    const res = await setChairSeatedState(chairId, 'duduk')
-    if (res.ok) updated++
-  }
+  if (chairIds.size === 0) return 0
+  // Seluruh meja berubah dalam satu frame: tandai semua kursi dulu, baru kirim paralel.
+  const optimistic = optimisticSeatedMany(chairIds, 'duduk')
+  const results = await Promise.all([...chairIds].map((chairId) => setChairSeatedState(chairId, 'duduk')))
+  const updated = results.filter((r) => r.ok).length
+  if (updated === 0) optimistic.undo()
   return updated
 }
 
 export async function setSeatedTracking(ctx: EventContext, enabled: boolean): Promise<ActionResult> {
-  return updateEvent(ctx.eventId, { seatedTrackingEnabled: enabled })
+  const optimistic = optimisticPatch((s) => ({
+    ...s,
+    event: { ...s.event, seatedTrackingEnabled: enabled },
+  }))
+  const res = await updateEvent(ctx.eventId, { seatedTrackingEnabled: enabled })
+  if (!res.ok) optimistic.undo()
+  return res
 }
 
 export async function markChairSeated(chairId: string, state: 'duduk' | 'sedang_pergi' | 'untracked', slotIndex?: number): Promise<SeatOutcome> {
@@ -496,11 +548,16 @@ export async function releaseChairSeat(chairId: string, slotIndex?: number): Pro
         optimisticClearChair(chairId)
   let query = supabase.from('chair_occupancy').delete().eq('chair_id', chairId)
   if (slotIndex !== undefined) query = query.eq('slot_index', slotIndex)
-  const { error } = await query
+  const { data, error } = await query.select('guest_id')
   if (error) {
     optimistic.undo()
     return { ok: false, message: error.message, code: 'UNKNOWN' }
   }
+  const affectedGuests = Array.from(new Set((data ?? []).map((row) => String(row.guest_id))))
+  if (affectedGuests.length > 0) {
+    await Promise.all(affectedGuests.map((gid) => supabase.rpc('sync_guest_table', { p_guest_id: gid })))
+  }
+  requestResync()
   return {
     ok: true,
     chairIds: [chairId],

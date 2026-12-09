@@ -29,6 +29,8 @@ import {
   unseatGuest,
 } from './actions'
 import { optimisticPatch } from './optimistic'
+import { beginLayoutGesture, markLayoutEntitiesDirty } from './realtime'
+import { reseat } from './realtime-patch'
 import type { EventSnapshot } from './queries'
 import {
   computeLooseChairPlacements,
@@ -85,8 +87,17 @@ export async function addFloorRoom(customName?: string): Promise<string | null> 
 }
 
 export async function renameFloorRoom(roomId: string, name: string): Promise<void> {
-  if (!name.trim()) return
-  await renameRoom(roomId, name)
+  const trimmed = name.trim()
+  if (!trimmed) return
+  const optimistic = optimisticPatch((s) => ({
+    ...s,
+    rooms: s.rooms.map((r) => (r.id === roomId ? { ...r, name: trimmed } : r)),
+  }))
+  const res = await renameRoom(roomId, trimmed)
+  if (!res.ok) {
+    optimistic.undo()
+    throw new Error(res.message)
+  }
 }
 
 /** Hapus ruangan. Meja, kursi, dan blok di dalamnya ikut terhapus lewat cascade. */
@@ -161,7 +172,7 @@ export async function saveTable(input: SaveTableInput, id?: string): Promise<str
       ),
       chairs: childPl ? s.chairs.map((c) => (childPl.get(c.id) ? { ...c, ...childPl.get(c.id) } : c)) : s.chairs,
     }))
-    await updateTable(id, {
+    const res = await updateTable(id, {
       name: name || existing.name,
       capacity,
       shape,
@@ -171,10 +182,11 @@ export async function saveTable(input: SaveTableInput, id?: string): Promise<str
       width: shape !== existing.shape ? dims.width : (input.width ?? existing.width),
       height: shape !== existing.shape ? dims.height : (input.height ?? existing.height),
       rotation: input.rotation !== undefined ? normalizeAngle(input.rotation) : undefined,
-    }).catch((err) => {
-      optimistic.undo()
-      throw err
     })
+    if (!res.ok) {
+      optimistic.undo()
+      throw new Error(res.message)
+    }
     if (layout && childChairs.length > 0) {
       await applyCanvasGeometryPatch({
         chairs: childChairs.map((c, i) => ({ id: c.id, ...layout.placements[i] })),
@@ -248,22 +260,19 @@ export async function deleteTable(id: string): Promise<void> {
     if (!table) return snapshot
     // Dudukan di kursi meja ini ikut lepas (cascade di database).
     const chairIds = new Set(snapshot.chairs.filter((c) => c.tableId === id).map((c) => c.id))
-    return {
+    const occupancy = snapshot.occupancy.filter((o) => !chairIds.has(o.chairId))
+    return reseat({
       ...snapshot,
       tables: snapshot.tables.filter((t) => t.id !== id),
       chairs: snapshot.chairs.filter((c) => c.tableId !== id),
-      guests: snapshot.guests.map((g) =>
-        g.tableId === id || g.chairIds.some((cid) => chairIds.has(cid))
-          ? { ...g, tableId: null, chairIds: g.chairIds.filter((cid) => !chairIds.has(cid)) }
-          : g,
-      ),
-    }
+      occupancy,
+      guests: snapshot.guests.map((g) => (g.tableId === id ? { ...g, tableId: null } : g)),
+    })
   })
-  try {
-    await deleteTableRecord(id)
-  } catch (err) {
+  const res = await deleteTableRecord(id)
+  if (!res.ok) {
     optimistic.undo()
-    throw err
+    throw new Error(res.message)
   }
 }
 
@@ -279,8 +288,10 @@ export async function updateTableShape(id: string, shape: TableShape): Promise<v
   if (!table) return
   const { layout, childChairs } = computeRelayout(table, snap.chairs)
 
+  const endGesture = beginLayoutGesture()
   const optimistic = optimisticPatch((snapshot) => {
     const chairById = new Map(childChairs.map((c, i) => [c.id, layout?.placements[i]]))
+    const labelById = new Map(childChairs.map((c, i) => [c.id, `${table.name}-${i + 1}`]))
     return {
       ...snapshot,
       tables: snapshot.tables.map((t) =>
@@ -297,7 +308,7 @@ export async function updateTableShape(id: string, shape: TableShape): Promise<v
       ),
       chairs: snapshot.chairs.map((c) => {
         const pl = chairById.get(c.id)
-        return pl ? { ...c, ...pl } : c
+        return pl ? { ...c, ...pl, label: labelById.get(c.id) ?? c.label } : c
       }),
     }
   })
@@ -324,10 +335,14 @@ export async function updateTableShape(id: string, shape: TableShape): Promise<v
         : [],
     })
     if (!res.ok) throw new Error(res.message)
-    await updateTable(id, { shape })
+    const shapeRes = await updateTable(id, { shape })
+    if (!shapeRes.ok) throw new Error(shapeRes.message)
+    markLayoutEntitiesDirty([`table:${id}`, ...childChairs.map((c) => `chair:${c.id}`)])
   } catch (err) {
     optimistic.undo()
     throw err
+  } finally {
+    endGesture()
   }
 }
 
@@ -388,23 +403,7 @@ export async function autoLayoutTableChairs(tableId: string, preset: AutoLayoutP
   })
 
   // Terapkan seketika, lalu simpan sekali (bukan dua kali tunggu jaringan).
-  const optimistic = optimisticPatch((snapshot) => {
-    const plById = new Map(childChairs.map((c, i) => [c.id, layout.placements[i]]))
-    return {
-      ...snapshot,
-      tables: snapshot.tables.map((t) =>
-        t.id !== tableId
-          ? t
-          : { ...t, x: layout.tableX, y: layout.tableY, width: layout.tableWidth, height: layout.tableHeight },
-      ),
-      chairs: snapshot.chairs.map((c) => {
-        const pl = plById.get(c.id)
-        return pl ? { ...c, ...pl } : c
-      }),
-    }
-  })
-
-  const res = await applyGeometry({
+  await applyCanvasGeometryPatch({
     tables: [
       {
         id: tableId,
@@ -421,10 +420,6 @@ export async function autoLayoutTableChairs(tableId: string, preset: AutoLayoutP
       label: `${table.name}-${i + 1}`,
     })),
   })
-  if (!res.ok) {
-    optimistic.undo()
-    throw new Error(res.message)
-  }
 }
 
 /* ----------------------------------- Kursi ----------------------------------- */
@@ -586,23 +581,23 @@ export async function bulkAddSeatingElements(spec: BulkFloorAddSpec): Promise<Bu
       seatCount,
       ...pl,
     })),
+    { optimistic: true },
   )
   return { tableId: null, chairIds: res.ok ? res.data.ids : [] }
 }
 
 export async function deleteChair(chairId: string): Promise<void> {
-  const optimistic = optimisticPatch((snapshot) => ({
-    ...snapshot,
-    chairs: snapshot.chairs.filter((c) => c.id !== chairId),
-    guests: snapshot.guests.map((g) =>
-      g.chairIds.includes(chairId) ? { ...g, chairIds: g.chairIds.filter((id) => id !== chairId) } : g,
-    ),
-  }))
-  try {
-    await deleteChairRecord(chairId)
-  } catch (err) {
+  const optimistic = optimisticPatch((snapshot) =>
+    reseat({
+      ...snapshot,
+      chairs: snapshot.chairs.filter((c) => c.id !== chairId),
+      occupancy: snapshot.occupancy.filter((o) => o.chairId !== chairId),
+    }),
+  )
+  const res = await deleteChairRecord(chairId)
+  if (!res.ok) {
     optimistic.undo()
-    throw err
+    throw new Error(res.message)
   }
 }
 
@@ -613,17 +608,41 @@ export async function updateChairSeatCount(chairId: string, seatCount: number): 
   if (!chair) return
   const nextSeats = Math.max(1, Math.min(12, Math.round(seatCount) || 1))
   const isLong = nextSeats >= 2
+  const kind: ChairKind = isLong ? 'sofa' : 'single'
   const dims = isLong ? sofaDimensionsForSeats(nextSeats) : DEFAULT_CHAIR_SIZE
   const cx = chair.x + chair.width / 2
   const cy = chair.y + chair.height / 2
-  await updateChair(chairId, {
-    kind: isLong ? 'sofa' : 'single',
+  const nextX = Math.round((cx - dims.width / 2) * 10) / 10
+  const nextY = Math.round((cy - dims.height / 2) * 10) / 10
+  const optimistic = optimisticPatch((snapshot) => ({
+    ...snapshot,
+    chairs: snapshot.chairs.map((c) => {
+      if (c.id !== chairId) return c
+      const nextSlots = Array.from({ length: nextSeats }, (_, idx) => c.slots[idx] ?? { guestId: null, seatedState: 'untracked' as const })
+      return {
+        ...c,
+        kind,
+        seatCount: nextSeats,
+        width: dims.width,
+        height: dims.height,
+        x: nextX,
+        y: nextY,
+        slots: nextSlots,
+      }
+    }),
+  }))
+  const res = await updateChair(chairId, {
+    kind,
     seatCount: nextSeats,
     width: dims.width,
     height: dims.height,
-    x: Math.round((cx - dims.width / 2) * 10) / 10,
-    y: Math.round((cy - dims.height / 2) * 10) / 10,
+    x: nextX,
+    y: nextY,
   })
+  if (!res.ok) {
+    optimistic.undo()
+    throw new Error(res.message)
+  }
   if (chair.tableId) await autoLayoutTableChairs(chair.tableId, 'around')
 }
 
@@ -633,14 +652,31 @@ export async function attachChairsToTable(chairIds: string[], tableId: string, r
   const snap = requireSnapshot()
   const table = snap.tables.find((t) => t.id === tableId)
   if (!table) return
-  await Promise.all(
+  const attachedSet = new Set(chairIds)
+  const attached = snap.chairs.filter((c) => attachedSet.has(c.id))
+  const totalSeats =
+    snap.chairs.filter((c) => c.tableId === tableId && !attachedSet.has(c.id)).reduce((sum, c) => sum + c.seatCount, 0) +
+    attached.reduce((sum, c) => sum + c.seatCount, 0)
+  const optimistic = optimisticPatch((snapshot) => ({
+    ...snapshot,
+    chairs: snapshot.chairs.map((c) =>
+      attachedSet.has(c.id) ? { ...c, tableId, roomId: table.roomId ?? null } : c,
+    ),
+    tables: snapshot.tables.map((t) => (t.id === tableId ? { ...t, capacity: totalSeats } : t)),
+  }))
+  const chairResults = await Promise.all(
     chairIds.map((id) => updateChair(id, { tableId, roomId: table.roomId ?? null })),
   )
-  const attached = snap.chairs.filter((c) => chairIds.includes(c.id))
-  const totalSeats =
-    snap.chairs.filter((c) => c.tableId === tableId).reduce((sum, c) => sum + c.seatCount, 0) +
-    attached.reduce((sum, c) => sum + c.seatCount, 0)
-  await updateTable(tableId, { capacity: totalSeats })
+  const failedChair = chairResults.find((r) => !r.ok)
+  if (failedChair && !failedChair.ok) {
+    optimistic.undo()
+    throw new Error(failedChair.message)
+  }
+  const tableRes = await updateTable(tableId, { capacity: totalSeats })
+  if (!tableRes.ok) {
+    optimistic.undo()
+    throw new Error(tableRes.message)
+  }
   if (runAutoLayout) await autoLayoutTableChairs(tableId, 'around')
 }
 
@@ -650,17 +686,47 @@ export async function detachChairsFromTable(chairIds: string[]): Promise<void> {
   const snap = requireSnapshot()
   let looseIdx = snap.chairs.filter((c) => !c.tableId).length
   const affectedTables = new Set<string>()
+  const updates: { id: string; label: string }[] = []
   for (const cid of chairIds) {
     const chair = snap.chairs.find((c) => c.id === cid)
     if (!chair || !chair.tableId) continue
     affectedTables.add(chair.tableId)
     looseIdx++
     const prefix = chair.kind === 'sofa' ? 'KP' : 'K'
-    await updateChair(cid, { tableId: null, label: `${prefix}-${looseIdx}` })
+    updates.push({ id: cid, label: `${prefix}-${looseIdx}` })
   }
+  if (updates.length === 0) return
+  const labelById = new Map(updates.map((u) => [u.id, u.label]))
+  const detachedSet = new Set(updates.map((u) => u.id))
+  const nextCapByTable = new Map<string, number>()
   for (const tableId of affectedTables) {
-    const remaining = snap.chairs.filter((c) => c.tableId === tableId && !chairIds.includes(c.id))
-    await updateTable(tableId, { capacity: remaining.reduce((sum, c) => sum + c.seatCount, 0) })
+    const remaining = snap.chairs.filter((c) => c.tableId === tableId && !detachedSet.has(c.id))
+    nextCapByTable.set(tableId, remaining.reduce((sum, c) => sum + c.seatCount, 0))
+  }
+  const optimistic = optimisticPatch((snapshot) => ({
+    ...snapshot,
+    chairs: snapshot.chairs.map((c) =>
+      detachedSet.has(c.id) ? { ...c, tableId: null, label: labelById.get(c.id) ?? c.label } : c,
+    ),
+    tables: snapshot.tables.map((t) =>
+      nextCapByTable.has(t.id) ? { ...t, capacity: nextCapByTable.get(t.id)! } : t,
+    ),
+  }))
+  const chairResults = await Promise.all(
+    updates.map((u) => updateChair(u.id, { tableId: null, label: u.label })),
+  )
+  const failedChair = chairResults.find((r) => !r.ok)
+  if (failedChair && !failedChair.ok) {
+    optimistic.undo()
+    throw new Error(failedChair.message)
+  }
+  const tableResults = await Promise.all(
+    [...nextCapByTable.entries()].map(([tableId, cap]) => updateTable(tableId, { capacity: cap })),
+  )
+  const failedTable = tableResults.find((r) => !r.ok)
+  if (failedTable && !failedTable.ok) {
+    optimistic.undo()
+    throw new Error(failedTable.message)
   }
 }
 
@@ -670,19 +736,35 @@ export async function setElementsLocked(
   locked: boolean,
 ): Promise<void> {
   const snap = requireSnapshot()
-  await Promise.all(
+  const tableIds = new Set(items.filter((i) => i.kind === 'table').map((i) => i.id))
+  const chairIds = new Set(items.filter((i) => i.kind === 'chair').map((i) => i.id))
+  const blockIds = new Set(items.filter((i) => i.kind === 'block').map((i) => i.id))
+  const optimistic = optimisticPatch((snapshot) => ({
+    ...snapshot,
+    tables: snapshot.tables.map((t) => (tableIds.has(t.id) ? { ...t, locked } : t)),
+    chairs: snapshot.chairs.map((c) =>
+      chairIds.has(c.id) || (c.tableId && tableIds.has(c.tableId)) ? { ...c, locked } : c,
+    ),
+    blocks: snapshot.blocks.map((b) => (blockIds.has(b.id) ? { ...b, locked } : b)),
+  }))
+  const results = await Promise.all(
     items.map(async (item) => {
       if (item.kind === 'table') {
-        await updateTable(item.id, { locked })
+        const tRes = await updateTable(item.id, { locked })
+        if (!tRes.ok) return tRes
         const childChairs = snap.chairs.filter((c) => c.tableId === item.id)
-        await Promise.all(childChairs.map((c) => updateChair(c.id, { locked })))
-      } else if (item.kind === 'chair') {
-        await updateChair(item.id, { locked })
-      } else {
-        await updateBlock(item.id, { locked })
+        const cRes = await Promise.all(childChairs.map((c) => updateChair(c.id, { locked })))
+        return cRes.find((r) => !r.ok) ?? tRes
       }
+      if (item.kind === 'chair') return updateChair(item.id, { locked })
+      return updateBlock(item.id, { locked })
     }),
   )
+  const failed = results.find((r) => !r.ok)
+  if (failed && !failed.ok) {
+    optimistic.undo()
+    throw new Error(failed.message)
+  }
 }
 
 /** Rapikan semua meja ke grid berjarak sama, termasuk kursi anaknya. */
@@ -758,7 +840,7 @@ export async function autoArrangeTables(roomId?: string | null): Promise<void> {
     }
   })
 
-  await applyGeometry({ tables: tablePatches, chairs: chairPatches })
+  await applyCanvasGeometryPatch({ tables: tablePatches, chairs: chairPatches })
 }
 
 /* ------------------------------- Blok & geometri ------------------------------- */
@@ -847,11 +929,10 @@ export async function updateFloorBlock(
     ...snapshot,
     blocks: snapshot.blocks.map((b) => (b.id === id ? { ...b, ...applied } : b)),
   }))
-  try {
-    await updateBlock(id, applied)
-  } catch (err) {
+  const res = await updateBlock(id, applied)
+  if (!res.ok) {
     optimistic.undo()
-    throw err
+    throw new Error(res.message)
   }
 }
 
@@ -860,11 +941,10 @@ export async function deleteFloorBlock(id: string): Promise<void> {
     ...snapshot,
     blocks: snapshot.blocks.filter((b) => b.id !== id),
   }))
-  try {
-    await deleteBlock(id)
-  } catch (err) {
+  const res = await deleteBlock(id)
+  if (!res.ok) {
     optimistic.undo()
-    throw err
+    throw new Error(res.message)
   }
 }
 
@@ -892,7 +972,16 @@ export interface CanvasGeometryPatch {
  * Selama sesi Atur Denah aktif (lihat `setLayoutSession`), siaran Realtime
  * untuk baris ini juga diabaikan lewat `layoutSession` di `realtime.ts`.
  */
+function dirtyKeysForPatch(patch: CanvasGeometryPatch): string[] {
+  const keys: string[] = []
+  for (const t of patch.tables ?? []) keys.push(`table:${t.id}`)
+  for (const c of patch.chairs ?? []) keys.push(`chair:${c.id}`)
+  for (const b of patch.blocks ?? []) keys.push(`block:${b.id}`)
+  return keys
+}
+
 export async function applyCanvasGeometryPatch(patch: CanvasGeometryPatch): Promise<void> {
+  const endGesture = beginLayoutGesture()
   const optimistic = optimisticPatch((snapshot) => ({
     ...snapshot,
     tables: applyGeomToList(snapshot.tables, patch.tables),
@@ -900,16 +989,20 @@ export async function applyCanvasGeometryPatch(patch: CanvasGeometryPatch): Prom
     blocks: applyGeomToList(snapshot.blocks, patch.blocks),
   }))
   try {
-    await applyGeometry(patch)
+    const res = await applyGeometry(patch)
+    if (!res.ok) throw new Error(res.message)
+    markLayoutEntitiesDirty(dirtyKeysForPatch(patch))
   } catch (err) {
     optimistic.undo()
     throw err
+  } finally {
+    endGesture()
   }
 }
 
 function applyGeomToList<T extends { id: string }>(
   list: T[],
-  patch: { id: string; x: number; y: number; width: number; height: number; rotation: number }[] | undefined,
+  patch: ({ id: string } & Partial<T>)[] | undefined,
 ): T[] {
   if (!patch || patch.length === 0) return list
   const byId = new Map(patch.map((p) => [p.id, p]))
@@ -925,7 +1018,7 @@ export async function moveTableWithChairs(tableId: string, nextX: number, nextY:
   if (!table) return
   const dx = nextX - table.x
   const dy = nextY - table.y
-  await applyGeometry({
+  await applyCanvasGeometryPatch({
     tables: [{ id: tableId, x: nextX, y: nextY, width: table.width, height: table.height, rotation: table.rotation }],
     chairs: snap.chairs
       .filter((c) => c.tableId === tableId)
@@ -947,7 +1040,7 @@ export async function rotateTableWithChairs(tableId: string, nextRotation: numbe
   const delta = nextRotation - table.rotation
   const cx = table.x + table.width / 2
   const cy = table.y + table.height / 2
-  await applyGeometry({
+  await applyCanvasGeometryPatch({
     tables: [
       {
         id: tableId,
@@ -993,7 +1086,7 @@ export async function captureCanvasSnapshot(): Promise<CanvasSnapshot> {
 
 /** Pulihkan potret geometri (Undo/Redo tetap lokal di sesi tablet ini). */
 export async function restoreCanvasSnapshot(snapshot: CanvasSnapshot, _label: 'Undo' | 'Redo'): Promise<void> {
-  await applyGeometry({
+  await applyCanvasGeometryPatch({
     tables: snapshot.tables.map((t) => ({ id: t.id, x: t.x, y: t.y, width: t.width, height: t.height, rotation: t.rotation })),
     chairs: snapshot.chairs.map((c) => ({
       id: c.id,
@@ -1073,10 +1166,18 @@ export async function moveOrSwapGuestChair(guestId: string, targetChairId: strin
   const snap = requireSnapshot()
   const guest = snap.guests.find((g) => g.id === guestId)
   const ownChair = guest?.chairIds[0]
+  if (!ownChair) {
+    const res = await seatGuestAtChairForDenah(
+      { chairs: snap.chairs, guests: snap.guests, tables: snap.tables },
+      guestId,
+      targetChairId,
+    )
+    return toMoveResult(res, targetChairId)
+  }
   const res = await relocateGuestToChair(
     { chairs: snap.chairs, guests: snap.guests, tables: snap.tables },
     guestId,
-    ownChair ?? targetChairId,
+    ownChair,
     targetChairId,
   )
   return toMoveResult(res, targetChairId)

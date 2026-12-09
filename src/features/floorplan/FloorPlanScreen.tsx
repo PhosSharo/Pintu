@@ -368,8 +368,15 @@ export default function FloorPlanScreen({
     st.future.push(current)
     syncHistoryCounts()
     setLiveOverrides({})
-    await restoreCanvasSnapshot(prev, 'Undo')
-  }, [])
+    try {
+      await restoreCanvasSnapshot(prev, 'Undo')
+    } catch (err) {
+      st.future.pop()
+      st.past.push(prev)
+      syncHistoryCounts()
+      flashCanvasFeedback(err instanceof Error ? err.message : 'Gagal mengurungkan tata letak')
+    }
+  }, [flashCanvasFeedback])
 
   const handleRedo = useCallback(async () => {
     const st = undoStackRef.current
@@ -379,8 +386,15 @@ export default function FloorPlanScreen({
     st.past.push(current)
     syncHistoryCounts()
     setLiveOverrides({})
-    await restoreCanvasSnapshot(next, 'Redo')
-  }, [])
+    try {
+      await restoreCanvasSnapshot(next, 'Redo')
+    } catch (err) {
+      st.past.pop()
+      st.future.push(next)
+      syncHistoryCounts()
+      flashCanvasFeedback(err instanceof Error ? err.message : 'Gagal mengulangi tata letak')
+    }
+  }, [flashCanvasFeedback])
 
   const canvasRef = useRef<HTMLDivElement>(null)
   const didInitialFit = useRef(false)
@@ -1371,6 +1385,7 @@ export default function FloorPlanScreen({
     if (e.button !== 0 && e.pointerType === 'mouse') return
     if (interactionRef.current) return
 
+    endGestureRef.current?.()
     endGestureRef.current = beginLayoutGesture()
     const leadKey = resolveUnitLeadKey(rawKey)
     e.stopPropagation()
@@ -1417,6 +1432,7 @@ export default function FloorPlanScreen({
 
   const startRotateNode = (targetKey: SelectionKey) => (e: React.PointerEvent<HTMLDivElement>) => {
     if (!canEditLayout || pantauMode || isKeyLocked(targetKey)) return
+    endGestureRef.current?.()
     endGestureRef.current = beginLayoutGesture()
     e.stopPropagation()
     canvasRef.current?.setPointerCapture(e.pointerId)
@@ -1459,6 +1475,7 @@ export default function FloorPlanScreen({
   const startResizeNode =
     (targetKey: SelectionKey) => (dir: ResizeHandleDir | TableResizeDir, e: React.PointerEvent<HTMLDivElement>) => {
       if (!canEditLayout || pantauMode || isKeyLocked(targetKey)) return
+      endGestureRef.current?.()
       endGestureRef.current = beginLayoutGesture()
       e.stopPropagation()
       canvasRef.current?.setPointerCapture(e.pointerId)
@@ -1483,6 +1500,8 @@ export default function FloorPlanScreen({
     if (e.pointerType === 'touch' && !canvasLocked) {
       touchPointsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
       if (touchPointsRef.current.size === 2) {
+        endGestureRef.current?.()
+        endGestureRef.current = null
         interactionRef.current = null
         setMarquee(null)
         setGuides([])
@@ -1689,25 +1708,32 @@ export default function FloorPlanScreen({
   const commitGeometryMap = async (
     beforeSnapPromise: Promise<CanvasSnapshot>,
     map: Map<SelectionKey, LiveGeom>,
+    releaseGesture?: (() => void) | null,
   ) => {
-    const before = await beforeSnapPromise
-    await pushUndoSnapshot(before)
-    const tablesPatch: NonNullable<Parameters<typeof applyCanvasGeometryPatch>[0]['tables']> = []
-    const chairsPatch: NonNullable<Parameters<typeof applyCanvasGeometryPatch>[0]['chairs']> = []
-    const blocksPatch: NonNullable<Parameters<typeof applyCanvasGeometryPatch>[0]['blocks']> = []
+    try {
+      const before = await beforeSnapPromise
+      await pushUndoSnapshot(before)
+      const tablesPatch: NonNullable<Parameters<typeof applyCanvasGeometryPatch>[0]['tables']> = []
+      const chairsPatch: NonNullable<Parameters<typeof applyCanvasGeometryPatch>[0]['chairs']> = []
+      const blocksPatch: NonNullable<Parameters<typeof applyCanvasGeometryPatch>[0]['blocks']> = []
 
-    for (const [k, g] of map.entries()) {
-      const [kind, id] = k.split(':')
-      const item = { id, x: g.x, y: g.y, width: g.width, height: g.height, rotation: g.rotation }
-      if (kind === 'table') tablesPatch.push(item)
-      else if (kind === 'chair') chairsPatch.push(item)
-      else blocksPatch.push(item)
+      for (const [k, g] of map.entries()) {
+        const [kind, id] = k.split(':')
+        const item = { id, x: g.x, y: g.y, width: g.width, height: g.height, rotation: g.rotation }
+        if (kind === 'table') tablesPatch.push(item)
+        else if (kind === 'chair') chairsPatch.push(item)
+        else blocksPatch.push(item)
+      }
+      await applyCanvasGeometryPatch({ tables: tablesPatch, chairs: chairsPatch, blocks: blocksPatch })
+    } catch (err) {
+      flashCanvasFeedback(err instanceof Error ? err.message : 'Gagal menyimpan tata letak')
+    } finally {
+      releaseGesture?.()
     }
-    await applyCanvasGeometryPatch({ tables: tablesPatch, chairs: chairsPatch, blocks: blocksPatch })
   }
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    endGestureRef.current?.()
+    const releaseGesture = endGestureRef.current
     endGestureRef.current = null
     if (e.pointerType === 'touch') {
       touchPointsRef.current.delete(e.pointerId)
@@ -1715,7 +1741,10 @@ export default function FloorPlanScreen({
     }
 
     const sess = interactionRef.current
-    if (!sess || e.pointerId !== sess.pointerId) return
+    if (!sess || e.pointerId !== sess.pointerId) {
+      releaseGesture?.()
+      return
+    }
     interactionRef.current = null
     setGuides([])
 
@@ -1728,6 +1757,7 @@ export default function FloorPlanScreen({
     }
 
     if (sess.kind === 'pan') {
+      releaseGesture?.()
       if (!sess.moved) {
         // Ketukan di Pantau Acara: pilih objek di bawah jari (inspektur terbuka).
         // Ketukan di area kosong membersihkan pilihan.
@@ -1741,6 +1771,7 @@ export default function FloorPlanScreen({
     // bila jari tidak bergeser, ini sebenarnya ketukan untuk memilih. Event
     // `click` tidak dapat diandalkan karena kanvas memanggil setPointerCapture.
     if (sess.kind === 'move' && !sess.moved) {
+      releaseGesture?.()
       const tapped = resolveTapTarget(e.clientX, e.clientY)
       if (tapped) {
         // Ketukan memilih objek di bawah jari. Kursi milik meja dipetakan ke
@@ -1751,6 +1782,7 @@ export default function FloorPlanScreen({
     }
 
     if (sess.kind === 'marquee') {
+      releaseGesture?.()
       const w = clientToWorld(e.clientX, e.clientY)
       const minX = Math.min(sess.startWorldX, w.x)
       const maxX = Math.max(sess.startWorldX, w.x)
@@ -1794,19 +1826,25 @@ export default function FloorPlanScreen({
         }
         if (draggedLooseIds.length > 0) {
           void (async () => {
-            const before = await sess.beforeSnapPromise
-            await pushUndoSnapshot(before)
-            setLiveOverrides({})
-            await attachChairsToTable(draggedLooseIds, attachTid, true)
-            const tb = tables.find((t) => t.id === attachTid)
-            setSelectedKeys(new Set<SelectionKey>([`table:${attachTid}`]))
-            flashCanvasFeedback(`${draggedLooseIds.length} kursi dipasang ke ${tb?.name ?? 'meja'}`)
+            try {
+              const before = await sess.beforeSnapPromise
+              await pushUndoSnapshot(before)
+              setLiveOverrides({})
+              await attachChairsToTable(draggedLooseIds, attachTid, true)
+              const tb = tables.find((t) => t.id === attachTid)
+              setSelectedKeys(new Set<SelectionKey>([`table:${attachTid}`]))
+              flashCanvasFeedback(`${draggedLooseIds.length} kursi dipasang ke ${tb?.name ?? 'meja'}`)
+            } catch (err) {
+              flashCanvasFeedback(err instanceof Error ? err.message : 'Gagal memasang kursi ke meja')
+            } finally {
+              releaseGesture?.()
+            }
           })()
           return
         }
       }
 
-      void commitGeometryMap(sess.beforeSnapPromise, sess.latest)
+      void commitGeometryMap(sess.beforeSnapPromise, sess.latest, releaseGesture)
       return
     }
     setAttachHoverTableId(null)
@@ -1816,7 +1854,7 @@ export default function FloorPlanScreen({
       setTimeout(() => {
         suppressClickRef.current = false
       }, 60)
-      void commitGeometryMap(sess.beforeSnapPromise, sess.latest)
+      void commitGeometryMap(sess.beforeSnapPromise, sess.latest, releaseGesture)
       return
     }
 
@@ -1825,8 +1863,11 @@ export default function FloorPlanScreen({
       setTimeout(() => {
         suppressClickRef.current = false
       }, 60)
-      void commitGeometryMap(sess.beforeSnapPromise, new Map([[sess.targetKey, sess.cur]]))
+      void commitGeometryMap(sess.beforeSnapPromise, new Map([[sess.targetKey, sess.cur]]), releaseGesture)
+      return
     }
+
+    releaseGesture?.()
   }
 
   const getViewportWorldCenter = () => {
@@ -2572,14 +2613,14 @@ export default function FloorPlanScreen({
   /** Ubah status duduk tamu pada kursi terpilih, sekalian mengaktifkan pelacakan. */
   const onSetSeated = useCallback(
     (chairId: string, state: 'duduk' | 'sedang_pergi' | 'untracked') => {
-      void (async () => {
-        if (state !== 'untracked' && !seatedTrackingEnabled && eventId) {
-          await setSeatedTracking({ eventId, tenantId: '' }, true)
-        }
-        await markChairSeated(chairId, state)
-      })()
+      if (state !== 'untracked' && !seatedTrackingEnabled && eventId) {
+        void setSeatedTracking({ eventId, tenantId: '' }, true)
+      }
+      void markChairSeated(chairId, state).then((res) => {
+        if (!res.ok) flashCanvasFeedback(res.message)
+      })
     },
-    [seatedTrackingEnabled, eventId],
+    [seatedTrackingEnabled, eventId, flashCanvasFeedback],
   )
 
   /** Tandai hadir dari Denah tanpa berpindah layar (aksi satu ketukan di HUD). */
@@ -2999,7 +3040,7 @@ export default function FloorPlanScreen({
                 type="button"
                 onClick={async () => {
                   setSheetOpen(null)
-                  if (!seatedTrackingEnabled && eventId) await setSeatedTracking({ eventId, tenantId: '' }, true)
+                  if (!seatedTrackingEnabled && eventId) void setSeatedTracking({ eventId, tenantId: '' }, true)
                   await markAllArrivedGuestsSeated({ chairs: allChairs, guests, tables: allTables }, stats.arrivedByGuest)
                   flashCanvasFeedback('Semua tamu hadir ditandai sudah duduk')
                 }}
@@ -3504,15 +3545,11 @@ export default function FloorPlanScreen({
           onStartMoveGuestMode={(mode) => setMovingGuest(mode)}
           onStartSeatDrag={startSeatDrag}
           onPushUndo={() => pushUndoSnapshot()}
-          onQuickCheckIn={onQuickCheckIn}
-          onSetSeated={(chairId, state) => {
-            void (async () => {
-              if (state !== 'untracked' && !seatedTrackingEnabled && eventId) {
-                await setSeatedTracking({ eventId, tenantId: '' }, true)
-              }
-              await markChairSeated(chairId, state)
-            })()
+          onEnableSeatedTracking={async () => {
+            if (eventId) await setSeatedTracking({ eventId, tenantId: '' }, true)
           }}
+          onQuickCheckIn={onQuickCheckIn}
+          onSetSeated={onSetSeated}
           onRenameTable={async (tb, nextName) => {
             if (!nextName.trim()) return
             await saveTable({ name: nextName, capacity: tb.capacity }, tb.id)

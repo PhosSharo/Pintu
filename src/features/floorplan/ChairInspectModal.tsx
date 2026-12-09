@@ -218,11 +218,13 @@ export default function ChairInspectModal({
                     value={chair.seatedState}
                     onChange={async (e) => {
                       const next = e.target.value as SeatedState
-                      await markChairSeated(chair.id, next)
+                      const res = await markChairSeated(chair.id, next)
                       toast(
-                        `Kursi ${chair.label}: ${
-                          next === 'duduk' ? 'Sedang Duduk' : next === 'sedang_pergi' ? 'Sedang Pergi' : 'Belum Dilacak'
-                        }`,
+                        res.ok
+                          ? `Kursi ${chair.label}: ${
+                              next === 'duduk' ? 'Sedang Duduk' : next === 'sedang_pergi' ? 'Sedang Pergi' : 'Belum Dilacak'
+                            }`
+                          : res.message,
                       )
                     }}
                     className="field font-semibold"
@@ -255,8 +257,8 @@ export default function ChairInspectModal({
                       type="button"
                       className="btn-soft"
                       onClick={async () => {
-                        await setGuestAttendance(guest.id, 'belum_hadir')
-                        toast(`${fullName(guest)} dipulihkan ke Belum Hadir`)
+                        const res = await setGuestAttendance(guest.id, 'belum_hadir')
+                        toast(res.ok ? `${fullName(guest)} dipulihkan ke Belum Hadir` : res.message)
                         onClose()
                       }}
                     >
@@ -266,8 +268,8 @@ export default function ChairInspectModal({
                       type="button"
                       className="btn-soft"
                       onClick={async () => {
-                        await releaseChairSeat(chair.id)
-                        toast(`Kursi ${chair.label} dikosongkan`)
+                        const res = await releaseChairSeat(chair.id)
+                        toast(res.ok ? `Kursi ${chair.label} dikosongkan` : res.message)
                         onClose()
                       }}
                     >
@@ -282,8 +284,8 @@ export default function ChairInspectModal({
                       type="button"
                       className="btn-primary"
                       onClick={async () => {
-                        await checkIn({ guests: allGuestsData, arrivals: allArrivals }, guest.id, guest.peopleInvited)
-                        toast(`${fullName(guest)} ditandai hadir`)
+                        const res = await checkIn({ guests: allGuestsData, arrivals: allArrivals }, guest.id, guest.peopleInvited)
+                        toast(res.ok ? res.message : res.message)
                         onClose()
                       }}
                     >
@@ -297,8 +299,8 @@ export default function ChairInspectModal({
                     type="button"
                     className="btn-absent"
                     onClick={async () => {
-                      await setGuestAttendance(guest.id, 'tidak_hadir')
-                      toast(`${fullName(guest)} ditandai Tidak Hadir (kursi merah)`)
+                      const res = await setGuestAttendance(guest.id, 'tidak_hadir')
+                      toast(res.ok ? `${fullName(guest)} ditandai Tidak Hadir (kursi merah)` : res.message)
                       onClose()
                     }}
                   >
@@ -308,8 +310,8 @@ export default function ChairInspectModal({
                     type="button"
                     className="btn-soft"
                     onClick={async () => {
-                      await releaseChairSeat(chair.id)
-                      toast(`Kursi ${chair.label} dilepas`)
+                      const res = await releaseChairSeat(chair.id)
+                      toast(res.ok ? `Kursi ${chair.label} dilepas` : res.message)
                       onClose()
                     }}
                   >
