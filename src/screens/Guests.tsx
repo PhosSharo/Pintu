@@ -41,7 +41,7 @@ import { useEventSnapshot } from '../data/hooks'
 import { updateEvent } from '../data/mutations'
 import { computeSeatedStats, computeStats, fullName, matchesQuery } from '../lib/guests'
 import { relativeTime } from '../lib/format'
-import { AttendanceBadge, CategoryBadge, MetaText, TierBadge } from '../components/badges'
+import { AttendanceBadge, CategoryBadge, TierBadge } from '../components/badges'
 import { SeatIcon } from '../icons'
 import {
   EmptyState,
@@ -531,7 +531,7 @@ export default function Guests({
                       showRoom={hasMultiRoom}
                       onJumpToSeat={onJumpToSeat}
                     />
-                    {g.note ? (
+                    {g.note && g.note.trim() !== 'Tamu walk-in' ? (
                       <p className="mt-0.5 max-w-full truncate text-xs text-mute" title={g.note}>
                         {g.note}
                       </p>
@@ -820,12 +820,9 @@ function TamuGuestStatusColumn({
         <AttendanceBadge status={status} arrived={arrived} invited={g.peopleInvited} />
       </div>
       {!isAbsent && (
-        <div className="flex items-center gap-2.5">
-          {g.isWalkIn && <MetaText className="font-normal text-mute/75">Walk-in</MetaText>}
-          <span className="text-xs font-semibold text-mute tabular-nums">
-            {arrived > 0 ? `${arrived}/${g.peopleInvited} hadir` : `${g.peopleInvited} orang`}
-          </span>
-        </div>
+        <span className="text-xs font-semibold text-mute tabular-nums">
+          {arrived > 0 ? `${arrived}/${g.peopleInvited} hadir` : `${g.peopleInvited} orang`}
+        </span>
       )}
     </div>
   )
@@ -837,7 +834,7 @@ const GUEST_SEATED_OPTS: { id: SeatedState; label: string }[] = [
   { id: 'sedang_pergi', label: 'Pergi' },
 ]
 
-/** Dropdown status duduk ringkas, selaras dengan pil "X orang". */
+/** Dropdown status duduk — ukuran selaras dengan pil kehadiran (Hadir / Belum Hadir). */
 function GuestSeatedDropdown({
   state,
   onChange,
@@ -910,10 +907,10 @@ function GuestSeatedDropdown({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={toggleOpen}
-        className={`inline-flex max-w-[7.5rem] select-none items-center gap-0.5 rounded-full px-2.5 py-0.5 text-xs font-bold transition-colors ${triggerTone}`}
+        className={`inline-flex max-w-[11rem] min-h-[30px] select-none items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold transition-colors ${triggerTone}`}
       >
         <span className="truncate">{current.label}</span>
-        <ChevronDown size={12} className={`shrink-0 opacity-70 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
+        <ChevronDown size={13} className={`shrink-0 opacity-70 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
       </button>
       {menuPos &&
         typeof document !== 'undefined' &&
