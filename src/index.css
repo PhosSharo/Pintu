@@ -216,7 +216,7 @@
   /* Daftar panjang: browser melewati render baris di luar layar */
   .cv-row {
     content-visibility: auto;
-    contain-intrinsic-size: auto 68px;
+    contain-intrinsic-size: auto 60px;
   }
   /* Bilah kaca untuk chrome di atas kanvas bergulir (header, dock melayang). */
   .chrome-glass {

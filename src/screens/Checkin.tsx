@@ -357,18 +357,21 @@ export default function Checkin({
     )
   }
 
-  const statsCard = (
-    <CheckinStats pct={pct} stats={stats} className="card grid shrink-0 grid-cols-2 gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-4" />
-  )
-
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="shrink-0 md:landscape:hidden">{statsCard}</div>
+    <div className="flex h-full min-h-0 flex-col gap-2 max-md:gap-2 md:landscape:gap-3">
+      <div className="shrink-0 md:landscape:hidden">
+        <CheckinStats
+          pct={pct}
+          stats={stats}
+          compact
+          className="card grid shrink-0 grid-cols-2 gap-x-3 gap-y-1.5 px-3 py-2 sm:grid-cols-4"
+        />
+      </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto pr-0.5 md:landscape:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] md:landscape:overflow-hidden md:landscape:pr-0 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:overflow-hidden lg:pr-0">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden max-md:gap-2 md:landscape:grid md:landscape:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] md:landscape:gap-3 md:landscape:overflow-hidden lg:grid lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:overflow-hidden">
           {/* Kiri: pencarian, walk-in, dan daftar tamu */}
           <section
-            className="card flex shrink-0 flex-col gap-2 overflow-hidden p-3 max-md:gap-2 md:landscape:min-h-0 md:landscape:shrink md:landscape:overflow-visible md:landscape:gap-2.5 md:landscape:p-3.5 lg:min-h-0 lg:shrink lg:overflow-visible lg:max-h-none"
+            className="card flex max-md:shrink-0 flex-col gap-1.5 overflow-hidden p-2.5 max-md:gap-1.5 md:landscape:min-h-0 md:landscape:shrink md:landscape:gap-2.5 md:landscape:overflow-visible md:landscape:p-3.5 lg:min-h-0 lg:shrink lg:max-h-none lg:overflow-visible"
             aria-label="Cari tamu"
           >
               <div className="flex min-w-0 items-center gap-2">
@@ -393,7 +396,7 @@ export default function Checkin({
                   type="button"
                   onClick={() => setFiltersOpen((o) => !o)}
                   aria-expanded={filtersOpen}
-                  className={`btn-soft !min-h-[42px] shrink-0 !px-2.5 text-sm md:landscape:!min-h-[46px] md:landscape:!px-3 ${filtersActive ? '!border-primary-solid/50 !bg-primary-bg !text-primary-text' : ''}`}
+                  className={`btn-soft !min-h-[38px] shrink-0 !px-2 text-sm max-md:!text-xs md:landscape:!min-h-[46px] md:landscape:!px-3 md:landscape:!text-sm ${filtersActive ? '!border-primary-solid/50 !bg-primary-bg !text-primary-text' : ''}`}
                   title="Filter kategori dan status"
                 >
                   {filtersOpen ? <ChevronUp size={18} aria-hidden /> : <ChevronDown size={18} aria-hidden />}
@@ -402,7 +405,7 @@ export default function Checkin({
                 {canCheckIn && (
                   <button
                     type="button"
-                    className="btn-tint !min-h-[42px] shrink-0 !px-2.5 text-sm md:landscape:!min-h-[46px] md:landscape:!px-3"
+                    className="btn-tint !min-h-[38px] shrink-0 !px-2 text-sm max-md:!text-xs md:landscape:!min-h-[46px] md:landscape:!px-3 md:landscape:!text-sm"
                     onClick={() => setWalkIn(query.trim())}
                     title="Tamu walk-in"
                   >
@@ -461,7 +464,7 @@ export default function Checkin({
               )}
 
               <div
-                className="min-h-0 flex-1 space-y-1 overflow-y-auto pt-0.5 pr-2.5 [overscroll-behavior:contain] [scroll-padding-top:0.35rem] max-md:max-h-[12.5rem] max-md:flex-none max-md:overflow-y-scroll md:landscape:max-h-none md:landscape:pr-1.5"
+                className="min-h-0 flex-1 space-y-1 overflow-y-auto pt-0.5 pr-2.5 [overscroll-behavior:contain] [scroll-padding-top:0.35rem] max-md:max-h-[8.75rem] max-md:flex-none max-md:overflow-y-auto md:landscape:max-h-none md:landscape:pr-1.5"
                 onClick={(e) => {
                   if ((e.target as HTMLElement).closest('[data-guest-card]')) return
                   clearGuestSelection()
@@ -489,7 +492,7 @@ export default function Checkin({
                         setSelectedId(g.id)
                       }}
                       aria-pressed={active}
-                      className={`cv-row flex min-h-[64px] w-full items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-[transform,background-color,border-color,box-shadow] duration-150 active:scale-[0.99] max-md:h-16 max-md:min-h-16 max-md:max-h-16 max-md:py-1.5 md:landscape:h-auto md:landscape:min-h-[72px] md:landscape:max-h-none md:landscape:gap-2.5 md:landscape:px-3 md:landscape:py-2.5 ${
+                      className={`cv-row flex min-h-[64px] w-full items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-[transform,background-color,border-color,box-shadow] duration-150 active:scale-[0.99] max-md:h-14 max-md:min-h-14 max-md:max-h-14 max-md:gap-1.5 max-md:px-2 max-md:py-1 md:landscape:h-auto md:landscape:min-h-[72px] md:landscape:max-h-none md:landscape:gap-2.5 md:landscape:px-3 md:landscape:py-2.5 ${
                         active
                           ? 'border-primary-solid bg-subtle shadow-[inset_0_0_0_2px_var(--color-primary-solid)]'
                           : isAbsent
@@ -500,15 +503,15 @@ export default function Checkin({
                       <div className="min-w-0 flex-1 max-md:overflow-hidden">
                         <p
                           className="min-w-0 truncate text-[15px] font-semibold leading-snug md:landscape:text-base"
-                          title={`${fullName(g)}${g.tier ? ` · ${g.tier}` : ''}`}
+                          title={`${fullName(g)}${g.category ? ` · ${g.category}` : ''}`}
                         >
                           <span className="align-middle">{fullName(g)}</span>
-                          {g.tier ? (
-                            <TierBadge
+                          {g.category ? (
+                            <CategoryBadge
                               className="ml-2 shrink-0 align-middle !inline-flex"
-                              name={g.tier}
-                              color={g.tierColor}
-                              priority={g.tierIsPriority}
+                              name={g.category}
+                              color={g.categoryColor}
+                              vip={Boolean(g.isVip && !g.tierIsPriority)}
                             />
                           ) : null}
                         </p>
@@ -564,7 +567,7 @@ export default function Checkin({
               </div>
             </section>
 
-          <div className="flex min-h-0 flex-col gap-3">
+          <div className="flex min-h-0 flex-1 flex-col gap-2 max-md:min-h-0 max-md:overflow-hidden md:landscape:gap-3">
             <div className="hidden shrink-0 md:landscape:block">
               <CheckinStats
                 pct={pct}
@@ -575,10 +578,10 @@ export default function Checkin({
 
             {/* Rincian tamu / walk-in + check-in terbaru */}
             <section
-              className="card flex min-h-[20rem] flex-1 flex-col overflow-hidden md:landscape:min-h-0 lg:min-h-0"
+              className="card flex min-h-0 flex-1 flex-col overflow-hidden max-md:min-h-0 md:landscape:min-h-0 lg:min-h-0"
               aria-label="Panel check-in"
             >
-              <div className="min-h-0 flex-1 overflow-y-auto p-4 [overscroll-behavior:contain]">
+              <div className="min-h-0 flex-1 overflow-y-auto p-3 [overscroll-behavior:contain] max-md:p-2.5 md:landscape:p-4">
                 {walkIn !== null && eventId ? (
                   <WalkInForm
                     key={walkIn}
@@ -651,19 +654,21 @@ export default function Checkin({
                     }}
                   />
                 ) : (
-                  <div className="flex h-full flex-col items-center justify-center gap-2.5 px-6 text-center">
-                    <Users size={40} strokeWidth={1.5} className="text-mute" aria-hidden />
-                    <p className="font-display text-xl font-semibold text-ink">Siap menyambut tamu</p>
-                    <p className="max-w-xs text-sm text-mute">
-                      Ketik nama tamu di kiri. Bila hanya satu yang cocok, rinciannya langsung tampil di sini dan tombol
-                      Tandai Hadir siap ditekan.
+                  <div className="flex h-full min-h-0 flex-col items-center justify-center gap-2 px-4 py-2 text-center max-md:gap-1.5 max-md:px-3 md:landscape:gap-2.5 md:landscape:px-6">
+                    <Users size={32} strokeWidth={1.5} className="text-mute max-md:h-7 max-md:w-7 md:landscape:h-10 md:landscape:w-10" aria-hidden />
+                    <p className="font-display text-lg font-semibold text-ink max-md:text-base md:landscape:text-xl">
+                      Siap menyambut tamu
+                    </p>
+                    <p className="max-w-xs text-sm text-mute max-md:text-xs max-md:leading-snug md:landscape:text-sm">
+                      Ketik nama tamu di atas. Bila hanya satu yang cocok, rinciannya tampil di sini dan tombol Tandai
+                      Hadir siap ditekan.
                     </p>
                   </div>
                 )}
               </div>
 
               {/* Bilah status tenang: pembaruan terbaru + batalkan. */}
-              <div className="flex shrink-0 items-center gap-3 border-t border-line bg-subtle px-4 py-2.5">
+              <div className="flex shrink-0 items-center gap-2 border-t border-line bg-subtle px-3 py-2 max-md:gap-2 max-md:px-2.5 max-md:py-2 md:landscape:gap-3 md:landscape:px-4 md:landscape:py-2.5">
                 <History size={18} className="shrink-0 text-mute" aria-hidden />
                 <div className="min-w-0 flex-1">
                   {inlineFeedback ? (
@@ -722,21 +727,26 @@ type CheckinStatsData = ReturnType<typeof computeStats>
 function CheckinStats({
   stats,
   pct,
+  compact = false,
   className = '',
 }: {
   stats: CheckinStatsData
   pct: number
+  compact?: boolean
   className?: string
 }) {
+  const numClass = compact ? 'font-display text-xl font-semibold leading-tight tabular-nums' : 'font-display text-2xl font-semibold leading-tight tabular-nums'
+  const subClass = compact ? 'ml-1 text-xs font-medium text-mute' : 'ml-1 text-sm font-medium text-mute'
+  const labelClass = compact ? 'text-[10px] font-semibold text-mute' : 'text-[11px] font-semibold text-mute'
   return (
     <div className={className}>
       <div className="min-w-0">
-        <p className="text-[11px] font-semibold text-mute">Total hadir</p>
-        <p className="font-display text-2xl font-semibold leading-tight tabular-nums">
+        <p className={labelClass}>Total hadir</p>
+        <p className={numClass}>
           {stats.totalArrived}
-          <span className="ml-1 text-sm font-medium text-mute">/ {stats.totalInvited} orang</span>
+          <span className={subClass}>/ {stats.totalInvited} orang</span>
         </p>
-        <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-subtle" aria-hidden>
+        <div className={`${compact ? 'mt-1 h-0.5' : 'mt-1.5 h-1'} overflow-hidden rounded-full bg-subtle`} aria-hidden>
           <div
             className="h-full origin-left rounded-full bg-primary-solid transition-transform duration-300"
             style={{ transform: `scaleX(${pct})` }}
@@ -744,24 +754,24 @@ function CheckinStats({
         </div>
       </div>
       <div className="min-w-0">
-        <p className="text-[11px] font-semibold text-mute">Undangan hadir</p>
-        <p className="font-display text-2xl font-semibold leading-tight tabular-nums">
+        <p className={labelClass}>Undangan hadir</p>
+        <p className={numClass}>
           {stats.invitedGuestsArrived}
-          <span className="ml-1 text-sm font-medium text-mute">/ {stats.invitedGuests} undangan</span>
+          <span className={subClass}>/ {stats.invitedGuests} undangan</span>
         </p>
       </div>
       <div className="min-w-0">
-        <p className="text-[11px] font-semibold text-mute">Walk-in</p>
-        <p className="font-display text-2xl font-semibold leading-tight tabular-nums">
+        <p className={labelClass}>Walk-in</p>
+        <p className={numClass}>
           {stats.walkInPeople}
-          <span className="ml-1 text-sm font-medium text-mute">orang</span>
+          <span className={subClass}>orang</span>
         </p>
       </div>
       <div className="min-w-0">
-        <p className="text-[11px] font-semibold text-mute">Tidak hadir</p>
-        <p className="font-display text-2xl font-semibold leading-tight tabular-nums text-absent-text">
+        <p className={labelClass}>Tidak hadir</p>
+        <p className={`${numClass} text-absent-text`}>
           {stats.tidakHadirGuests}
-          <span className="ml-1 text-sm font-medium text-mute">({stats.tidakHadirPeople} org)</span>
+          <span className={subClass}>({stats.tidakHadirPeople} org)</span>
         </p>
       </div>
     </div>
@@ -832,13 +842,9 @@ function CheckinGuestMeta({
 }) {
   return (
     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-      {g.category && (
-        <CategoryBadge
-          name={g.category}
-          color={g.categoryColor}
-          vip={Boolean(g.isVip && !g.tierIsPriority)}
-        />
-      )}
+      {g.tier ? (
+        <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
+      ) : null}
       <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
         {tableName ? (
           <TableBadge name={tableName} />
@@ -950,11 +956,22 @@ function GuestPanel({
   const complete = !isAbsent && arrived > 0 && remaining <= 0
 
   return (
-    <div className="space-y-3.5">
-      <div className="flex items-start justify-between gap-3">
+    <div className="space-y-3.5 max-md:space-y-2 md:landscape:space-y-3.5">
+      <div className="flex items-start justify-between gap-2 max-md:gap-2 md:landscape:gap-3">
         <div className="min-w-0">
-          <h2 className="font-display text-2xl font-semibold leading-tight [overflow-wrap:anywhere]">
-            {fullName(guest)}
+          <h2
+            className="font-display text-xl font-semibold leading-tight [overflow-wrap:anywhere] max-md:text-lg md:landscape:text-2xl"
+            title={`${fullName(guest)}${guest.category ? ` · ${guest.category}` : ''}`}
+          >
+            <span className="align-middle">{fullName(guest)}</span>
+            {guest.category ? (
+              <CategoryBadge
+                className="ml-2 shrink-0 align-middle !inline-flex"
+                name={guest.category}
+                color={guest.categoryColor}
+                vip={Boolean(guest.isVip && !guest.tierIsPriority)}
+              />
+            ) : null}
           </h2>
           <CheckinGuestMeta
             g={guest}
@@ -986,11 +1003,14 @@ function GuestPanel({
       {/* Informasi meja/kursi: baca-saja untuk Meja Registrasi agar dapat mengarahkan tamu. */}
       {canManageSeating ? (
         tableName || looseLabels.length > 0 ? (
-          <div className={`rounded-2xl px-5 py-4 text-center text-white ${isAbsent ? 'bg-absent-solid' : 'bg-primary-text'}`}>
-            <p className="flex items-center justify-center gap-2 text-xs font-semibold opacity-90">
-              <SeatIcon size={16} /> {isAbsent ? 'Kursi dipertahankan (tidak hadir)' : 'Antar ke tempat duduk'}
+          <div
+            className={`rounded-2xl px-4 py-3 text-center text-white max-md:rounded-xl max-md:px-3 max-md:py-2.5 md:landscape:px-5 md:landscape:py-4 ${isAbsent ? 'bg-absent-solid' : 'bg-primary-text'}`}
+          >
+            <p className="flex items-center justify-center gap-2 text-[11px] font-semibold opacity-90 max-md:text-[10px] md:landscape:text-xs">
+              <SeatIcon size={14} className="max-md:h-3.5 max-md:w-3.5" />{' '}
+              {isAbsent ? 'Kursi dipertahankan (tidak hadir)' : 'Antar ke tempat duduk'}
             </p>
-            <p className="font-display text-[clamp(1.9rem,3.6vw,3rem)] font-bold leading-none tracking-tight [overflow-wrap:anywhere]">
+            <p className="font-display text-[clamp(1.35rem,5vw,3rem)] font-bold leading-none tracking-tight [overflow-wrap:anywhere] max-md:text-2xl md:landscape:text-[clamp(1.9rem,3.6vw,3rem)]">
               {tableName ?? looseLabels.join(', ')}
             </p>
             {showRoom && roomLabel ? (
@@ -998,8 +1018,8 @@ function GuestPanel({
             ) : null}
           </div>
         ) : (
-          <div className="rounded-2xl border-2 border-warn-text bg-warn-bg px-5 py-4 text-center text-warn-text">
-            <p className="font-display text-2xl font-bold leading-none">Belum ada kursi</p>
+          <div className="rounded-2xl border-2 border-warn-text bg-warn-bg px-3 py-2.5 text-center text-warn-text max-md:rounded-xl max-md:px-3 max-md:py-2 md:landscape:px-5 md:landscape:py-4">
+            <p className="font-display text-lg font-bold leading-none max-md:text-base md:landscape:text-2xl">Belum ada kursi</p>
             {(tableSelectOptions.length > 0 || looseSeatOptions.length > 0) && (
               <div className="mx-auto mt-2.5 max-w-sm space-y-2.5 text-left text-ink">
                 {tableSelectOptions.length > 0 && (
@@ -1114,11 +1134,11 @@ function GuestPanel({
                   )}
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2 max-md:gap-2 md:landscape:gap-3">
                   <Stepper big min={0} value={count} onChange={setCount} label="Jumlah orang hadir" />
                   <button
                     type="button"
-                    className={`min-h-[64px] flex-1 !text-lg ${
+                    className={`min-h-[52px] flex-1 !text-base max-md:min-h-[48px] max-md:!text-sm md:landscape:min-h-[64px] md:landscape:!text-lg ${
                       count < 1
                         ? 'btn border border-line bg-[#E6E1DB] text-mute disabled:!opacity-80'
                         : 'btn-primary'
@@ -1126,7 +1146,8 @@ function GuestPanel({
                     onClick={onCheckIn}
                     disabled={disabled || count < 1}
                   >
-                    <CheckCircle2 size={24} aria-hidden /> {complete ? 'Tambah hadir' : 'Tandai hadir'} ({count})
+                    <CheckCircle2 size={20} className="max-md:h-[18px] max-md:w-[18px] md:landscape:h-6 md:landscape:w-6" aria-hidden />{' '}
+                    {complete ? 'Tambah hadir' : 'Tandai hadir'} ({count})
                   </button>
                 </div>
               </div>
@@ -1136,8 +1157,8 @@ function GuestPanel({
       )}
 
       {history.length > 0 && (
-        <div>
-          <h3 className="mb-1.5 text-sm font-semibold">Riwayat kedatangan</h3>
+        <div className="max-md:pt-0">
+          <h3 className="mb-1 text-xs font-semibold max-md:mb-1 md:landscape:mb-1.5 md:landscape:text-sm">Riwayat kedatangan</h3>
           <ul className="space-y-1.5">
             {history.map((h) => (
               <li

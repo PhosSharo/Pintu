@@ -349,9 +349,9 @@ function AppShell() {
             <header className="no-print shrink-0 border-b border-line bg-surface px-3 pb-2.5 pt-[max(0.5rem,env(safe-area-inset-top))] md:landscape:hidden lg:hidden">
               <div className="flex items-start gap-2.5">
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-[11px] font-semibold text-mute">Acara aktif</p>
-                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <p className="shrink-0 text-[11px] font-semibold text-mute">Acara aktif</p>
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                       {event?.date ? (
                         <span className="inline-flex items-center rounded-full bg-subtle px-2.5 py-1 text-[11px] font-semibold text-ink">
                           {formatDateShort(event.date)}
