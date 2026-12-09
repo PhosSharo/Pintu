@@ -308,7 +308,7 @@ export default function Checkin({
   const hasAnyData = guests.length > 0 || tables.length > 0
 
   const categoryFilters = useMemo(
-    () => [{ id: ALL, label: 'Semua' }, ...categories.map((c) => ({ id: c.id, label: c.name }))],
+    () => [{ id: ALL, label: 'Semua Kategori' }, ...categories.map((c) => ({ id: c.id, label: c.name }))],
     [categories],
   )
 
