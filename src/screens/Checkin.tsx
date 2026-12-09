@@ -41,7 +41,9 @@ import {
   useRooms,
   useTables,
   useTiers,
+  type Chair,
   type Guest,
+  type SeatTable,
 } from '../data/repository'
 import { createWalkIn, seatGuestAtLooseChairs, seatGuestAtTable, seatGuestOnChair } from '../data/actions'
 import { getChairFreeSlotCount } from '../data/geometry'
@@ -75,6 +77,7 @@ export default function Checkin({
   const guests = useGuests()
   const tables = useTables()
   const chairs = useChairs()
+  const rooms = useRooms()
   const blocks = useFloorBlocks()
   const arrivals = useArrivals()
   const categories = useCategories()
@@ -121,8 +124,29 @@ export default function Checkin({
 
   const stats = useMemo(() => computeStats(guests, arrivals), [guests, arrivals])
   const loads = useMemo(() => computeTableLoads(tables, guests), [tables, guests])
+  const hasMultiRoom = rooms.length > 1
+  const firstRoomId = rooms[0]?.id ?? ''
+  const roomNameById = useMemo(() => new Map(rooms.map((r) => [r.id, r.name])), [rooms])
+  const tableById = useMemo(() => new Map(tables.map((t) => [t.id, t])), [tables])
   const tableName = useMemo(() => new Map(tables.map((t) => [t.id, t.name])), [tables])
-  const chairLabel = useMemo(() => new Map(chairs.map((c) => [c.id, c.label])), [chairs])
+  const chairById = useMemo(() => new Map(chairs.map((c) => [c.id, c])), [chairs])
+
+  const looseSeatOptions = useMemo(
+    () =>
+      chairs
+        .filter((c) => !c.tableId && getChairFreeSlotCount(c) > 0)
+        .map((c) => {
+          const room =
+            hasMultiRoom && c.roomId ? (roomNameById.get(c.roomId) ?? roomNameById.get(firstRoomId)) : undefined
+          return {
+            value: c.id,
+            label: c.label,
+            badge: room || undefined,
+          }
+        })
+        .sort((a, b) => a.label.localeCompare(b.label, 'id')),
+    [chairs, hasMultiRoom, roomNameById, firstRoomId],
+  )
   const areaById = useMemo(
     () => new Map(blocks.filter((b) => b.elementType === 'area').map((b) => [b.id, b])),
     [blocks],
@@ -444,6 +468,8 @@ export default function Checkin({
                   const a = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
                   const active = g.id === selected?.id && walkIn === null
                   const tb = g.tableId ? tableName.get(g.tableId) : undefined
+                  const looseLabels = guestLooseChairLabels(g, chairById)
+                  const roomLbl = guestRoomLabel(g, hasMultiRoom, tableById, chairById, roomNameById, firstRoomId)
                   return (
                     <button
                       key={g.id}
@@ -479,7 +505,13 @@ export default function Checkin({
                             priority={g.tierIsPriority}
                           />
                         </div>
-                        <CheckinGuestMeta g={g} tableName={tb} />
+                        <CheckinGuestMeta
+                          g={g}
+                          tableName={tb}
+                          looseLabels={looseLabels}
+                          roomLabel={roomLbl}
+                          showRoom={hasMultiRoom}
+                        />
                       </div>
                       <CheckinStatusColumn
                         g={g}
@@ -557,12 +589,22 @@ export default function Checkin({
                   <GuestPanel
                     guest={selected}
                     tableName={selected.tableId ? tableName.get(selected.tableId) : undefined}
-                    chairNames={selected.chairIds.map((cid) => chairLabel.get(cid) ?? cid)}
+                    looseLabels={guestLooseChairLabels(selected, chairById)}
+                    roomLabel={guestRoomLabel(
+                      selected,
+                      hasMultiRoom,
+                      tableById,
+                      chairById,
+                      roomNameById,
+                      firstRoomId,
+                    )}
+                    showRoom={hasMultiRoom}
                     areaLabel={selected.areaId ? areaById.get(selected.areaId)?.label : undefined}
                     arrived={selectedArrived}
                     count={count}
                     setCount={setCount}
                     loads={loads}
+                    looseSeatOptions={looseSeatOptions}
                     canManageSeating={canManageSeating}
                     canMarkTidakHadir={canMarkTidakHadir}
                     canCheckIn={canCheckIn}
@@ -578,6 +620,14 @@ export default function Checkin({
                     }}
                     onAssign={async (tableId) => {
                       const res = await seatGuestAtTable({ chairs, guests, tables }, selected.id, tableId)
+                      flashInline(res.message)
+                    }}
+                    onAssignLooseChair={async (chairId) => {
+                      const res = await seatGuestOnChair({ chairs, guests, tables }, selected.id, chairId)
+                      flashInline(res.message)
+                    }}
+                    onAssignLooseAuto={async () => {
+                      const res = await seatGuestAtLooseChairs({ chairs, guests, tables }, selected.id)
                       flashInline(res.message)
                     }}
                     onMarkTidakHadir={async () => {
@@ -711,11 +761,53 @@ function CheckinStats({
   )
 }
 
-function CheckinGuestMeta({ g, tableName }: { g: Guest; tableName?: string }) {
-  const hasMeta = Boolean(g.category || tableName || (!g.tableId && g.chairIds.length > 0))
-  if (!hasMeta) return null
+function guestLooseChairLabels(g: Guest, chairById: Map<string, Chair>): string[] {
+  if (g.tableId) return []
+  return g.chairIds
+    .map((cid) => chairById.get(cid))
+    .filter((ch): ch is Chair => Boolean(ch && !ch.tableId))
+    .map((ch) => ch.label)
+}
+
+function guestRoomLabel(
+  g: Guest,
+  hasMultiRoom: boolean,
+  tableById: Map<string, SeatTable>,
+  chairById: Map<string, Chair>,
+  roomNameById: Map<string, string>,
+  firstRoomId: string,
+): string | null {
+  if (!hasMultiRoom) return null
+  if (g.tableId) {
+    const tb = tableById.get(g.tableId)
+    const rid = tb?.roomId ?? firstRoomId
+    return roomNameById.get(rid) ?? null
+  }
+  for (const cid of g.chairIds) {
+    const ch = chairById.get(cid)
+    if (ch) {
+      const rid = ch.roomId ?? firstRoomId
+      return roomNameById.get(rid) ?? null
+    }
+  }
+  return null
+}
+
+function CheckinGuestMeta({
+  g,
+  tableName,
+  looseLabels,
+  roomLabel,
+  showRoom,
+}: {
+  g: Guest
+  tableName?: string
+  looseLabels: string[]
+  roomLabel: string | null
+  showRoom: boolean
+}) {
   return (
-    <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
       {g.category && (
         <CategoryBadge
           name={g.category}
@@ -723,12 +815,24 @@ function CheckinGuestMeta({ g, tableName }: { g: Guest; tableName?: string }) {
           vip={Boolean(g.isVip && !g.tierIsPriority)}
         />
       )}
-      {tableName && <TableBadge name={tableName} />}
-      {!g.tableId && g.chairIds.length > 0 && (
-        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-mute">
-          <SeatIcon size={13} /> Kursi lepas
-        </span>
-      )}
+      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+        {tableName ? (
+          <TableBadge name={tableName} />
+        ) : looseLabels.length > 0 ? (
+          <span className="inline-flex max-w-[12rem] shrink-0 items-center gap-1 whitespace-nowrap text-xs font-semibold text-ink">
+            <SeatIcon size={13} className="shrink-0 text-mute" aria-hidden />
+            <span className="truncate">{looseLabels.join(', ')}</span>
+          </span>
+        ) : (
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-semibold text-absent-text">
+            <SeatIcon size={13} className="shrink-0" aria-hidden />
+            Kosong
+          </span>
+        )}
+        {showRoom && roomLabel ? (
+          <span className="shrink-0 text-[11px] font-semibold text-mute">{roomLabel}</span>
+        ) : null}
+      </span>
     </div>
   )
 }
@@ -769,12 +873,15 @@ function CheckinStatusColumn({
 function GuestPanel({
   guest,
   tableName,
-  chairNames,
+  looseLabels,
+  roomLabel,
+  showRoom,
   areaLabel,
   arrived,
   count,
   setCount,
   loads,
+  looseSeatOptions,
   canManageSeating,
   canMarkTidakHadir,
   canCheckIn,
@@ -783,18 +890,23 @@ function GuestPanel({
   onCheckIn,
   onReset,
   onAssign,
+  onAssignLooseChair,
+  onAssignLooseAuto,
   onMarkTidakHadir,
   onRestoreTidakHadir,
   onUndo,
 }: {
   guest: Guest
   tableName?: string
-  chairNames: string[]
+  looseLabels: string[]
+  roomLabel: string | null
+  showRoom: boolean
   areaLabel?: string
   arrived: number
   count: number
   setCount: (n: number) => void
   loads: ReturnType<typeof computeTableLoads>
+  looseSeatOptions: { value: string; label: string; badge?: string }[]
   canManageSeating: boolean
   canMarkTidakHadir: boolean
   canCheckIn: boolean
@@ -803,6 +915,8 @@ function GuestPanel({
   onCheckIn: () => void
   onReset: () => void
   onAssign: (tableId: string) => void
+  onAssignLooseChair: (chairId: string) => void | Promise<void>
+  onAssignLooseAuto: () => void | Promise<void>
   onMarkTidakHadir: () => void
   onRestoreTidakHadir: () => void
   onUndo: (id: string) => void
@@ -818,7 +932,13 @@ function GuestPanel({
           <h2 className="font-display text-2xl font-semibold leading-tight [overflow-wrap:anywhere]">
             {fullName(guest)}
           </h2>
-          <CheckinGuestMeta g={guest} tableName={tableName} />
+          <CheckinGuestMeta
+            g={guest}
+            tableName={tableName}
+            looseLabels={looseLabels}
+            roomLabel={roomLabel}
+            showRoom={showRoom}
+          />
           {areaLabel && (
             <div className="mt-1.5">
               <span className="pill border border-line bg-canvas text-ink">
@@ -841,37 +961,62 @@ function GuestPanel({
 
       {/* Informasi meja/kursi: baca-saja untuk Meja Registrasi agar dapat mengarahkan tamu. */}
       {canManageSeating ? (
-        tableName || chairNames.length > 0 ? (
+        tableName || looseLabels.length > 0 ? (
           <div className={`rounded-2xl px-5 py-4 text-center text-white ${isAbsent ? 'bg-absent-solid' : 'bg-primary-text'}`}>
             <p className="flex items-center justify-center gap-2 text-xs font-semibold opacity-90">
               <SeatIcon size={16} /> {isAbsent ? 'Kursi dipertahankan (tidak hadir)' : 'Antar ke tempat duduk'}
             </p>
             <p className="font-display text-[clamp(1.9rem,3.6vw,3rem)] font-bold leading-none tracking-tight [overflow-wrap:anywhere]">
-              {tableName ?? 'Kursi lepas'}
+              {tableName ?? looseLabels.join(', ')}
             </p>
-            {!tableName && chairNames.length > 0 && (
-              <p className="mt-1.5 text-xs font-semibold opacity-90">Kursi: {chairNames.join(', ')}</p>
-            )}
+            {showRoom && roomLabel ? (
+              <p className="mt-1.5 text-xs font-semibold opacity-90">{roomLabel}</p>
+            ) : null}
           </div>
         ) : (
           <div className="rounded-2xl border-2 border-warn-text bg-warn-bg px-5 py-4 text-center text-warn-text">
             <p className="font-display text-2xl font-bold leading-none">Belum ada kursi</p>
-            {loads.length > 0 && (
-              <div className="mx-auto mt-2.5 max-w-sm text-ink">
-                <span className="mb-1.5 block text-xs font-semibold text-warn-text">Tentukan meja sekarang</span>
-                <SelectDropdown
-                  ariaLabel="Tentukan meja sekarang"
-                  value=""
-                  placeholder="Pilih meja…"
-                  onChange={(next) => {
-                    if (next) onAssign(next)
-                  }}
-                  options={loads.map((l) => ({
-                    value: l.table.id,
-                    label: l.table.name,
-                    badge: l.remaining >= 0 ? `sisa ${l.remaining}` : `+${-l.remaining}`,
-                  }))}
-                />
+            {(loads.length > 0 || looseSeatOptions.length > 0) && (
+              <div className="mx-auto mt-2.5 max-w-sm space-y-2.5 text-left text-ink">
+                {loads.length > 0 && (
+                  <div>
+                    <span className="mb-1.5 block text-xs font-semibold text-warn-text">Meja</span>
+                    <SelectDropdown
+                      ariaLabel="Tentukan meja sekarang"
+                      value=""
+                      placeholder="Pilih meja…"
+                      onChange={(next) => {
+                        if (next) void onAssign(next)
+                      }}
+                      options={loads.map((l) => ({
+                        value: l.table.id,
+                        label: l.table.name,
+                        badge: l.remaining >= 0 ? `sisa ${l.remaining}` : `+${-l.remaining}`,
+                      }))}
+                    />
+                  </div>
+                )}
+                {looseSeatOptions.length > 0 && (
+                  <div>
+                    <span className="mb-1.5 block text-xs font-semibold text-warn-text">Kursi tanpa meja</span>
+                    <SelectDropdown
+                      ariaLabel="Pilih kursi tanpa meja"
+                      value=""
+                      placeholder="Pilih kursi bebas…"
+                      onChange={(next) => {
+                        if (next) void onAssignLooseChair(next)
+                      }}
+                      options={looseSeatOptions}
+                    />
+                    <button
+                      type="button"
+                      className="btn-soft mt-2 w-full !min-h-[44px] text-sm"
+                      onClick={() => void onAssignLooseAuto()}
+                    >
+                      Tempatkan otomatis di kursi bebas
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -881,12 +1026,16 @@ function GuestPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <p className="text-[11px] font-semibold text-mute">Arahkan tamu (baca saja)</p>
-              <p className="font-display text-xl font-bold text-ink">
-                {tableName ?? (chairNames.length > 0 ? 'Kursi khusus' : 'Dipandu usher')}
+              <p
+                className={`font-display text-xl font-bold ${
+                  tableName || looseLabels.length > 0 ? 'text-ink' : 'text-absent-text'
+                }`}
+              >
+                {tableName ?? (looseLabels.length > 0 ? looseLabels.join(', ') : 'Kosong')}
               </p>
-              {!tableName && chairNames.length > 0 && (
-                <p className="text-[11px] font-semibold text-mute">Kursi: {chairNames.join(', ')}</p>
-              )}
+              {showRoom && roomLabel ? (
+                <p className="text-[11px] font-semibold text-mute">{roomLabel}</p>
+              ) : null}
             </div>
             <div className="text-right">
               <span className="rounded-full bg-surface px-2.5 py-1 text-[11px] font-bold text-ink">
@@ -1018,6 +1167,8 @@ function WalkInForm({
   onDone: (name: string, people: number, undo: () => Promise<void>) => void
 }) {
   const tables = useTables()
+  const chairs = useChairs()
+  const rooms = useRooms()
   const guests = useGuests()
   const categories = useCategories()
   const tiers = useTiers()
@@ -1028,9 +1179,25 @@ function WalkInForm({
   const [tierId, setTierId] = useState(defaultTierId ?? '')
   const [people, setPeople] = useState(1)
   const [tableId, setTableId] = useState('')
+  const [looseChairId, setLooseChairId] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const loads = useMemo(() => computeTableLoads(tables, guests), [tables, guests])
+  const hasMultiRoom = rooms.length > 1
+  const firstRoomId = rooms[0]?.id ?? ''
+  const roomNameById = useMemo(() => new Map(rooms.map((r) => [r.id, r.name])), [rooms])
+  const looseSeatOptions = useMemo(
+    () =>
+      chairs
+        .filter((c) => !c.tableId && getChairFreeSlotCount(c) > 0)
+        .map((c) => {
+          const room =
+            hasMultiRoom && c.roomId ? (roomNameById.get(c.roomId) ?? roomNameById.get(firstRoomId)) : undefined
+          return { value: c.id, label: c.label, badge: room || undefined }
+        })
+        .sort((a, b) => a.label.localeCompare(b.label, 'id')),
+    [chairs, hasMultiRoom, roomNameById, firstRoomId],
+  )
 
   const submit = async () => {
     if (!name.trim() || busy) return
@@ -1046,14 +1213,23 @@ function WalkInForm({
       people,
       categoryId,
       tierId,
-      tableId: canManageSeating ? tableId || null : null,
+      tableId: canManageSeating && !looseChairId ? tableId || null : null,
     })
-    setBusy(false)
     if (!res.ok) {
+      setBusy(false)
       setError(res.message)
       return
     }
     const guestId = res.data.id
+    if (canManageSeating && looseChairId) {
+      const seat = await seatGuestOnChair({ chairs, guests, tables }, guestId, looseChairId)
+      if (!seat.ok) {
+        setBusy(false)
+        setError(seat.message)
+        return
+      }
+    }
+    setBusy(false)
     onDone(name.trim(), people, async () => {
       await deleteGuest(guestId)
     })
@@ -1142,21 +1318,40 @@ function WalkInForm({
       </div>
 
       {canManageSeating && (
-        <div>
-          <span className="label">Meja (opsional)</span>
-          <SelectDropdown
-            ariaLabel="Meja tamu walk-in"
-            value={tableId}
-            onChange={setTableId}
-            options={[
-              { value: '', label: 'Belum ada meja' },
-              ...loads.map((l) => ({
-                value: l.table.id,
-                label: l.table.name,
-                badge: l.remaining >= 0 ? `sisa ${l.remaining}` : `+${-l.remaining}`,
-              })),
-            ]}
-          />
+        <div className="space-y-3">
+          <div>
+            <span className="label">Meja (opsional)</span>
+            <SelectDropdown
+              ariaLabel="Meja tamu walk-in"
+              value={tableId}
+              onChange={(next) => {
+                setTableId(next)
+                if (next) setLooseChairId('')
+              }}
+              options={[
+                { value: '', label: 'Belum ada meja' },
+                ...loads.map((l) => ({
+                  value: l.table.id,
+                  label: l.table.name,
+                  badge: l.remaining >= 0 ? `sisa ${l.remaining}` : `+${-l.remaining}`,
+                })),
+              ]}
+            />
+          </div>
+          {looseSeatOptions.length > 0 && (
+            <div>
+              <span className="label">Kursi tanpa meja (opsional)</span>
+              <SelectDropdown
+                ariaLabel="Kursi bebas walk-in"
+                value={looseChairId}
+                onChange={(next) => {
+                  setLooseChairId(next)
+                  if (next) setTableId('')
+                }}
+                options={[{ value: '', label: '—' }, ...looseSeatOptions]}
+              />
+            </div>
+          )}
         </div>
       )}
 
