@@ -3008,16 +3008,16 @@ export default function FloorPlanScreen({
           type="button"
           onClick={toggleFullScreen}
           aria-pressed={isFullScreen}
-          aria-label={isFullScreen ? 'Keluar dari mode layar penuh' : 'Buka mode layar penuh'}
-          title={isFullScreen ? 'Keluar dari mode layar penuh' : 'Layar penuh tanpa navigasi'}
-          className={`ml-auto inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl border px-3.5 text-xs font-extrabold shadow-soft transition-colors active:scale-[0.98] ${
+          aria-label={isFullScreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}
+          title={isFullScreen ? 'Keluar Layar Penuh' : 'Layar penuh tanpa navigasi'}
+          className={
             isFullScreen
-              ? 'border-ink bg-ink text-white hover:opacity-90'
-              : 'border-ink/25 bg-surface text-ink hover:bg-subtle'
-          }`}
+              ? 'ml-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface/80 text-ink shadow-soft backdrop-blur-sm transition-colors hover:bg-surface active:scale-95'
+              : 'ml-auto inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-ink/25 bg-surface px-3 text-xs font-extrabold text-ink shadow-soft transition-colors hover:bg-subtle active:scale-[0.98]'
+          }
         >
-          {isFullScreen ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
-          <span>{isFullScreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}</span>
+          {isFullScreen ? <Minimize2 size={18} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
+          {!isFullScreen && <span>Layar Penuh</span>}
         </button>
       </div>
 

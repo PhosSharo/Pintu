@@ -324,7 +324,7 @@ function AppShell() {
 
   return (
     <>
-      <div className="print-shell app-shell-guarded h-dvh flex-col overflow-hidden print:flex lg:flex-row">
+      <div className="print-shell app-shell-guarded h-dvh flex-col overflow-hidden print:flex md:landscape:flex-row lg:flex-row">
         {!isFullScreen && (
           <EventRail
             eventName={eventName}
@@ -347,7 +347,7 @@ function AppShell() {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {/* Header potret: nama acara mendapat dua baris penuh, bukan dipotong. */}
           {!isFullScreen && (
-            <header className="no-print shrink-0 border-b border-line bg-surface px-3 pb-2.5 pt-[max(0.5rem,env(safe-area-inset-top))] lg:hidden">
+            <header className="no-print shrink-0 border-b border-line bg-surface px-3 pb-2.5 pt-[max(0.5rem,env(safe-area-inset-top))] md:landscape:hidden lg:hidden">
               <div className="flex items-start gap-2.5">
                 <div className="min-w-0 flex-1">
                   <p className="text-[11px] font-semibold text-mute">Acara aktif</p>
@@ -383,10 +383,11 @@ function AppShell() {
               <button
                 type="button"
                 onClick={exitFullScreen}
-                aria-label="Keluar dari layar penuh"
-                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-ink bg-ink px-3.5 text-xs font-extrabold text-white shadow-soft transition-opacity hover:opacity-90 active:scale-[0.98]"
+                aria-label="Keluar Layar Penuh"
+                title="Keluar Layar Penuh"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface/80 text-ink shadow-soft backdrop-blur-sm transition-colors hover:bg-surface active:scale-95"
               >
-                <Minimize2 size={16} aria-hidden /> Keluar Layar Penuh
+                <Minimize2 size={18} aria-hidden />
               </button>
             </div>
           )}

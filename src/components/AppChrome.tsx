@@ -213,8 +213,8 @@ export function EventRail({
   return (
     <aside
       aria-label="Navigasi utama"
-      className={`no-print hidden shrink-0 flex-col overflow-hidden border-r border-line bg-canvas transition-[width] duration-200 lg:flex ${
-        collapsed ? 'w-[80px]' : 'w-[272px]'
+      className={`no-print hidden shrink-0 flex-col overflow-hidden border-r border-line bg-canvas transition-[width] duration-200 md:landscape:flex lg:flex ${
+        collapsed ? 'w-[80px]' : 'md:landscape:w-[232px] lg:w-[272px]'
       }`}
       style={{ transitionTimingFunction: 'var(--ease-out)' }}
     >
@@ -412,7 +412,7 @@ export function BottomNav({
   return (
     <nav
       aria-label="Navigasi utama"
-      className="no-print chrome-glass flex shrink-0 items-stretch gap-0.5 overflow-x-auto border-t border-line px-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))] pt-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:hidden"
+      className="no-print chrome-glass flex shrink-0 items-stretch gap-0.5 overflow-x-auto border-t border-line px-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))] pt-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:landscape:hidden lg:hidden"
     >
       {tabs.map(({ id, label, Icon }) => {
         const isCurrent = activeTab === id
