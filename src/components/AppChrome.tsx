@@ -321,19 +321,11 @@ export function EventRail({
                 <KeyRound size={13} aria-hidden />
               </button>
             )}
-            <button
-              type="button"
-              onClick={onToggleFullScreen}
-              className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-mute transition-colors hover:bg-subtle hover:text-ink"
-            >
-              {isFullScreen ? <Minimize2 size={17} aria-hidden /> : <Maximize2 size={17} aria-hidden />}
-              <span className="flex-1 text-left">{isFullScreen ? 'Keluar layar penuh' : 'Layar penuh'}</span>
-            </button>
           </div>
         )}
       </nav>
 
-      {/* Kaki rail: petugas aktif + pergantian cepat. */}
+      {/* Kaki rail: petugas aktif + layar penuh selalu terlihat + pergantian cepat. */}
       <div className="shrink-0 space-y-2 border-t border-line p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
         <button
           type="button"
@@ -377,6 +369,20 @@ export function EventRail({
               </span>
             </>
           )}
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleFullScreen}
+          aria-pressed={isFullScreen}
+          aria-label={isFullScreen ? 'Keluar layar penuh' : 'Layar penuh'}
+          title={isFullScreen ? 'Keluar layar penuh' : 'Layar penuh'}
+          className={`flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-ink transition-colors hover:bg-subtle ${
+            collapsed ? 'justify-center px-0' : ''
+          }`}
+        >
+          {isFullScreen ? <Minimize2 size={17} aria-hidden /> : <Maximize2 size={17} aria-hidden />}
+          {!collapsed && <span className="flex-1 text-left">{isFullScreen ? 'Keluar layar penuh' : 'Layar penuh'}</span>}
         </button>
 
         <button

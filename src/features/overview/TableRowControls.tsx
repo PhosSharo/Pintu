@@ -1,67 +1,176 @@
-import { Check, CheckCheck, CircleSlash, Clock3 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { Check, CheckCheck, ChevronDown, CircleSlash, Clock3 } from 'lucide-react'
 import type { SeatedState } from '../../data/repository'
 
+const SEATED_OPTIONS: {
+  id: SeatedState
+  label: string
+  Icon: typeof Clock3
+  triggerTone: string
+  optionTone: string
+}[] = [
+  {
+    id: 'untracked',
+    label: 'Belum Duduk',
+    Icon: Clock3,
+    triggerTone: 'border-line bg-surface text-ink hover:bg-subtle/60',
+    optionTone: 'bg-subtle font-bold text-ink',
+  },
+  {
+    id: 'duduk',
+    label: 'Sudah Duduk',
+    Icon: CheckCheck,
+    triggerTone: 'border-primary-text bg-primary-text text-white hover:brightness-95',
+    optionTone: 'bg-primary-bg font-bold text-primary-text',
+  },
+  {
+    id: 'sedang_pergi',
+    label: 'Sudah Pergi',
+    Icon: CircleSlash,
+    triggerTone: 'border-primary-text/45 bg-primary-bg text-primary-text hover:brightness-95',
+    optionTone: 'bg-primary-bg/60 font-bold text-primary-text',
+  },
+]
+
 /**
- * Kontrol status duduk satu ketukan untuk baris tamu di layar Meja.
- *
- * Tiga keadaan yang sudah dikenal usher — Belum Duduk, Sudah Duduk, Pergi —
- * tampil sebagai satu segmen, bukan tiga tombol yang berebut perhatian. Ikon
- * kursi + label pendek; target sentuh tetap >= 40px walau teks pendek.
+ * Dropdown status duduk dengan lebar konsisten untuk baris tamu di layar Tamu dan Meja.
+ * Menampilkan keadaan aktif secara eksplisit (Belum Duduk / Sudah Duduk / Sudah Pergi)
+ * agar tidak ambigu antara status saat ini dan aksi berikutnya.
  */
 export function SeatedToggle({
   state,
   onChange,
   size = 'md',
   disabled = false,
+  ariaLabel = 'Status duduk tamu',
 }: {
   state: SeatedState
   onChange: (next: SeatedState) => void
   size?: 'sm' | 'md'
   disabled?: boolean
+  ariaLabel?: string
 }) {
-  const h = size === 'sm' ? 'min-h-[34px]' : 'min-h-[40px]'
-  const items: { id: SeatedState; label: string; Icon: typeof Check }[] = [
-    { id: 'untracked', label: 'Belum', Icon: Clock3 },
-    { id: 'duduk', label: 'Duduk', Icon: CheckCheck },
-    { id: 'sedang_pergi', label: 'Pergi', Icon: CircleSlash },
-  ]
+  const [menuPos, setMenuPos] = useState<{ left: number; top?: number; bottom?: number; width: number } | null>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const open = menuPos !== null
+
+  const current = SEATED_OPTIONS.find((opt) => opt.id === state) ?? SEATED_OPTIONS[0]
+  const CurrentIcon = current.Icon
+
+  const toggleOpen = () => {
+    if (disabled) return
+    if (open) {
+      setMenuPos(null)
+      return
+    }
+    const rect = rootRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const spaceBelow = window.innerHeight - rect.bottom
+    const flipUp = spaceBelow < 180 && rect.top > 190
+    setMenuPos({
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - rect.width - 8)),
+      width: rect.width,
+      ...(flipUp ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
+    })
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node
+      if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return
+      setMenuPos(null)
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuPos(null)
+    }
+    const onScrollOrResize = (e: Event) => {
+      if (e.type === 'scroll' && menuRef.current?.contains(e.target as Node)) return
+      setMenuPos(null)
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('scroll', onScrollOrResize, true)
+    window.addEventListener('resize', onScrollOrResize)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('scroll', onScrollOrResize, true)
+      window.removeEventListener('resize', onScrollOrResize)
+    }
+  }, [open])
+
+  const heightCls = size === 'sm' ? 'min-h-[38px] px-2.5 text-xs' : 'min-h-[44px] px-3 text-xs'
+
   return (
-    <div
-      role="group"
-      aria-label="Status duduk tamu"
-      className="inline-flex shrink-0 items-center gap-0.5 rounded-xl border border-line bg-subtle p-0.5"
-    >
-      {items.map(({ id, label, Icon }) => {
-        const active = state === id
-        return (
-          <button
-            key={id}
-            type="button"
-            aria-pressed={active}
-            disabled={disabled}
-            // Ketukan ulang pada status yang sama TIDAK membatalkan penanda:
-            // "Belum" adalah pilihan tersendiri, dan di ballroom ketukan ganda
-            // tidak boleh diam-diam membatalkan tanda "Duduk".
-            onClick={() => {
-              if (!active && !disabled) onChange(id)
+    <div ref={rootRef} className="relative w-[152px] shrink-0">
+      <button
+        type="button"
+        disabled={disabled}
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={toggleOpen}
+        className={`flex w-full select-none items-center justify-between gap-1.5 rounded-xl border font-extrabold shadow-soft transition-colors disabled:pointer-events-none disabled:opacity-40 ${heightCls} ${current.triggerTone}`}
+      >
+        <span className="flex min-w-0 items-center gap-1.5">
+          <CurrentIcon size={14} className="shrink-0" aria-hidden />
+          <span className="truncate">{current.label}</span>
+        </span>
+        <ChevronDown
+          size={15}
+          aria-hidden
+          className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
+        />
+      </button>
+
+      {menuPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="listbox"
+            aria-label={ariaLabel}
+            style={{
+              position: 'fixed',
+              left: menuPos.left,
+              top: menuPos.top,
+              bottom: menuPos.bottom,
+              width: menuPos.width,
             }}
-            className={`inline-flex ${h} items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold transition-[background-color,color,box-shadow] ${
-              disabled ? 'cursor-not-allowed opacity-40' : active ? 'cursor-default' : ''
-            } ${
-              active
-                ? id === 'duduk'
-                  ? 'bg-primary-text text-white shadow-soft'
-                  : id === 'sedang_pergi'
-                    ? 'bg-surface text-primary-text shadow-soft ring-1 ring-primary-text/50'
-                    : 'bg-surface text-ink shadow-soft ring-1 ring-line'
-                : 'text-ink/75 hover:bg-surface/60 hover:text-ink'
+            className={`animate-pop z-[80] rounded-2xl border border-line bg-surface p-1.5 shadow-soft ${
+              menuPos.bottom !== undefined ? 'origin-bottom' : 'origin-top'
             }`}
           >
-            <Icon size={12} aria-hidden />
-            {label}
-          </button>
-        )
-      })}
+            {SEATED_OPTIONS.map(({ id, label, Icon, optionTone }) => {
+              const active = state === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  onClick={() => {
+                    setMenuPos(null)
+                    if (!active && !disabled) onChange(id)
+                  }}
+                  className={`flex min-h-[42px] w-full select-none items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors ${
+                    active ? optionTone : 'font-semibold text-ink hover:bg-subtle'
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Icon size={14} className="shrink-0" aria-hidden />
+                    <span className="truncate">{label}</span>
+                  </span>
+                  {active && <Check size={14} className="shrink-0" aria-hidden />}
+                </button>
+              )
+            })}
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }

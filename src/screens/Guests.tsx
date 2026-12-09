@@ -4,9 +4,7 @@ import {
   ArrowUpRight,
   Check,
   CheckCheck,
-  CircleSlash,
   Clock,
-  Clock3,
   FileUp,
   MapPin,
   Pencil,
@@ -39,6 +37,7 @@ import { useCan } from '../lib/permissions'
 import { useEventSnapshot } from '../data/hooks'
 import { updateEvent } from '../data/mutations'
 import { computeSeatedStats, computeStats, formatTime, fullName, matchesQuery } from '../lib/guests'
+import { SeatedToggle } from '../features/overview/TableRowControls'
 import {
   EmptyState,
   FilterPills,
@@ -55,6 +54,7 @@ const ALL = 'all'
 
 type AttendanceFilter = 'all' | 'arrived' | 'pending' | 'absent'
 type SeatFilter = 'all' | 'assigned' | 'unassigned' | 'seated_duduk' | 'seated_pergi' | 'seated_belum'
+type GuestConfirmKind = 'hadir' | 'tidak_hadir' | 'batal_hadir' | 'hapus'
 
 export default function Guests({
   areaFilterRequest,
@@ -91,7 +91,7 @@ export default function Guests({
 
   const [editing, setEditing] = useState<Guest | 'new' | null>(null)
   const [importing, setImporting] = useState(false)
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [confirmAction, setConfirmAction] = useState<{ guestId: string; type: GuestConfirmKind } | null>(null)
   const [inlineNotice, setInlineNotice] = useState<string | null>(null)
 
   const flashNotice = (msg: string) => {
@@ -387,7 +387,8 @@ export default function Guests({
                   : null
             const seatedState = getGuestSeatedSummary(g)
             const canTrackSeat = canSeatedTracking && seatedTrackingEnabled && myChairs.length > 0 && isArrived
-            const isDeletingThis = confirmDeleteId === g.id
+            const activeConfirm = confirmAction?.guestId === g.id ? confirmAction.type : null
+            const remainingToArrive = Math.max(1, g.peopleInvited - arrived)
             const hasPrimaryControl =
               (isTidakHadir && canMarkTidakHadir) ||
               (!isTidakHadir && !isArrived && canCheckIn) ||
@@ -502,180 +503,173 @@ export default function Guests({
                   </div>
                 </div>
 
-                {/* Baris 2 (Aksi Langsung): kontrol status di kiri, ikon manajemen ringkas di kanan */}
+                {/* Baris 2 (Aksi Langsung): dropdown status duduk/hadir di kiri, tombol berlabel di kanan, konfirmasi anti-salah-ketuk */}
                 {(hasPrimaryControl || hasManagementControl) && (
                   <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {isTidakHadir ? (
-                        canMarkTidakHadir && (
+                    {activeConfirm ? (
+                      <div
+                        className={`flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
+                          activeConfirm === 'hadir'
+                            ? 'border-primary-solid/50 bg-primary-bg/40 text-primary-text'
+                            : activeConfirm === 'tidak_hadir'
+                              ? 'border-absent-text/45 bg-absent-bg/50 text-absent-text'
+                              : activeConfirm === 'hapus'
+                                ? 'border-warn-text/45 bg-warn-bg text-warn-text'
+                                : 'border-line bg-subtle text-ink'
+                        }`}
+                        role="alert"
+                      >
+                        <span className="text-xs font-bold">
+                          {activeConfirm === 'hadir'
+                            ? `Tandai ${fullName(g)} hadir (${remainingToArrive} org)?`
+                            : activeConfirm === 'tidak_hadir'
+                              ? `Tandai ${fullName(g)} tidak hadir?`
+                              : activeConfirm === 'batal_hadir'
+                                ? `Batalkan kehadiran ${fullName(g)}?`
+                                : `Hapus tamu ${fullName(g)}?`}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1.5">
                           <button
                             type="button"
-                            className="btn-soft !min-h-[44px] !px-3.5 text-xs"
+                            className={`min-h-[40px] rounded-lg px-3 text-xs font-bold text-white ${
+                              activeConfirm === 'hapus'
+                                ? 'bg-warn-text'
+                                : activeConfirm === 'tidak_hadir'
+                                  ? 'bg-absent-text'
+                                  : 'bg-primary-text'
+                            }`}
                             onClick={async () => {
-                              const res = await setGuestAttendance(g.id, 'belum_hadir')
-                              flashNotice(res.message)
-                            }}
-                          >
-                            <RotateCcw size={15} aria-hidden /> Pulihkan
-                          </button>
-                        )
-                      ) : !isArrived ? (
-                        canCheckIn && (
-                          <button
-                            type="button"
-                            className="btn-primary !min-h-[44px] !px-3.5 text-xs"
-                            onClick={async () => {
-                              const addCount = Math.max(1, g.peopleInvited - arrived)
-                              const res = await checkIn({ guests, arrivals }, g.id, addCount)
-                              flashNotice(res.message)
-                            }}
-                          >
-                            <Check size={15} aria-hidden /> Tandai Hadir
-                          </button>
-                        )
-                      ) : (
-                        <>
-                          {canTrackSeat && (
-                            <div
-                              className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-line bg-subtle p-1"
-                              role="group"
-                              aria-label={`Status duduk ${fullName(g)}`}
-                            >
-                              {(
-                                [
-                                  { id: 'untracked', label: 'Belum Duduk', Icon: Clock3 },
-                                  { id: 'duduk', label: 'Sudah Duduk', Icon: CheckCheck },
-                                  { id: 'sedang_pergi', label: 'Sudah Pergi', Icon: CircleSlash },
-                                ] as { id: SeatedState; label: string; Icon: typeof Clock3 }[]
-                              ).map(({ id, label, Icon }) => {
-                                const active = seatedState === id
-                                return (
-                                  <button
-                                    key={id}
-                                    type="button"
-                                    aria-pressed={active}
-                                    onClick={() => {
-                                      if (!active) void setAllGuestChairsSeated(g, id)
-                                    }}
-                                    className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-extrabold transition-colors ${
-                                      active
-                                        ? id === 'duduk'
-                                          ? 'cursor-default bg-primary-text text-white shadow-soft'
-                                          : id === 'sedang_pergi'
-                                            ? 'cursor-default bg-surface text-primary-text shadow-soft ring-1 ring-primary-text/50'
-                                            : 'cursor-default bg-surface text-ink shadow-soft ring-1 ring-line'
-                                        : 'text-ink/70 hover:bg-surface/70 hover:text-ink'
-                                    }`}
-                                  >
-                                    <Icon size={14} aria-hidden />
-                                    <span>{label}</span>
-                                  </button>
-                                )
-                              })}
-                            </div>
-                          )}
-
-                          {canCheckIn && arrived < g.peopleInvited && (
-                            <button
-                              type="button"
-                              className="btn-primary !min-h-[44px] !px-3.5 text-xs"
-                              onClick={async () => {
-                                const addCount = Math.max(1, g.peopleInvited - arrived)
-                                const res = await checkIn({ guests, arrivals }, g.id, addCount)
+                              setConfirmAction(null)
+                              if (activeConfirm === 'hadir') {
+                                const res = await checkIn({ guests, arrivals }, g.id, remainingToArrive)
                                 flashNotice(res.message)
-                              }}
-                            >
-                              <Check size={15} aria-hidden /> Tandai Hadir ({g.peopleInvited - arrived} lagi)
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-
-                    {hasManagementControl && (
-                      <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                        {canCheckIn && latestArrival && (
+                              } else if (activeConfirm === 'tidak_hadir') {
+                                const res = await setGuestAttendance(g.id, 'tidak_hadir')
+                                flashNotice(res.message)
+                              } else if (activeConfirm === 'batal_hadir' && latestArrival) {
+                                const res = await undoCheckIn(latestArrival.id)
+                                flashNotice(res.message)
+                              } else if (activeConfirm === 'hapus') {
+                                if (editing !== 'new' && editing?.id === g.id) setEditing(null)
+                                const res = await deleteGuest(g.id)
+                                flashNotice(res.ok ? `Tamu ${g.name} dihapus` : res.message)
+                              }
+                            }}
+                          >
+                            {activeConfirm === 'hadir'
+                              ? 'Ya, Hadir'
+                              : activeConfirm === 'tidak_hadir'
+                                ? 'Ya, Tidak Hadir'
+                                : activeConfirm === 'batal_hadir'
+                                  ? 'Ya, Batalkan'
+                                  : 'Ya, Hapus'}
+                          </button>
                           <button
                             type="button"
-                            onClick={async () => {
-                              const res = await undoCheckIn(latestArrival.id)
-                              flashNotice(res.message)
-                            }}
-                            title="Batal Hadir"
-                            aria-label={`Batal hadir ${fullName(g)}`}
-                            className="flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-surface text-ink transition-colors hover:bg-subtle active:scale-95"
+                            className="min-h-[40px] rounded-lg border border-line bg-surface px-3 text-xs font-bold text-ink hover:bg-subtle"
+                            onClick={() => setConfirmAction(null)}
                           >
-                            <Undo2 size={17} aria-hidden />
+                            Batal
                           </button>
-                        )}
-
-                        {canMarkTidakHadir && !isTidakHadir && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const res = await setGuestAttendance(g.id, 'tidak_hadir')
-                              flashNotice(res.message)
-                            }}
-                            title="Tandai Tidak Hadir"
-                            aria-label={`Tandai ${fullName(g)} tidak hadir`}
-                            className="flex h-11 w-11 items-center justify-center rounded-xl border border-absent-text/30 bg-absent-bg/50 text-absent-text transition-colors hover:bg-absent-bg active:scale-95"
-                          >
-                            <UserX size={17} aria-hidden />
-                          </button>
-                        )}
-
-                        {canEditGuests && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setImporting(false)
-                              setEditing(g)
-                            }}
-                            title="Ubah data tamu"
-                            aria-label={`Ubah ${fullName(g)}`}
-                            className="flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-surface text-ink transition-colors hover:bg-subtle active:scale-95"
-                          >
-                            <Pencil size={17} aria-hidden />
-                          </button>
-                        )}
-
-                        {canEditGuests &&
-                          canSeatedTracking &&
-                          (isDeletingThis ? (
-                            <div className="inline-flex items-center gap-1 rounded-xl border border-warn-text/45 bg-warn-bg px-2 py-1">
-                              <span className="px-1 text-xs font-bold text-warn-text">Hapus?</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {isTidakHadir ? (
+                            canMarkTidakHadir && (
                               <button
                                 type="button"
-                                className="min-h-[36px] rounded-lg bg-warn-text px-2.5 text-xs font-bold text-white"
+                                className="btn-soft !min-h-[44px] !px-3.5 text-xs"
                                 onClick={async () => {
-                                  setConfirmDeleteId(null)
-                                  if (editing !== 'new' && editing?.id === g.id) setEditing(null)
-                                  const res = await deleteGuest(g.id)
-                                  flashNotice(res.ok ? `Tamu ${g.name} dihapus` : res.message)
+                                  const res = await setGuestAttendance(g.id, 'belum_hadir')
+                                  flashNotice(res.message)
                                 }}
                               >
-                                Ya
+                                <RotateCcw size={15} aria-hidden /> Pulihkan
                               </button>
+                            )
+                          ) : !isArrived ? (
+                            canCheckIn && (
                               <button
                                 type="button"
-                                className="min-h-[36px] rounded-lg bg-surface px-2.5 text-xs font-bold text-ink"
-                                onClick={() => setConfirmDeleteId(null)}
+                                className="btn-primary !min-h-[44px] !px-3.5 text-xs"
+                                onClick={() => setConfirmAction({ guestId: g.id, type: 'hadir' })}
                               >
-                                Batal
+                                <Check size={15} aria-hidden /> Tandai Hadir
                               </button>
-                            </div>
+                            )
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(g.id)}
-                              title="Hapus tamu"
-                              aria-label={`Hapus ${fullName(g)}`}
-                              className="flex h-11 w-11 items-center justify-center rounded-xl border border-warn-text/30 bg-warn-bg/50 text-warn-text transition-colors hover:bg-warn-bg active:scale-95"
-                            >
-                              <Trash2 size={17} aria-hidden />
-                            </button>
-                          ))}
-                      </div>
+                            <>
+                              {canTrackSeat && (
+                                <SeatedToggle
+                                  size="md"
+                                  state={seatedState}
+                                  ariaLabel={`Status duduk ${fullName(g)}`}
+                                  onChange={(next) => void setAllGuestChairsSeated(g, next)}
+                                />
+                              )}
+
+                              {canCheckIn && arrived < g.peopleInvited && (
+                                <button
+                                  type="button"
+                                  className="btn-primary !min-h-[44px] !px-3 text-xs"
+                                  onClick={() => setConfirmAction({ guestId: g.id, type: 'hadir' })}
+                                >
+                                  <Check size={15} aria-hidden /> Tandai Hadir (+{remainingToArrive})
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+
+                        {hasManagementControl && (
+                          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                            {canCheckIn && latestArrival && (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmAction({ guestId: g.id, type: 'batal_hadir' })}
+                                className="btn-soft !min-h-[44px] !px-3 text-xs"
+                              >
+                                <Undo2 size={15} aria-hidden /> Batal Hadir
+                              </button>
+                            )}
+
+                            {canMarkTidakHadir && !isTidakHadir && (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmAction({ guestId: g.id, type: 'tidak_hadir' })}
+                                className="btn-absent !min-h-[44px] !px-3 text-xs"
+                              >
+                                <UserX size={15} aria-hidden /> Tidak Hadir
+                              </button>
+                            )}
+
+                            {canEditGuests && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setImporting(false)
+                                  setEditing(g)
+                                }}
+                                className="btn-soft !min-h-[44px] !px-3 text-xs"
+                              >
+                                <Pencil size={15} aria-hidden /> Ubah
+                              </button>
+                            )}
+
+                            {canEditGuests && canSeatedTracking && (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmAction({ guestId: g.id, type: 'hapus' })}
+                                className="btn-danger !min-h-[44px] !px-3 text-xs"
+                              >
+                                <Trash2 size={15} aria-hidden /> Hapus
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
