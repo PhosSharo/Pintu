@@ -2,8 +2,12 @@ import { useEffect } from 'react'
 import { Delete } from 'lucide-react'
 
 /**
- * Papan angka PIN sentuh 4-6 digit untuk tablet (target sentuh >= 64x64px,
- * umpan balik tekan instan, mendukung juga papan ketik fisik / numpad).
+ * Papan angka PIN sentuh untuk tablet (target sentuh >= 64x64px, umpan balik
+ * tekan instan, mendukung juga papan ketik fisik / numpad).
+ *
+ * `length={6}` memaksa enam slot dan tombol kirim baru aktif saat penuh —
+ * dipakai PIN Admin. Tidak ada `<input>` sama sekali, jadi peramban tidak
+ * menawarkan autofill atau menyimpan kata sandi.
  */
 export default function PinPad({
   pin,
@@ -12,6 +16,8 @@ export default function PinPad({
   disabled = false,
   submitLabel = 'Masuk',
   error,
+  length = 4,
+  hint,
 }: {
   pin: string
   onChange: (next: string) => void
@@ -19,8 +25,12 @@ export default function PinPad({
   disabled?: boolean
   submitLabel?: string
   error?: string | null
+  /** Jumlah slot. 6 = wajib penuh sebelum kirim; 4 = PIN staf yang fleksibel. */
+  length?: 4 | 6
+  hint?: string
 }) {
-  const canSubmit = !disabled && pin.length >= 4 && pin.length <= 6
+  const exact = length === 6
+  const canSubmit = !disabled && (exact ? pin.length === 6 : pin.length >= 4 && pin.length <= 6)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -33,14 +43,14 @@ export default function PinPad({
       } else if (e.key === 'Backspace') {
         e.preventDefault()
         if (pin.length > 0) onChange(pin.slice(0, -1))
-      } else if (e.key === 'Enter' && pin.length >= 4) {
+      } else if (e.key === 'Enter' && (exact ? pin.length === 6 : pin.length >= 4)) {
         e.preventDefault()
         onSubmit()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [pin, disabled, onChange, onSubmit])
+  }, [pin, disabled, onChange, onSubmit, exact])
 
   const pressDigit = (d: string) => {
     if (disabled || pin.length >= 6) return
@@ -59,7 +69,7 @@ export default function PinPad({
       >
         {Array.from({ length: 6 }, (_, i) => {
           const filled = i < pin.length
-          const optionalSlot = i >= 4
+          const optionalSlot = !exact && i >= 4
           return (
             <span
               key={i}
@@ -76,6 +86,8 @@ export default function PinPad({
           )
         })}
       </div>
+
+      {hint && !error && <p className="text-center text-xs text-mute">{hint}</p>}
 
       {error && (
         <div

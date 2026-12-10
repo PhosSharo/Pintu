@@ -37,6 +37,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEventRealtime } from '../data/realtime'
 import { formatDate, formatTime } from '../lib/guests'
 import PinPad from '../components/PinPad'
+import { AdminPinModal, useEnsureAdminPin } from '../components/AdminPinModal'
+import { isAdminPinSet } from '../lib/adminPin'
 import RundownScreen from './RundownScreen'
 import { AdminConsole } from '../components/OnboardingFlow'
 import Settings from './Settings'
@@ -55,6 +57,15 @@ export default function AdminScreen() {
   const [tab, setTab] = useState<AdminTab>('staf')
   // Menentukan acara yang sedang dibuka admin untuk SELURUH tab panel.
   const adminEvents = useAdminEvents()
+  const ensurePin = useEnsureAdminPin()
+
+  // "Ke Layar Petugas" menyerahkan tablet ke staf, jadi PIN Admin harus ada
+  // lebih dulu — kalau belum, admin membuatnya sekarang lalu otomatis lanjut.
+  const goToStaffScreen = () => {
+    void ensurePin.guard(() => {
+      location.hash = '/denah'
+    })
+  }
 
   // Panel admin juga berlangganan Realtime agar daftar staf, rundown, dan
   // kategori langsung mencerminkan perubahan dari perangkat lain.
@@ -134,12 +145,13 @@ export default function AdminScreen() {
         </nav>
 
         <div className="shrink-0 space-y-2 border-t border-line p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
-          <a
-            href="#/denah"
+          <button
+            type="button"
+            onClick={goToStaffScreen}
             className="flex min-h-[48px] w-full items-center gap-2.5 rounded-xl bg-primary-bg px-2.5 text-sm font-bold text-primary-text transition-transform active:scale-[0.985]"
           >
-            <ArrowLeft size={18} aria-hidden /> <span className="flex-1">Layar Petugas</span>
-          </a>
+            <ArrowLeft size={18} aria-hidden /> <span className="flex-1 text-left">Ke Layar Petugas</span>
+          </button>
           <button
             type="button"
             onClick={() => void signOut()}
@@ -166,12 +178,13 @@ export default function AdminScreen() {
                   event?.name ?? adminEvents.events.find((e) => e.id === adminEvents.selectedEventId)?.name
                 }
               />
-              <a
-                href="#/denah"
+              <button
+                type="button"
+                onClick={goToStaffScreen}
                 className="btn-soft !min-h-[44px] !px-3 text-xs lg:hidden"
               >
-                <ArrowLeft size={16} aria-hidden /> Layar Petugas
-              </a>
+                <ArrowLeft size={16} aria-hidden /> Ke Layar Petugas
+              </button>
               <button
                 type="button"
                 onClick={() => void signOut()}
@@ -211,7 +224,12 @@ export default function AdminScreen() {
             tab === 'rundown' ? 'overflow-hidden p-2 sm:p-3' : 'overflow-y-auto p-3 sm:p-4 lg:p-5'
           }`}
         >
-          {tab === 'staf' && <StaffManagementPanel onOpenEventsTab={() => setTab('acara')} />}
+          {tab === 'staf' && (
+            <div className="mx-auto max-w-5xl space-y-5">
+              <AdminPinCard />
+              <StaffManagementPanel onOpenEventsTab={() => setTab('acara')} />
+            </div>
+          )}
           {tab === 'rundown' && <RundownScreen />}
           {tab === 'log' && <AuditLogPanel />}
           {tab === 'pengaturan' && <Settings />}
@@ -222,6 +240,8 @@ export default function AdminScreen() {
           )}
         </main>
       </div>
+
+      {ensurePin.modal}
     </div>
   )
 }
@@ -410,6 +430,83 @@ function AdminSignIn() {
         </p>
       </div>
     </main>
+  )
+}
+
+/* -------------------------------- PIN Admin -------------------------------- */
+
+/**
+ * Kartu ringkas status PIN Admin. PIN sendiri tidak pernah ditampilkan —
+ * kartu ini hanya memberi tahu apakah pintu masuk panel sudah terkunci PIN.
+ */
+function AdminPinCard() {
+  const { claims } = useAuth()
+  const toast = useToast()
+  const [isSet, setIsSet] = useState<boolean | null>(null)
+  const [open, setOpen] = useState(false)
+
+  const refresh = async () => {
+    setIsSet(await isAdminPinSet())
+  }
+
+  useEffect(() => {
+    void refresh()
+  }, [claims.tenantId])
+
+  const active = isSet === true
+
+  return (
+    <section className="card flex flex-wrap items-center justify-between gap-4 p-5">
+      <div className="flex min-w-0 items-start gap-3">
+        <span
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
+            active ? 'bg-primary-bg text-primary-text' : 'bg-warn-bg text-warn-text'
+          }`}
+        >
+          <KeyRound size={21} aria-hidden />
+        </span>
+        <div className="min-w-0">
+          <h2 className="font-display text-xl font-semibold text-ink">PIN Admin</h2>
+          <p className="mt-0.5 text-sm text-mute">
+            {isSet === null
+              ? 'Memeriksa status PIN…'
+              : active
+                ? 'PIN Admin aktif — tablet dapat masuk panel tanpa mengetik kata sandi.'
+                : 'Belum diatur. Buat PIN agar petugas tidak perlu melihat kata sandi admin.'}
+          </p>
+        </div>
+      </div>
+
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <span
+          className={`rounded-full px-3 py-1 text-xs font-bold ${
+            active ? 'bg-primary-bg text-primary-text' : 'bg-warn-bg text-warn-text'
+          }`}
+        >
+          {isSet === null ? 'Memeriksa…' : active ? 'PIN Admin aktif' : 'Belum diatur'}
+        </span>
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          disabled={isSet === null}
+          className="btn-primary !min-h-[44px] !px-4 text-sm"
+        >
+          <KeyRound size={16} aria-hidden /> {active ? 'Ubah PIN' : 'Atur PIN'}
+        </button>
+      </div>
+
+      <AdminPinModal
+        open={open}
+        mode="atur"
+        tenantId={claims.tenantId}
+        onClose={() => setOpen(false)}
+        onSaved={() => {
+          void refresh()
+          toast(active ? 'PIN Admin diperbarui' : 'PIN Admin aktif')
+        }}
+        title={active ? 'Ubah PIN Admin' : 'Atur PIN Admin'}
+      />
+    </section>
   )
 }
 

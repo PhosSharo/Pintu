@@ -17,10 +17,12 @@ import { useEvent, useEventSnapshot, useRundownItems, useStaff, useStaffCounts }
 import { useSession, useRole, signOut, roleLabel, type Role } from './lib/session'
 import { canDo } from './lib/permissions'
 import { loginStaffWithPin } from './lib/staffAuth'
+import { resolveTenantId } from './lib/adminPin'
 import { getSupabase } from './lib/supabase'
 import { useConnection } from './lib/connection'
 import { formatDateShort } from './lib/format'
 import MobileBlocker from './components/MobileBlocker'
+import { AdminPinModal } from './components/AdminPinModal'
 import { LoadingBlock, useFullScreen, useToast } from './components/ui'
 import { useEventRealtime } from './data/realtime'
 import { endSupportMode, useSupportSession } from './lib/console'
@@ -436,10 +438,65 @@ function AppShell() {
 }
 
 /**
- * Panel admin hanya bisa dibuka lewat kredensial admin. Usher yang menyerahkan
- * tablet ke pengelola tidak perlu melepas pasangan perangkat.
+ * Gerbang Panel Admin untuk tablet yang sedang dipegang petugas.
+ *
+ * Sengaja TIDAK memakai kolom email + kata sandi: peramban tablet akan menawarkan
+ * menyimpan dan mengisikan otomatis kredensial admin ke petugas berikutnya.
+ * PIN 6 angka diverifikasi di server dan sesi admin dipulihkan dari sana.
  */
 function AdminGateSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [tenantId, setTenantId] = useState<string | null>(null)
+  const [byEmail, setByEmail] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    setTenantId(null)
+    setByEmail(false)
+    void resolveTenantId().then((id) => setTenantId(id))
+  }, [open])
+
+  if (byEmail) {
+    return <AdminEmailFallback open={open} onClose={onClose} onBack={() => setByEmail(false)} />
+  }
+
+  return (
+    <AdminPinModal
+      open={open}
+      mode="masuk"
+      tenantId={tenantId}
+      onClose={onClose}
+      onVerified={() => {
+        onClose()
+        location.hash = '/admin'
+      }}
+      title="Masuk Panel Admin"
+      footer={
+        <button
+          type="button"
+          onClick={() => setByEmail(true)}
+          className="text-xs font-semibold text-mute underline underline-offset-2 hover:text-ink"
+        >
+          Lupa PIN? Masuk dengan Email
+        </button>
+      }
+    />
+  )
+}
+
+/**
+ * Jalan keluar bila PIN Admin hilang. Hanya dipakai atas permintaan eksplisit
+ * lewat tautan sekunder, supaya peramban tidak pernah menyodorkan autofill
+ * kredensial admin secara otomatis ke petugas berikutnya.
+ */
+function AdminEmailFallback({
+  open,
+  onClose,
+  onBack,
+}: {
+  open: boolean
+  onClose: () => void
+  onBack: () => void
+}) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -475,11 +532,11 @@ function AdminGateSheet({ open, onClose }: { open: boolean; onClose: () => void 
   }
 
   return (
-    <BottomSheet open={open} onClose={onClose} title="Masuk Panel Admin" hint="Akses pengelola acara">
+    <BottomSheet open={open} onClose={onClose} title="Masuk dengan Email" hint="Khusus bila PIN Admin tidak diingat">
       <form className="space-y-4" onSubmit={submit}>
         <p className="text-sm text-mute">
-          Gunakan email dan kata sandi akun acara. Tablet tetap terpasang; layar petugas terbuka lagi setelah Anda
-          keluar dari panel.
+          Setelah masuk, atur PIN Admin baru di <strong className="text-ink">Panel Admin</strong> agar petugas tidak
+          perlu mengetik kata sandi di tablet.
         </p>
         <div>
           <label className="label" htmlFor="gate-email">
@@ -516,8 +573,8 @@ function AdminGateSheet({ open, onClose }: { open: boolean; onClose: () => void 
           </p>
         )}
         <div className="flex gap-2.5">
-          <button type="button" className="btn-soft flex-1" onClick={onClose} disabled={busy}>
-            Batal
+          <button type="button" className="btn-soft flex-1" onClick={onBack} disabled={busy}>
+            Kembali ke PIN
           </button>
           <button type="submit" className="btn-primary flex-[1.4]" disabled={busy}>
             <ShieldCheck size={18} aria-hidden /> {busy ? 'Memeriksa…' : 'Masuk Admin'}

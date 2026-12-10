@@ -10,6 +10,7 @@ import AdminScreen from '../screens/AdminScreen'
 import ConsoleScreen from '../screens/ConsoleScreen'
 import OnboardingFlow from './OnboardingFlow'
 import PinPad from './PinPad'
+import { AdminPinModal } from './AdminPinModal'
 import { LoadingBlock, useToast } from './ui'
 import { RingsIcon } from '../icons'
 
@@ -113,6 +114,7 @@ function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: str
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [lockSeconds, setLockSeconds] = useState(0)
+  const [adminGateOpen, setAdminGateOpen] = useState(false)
 
   const offline = connection.network === 'offline'
   const resolvedName = snapshot?.event.name ?? eventName
@@ -300,14 +302,39 @@ function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: str
           >
             Kunci layar
           </button>
-          <a
-            href="#/admin"
+          <button
+            type="button"
+            onClick={() => setAdminGateOpen(true)}
             className="font-semibold text-mute underline underline-offset-2 hover:text-ink"
           >
             Masuk Admin
-          </a>
+          </button>
         </div>
       </div>
+
+      {/* Numpad PIN Admin: tablet tidak pernah menampilkan kolom email/kata sandi
+          admin, jadi peramban tidak punya kredensial untuk disimpan atau diisikan. */}
+      <AdminPinModal
+        open={adminGateOpen}
+        mode="masuk"
+        onClose={() => setAdminGateOpen(false)}
+        onVerified={() => {
+          location.hash = '/admin'
+        }}
+        title="Masuk Panel Admin"
+        footer={
+          <button
+            type="button"
+            onClick={() => {
+              setAdminGateOpen(false)
+              location.hash = '/admin'
+            }}
+            className="text-xs font-semibold text-mute underline underline-offset-2 hover:text-ink"
+          >
+            Lupa PIN? Masuk dengan Email
+          </button>
+        }
+      />
     </main>
   )
 }
