@@ -36,7 +36,6 @@ import {
   X,
 } from 'lucide-react'
 import {
-  MODULE_LABELS,
   consoleApi,
   consoleSignIn,
   consoleSignOut,
@@ -48,7 +47,6 @@ import {
   formatConsoleDateTime,
   generatePassword,
   listEoAdmins,
-  normalizeModuleFlags,
   resetEoAdminPassword,
   startSupportMode,
   updateEoAdmin,
@@ -59,7 +57,6 @@ import {
   type ConsoleEvent,
   type ConsoleSupportRow,
   type ConsoleTenant,
-  type ModuleFlags,
   type SupportSessionInfo,
 } from '../lib/console'
 import { isSupabaseConfigured } from '../lib/supabase'
@@ -246,7 +243,9 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
       tenants: tenants.length,
       active: tenants.filter((t) => t.status === 'active').length,
       suspended: tenants.filter((t) => t.status === 'suspended').length,
-      guests: tenants.reduce((sum, t) => sum + t.total_guests, 0),
+      // Konsol superadmin mengurus instansi, bukan tamu per acara: yang relevan
+      // adalah berapa akun (admin EO + staf) yang dikelola di seluruh instansi.
+      users: tenants.reduce((sum, t) => sum + t.total_staff, 0),
     }),
     [tenants],
   )
@@ -290,7 +289,7 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
             <StatTile label="Total instansi" value={totals.tenants} Icon={Building2} />
             <StatTile label="Aktif" value={totals.active} Icon={ShieldCheck} />
             <StatTile label="Ditangguhkan" value={totals.suspended} Icon={ShieldX} tone="warn" />
-            <StatTile label="Total tamu" value={totals.guests} Icon={Users} />
+            <StatTile label="Total user/admin" value={totals.users} Icon={Users} />
           </div>
 
           <section className="card p-5">
@@ -402,7 +401,7 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
       ) : tab === 'akun' ? (
         <EoAdminSection tenants={tenants} onChanged={loadTenants} />
       ) : (
-        <SupportAndAudit />
+        <SupportAndAudit tenants={tenants} />
       )}
 
       {creating && (
@@ -695,18 +694,6 @@ function TenantDetailModal({
     void loadEvents()
   }, [loadEvents])
 
-  const toggleFlag = async (event: ConsoleEvent, key: keyof ModuleFlags) => {
-    const next = { ...normalizeModuleFlags(event.module_flags), [key]: !event.module_flags?.[key] }
-    setEvents((prev) => prev.map((e) => (e.id === event.id ? { ...e, module_flags: next } : e)))
-    const res = await consoleApi.setModuleFlags(event.id, next)
-    if (!res.ok) {
-      setEvents((prev) => prev.map((e) => (e.id === event.id ? event : e)))
-      setError(res.message)
-      return
-    }
-    onToast(`Modul acara ${event.name} diperbarui`)
-  }
-
   return (
     <>
       <ConsoleModal title={`Instansi — ${tenant.name}`} onClose={onClose} wide>
@@ -808,44 +795,12 @@ function TenantDetailModal({
               <ul className="mt-3 space-y-2.5">
                 {events.map((ev) => (
                   <li key={ev.id} className="rounded-xl border border-line bg-canvas px-3.5 py-3">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-ink">{ev.name}</p>
-                        <p className="text-xs text-mute">
-                          {ev.date ? formatConsoleDate(ev.date) : 'Tanggal belum diisi'} · {ev.guest_count} tamu ·{' '}
-                          {ev.arrived_count} hadir · {ev.status === 'aktif' ? 'Aktif' : 'Diarsipkan'}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-soft !min-h-[38px] !px-3 text-xs"
-                        onClick={() => setSupportTarget(ev)}
-                      >
-                        <UserCog size={15} aria-hidden /> Mode Dukungan
-                      </button>
-                    </div>
-
-                    <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label={`Modul acara ${ev.name}`}>
-                      {MODULE_LABELS.map((mod) => {
-                        const active = Boolean(normalizeModuleFlags(ev.module_flags)[mod.key])
-                        return (
-                          <button
-                            key={mod.key}
-                            type="button"
-                            aria-pressed={active}
-                            title={mod.hint}
-                            onClick={() => void toggleFlag(ev, mod.key)}
-                            className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 text-xs font-bold transition-colors ${
-                              active
-                                ? 'border-primary-solid bg-primary-bg text-primary-text'
-                                : 'border-line bg-surface text-mute hover:text-ink'
-                            }`}
-                          >
-                            {active ? <Check size={13} aria-hidden /> : <X size={13} aria-hidden />}
-                            {mod.label}
-                          </button>
-                        )
-                      })}
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-ink">{ev.name}</p>
+                      <p className="text-xs text-mute">
+                        {ev.date ? formatConsoleDate(ev.date) : 'Tanggal belum diisi'} · {ev.guest_count} tamu ·{' '}
+                        {ev.arrived_count} hadir · {ev.status === 'aktif' ? 'Aktif' : 'Diarsipkan'}
+                      </p>
                     </div>
                   </li>
                 ))}
@@ -1815,13 +1770,45 @@ function DeleteEoAdminDialog({
 
 /* --------------------------- Dukungan & jejak audit --------------------------- */
 
-function SupportAndAudit() {
+function SupportAndAudit({ tenants }: { tenants: ConsoleTenant[] }) {
   const [sessions, setSessions] = useState<ConsoleSupportRow[]>([])
   const [activity, setActivity] = useState<ConsoleActivity[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const toast = useToast()
+
+  // Peluncur Mode Dukungan tinggal di tab ini (satu rumah dengan riwayat &
+  // jejak audit), bukan lagi sebagai tombol di setiap acara pada detail instansi.
+  const [supportTenantId, setSupportTenantId] = useState('')
+  const [supportEvents, setSupportEvents] = useState<ConsoleEvent[]>([])
+  const [supportTarget, setSupportTarget] = useState<ConsoleEvent | null>(null)
+
+  const tenantOptions = useMemo(
+    () => tenants.map((t) => ({ value: t.id, label: t.name })),
+    [tenants],
+  )
+  const supportTenant = tenants.find((t) => t.id === supportTenantId) ?? null
+
+  useEffect(() => {
+    // Instansi pertama otomatis terpilih supaya daftar acara tidak kosong.
+    if (!supportTenantId && tenants.length > 0) setSupportTenantId(tenants[0].id)
+  }, [tenants, supportTenantId])
+
+  useEffect(() => {
+    if (!supportTenantId) {
+      setSupportEvents([])
+      return
+    }
+    let cancelled = false
+    void consoleApi.listEvents(supportTenantId).then((res) => {
+      if (cancelled) return
+      setSupportEvents(res.ok ? res.data.filter((e) => e.status === 'aktif') : [])
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [supportTenantId])
 
   const load = useCallback(async () => {
     const [sessionRes, activityRes] = await Promise.all([
@@ -1862,6 +1849,48 @@ function SupportAndAudit() {
         <p role="alert" className="rounded-xl bg-warn-bg px-4 py-3 text-sm font-semibold text-warn-text">
           {error}
         </p>
+      )}
+
+      {tenants.length > 0 && (
+        <section className="card space-y-3 p-5">
+          <div>
+            <h3 className="font-display text-lg font-semibold text-ink">Masuk Mode Dukungan</h3>
+            <p className="text-sm text-mute">
+              Pilih instansi lalu acara yang ingin dibuka sebagai superadmin. Setiap tindakan tercatat di jejak audit
+              pelanggan.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-[12rem] flex-1">
+              <span className="label">Instansi</span>
+              <SelectDropdown
+                ariaLabel="Pilih instansi untuk Mode Dukungan"
+                value={supportTenantId}
+                onChange={(next) => setSupportTenantId(next)}
+                options={tenantOptions}
+              />
+            </div>
+            <div className="min-w-[12rem] flex-1">
+              <span className="label">Acara</span>
+              <SelectDropdown
+                ariaLabel="Pilih acara untuk Mode Dukungan"
+                value=""
+                placeholder={
+                  !supportTenantId
+                    ? 'Pilih instansi dulu'
+                    : supportEvents.length === 0
+                      ? 'Belum ada acara aktif'
+                      : 'Pilih acara…'
+                }
+                onChange={(next) => {
+                  const ev = supportEvents.find((e) => e.id === next)
+                  if (ev) setSupportTarget(ev)
+                }}
+                options={supportEvents.map((e) => ({ value: e.id, label: e.name }))}
+              />
+            </div>
+          </div>
+        </section>
       )}
 
       <section className="card overflow-hidden">
@@ -1943,6 +1972,21 @@ function SupportAndAudit() {
           </ul>
         )}
       </section>
+
+      {supportTarget && supportTenant && (
+        <SupportReasonModal
+          event={supportTarget}
+          tenantName={supportTenant.name}
+          onClose={() => setSupportTarget(null)}
+          onStarted={(info) => {
+            // Masuk ke aplikasi pelanggan dengan banner Mode Dukungan.
+            toast(`Mode Dukungan dimulai untuk ${info.eventName}`)
+            setSupportTarget(null)
+            location.hash = '/'
+            window.location.reload()
+          }}
+        />
+      )}
     </div>
   )
 }
