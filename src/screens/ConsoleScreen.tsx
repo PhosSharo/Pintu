@@ -678,7 +678,6 @@ function TenantDetailModal({
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [issued, setIssued] = useState<{ code: string; expiresAt: string } | null>(null)
-  const [supportTarget, setSupportTarget] = useState<ConsoleEvent | null>(null)
 
   const loadEvents = useCallback(async () => {
     const res = await consoleApi.listEvents(tenant.id)
@@ -821,21 +820,6 @@ function TenantDetailModal({
           </div>
         </div>
       </ConsoleModal>
-
-      {supportTarget && (
-        <SupportReasonModal
-          event={supportTarget}
-          tenantName={tenant.name}
-          onClose={() => setSupportTarget(null)}
-          onStarted={(info) => {
-            // Masuk ke aplikasi pelanggan dengan banner Mode Dukungan.
-            onToast(`Mode Dukungan dimulai untuk ${info.eventName}`)
-            onClose()
-            location.hash = '/'
-            window.location.reload()
-          }}
-        />
-      )}
     </>
   )
 }
