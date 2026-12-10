@@ -3,6 +3,7 @@ import { getSupabase } from '../lib/supabase'
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRightLeft,
   Building2 as BuildingIcon,
   CalendarClock,
   Check,
@@ -56,15 +57,17 @@ export default function AdminScreen() {
   const { session, claims, ready } = useAuth()
   const event = useEvent()
   const [tab, setTab] = useState<AdminTab>('staf')
+  const [confirmSwitchEvent, setConfirmSwitchEvent] = useState(false)
   // Menentukan acara yang sedang dibuka admin untuk SELURUH tab panel.
   const adminEvents = useAdminEvents()
   const ensurePin = useEnsureAdminPin()
 
   // "Ke Layar Petugas" menyerahkan tablet ke staf, jadi PIN Admin harus ada
   // lebih dulu — kalau belum, admin membuatnya sekarang lalu otomatis lanjut.
+  // Pintu adalah layar pertama di navigasi petugas.
   const goToStaffScreen = () => {
     void ensurePin.guard(() => {
-      location.hash = '/denah'
+      location.hash = '/pintu'
     })
   }
 
@@ -73,6 +76,24 @@ export default function AdminScreen() {
   const leaveAdmin = async () => {
     await signOut()
     location.hash = '/pintu'
+  }
+
+  /**
+   * Ganti acara: akhiri sesi admin lalu buka gerbang aktivasi (`#/aktivasi`).
+   *
+   * Ini satu-satunya jalan kembali ke halaman "Masukkan kode aktivasi" tanpa
+   * memuat ulang aplikasi, karena halaman itu di bawah rute `/admin` hanya
+   * dirender untuk sesi yang belum masuk. Tanpa `signOut` dulu, rute aktivasi
+   * akan langsung memantul balik ke panel admin.
+   *
+   * Perangkat sengaja TETAP terpasang ke acara lama supaya tablet lantai tidak
+   * ikut terbuka: gerbang aktivasi menolak sesi non-admin pada perangkat
+   * terpasang, jadi memuat ulang menjadi jalan pulang yang aman.
+   */
+  const switchEvent = async () => {
+    setConfirmSwitchEvent(false)
+    await signOut()
+    location.hash = '/aktivasi'
   }
 
   // Panel admin juga berlangganan Realtime agar daftar staf, rundown, dan
@@ -160,6 +181,15 @@ export default function AdminScreen() {
           >
             <ArrowLeft size={18} aria-hidden /> <span className="flex-1 text-left">Ke Layar Petugas</span>
           </button>
+          {/* Kembali ke gerbang "Masukkan kode aktivasi" untuk masuk dengan akun
+              atau acara lain. */}
+          <button
+            type="button"
+            onClick={() => setConfirmSwitchEvent(true)}
+            className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-mute transition-colors hover:bg-subtle hover:text-ink"
+          >
+            <ArrowRightLeft size={17} aria-hidden /> <span className="flex-1 text-left">Ganti acara</span>
+          </button>
           <button
             type="button"
             onClick={() => void leaveAdmin()}
@@ -192,6 +222,13 @@ export default function AdminScreen() {
                 className="btn-soft !min-h-[44px] !px-3 text-xs lg:hidden"
               >
                 <ArrowLeft size={16} aria-hidden /> Ke Layar Petugas
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmSwitchEvent(true)}
+                className="btn-soft !min-h-[44px] !px-3 text-xs lg:hidden"
+              >
+                <ArrowRightLeft size={16} aria-hidden /> Ganti acara
               </button>
               <button
                 type="button"
@@ -248,6 +285,26 @@ export default function AdminScreen() {
           )}
         </main>
       </div>
+
+      {confirmSwitchEvent && (
+        <Modal title="Ganti acara?" onClose={() => setConfirmSwitchEvent(false)}>
+          <p className="text-base leading-relaxed text-ink">
+            Anda akan keluar dari akun ini dan dibawa ke halaman <strong>Masukkan kode aktivasi</strong> untuk masuk
+            dengan akun atau acara lain.
+          </p>
+          <p className="mt-2 text-sm text-mute">
+            Tablet yang sudah dipasangkan tetap terikat ke acara lamanya, jadi layar petugas tidak ikut terbuka.
+          </p>
+          <div className="mt-5 flex justify-end gap-3">
+            <button className="btn-soft" onClick={() => setConfirmSwitchEvent(false)} autoFocus>
+              Batal
+            </button>
+            <button className="btn-primary" onClick={() => void switchEvent()}>
+              <ArrowRightLeft size={17} aria-hidden /> Ganti acara
+            </button>
+          </div>
+        </Modal>
+      )}
 
       {ensurePin.modal}
     </div>

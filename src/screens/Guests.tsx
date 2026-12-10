@@ -528,11 +528,6 @@ export default function Guests({
                       showRoom={hasMultiRoom}
                       onJumpToSeat={onJumpToSeat}
                     />
-                    {g.note && g.note.trim() !== 'Tamu walk-in' ? (
-                      <p className="mt-0.5 max-w-full truncate text-xs text-mute" title={g.note}>
-                        {g.note}
-                      </p>
-                    ) : null}
                   </div>
                   <TamuGuestStatusColumn g={g} arrived={arrived} arrivedAt={arrivedAt} />
                 </div>

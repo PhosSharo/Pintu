@@ -36,6 +36,7 @@ import {
   FullScreenButton,
   StaffButton,
   StaffSwitcherSheet,
+  NAV_SPECS,
   useVisibleTabs,
   type CommandItem,
   type SwitchableStaff,
@@ -138,19 +139,22 @@ function AppShell() {
 
   const visibleTabs = useVisibleTabs()
 
-  const defaultTab: Tab = useMemo(() => {
-    if (role === 'usher' || role === 'customer_admin') return 'denah'
-    return 'pintu'
-  }, [role])
+  // Layar pendaratan: **Pintu** — item pertama di navigasi — mengalahkan Denah.
+  // Usher yang baru membuka aplikasi (hash kosong) atau kembali dari panel admin
+  // selalu mendarat di meja registrasi, bukan di denah.
+  const defaultTab: Tab = 'pintu'
 
   const hasRunningRundown = useMemo(
     () => rundownItems.some((item) => item.status === 'berlangsung'),
     [rundownItems],
   )
 
-  const matchedSpec = visibleTabs.find((t) => t.id === (rawTab || defaultTab))
+  // Hash kosong atau rute yang tidak dikenal → pendaratan baku, tanpa dianggap
+  // "rute terlarang" (itu hanya untuk tab yang ada tapi tidak boleh dibuka peran ini).
+  const requestedTab = rawTab || defaultTab
+  const matchedSpec = visibleTabs.find((t) => t.id === requestedTab)
   const activeTab: Tab = matchedSpec ? matchedSpec.id : defaultTab
-  const isBlockedRoute = Boolean(rawTab) && !matchedSpec
+  const isBlockedRoute = Boolean(rawTab) && NAV_SPECS.some((t) => t.id === rawTab) && !matchedSpec
 
   const go = useCallback((t: Tab) => {
     location.hash = `/${t}`
@@ -410,9 +414,9 @@ function AppShell() {
           const res = await loginStaffWithPin({ eventId: eventId ?? '', role: nextRole, pin })
           if (res.ok) {
             // Petugas baru langsung dibawa ke rumah perannya — tanpa layar kosong
-            // karena tab lama tidak lagi tersedia.
+            // karena tab lama tidak lagi tersedia. Usher mulai dari Pintu.
             setCommandOpen(false)
-            location.hash = nextRole === 'usher' ? '/denah' : '/pintu'
+            location.hash = '/pintu'
           }
           return res
         }}
