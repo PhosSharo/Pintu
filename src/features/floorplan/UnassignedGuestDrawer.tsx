@@ -449,22 +449,21 @@ export default function UnassignedGuestDrawer({
           : 'no-print animate-pop absolute bottom-3 left-3 top-3 z-30 flex min-h-0 w-[304px] shrink-0 origin-left flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-soft'
       }
     >
-      {!embedded && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3.5 py-2.5">
-          <div className="flex items-center gap-2">
-            <Armchair size={16} className="text-primary-text" aria-hidden />
-            <h3 className="font-display text-sm font-extrabold text-ink">Tamu & Kursi</h3>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Sembunyikan panel tamu"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink"
-          >
-            <X size={15} aria-hidden />
-          </button>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3.5 py-2.5">
+        <div className="flex items-center gap-2">
+          <Armchair size={16} className="text-primary-text" aria-hidden />
+          <h3 className="font-display text-sm font-extrabold text-ink">Daftar Tamu</h3>
         </div>
-      )}
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Sembunyikan panel tamu"
+          title="Sembunyikan panel tamu"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink"
+        >
+          <X size={15} aria-hidden />
+        </button>
+      </div>
 
       {/* 3 Tab Filter Jelas */}
       <div className="grid shrink-0 grid-cols-3 gap-1 border-b border-line bg-subtle/60 p-1.5" role="tablist">

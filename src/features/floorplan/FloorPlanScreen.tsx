@@ -1,29 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Armchair,
-  Check,
-  CheckCheck,
   ChevronRight,
-  DoorOpen,
   Clock as ClockIcon,
   Info,
-  Layers,
   Lock,
   Maximize2,
   Minimize2,
-  MoreHorizontal,
-  Pencil,
   PencilRuler,
-  Plus,
-  Printer,
   Radio,
-  Redo2,
   Search,
-  Trash2,
-  Undo2,
-  Unlock,
   Users,
-  UserCheck,
   X,
   ZoomIn,
   ZoomOut,
@@ -87,7 +74,6 @@ import {
   sofaDimensionsForSeats,
 } from '../../data/geometry'
 import { computeAlignDeltas, type AlignAction, type AlignBox } from '../../data/arrange'
-import { BottomSheet } from '../../components/AppChrome'
 import { useFullScreen } from '../../components/ui'
 import { useCanEditLayout } from '../../lib/permissions'
 import { useSession } from '../../lib/session'
@@ -103,7 +89,7 @@ import FloorChairNode, {
   type ChairVisualState,
 } from './FloorChairNode'
 import FloorTableNode, { type TableDropHighlight, type TableResizeDir } from './FloorTableNode'
-import ModularCreationDock from './ModularCreationDock'
+import FloorDock from './ModularCreationDock'
 import SelectionToolbar, { type MoveGuestScope } from './SelectionToolbar'
 import UnassignedGuestDrawer, { type DraggingGuestState } from './UnassignedGuestDrawer'
 
@@ -271,11 +257,6 @@ export default function FloorPlanScreen({
   }, [rooms, selectedRoomId])
   const activeRoom = useMemo(() => rooms.find((r) => r.id === activeRoomId), [rooms, activeRoomId])
 
-  const [newRoomNameDraft, setNewRoomNameDraft] = useState('')
-  const [renamingRoomId, setRenamingRoomId] = useState<string | null>(null)
-  const [roomNameDraft, setRoomNameDraft] = useState('')
-  const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null)
-
   // Filter objek sesuai Lantai / Ruangan aktif saat ini
   const tables = useMemo(
     () => allTables.filter((t) => t.roomId === activeRoomId),
@@ -310,9 +291,11 @@ export default function FloorPlanScreen({
 
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
-  const [sheetOpen, setSheetOpen] = useState<'tamu' | 'ruangan' | 'alat' | null>(null)
+  /** Panel Tamu (Pantau Acara) kini menempel non-blokir di sudut kiri atas. */
+  const [guestPanelOpen, setGuestPanelOpen] = useState(true)
   const [legendOpen, setLegendOpen] = useState(false)
-  const [freeRotateEnabled] = useState(false)
+  /** Putar Bebas: memunculkan gagang rotasi sudut bebas pada objek terpilih. */
+  const [freeRotateEnabled, setFreeRotateEnabled] = useState(false)
   const [draggingGuest, setDraggingGuest] = useState<(DraggingGuestState & { fromChairId?: string }) | null>(null)
   const [movingGuest, setMovingGuest] = useState<MoveGuestScope | null>(null)
   const [selectedChairSlotIdx, setSelectedChairSlotIdx] = useState<number | null>(null)
@@ -411,23 +394,11 @@ export default function FloorPlanScreen({
   const canvasRef = useRef<HTMLDivElement>(null)
   const didInitialFit = useRef(false)
   const suppressClickRef = useRef(false)
-  const [viewport, setViewport] = useState({ w: 0, h: 0 })
   const [cameraAnim, setCameraAnim] = useState(false)
   const [spaceDown, setSpaceDown] = useState(false)
   const [focusFilter, setFocusFilter] = useState<'none' | 'empty' | 'arrived' | 'pergi'>('none')
   /** Penutup gestur Atur Denah: menahan gema Realtime sampai pointer terangkat. */
   const endGestureRef = useRef<(() => void) | null>(null)
-
-  // Ukuran kanvas untuk menjepit popover kontekstual ke dalam layar.
-  useEffect(() => {
-    const el = canvasRef.current
-    if (!el) return
-    const measure = () => setViewport({ w: el.clientWidth, h: el.clientHeight })
-    measure()
-    const ro = new ResizeObserver(measure)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
 
   const interactionRef = useRef<
     | {
@@ -455,6 +426,8 @@ export default function FloorPlanScreen({
         childChairs: { id: string; orig: LiveGeom }[]
         latest: Map<SelectionKey, LiveGeom>
         moved: boolean
+        /** true = gagang Putar Bebas: putar 0°–360° mulus, bukan kelipatan 90°. */
+        free: boolean
       }
     | {
         kind: 'resize'
@@ -657,7 +630,7 @@ export default function FloorPlanScreen({
       }
     } else if (seatFocusRequest.guestId) {
       setUserModeOverride('pantau')
-      setSheetOpen('tamu')
+      setGuestPanelOpen(true)
     }
     onSeatFocusHandled?.()
   }, [seatFocusRequest, allBlocks, allChairs, allTables, activeRoomId, zoom, onSeatFocusHandled])
@@ -919,14 +892,19 @@ export default function FloorPlanScreen({
     const el = canvasRef.current
     if (!el) return
     const leftOffset = 0
+    // Sisakan jalur bebas untuk dok kiri-atas dan inspektur kanan-atas.
     const rightOffset = hasRightPanel ? POP_W + POP_GAP * 2 : 0
     const vw = el.clientWidth - leftOffset - rightOffset
     const vh = el.clientHeight
+    const topReserve = 68
+    const bottomReserve = 68
     const availW = Math.max(320, vw - 64)
-    const availH = Math.max(240, vh - 120)
+    const availH = Math.max(240, vh - topReserve - bottomReserve)
     const nextZoom = clampZoom(Math.min(1.1, availW / roomBounds.width, availH / roomBounds.height))
     const nextPanX = Math.round(leftOffset + (vw - roomBounds.width * nextZoom) / 2 - roomBounds.minX * nextZoom)
-    const nextPanY = Math.round(32 + (vh - 100 - roomBounds.height * nextZoom) / 2 - roomBounds.minY * nextZoom)
+    const nextPanY = Math.round(
+      topReserve + (vh - topReserve - bottomReserve - roomBounds.height * nextZoom) / 2 - roomBounds.minY * nextZoom,
+    )
     setCameraAnim(true)
     window.setTimeout(() => setCameraAnim(false), 280)
     setZoom(nextZoom)
@@ -1053,52 +1031,6 @@ export default function FloorPlanScreen({
    * ruang cukup, bercermin ke kiri bila tidak, lalu dijepit agar selalu di
    * dalam kanvas dan tidak pernah menutup objek yang sedang diperiksa.
    */
-  const anchoredPopover = useMemo(() => {
-    const el = canvasRef.current
-    if (!el || !viewport.w || selectedKeys.size === 0) return null
-    const single = selectedKeys.size === 1 ? [...selectedKeys][0] : null
-    const margin = 8
-    let left = viewport.w - POP_W - margin
-    let top = margin
-    let maxHeight = viewport.h - margin * 2
-    let anchorBottom = viewport.h - 56
-
-    if (single) {
-      const [kind, id] = single.split(':')
-      const rec =
-        kind === 'table'
-          ? resolvedTables.find((t) => t.table.id === id)
-          : kind === 'chair'
-            ? resolvedChairs.find((c) => c.chair.id === id)
-            : resolvedBlocks.find((b) => b.block.id === id)
-      if (rec) {
-        const cx = (rec.x + rec.w / 2) * zoom + pan.x
-        const cy = (rec.y + rec.h / 2) * zoom + pan.y
-        const halfW = (rec.w / 2) * zoom
-        const halfH = (rec.h / 2) * zoom
-        const rightRoom = viewport.w - (cx + halfW) - POP_GAP
-        const leftRoom = cx - halfW - POP_GAP
-        if (rightRoom >= POP_W) left = cx + halfW + POP_GAP
-        else if (leftRoom >= POP_W) left = cx - halfW - POP_GAP - POP_W
-        anchorBottom = cy + halfH + 8
-        const preferredTop = cy - Math.min(140, viewport.h * 0.12)
-        top = Math.min(Math.max(margin, preferredTop), viewport.h - margin - 200)
-        maxHeight = Math.max(220, viewport.h - top - margin)
-      }
-    }
-
-    // Kanvas sempit (tablet potret): popover menyusut, bukan keluar layar.
-    const width = Math.max(252, Math.min(POP_W, viewport.w - margin * 2))
-    return {
-      left: Math.round(Math.min(Math.max(margin, left), Math.max(margin, viewport.w - width - margin))),
-      top: Math.round(top),
-      width,
-      maxHeight: Math.round(Math.min(maxHeight, viewport.h - margin * 2)),
-      anchorBottom,
-    }
-  }, [selectedKeys, resolvedTables, resolvedChairs, resolvedBlocks, zoom, pan, viewport])
-
-  const popoverPlacement = anchoredPopover
 
   /**
    * Mode sorotan cepat (Pantau Acara): kursi yang harus menyala, sisanya
@@ -1493,6 +1425,7 @@ export default function FloorPlanScreen({
       childChairs,
       latest: new Map([[targetKey, orig]]),
       moved: false,
+      free: freeRotateEnabled,
     }
   }
 
@@ -1682,7 +1615,9 @@ export default function FloorPlanScreen({
       const pt = clientToWorld(e.clientX, e.clientY)
       const curAngle = (Math.atan2(pt.y - sess.centerY, pt.x - sess.centerX) * 180) / Math.PI
       const rawTarget = sess.origGeom.rotation + (curAngle - sess.startPointerAngle)
-      const snappedDeg = snapAngleWith90(rawTarget, e.shiftKey)
+      // Putar Bebas: sudut mengikuti jari/kursor apa adanya (0°–360°), hanya
+      // Shift yang memaksa kelipatan 90°. Selain mode ini, tetap menempel ke 90°.
+      const snappedDeg = snapAngleWith90(rawTarget, e.shiftKey || !sess.free)
       const deltaDeg = snappedDeg - sess.origGeom.rotation
 
       const patchObj: Record<string, LiveGeom> = {}
@@ -2758,13 +2693,6 @@ export default function FloorPlanScreen({
     [seatedTrackingEnabled, eventId, flashCanvasFeedback],
   )
 
-  /** Tandai hadir dari Denah tanpa berpindah layar (aksi satu ketukan di HUD). */
-  const handleMarkGuestCheckedIn = async (guest: Guest) => {
-    const remaining = Math.max(1, guest.peopleInvited)
-    const res = await onQuickCheckIn(guest.id, remaining)
-    flashCanvasFeedback(res.ok ? `${fullName(guest)} ditandai hadir` : res.message)
-  }
-
   // Referensi handler terbaru agar callback node stabil untuk React.memo saat drag 60fps.
   const nodeHandlersRef = useRef({
     startMoveNode,
@@ -3018,386 +2946,6 @@ export default function FloorPlanScreen({
         )}
       </div>
 
-      {/* Lembar bawah: tamu di lantai dan daftar ruangan. */}
-      <BottomSheet
-        open={sheetOpen !== null}
-        onClose={() => setSheetOpen(null)}
-        title={
-          sheetOpen === 'tamu'
-            ? 'Tamu di lantai acara'
-            : sheetOpen === 'ruangan'
-              ? 'Lantai dan ruangan'
-              : 'Alat denah'
-        }
-        hint={
-          sheetOpen === 'tamu'
-            ? 'Hadir belum duduk, belum dapat kursi, dan yang sudah di kursi.'
-            : sheetOpen === 'ruangan'
-              ? 'Pindah ruangan tanpa kehilangan posisi kerja.'
-              : 'Urungkan langkah, cetak denah, dan atur pelacakan duduk.'
-        }
-      >
-        {sheetOpen === 'tamu' && (
-          <div className="-mx-4 -my-2 min-h-[58dvh]">
-            <UnassignedGuestDrawer
-              open
-              embedded
-              allGuests={guests}
-              chairs={allChairs}
-              tables={allTables}
-              rooms={rooms}
-              activeRoomId={activeRoomId}
-              onSelectRoom={(rid) => {
-                setSelectedRoomId(rid)
-                setSelectedKeys(new Set())
-              }}
-              arrivedByGuest={stats.arrivedByGuest}
-              seatedTrackingEnabled={seatedTrackingEnabled}
-              selectedTable={selectedTable}
-              selectedChair={selectedChair}
-              onClose={() => setSheetOpen(null)}
-              onStartGuestDrag={startGuestDrag}
-              onQuickPlaceGuest={(g) => {
-                if (selectedChair) void handleDropGuestOnChair(g, selectedChair.id)
-                else if (selectedTable) void handleDropGuestOnTable(g, selectedTable.id)
-              }}
-              onStartTapPlaceGuest={(g) => {
-                setMovingGuest((cur) => (cur?.guest.id === g.id ? null : { scope: 'bundle', guest: g }))
-              }}
-              onAutoSeatGuest={(g) => {
-                if (g.chairIds.length > 0 || g.tableId) {
-                  void handleDropGuestOnTable(g, g.tableId ?? '')
-                  return
-                }
-                void handleDropGuestOnTable(g, bestFitTableId ?? '')
-              }}
-              activePlacingGuestId={movingGuest?.guest.id ?? null}
-              onFocusGuestSeat={(g) => {
-                focusGuestOnCanvas(g)
-                setSheetOpen(null)
-              }}
-              onEnableSeatedTracking={async () => {
-                if (eventId) await setSeatedTracking({ eventId, tenantId: '' }, true)
-              }}
-            />
-          </div>
-        )}
-
-        {sheetOpen === 'ruangan' && (
-          <div className="space-y-1">
-            {rooms.map((rm) => {
-              const isCurrent = rm.id === activeRoomId
-              const isRenaming = renamingRoomId === rm.id
-              const isConfirmDeleting = confirmDeleteRoomId === rm.id
-              const rTableCount = allTables.filter((t) => t.roomId === rm.id).length
-              const rChairCount = allChairs.filter((c) => c.roomId === rm.id).length
-
-              if (isRenaming) {
-                return (
-                  <form
-                    key={rm.id}
-                    onSubmit={async (e) => {
-                      e.preventDefault()
-                      if (roomNameDraft.trim()) await renameFloorRoom(rm.id, roomNameDraft)
-                      setRenamingRoomId(null)
-                    }}
-                    className="flex items-center gap-1.5 rounded-xl border border-primary-solid bg-primary-bg/25 p-1.5"
-                  >
-                    <input
-                      type="text"
-                      autoFocus
-                      value={roomNameDraft}
-                      onChange={(e) => setRoomNameDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape') setRenamingRoomId(null)
-                      }}
-                      aria-label="Nama lantai atau ruangan"
-                      className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2.5 text-sm font-bold text-ink outline-none"
-                    />
-                    <button
-                      type="submit"
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary-solid text-white"
-                      aria-label="Simpan nama ruangan"
-                    >
-                      <Check size={15} aria-hidden />
-                    </button>
-                  </form>
-                )
-              }
-
-              if (isConfirmDeleting) {
-                return (
-                  <div
-                    key={rm.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-warn-text/45 bg-warn-bg px-3 py-2.5 text-sm font-bold text-warn-text"
-                  >
-                    <span className="truncate">Hapus {rm.name}?</span>
-                    <div className="flex shrink-0 gap-1">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          setConfirmDeleteRoomId(null)
-                          await pushUndoSnapshot()
-                          const nextId = await deleteFloorRoom(rm.id)
-                          setSelectedRoomId(nextId ?? '')
-                          setSelectedKeys(new Set())
-                        }}
-                        className="min-h-[40px] rounded-lg bg-warn-text px-3 text-xs font-bold text-white"
-                      >
-                        Ya, hapus
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteRoomId(null)}
-                        className="min-h-[40px] rounded-lg bg-surface px-3 text-xs font-bold text-ink"
-                      >
-                        Batal
-                      </button>
-                    </div>
-                  </div>
-                )
-              }
-
-              return (
-                <div
-                  key={rm.id}
-                  className={`flex items-center justify-between gap-1 rounded-xl px-2 py-1 transition-colors ${
-                    isCurrent ? 'bg-primary-bg text-primary-text' : 'text-ink hover:bg-subtle'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedRoomId(rm.id)
-                      setSelectedKeys(new Set())
-                      setConfirmDeleteRoomId(null)
-                      setSheetOpen(null)
-                    }}
-                    className="min-h-[52px] min-w-0 flex-1 rounded-lg px-1.5 text-left"
-                  >
-                    <p className="truncate text-sm font-extrabold">{rm.name}</p>
-                    <p className="text-[11px] font-semibold tabular-nums text-mute">
-                      {rTableCount} meja · {rChairCount} kursi
-                      {isCurrent ? ' · sedang dibuka' : ''}
-                    </p>
-                  </button>
-
-                  {!pantauMode && (
-                    <div className="flex shrink-0 items-center gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRoomNameDraft(rm.name)
-                          setRenamingRoomId(rm.id)
-                        }}
-                        title="Ubah nama"
-                        aria-label={`Ubah nama ${rm.name}`}
-                        className="flex h-10 w-10 items-center justify-center rounded-lg text-mute hover:bg-surface hover:text-ink"
-                      >
-                        <Pencil size={15} aria-hidden />
-                      </button>
-                      {rooms.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteRoomId(rm.id)}
-                          title="Hapus ruangan"
-                          aria-label={`Hapus ${rm.name}`}
-                          className="flex h-10 w-10 items-center justify-center rounded-lg text-mute hover:bg-warn-bg hover:text-warn-text"
-                        >
-                          <Trash2 size={15} aria-hidden />
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-
-            {!pantauMode && (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault()
-                  await pushUndoSnapshot()
-                  const id = await addFloorRoom(newRoomNameDraft.trim() || undefined)
-                  setNewRoomNameDraft('')
-                  setSelectedRoomId(id ?? '')
-                  setSelectedKeys(new Set())
-                  setSheetOpen(null)
-                }}
-                className="mt-2 flex items-center gap-1.5 border-t border-line pt-2.5"
-              >
-                <input
-                  type="text"
-                  value={newRoomNameDraft}
-                  onChange={(e) => setNewRoomNameDraft(e.target.value)}
-                  placeholder="Nama ruangan baru (mis. Lantai 2, VIP)…"
-                  className="field !min-h-[44px] min-w-0 flex-1 !text-sm"
-                />
-                <button type="submit" className="btn-primary !min-h-[44px] shrink-0 !px-3.5 text-sm">
-                  <Plus size={16} aria-hidden /> Tambah
-                </button>
-              </form>
-            )}
-          </div>
-        )}
-
-        {sheetOpen === 'alat' && (
-          <div className="space-y-2">
-            {!pantauMode && (
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setSheetOpen(null)
-                    await handleUndo()
-                  }}
-                  disabled={historyCounts.undo === 0}
-                  className="btn-soft !min-h-[52px] justify-start !text-sm"
-                >
-                  <Undo2 size={18} aria-hidden /> Urungkan ({historyCounts.undo})
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setSheetOpen(null)
-                    await handleRedo()
-                  }}
-                  disabled={historyCounts.redo === 0}
-                  className="btn-soft !min-h-[52px] justify-start !text-sm"
-                >
-                  <Redo2 size={18} aria-hidden /> Ulangi ({historyCounts.redo})
-                </button>
-              </div>
-            )}
-
-            {pantauMode && (
-              <button
-                type="button"
-                onClick={async () => {
-                  setSheetOpen(null)
-                  if (!seatedTrackingEnabled && eventId) void setSeatedTracking({ eventId, tenantId: '' }, true)
-                  await markAllArrivedGuestsSeated({ chairs: allChairs, guests, tables: allTables }, stats.arrivedByGuest)
-                  flashCanvasFeedback('Semua tamu hadir ditandai sudah duduk')
-                }}
-                className="btn-tint !min-h-[52px] w-full justify-start !text-sm"
-              >
-                <CheckCheck size={18} aria-hidden /> Tandai semua tamu hadir sudah duduk
-              </button>
-            )}
-
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-line px-3.5 py-3">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-ink">Kunci kanvas</p>
-                <p className="text-[11px] text-mute">
-                  Cegah kanvas bergeser saat mengetuk kursi untuk memeriksa tamu.
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={canvasLocked}
-                onClick={() => setCanvasLocked((v) => !v)}
-                className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold ${
-                  canvasLocked ? 'bg-warn-bg text-warn-text' : 'bg-subtle text-mute'
-                }`}
-              >
-                {canvasLocked ? <Lock size={14} aria-hidden /> : <Unlock size={14} aria-hidden />}
-                {canvasLocked ? 'Terkunci' : 'Terbuka'}
-              </button>
-            </div>
-
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-line px-3.5 py-3">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-ink">Pelacakan duduk</p>
-                <p className="text-[11px] text-mute">Tampilkan status duduk pada Ringkasan dan papan meja.</p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={seatedTrackingEnabled}
-                onClick={() => {
-                  if (eventId) void setSeatedTracking({ eventId, tenantId: '' }, !seatedTrackingEnabled)
-                }}
-                className={`min-h-[44px] shrink-0 rounded-xl px-3.5 text-xs font-bold ${
-                  seatedTrackingEnabled ? 'bg-primary-solid text-white' : 'bg-subtle text-mute'
-                }`}
-              >
-                {seatedTrackingEnabled ? 'Aktif' : 'Mati'}
-              </button>
-            </div>
-
-            {!pantauMode && tables.length > 1 && (
-              <button
-                type="button"
-                onClick={async () => {
-                  await pushUndoSnapshot()
-                  await autoArrangeTables(activeRoomId)
-                  setSheetOpen(null)
-                  requestAnimationFrame(() => fitToScreen())
-                  flashCanvasFeedback('Meja dirapikan ke grid')
-                }}
-                className="btn-soft !min-h-[52px] w-full justify-start !text-sm"
-              >
-                <Layers size={18} aria-hidden /> Rapikan semua meja ke grid
-              </button>
-            )}
-
-            <div className="grid grid-cols-4 gap-1.5">
-              <button
-                type="button"
-                onClick={() => stepZoom(-0.15)}
-                disabled={canvasLocked || zoom <= MIN_ZOOM}
-                className="btn-soft !min-h-[48px] !px-0 text-xs disabled:opacity-40"
-                aria-label="Perkecil"
-              >
-                <ZoomOut size={18} aria-hidden />
-              </button>
-              <button
-                type="button"
-                disabled={canvasLocked}
-                onClick={() => setZoom(1)}
-                className="btn-soft !min-h-[48px] !px-0 text-xs tabular-nums disabled:opacity-40"
-                aria-label="Kembalikan ke 100 persen"
-              >
-                {Math.round(zoom * 100)}%
-              </button>
-              <button
-                type="button"
-                onClick={() => stepZoom(0.15)}
-                disabled={canvasLocked || zoom >= MAX_ZOOM}
-                className="btn-soft !min-h-[48px] !px-0 text-xs disabled:opacity-40"
-                aria-label="Perbesar"
-              >
-                <ZoomIn size={18} aria-hidden />
-              </button>
-              <button
-                type="button"
-                disabled={canvasLocked}
-                onClick={() => {
-                  fitToScreen()
-                  setSheetOpen(null)
-                }}
-                className="btn-soft !min-h-[48px] !px-0 text-xs disabled:opacity-40"
-                aria-label="Pas seluruh ruangan"
-              >
-                <Maximize2 size={17} aria-hidden />
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setSheetOpen(null)
-                window.print()
-              }}
-              className="btn-soft !min-h-[52px] w-full justify-start !text-sm"
-            >
-              <Printer size={18} aria-hidden /> Cetak denah: {activeRoom?.name ?? 'ruangan ini'}
-            </button>
-          </div>
-        )}
-      </BottomSheet>
-
       {/* KANVAS DENAH KONTRAS TINGGI */}
       <div
         ref={canvasRef}
@@ -3418,7 +2966,7 @@ export default function FloorPlanScreen({
         {searchOpen && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="no-print absolute left-1/2 top-3 z-40 w-[min(26rem,calc(100%-1rem))] -translate-x-1/2 overflow-hidden rounded-2xl border border-line bg-surface shadow-soft"
+            className="no-print absolute left-1/2 top-3 z-40 w-[min(24rem,calc(100%-40rem))] min-w-[16rem] -translate-x-1/2 overflow-hidden rounded-2xl border border-line bg-surface shadow-soft"
             role="dialog"
             aria-label="Cari tamu atau meja di denah"
           >
@@ -3492,7 +3040,7 @@ export default function FloorPlanScreen({
         {(movingGuest || canvasFeedback) && !searchOpen && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="no-print absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-primary-solid bg-surface px-4 py-2 text-xs font-bold text-ink shadow-soft"
+            className="no-print absolute left-1/2 top-3 z-40 flex max-w-[calc(100%-40rem)] -translate-x-1/2 items-center gap-2 rounded-2xl border border-primary-solid bg-surface px-4 py-2 text-xs font-bold text-ink shadow-soft"
           >
             {movingGuest ? (
               <>
@@ -3521,20 +3069,192 @@ export default function FloorPlanScreen({
           </div>
         )}
 
-        {/* KONTROL MELAYANG: zoom, pas layar, legenda, ruangan, dan tamu.
-            Semua di satu sudut, tanpa bilah alat permanen di atas kanvas. */}
-        {/* Klaster kontrol kanvas (zoom, legenda, ruangan, alat) tinggal di
-            SUDUT KANAN ATAS. Sebelumnya ia di kanan bawah dan bertumpuk dengan
-            bilah dock; sudut atas selalu bebas karena pencarian & pita status
-            memakai tengah atas, dan dock memakai dasar. */}
+        {/* Panel Tamu (khusus Pantau Acara): melayang NON-BLOKIR di sudut kiri
+            atas, tepat di bawah dok. Kanvas tetap terlihat & dapat disentuh,
+            sehingga usher dapat membaca daftar sambil menempatkan tamu. */}
+        {pantauMode && guestPanelOpen && !isEmptyDenah && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+            style={{ height: 'min(28rem, calc(100% - 4.5rem))' }}
+            className="no-print absolute left-3 top-16 z-30 w-[19rem] overflow-hidden rounded-2xl border border-line bg-surface/96 shadow-soft backdrop-blur-sm"
+          >
+            <UnassignedGuestDrawer
+              open
+              embedded
+              allGuests={guests}
+              chairs={allChairs}
+              tables={allTables}
+              rooms={rooms}
+              activeRoomId={activeRoomId}
+              onSelectRoom={(rid) => {
+                setSelectedRoomId(rid)
+                setSelectedKeys(new Set())
+              }}
+              arrivedByGuest={stats.arrivedByGuest}
+              seatedTrackingEnabled={seatedTrackingEnabled}
+              selectedTable={selectedTable}
+              selectedChair={selectedChair}
+              onClose={() => setGuestPanelOpen(false)}
+              onStartGuestDrag={startGuestDrag}
+              onQuickPlaceGuest={(g) => {
+                if (selectedChair) void handleDropGuestOnChair(g, selectedChair.id)
+                else if (selectedTable) void handleDropGuestOnTable(g, selectedTable.id)
+              }}
+              onStartTapPlaceGuest={(g) => {
+                setMovingGuest((cur) => (cur?.guest.id === g.id ? null : { scope: 'bundle', guest: g }))
+              }}
+              onAutoSeatGuest={(g) => {
+                if (g.chairIds.length > 0 || g.tableId) {
+                  void handleDropGuestOnTable(g, g.tableId ?? '')
+                  return
+                }
+                void handleDropGuestOnTable(g, bestFitTableId ?? '')
+              }}
+              activePlacingGuestId={movingGuest?.guest.id ?? null}
+              onFocusGuestSeat={(g) => {
+                focusGuestOnCanvas(g)
+                setGuestPanelOpen(false)
+              }}
+              onEnableSeatedTracking={async () => {
+                if (eventId) await setSeatedTracking({ eventId, tenantId: '' }, true)
+              }}
+            />
+          </div>
+        )}
+
+        {/* DOK KIRI-ATAS TETAP: lantai, alat pembuatan, putar bebas, urungkan.
+            Selalu tampil — ia satu-satunya pemindah lantai, termasuk saat denah kosong. */}
+        <FloorDock
+          pantauMode={pantauMode}
+          canvasLocked={canvasLocked}
+          onToggleCanvasLock={() => setCanvasLocked((v) => !v)}
+          freeRotate={freeRotateEnabled}
+          onToggleFreeRotate={() => setFreeRotateEnabled((v) => !v)}
+          rooms={rooms}
+          activeRoomId={activeRoomId}
+          activeRoomName={activeRoom?.name ?? 'Lantai 1'}
+          onSelectRoom={(rid) => {
+            setSelectedRoomId(rid)
+            setSelectedKeys(new Set())
+          }}
+          onAddRoom={async (name) => {
+            const id = await addFloorRoom(name || undefined)
+            setSelectedRoomId(id ?? '')
+            setSelectedKeys(new Set())
+          }}
+          onRenameRoom={async (rid, name) => {
+            await renameFloorRoom(rid, name)
+          }}
+          onDeleteRoom={async (rid) => {
+            const nextId = await deleteFloorRoom(rid)
+            setSelectedRoomId(nextId ?? '')
+            setSelectedKeys(new Set())
+          }}
+          guestPanelOpen={guestPanelOpen}
+          onToggleGuestPanel={() => setGuestPanelOpen((v) => !v)}
+          arrivedUnseatedCount={arrivedUnseatedGuestsCount}
+          pointerTool={pointerTool}
+          onSelectTool={setPointerTool}
+          onRunBulkAdd={handleRunBulkAdd}
+          onAddBlockElement={handleAddBlockElement}
+          onUndo={() => void handleUndo()}
+          onRedo={() => void handleRedo()}
+          canUndo={historyCounts.undo > 0}
+          canRedo={historyCounts.redo > 0}
+          seatedTrackingEnabled={seatedTrackingEnabled}
+          onToggleSeatedTracking={() => {
+            if (eventId) void setSeatedTracking({ eventId, tenantId: '' }, !seatedTrackingEnabled)
+          }}
+          onAutoArrange={
+            !pantauMode && tables.length > 1
+              ? async () => {
+                  await pushUndoSnapshot()
+                  await autoArrangeTables(activeRoomId)
+                  requestAnimationFrame(() => fitToScreen())
+                  flashCanvasFeedback('Meja dirapikan ke grid')
+                }
+              : undefined
+          }
+          onMarkAllSeated={
+            pantauMode
+              ? async () => {
+                  if (!seatedTrackingEnabled && eventId) void setSeatedTracking({ eventId, tenantId: '' }, true)
+                  await markAllArrivedGuestsSeated({ chairs: allChairs, guests, tables: allTables }, stats.arrivedByGuest)
+                  flashCanvasFeedback('Semua tamu hadir ditandai sudah duduk')
+                }
+              : undefined
+          }
+          onPrint={() => window.print()}
+        />
+
+        {/* KLASTER ZOOM & LEGENDA — sudut kiri bawah, tidak pernah bertumpuk
+            dengan dok kiri-atas maupun inspektur kanan-atas. */}
         {!isEmptyDenah && (
           <div
             data-zoom-cluster
             onPointerDown={(e) => e.stopPropagation()}
-            className="no-print absolute right-3 top-3 z-20 flex flex-col items-end gap-1.5"
+            onWheel={(e) => e.stopPropagation()}
+            className="no-print absolute bottom-3 left-3 z-20 flex items-end gap-1.5"
           >
+            <div className="flex items-center gap-0.5 rounded-xl border border-line bg-surface/95 p-0.5 shadow-soft backdrop-blur-sm">
+              <button
+                type="button"
+                onClick={() => stepZoom(-0.15)}
+                disabled={canvasLocked || zoom <= MIN_ZOOM}
+                aria-label="Perkecil denah"
+                title="Perkecil"
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-ink transition-colors hover:bg-subtle disabled:opacity-35"
+              >
+                <ZoomOut size={17} aria-hidden />
+              </button>
+              <button
+                type="button"
+                disabled={canvasLocked}
+                onClick={() => setZoom(1)}
+                title="Kembalikan ke 100%"
+                aria-label="Kembalikan ke 100 persen"
+                className="h-9 rounded-lg px-1.5 text-[11px] font-extrabold tabular-nums text-ink transition-colors hover:bg-subtle disabled:opacity-35"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => stepZoom(0.15)}
+                disabled={canvasLocked || zoom >= MAX_ZOOM}
+                aria-label="Perbesar denah"
+                title="Perbesar"
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-ink transition-colors hover:bg-subtle disabled:opacity-35"
+              >
+                <ZoomIn size={17} aria-hidden />
+              </button>
+              <span className="mx-0.5 h-6 w-px bg-line" aria-hidden />
+              <button
+                type="button"
+                disabled={canvasLocked}
+                onClick={() => fitToScreen()}
+                title="Paskan seluruh ruangan ke layar"
+                aria-label="Paskan seluruh ruangan ke layar"
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-primary-text transition-colors hover:bg-primary-bg/60 disabled:opacity-35"
+              >
+                <Maximize2 size={16} aria-hidden />
+              </button>
+              <button
+                type="button"
+                aria-pressed={legendOpen}
+                onClick={() => setLegendOpen((v) => !v)}
+                title="Legenda warna kursi"
+                aria-label="Legenda warna kursi"
+                className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+                  legendOpen ? 'bg-primary-bg text-primary-text' : 'text-ink hover:bg-subtle'
+                }`}
+              >
+                <Info size={16} aria-hidden />
+              </button>
+            </div>
+
             {legendOpen && (
-              <div className="animate-pop flex w-[min(19rem,calc(100vw-2rem))] origin-bottom-right flex-col gap-1.5 rounded-xl border border-line bg-surface/95 p-2.5 text-[11px] font-semibold text-ink shadow-soft backdrop-blur-sm">
+              <div className="animate-pop flex w-[min(17rem,calc(100vw-2rem))] origin-bottom-left flex-col gap-1 rounded-xl border border-line bg-surface/95 p-2.5 text-[11px] font-semibold text-ink shadow-soft backdrop-blur-sm">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-3 w-3 shrink-0 rounded-sm border border-[#6A6158] bg-surface" /> Kosong
                 </span>
@@ -3551,8 +3271,7 @@ export default function FloorPlanScreen({
                   <span className="h-3 w-3 shrink-0 rounded-sm bg-primary-text" /> Sudah duduk
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-3 w-3 shrink-0 rounded-sm border-2 border-dashed border-primary-text bg-surface" />{' '}
-                  Sedang pergi
+                  <span className="h-3 w-3 shrink-0 rounded-sm border-2 border-dashed border-primary-text bg-surface" /> Sedang pergi
                 </span>
                 <span className="inline-flex items-center gap-1.5 font-bold text-absent-text">
                   <span className="h-3 w-3 shrink-0 rounded-sm bg-absent-solid" /> Tidak hadir
@@ -3562,112 +3281,13 @@ export default function FloorPlanScreen({
                 </span>
               </div>
             )}
-
-            <div className="flex items-center gap-1 rounded-xl border border-line bg-surface/95 p-1 shadow-soft backdrop-blur-sm">
-              <button
-                type="button"
-                onClick={() => stepZoom(-0.15)}
-                disabled={canvasLocked || zoom <= MIN_ZOOM}
-                aria-label="Perkecil denah"
-                title="Perkecil"
-                className="flex h-11 w-11 items-center justify-center rounded-lg text-ink transition-colors hover:bg-subtle disabled:opacity-35"
-              >
-                <ZoomOut size={18} aria-hidden />
-              </button>
-              <button
-                type="button"
-                disabled={canvasLocked}
-                onClick={() => setZoom(1)}
-                title="Kembalikan ke 100%"
-                className="h-11 rounded-lg px-2 text-xs font-extrabold tabular-nums text-ink transition-colors hover:bg-subtle disabled:opacity-35"
-              >
-                {Math.round(zoom * 100)}%
-              </button>
-              <button
-                type="button"
-                onClick={() => stepZoom(0.15)}
-                disabled={canvasLocked || zoom >= MAX_ZOOM}
-                aria-label="Perbesar denah"
-                title="Perbesar"
-                className="flex h-11 w-11 items-center justify-center rounded-lg text-ink transition-colors hover:bg-subtle disabled:opacity-35"
-              >
-                <ZoomIn size={18} aria-hidden />
-              </button>
-              <span className="mx-0.5 h-7 w-px bg-line" aria-hidden />
-              <button
-                type="button"
-                disabled={canvasLocked}
-                onClick={() => fitToScreen()}
-                title="Paskan seluruh ruangan ke layar"
-                aria-label="Paskan seluruh ruangan ke layar"
-                className="flex h-11 w-11 items-center justify-center rounded-lg text-primary-text transition-colors hover:bg-primary-bg/60 disabled:opacity-35"
-              >
-                <Maximize2 size={17} aria-hidden />
-              </button>
-              <button
-                type="button"
-                aria-pressed={legendOpen}
-                onClick={() => setLegendOpen((v) => !v)}
-                title="Legenda warna kursi"
-                aria-label="Legenda warna kursi"
-                className={`flex h-11 w-11 items-center justify-center rounded-lg transition-colors ${
-                  legendOpen ? 'bg-primary-bg text-primary-text' : 'text-ink hover:bg-subtle'
-                }`}
-              >
-                <Info size={17} aria-hidden />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setSheetOpen('ruangan')}
-                className="flex h-11 items-center gap-1.5 rounded-xl border border-line bg-surface/95 px-3 text-xs font-bold text-ink shadow-soft backdrop-blur-sm transition-colors hover:bg-subtle"
-              >
-                <Layers size={15} className="text-primary-text" aria-hidden />
-                <span className="max-w-[8rem] truncate">{activeRoom?.name ?? 'Lantai 1'}</span>
-                {rooms.length > 1 && (
-                  <span className="rounded-full bg-subtle px-1.5 text-[10px] font-extrabold tabular-nums text-mute">
-                    {rooms.findIndex((r) => r.id === activeRoomId) + 1}/{rooms.length}
-                  </span>
-                )}
-              </button>
-
-              {!pantauMode && (
-                <button
-                  type="button"
-                  aria-label="Alat denah: urungkan, cetak, pelacakan duduk"
-                  title="Alat denah"
-                  onClick={() => setSheetOpen('alat')}
-                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-surface/95 text-ink shadow-soft backdrop-blur-sm transition-colors hover:bg-subtle"
-                >
-                  <MoreHorizontal size={18} aria-hidden />
-                </button>
-              )}
-
-              {pantauMode && (
-                <button
-                  type="button"
-                  onClick={() => setSheetOpen('tamu')}
-                  aria-label="Buka daftar tamu di lantai acara"
-                  className="relative flex h-11 items-center gap-1.5 rounded-xl border border-primary-solid bg-primary-bg px-3 text-xs font-bold text-primary-text shadow-soft transition-transform active:scale-[0.97]"
-                >
-                  <Users size={15} aria-hidden /> Tamu
-                  {arrivedUnseatedGuestsCount > 0 && (
-                    <span className="rounded-full bg-warn-bg px-1.5 py-0.5 text-[10px] font-extrabold leading-none tabular-nums text-warn-text">
-                      {arrivedUnseatedGuestsCount}
-                    </span>
-                  )}
-                </button>
-              )}
-            </div>
           </div>
         )}
 
         {canvasLocked && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="no-print absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-warn-text/45 bg-warn-bg px-3.5 py-2 text-xs font-bold text-warn-text shadow-soft"
+            className="no-print absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-2xl border border-warn-text/45 bg-warn-bg px-3.5 py-2 text-xs font-bold text-warn-text shadow-soft"
           >
             <Lock size={14} aria-hidden /> Kanvas terkunci
             <button
@@ -3680,77 +3300,9 @@ export default function FloorPlanScreen({
           </div>
         )}
 
-        {/* HUD MENGAMBANG PANTAU ACARA — aksi cepat tamu terpilih tanpa modal.
-             Muncul tepat di atas popover sehingga mata tidak perlu berpindah. */}
-        {pantauMode && selectedChair && selectedChairGuest && anchoredPopover && (
-          <div
-            onPointerDown={(e) => e.stopPropagation()}
-            style={{
-              left: Math.max(8, Math.min(anchoredPopover.left, viewport.w - anchoredPopover.width - 8)),
-              top: Math.max(8, anchoredPopover.top - 58),
-              width: anchoredPopover.width,
-            }}
-            className="no-print animate-pop absolute z-30 hidden items-center gap-1 rounded-2xl border border-line bg-surface/95 p-1 shadow-soft backdrop-blur-sm xl:flex"
-          >
-            <span className="min-w-0 flex-1 truncate px-2 text-xs font-bold text-ink">
-              {fullName(selectedChairGuest)}
-            </span>
-            {!selectedChairGuest.attendanceStatus || selectedChairGuest.attendanceStatus !== 'tidak_hadir' ? (
-              (stats.arrivedByGuest.get(selectedChairGuest.id) ?? 0) > 0 ||
-              selectedChairGuest.attendanceStatus === 'hadir' ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSetSeated?.(selectedChair.id, selectedChair.seatedState === 'duduk' ? 'untracked' : 'duduk')
-                    }
-                    aria-pressed={selectedChair.seatedState === 'duduk'}
-                    className={`flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-extrabold transition-colors ${
-                      selectedChair.seatedState === 'duduk' ? 'bg-primary-text text-white' : 'bg-subtle text-ink'
-                    }`}
-                  >
-                    <CheckCheck size={13} aria-hidden /> Duduk
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSetSeated?.(
-                        selectedChair.id,
-                        selectedChair.seatedState === 'sedang_pergi' ? 'untracked' : 'sedang_pergi',
-                      )
-                    }
-                    aria-pressed={selectedChair.seatedState === 'sedang_pergi'}
-                    className={`flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-extrabold transition-colors ${
-                      selectedChair.seatedState === 'sedang_pergi'
-                        ? 'bg-surface text-primary-text ring-1 ring-primary-text/50'
-                        : 'bg-subtle text-ink'
-                    }`}
-                  >
-                    <DoorOpen size={13} aria-hidden /> Pergi
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void handleMarkGuestCheckedIn(selectedChairGuest)}
-                  title="Tandai tamu ini hadir tanpa berpindah layar"
-                  className="flex min-h-[36px] items-center gap-1 rounded-lg bg-primary-bg px-2.5 text-[11px] font-extrabold text-primary-text"
-                >
-                  <UserCheck size={13} aria-hidden /> Tandai Hadir
-                </button>
-              )
-            ) : (
-              <span className="rounded-lg bg-absent-bg px-2.5 py-1.5 text-[11px] font-extrabold text-absent-text">
-                Tidak hadir (kursi merah)
-              </span>
-            )}
-          </div>
-        )}
-
         {/* PANEL INSPEKTOR OBJEK TERPILIH (KANAN) */}
         <SelectionToolbar
           pantauMode={pantauMode}
-          popover={popoverPlacement}
           seatedTrackingEnabled={seatedTrackingEnabled}
           multiCount={selectedKeys.size}
           selectionLocked={selectionLocked}
@@ -3798,10 +3350,6 @@ export default function FloorPlanScreen({
           onChangeTableShape={async (tb, shape: TableShape) => {
             await pushUndoSnapshot()
             await updateTableShape(tb.id, shape)
-          }}
-          onChangeTableCapacity={async (tb, cap) => {
-            await pushUndoSnapshot()
-            await saveTable({ name: tb.name, capacity: cap }, tb.id)
           }}
           onChangeSofaSeats={async (ch, count) => {
             await pushUndoSnapshot()
@@ -4127,34 +3675,12 @@ export default function FloorPlanScreen({
                   ? canEditLayout
                     ? 'Pindah ke Atur Denah untuk menyiapkan tata letak, atau tambah meja dari layar Meja.'
                     : 'Tata letak disiapkan Usher Utama. Anda dapat menempatkan tamu begitu meja tersedia — tambah undangan di layar Tamu.'
-                  : 'Gunakan dock di bawah kanvas: Meja, Kursi, atau Fasilitas.'}
+                  : 'Gunakan dok di kiri atas: Meja, Kursi, atau Fasilitas.'}
               </p>
             </div>
           </div>
         )}
 
-        {/* DOCK BAWAH MODULAR ALA FIGMA (KHUSUS ATUR DENAH): Pilih/Geser + Meja + Kursi + Fasilitas + Putar/Balik H/Balik V */}
-        {!pantauMode ? (
-          <ModularCreationDock
-            pointerTool={pointerTool}
-            canvasLocked={canvasLocked}
-            selectedCount={selectedKeys.size}
-            selectionLocked={selectionLocked}
-            onSelectTool={setPointerTool}
-            onRunBulkAdd={handleRunBulkAdd}
-            onAddBlockElement={handleAddBlockElement}
-            onRotate90={() => void handleToggleOrientation90()}
-            onFlipHorizontal={() => void handleFlipSelected('horizontal')}
-            onFlipVertical={() => void handleFlipSelected('vertical')}
-            onToggleLockSelected={() => void handleToggleLockSelected()}
-            onDeleteSelected={() => void handleDeleteSelected()}
-            onUndo={() => void handleUndo()}
-            onRedo={() => void handleRedo()}
-            canUndo={historyCounts.undo > 0}
-            canRedo={historyCounts.redo > 0}
-            onOpenCanvasTools={() => setSheetOpen('alat')}
-          />
-        ) : null}
 
       </div>
 

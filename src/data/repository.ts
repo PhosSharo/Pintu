@@ -45,6 +45,7 @@ export {
 } from './actions'
 
 export {
+  addChairToTable,
   addFloorBlock,
   addFloorRoom,
   applyCanvasGeometryPatch,
@@ -65,6 +66,7 @@ export {
   detachChairsFromTable,
   moveOrSwapGuestChair,
   moveSingleGuestSeat,
+  planTableChairsLayout,
   releaseAllGuestChairs,
   renameFloorRoom,
   restoreCanvasSnapshot,
@@ -75,6 +77,8 @@ export {
   updateFloorBlock,
   updateTableShape,
 } from './floorplan'
+
+export type { AddChairToTableInput, TableChairSpec, TableChairsLayoutPlan } from './floorplan'
 
 export {
   addCategory,

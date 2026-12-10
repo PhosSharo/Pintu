@@ -40,8 +40,8 @@ import {
 } from 'lucide-react'
 import {
   assignGuest,
-  useEventId,
   assignGuestToChairSlot,
+  addChairToTable,
   attachChairsToTable,
   autoLayoutTableChairs,
   detachChairsFromTable,
@@ -57,7 +57,7 @@ import {
   type SeatedState,
   type TableShape,
 } from '../../data/repository'
-import { addChairsToTable, markChairSeated, releaseChairSeat } from '../../data/actions'
+import { markChairSeated, releaseChairSeat } from '../../data/actions'
 import { getChairSlots } from '../../data/geometry'
 import { formatTime, fullName, matchesQuery } from '../../lib/guests'
 import { GuestPills, SelectDropdown, StatusPill } from '../../components/ui'
@@ -130,7 +130,6 @@ export default function SelectionToolbar({
   onSetSeated,
   onRenameTable,
   onChangeTableShape,
-  onChangeTableCapacity,
   onChangeSofaSeats,
   onToggleOrientation90,
   onFlipHorizontal,
@@ -194,7 +193,6 @@ export default function SelectionToolbar({
   onSetSeated?: (chairId: string, state: SeatedState) => void
   onRenameTable: (table: SeatTable, name: string) => void
   onChangeTableShape: (table: SeatTable, shape: TableShape) => void
-  onChangeTableCapacity: (table: SeatTable, capacity: number) => void
   onChangeSofaSeats: (chair: Chair, seatCount: number) => void
   onToggleOrientation90: () => void
   onFlipHorizontal?: () => void
@@ -213,9 +211,44 @@ export default function SelectionToolbar({
   const [assignSearch, setAssignSearch] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [inlineNotice, setInlineNotice] = useState<string | null>(null)
+  /** Jumlah dudukan untuk kursi panjang yang akan ditambahkan ke meja terpilih. */
+  const [sofaSeats, setSofaSeats] = useState(3)
 
-  const eventId = useEventId() ?? ''
   const guestById = useMemo(() => new Map(allGuests.map((g) => [g.id, g])), [allGuests])
+
+  /** Total dudukan meja terpilih (kursi panjang dihitung sesuai dudukannya). */
+  const tableSeatUnits = useMemo(
+    () => selectedTableChairs.reduce((sum, c) => sum + Math.max(1, c.seatCount || 1), 0),
+    [selectedTableChairs],
+  )
+
+  /**
+   * Tambah satu kursi ke meja terpilih: hitung posisi dulu, simpan optimistis,
+   * lalu susun ulang seluruh kursi mengelilingi meja. Kursi langsung tampil
+   * rapi — tidak pernah melompat dari sudut kanvas.
+   */
+  const handleAddChair = async (kind: 'single' | 'sofa') => {
+    if (!selectedTable) return
+    await onPushUndo()
+    try {
+      await addChairToTable({
+        tableId: selectedTable.id,
+        chairKind: kind,
+        seatCount: kind === 'sofa' ? sofaSeats : 1,
+        // Data tersegar dari layar: kursi yang baru ditambah beberapa detik lalu
+        // mungkin belum sampai ke cache tulis.
+        table: selectedTable,
+        existingChairs: selectedTableChairs,
+      })
+      flashNotice(
+        kind === 'sofa'
+          ? `+1 Kursi Panjang (${sofaSeats} dudukan) di ${selectedTable.name}`
+          : `+1 Kursi di ${selectedTable.name}`,
+      )
+    } catch (err) {
+      flashNotice(err instanceof Error ? err.message : 'Gagal menambah kursi')
+    }
+  }
 
   const isSelectedSofa = Boolean(
     selectedChair && (selectedChair.kind === 'sofa' || (selectedChair.seatCount ?? 1) >= 2),
@@ -308,49 +341,48 @@ export default function SelectionToolbar({
       className={
         popover
           ? 'no-print animate-pop absolute z-30 flex min-h-0 flex-col overflow-hidden rounded-2xl border border-line bg-surface/98 shadow-soft backdrop-blur-[2px]'
-          : 'no-print absolute bottom-3 right-3 top-3 z-30 flex min-h-0 w-80 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-soft'
+          : 'no-print absolute right-3 top-3 z-30 flex min-h-0 w-[19.5rem] flex-col overflow-hidden rounded-2xl border border-line bg-surface/97 shadow-soft backdrop-blur-[2px]'
       }
     >
       {/* Header tetap */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-3">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2">
         <div className="min-w-0">
-          <p className="text-[11px] font-bold text-mute">{headerSub}</p>
-          <h3 className="truncate font-display text-lg font-bold text-ink">{headerTitle}</h3>
+          <p className="truncate text-[10px] font-bold uppercase tracking-wide text-mute">{headerSub}</p>
+          <h3 className="truncate font-display text-base font-bold leading-tight text-ink">{headerTitle}</h3>
           {selectedChair?.tableId && onSelectParentTable && (
             <button
               type="button"
               onClick={() => onSelectParentTable(selectedChair.tableId!)}
-              className="text-[11px] font-bold text-primary-text underline underline-offset-2"
+              className="text-[10px] font-bold text-primary-text underline underline-offset-2"
             >
               Lihat seluruh kursi meja ini
             </button>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           {!pantauMode && (
             <button
               type="button"
               onClick={onToggleLockSelected}
               title={selectionLocked ? 'Buka kunci posisi objek ini' : 'Kunci posisi agar tidak tergeser'}
+              aria-label={selectionLocked ? 'Buka kunci posisi' : 'Kunci posisi'}
               aria-pressed={selectionLocked}
-              className={`flex h-8 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold transition-colors ${
-                selectionLocked
-                  ? 'border-warn-text/45 bg-warn-bg text-warn-text'
-                  : 'border-line bg-canvas text-ink hover:bg-subtle'
+              className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                selectionLocked ? 'bg-warn-bg text-warn-text' : 'text-mute hover:bg-subtle hover:text-ink'
               }`}
             >
-              {selectionLocked ? <Lock size={13} aria-hidden /> : <Unlock size={13} aria-hidden />}
-              <span>{selectionLocked ? 'Terkunci' : 'Kunci'}</span>
+              {selectionLocked ? <Lock size={15} aria-hidden /> : <Unlock size={15} aria-hidden />}
             </button>
           )}
           <button
             type="button"
             onClick={onClose}
             aria-label="Tutup panel"
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-mute hover:bg-subtle hover:text-ink"
+            title="Tutup panel"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink"
           >
-            <X size={17} aria-hidden />
+            <X size={16} aria-hidden />
           </button>
         </div>
       </div>
@@ -359,39 +391,45 @@ export default function SelectionToolbar({
         <div
           role="status"
           aria-live="polite"
-          className="shrink-0 border-b border-primary-solid/25 bg-primary-bg px-4 py-2 text-xs font-bold text-primary-text"
+          className="shrink-0 border-b border-primary-solid/25 bg-primary-bg px-3 py-1.5 text-[11px] font-bold text-primary-text"
         >
           {inlineNotice}
         </div>
       )}
 
-      {/* Badan menggulir mandiri */}
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 [overscroll-behavior:contain]">
+      {/* Badan: kendali Atur Denah muat tanpa gulir; daftar tamu Pantau boleh menggulir sendiri. */}
+      <div
+        className={`min-h-0 flex-1 space-y-2.5 p-3 [overscroll-behavior:contain] ${
+          pantauMode ? 'overflow-y-auto' : 'overflow-hidden'
+        }`}
+      >
         {/* ===================================================================== */}
         {/*                       MODE 1: ATUR DENAH (MURNI LAYOUT)               */}
         {/* ===================================================================== */}
         {!pantauMode && (
           <>
             {selectionLocked && (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-warn-text/40 bg-warn-bg/60 px-3 py-2 text-xs text-warn-text">
-                <span className="font-bold">Posisi objek dikunci</span>
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-warn-text/40 bg-warn-bg/60 px-2.5 py-1.5 text-[11px] text-warn-text">
+                <span className="inline-flex items-center gap-1 font-bold">
+                  <Lock size={12} aria-hidden /> Posisi dikunci
+                </span>
                 <button
                   type="button"
                   onClick={onToggleLockSelected}
-                  className="rounded-lg bg-surface px-2.5 py-1 font-extrabold text-ink shadow-soft"
+                  className="rounded-md bg-surface px-2 py-0.5 text-[10px] font-extrabold text-ink shadow-soft"
                 >
-                  Buka Kunci
+                  Buka
                 </button>
               </div>
             )}
 
             {/* ---------- MULTI-SELECT: PERATAAN (ALIGN), DISTRIBUSI & PASANG KE MEJA ---------- */}
             {multiCount > 1 && (
-              <div className="space-y-3.5">
+              <div className="space-y-2">
                 {multiAttachCandidate && onAttachMultiToTable && (
-                  <div className="space-y-2 rounded-xl border-2 border-primary-solid/45 bg-primary-bg/35 p-3">
-                    <p className="text-xs font-bold text-ink">
-                      Pasang {multiAttachCandidate.chairIds.length} kursi terpilih ke{' '}
+                  <div className="space-y-1.5 rounded-xl border border-primary-solid/45 bg-primary-bg/35 p-2">
+                    <p className="text-[11px] font-bold text-ink">
+                      Pasang {multiAttachCandidate.chairIds.length} kursi ke{' '}
                       <span className="text-primary-text">{multiAttachCandidate.table.name}</span>?
                     </p>
                     <button
@@ -399,143 +437,115 @@ export default function SelectionToolbar({
                       onClick={() =>
                         onAttachMultiToTable(multiAttachCandidate.table.id, multiAttachCandidate.chairIds)
                       }
-                      className="btn-primary !min-h-[38px] w-full text-xs"
+                      className="btn-primary !min-h-[32px] w-full text-[11px]"
                     >
-                      <Link2 size={14} aria-hidden /> Pasang & Susun Otomatis
+                      <Link2 size={12} aria-hidden /> Pasang & susun otomatis
                     </button>
                   </div>
                 )}
 
-                <div>
-                  <span className="mb-1.5 block text-xs font-bold text-mute">Perataan Objek (Align)</span>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <button
-                      type="button"
-                      disabled={selectionLocked}
-                      onClick={() => onAlignSelected('left')}
-                      title="Rata Kiri"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
-                    >
-                      <AlignStartVertical size={14} aria-hidden /> Kiri
-                    </button>
-                    <button
-                      type="button"
-                      disabled={selectionLocked}
-                      onClick={() => onAlignSelected('center_x')}
-                      title="Rata Tengah Horizontal"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
-                    >
-                      <AlignCenterVertical size={14} aria-hidden /> Tengah H
-                    </button>
-                    <button
-                      type="button"
-                      disabled={selectionLocked}
-                      onClick={() => onAlignSelected('right')}
-                      title="Rata Kanan"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
-                    >
-                      <AlignEndVertical size={14} aria-hidden /> Kanan
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={selectionLocked}
-                      onClick={() => onAlignSelected('top')}
-                      title="Rata Atas"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
-                    >
-                      <AlignStartHorizontal size={14} aria-hidden /> Atas
-                    </button>
-                    <button
-                      type="button"
-                      disabled={selectionLocked}
-                      onClick={() => onAlignSelected('center_y')}
-                      title="Rata Tengah Vertikal"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
-                    >
-                      <AlignCenterHorizontal size={14} aria-hidden /> Tengah V
-                    </button>
-                    <button
-                      type="button"
-                      disabled={selectionLocked}
-                      onClick={() => onAlignSelected('bottom')}
-                      title="Rata Bawah"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
-                    >
-                      <AlignEndHorizontal size={14} aria-hidden /> Bawah
-                    </button>
+                <div className="space-y-1">
+                  <span className="block text-[10px] font-bold uppercase tracking-wide text-mute">Perataan</span>
+                  <div className="grid grid-cols-6 gap-0.5 rounded-xl bg-subtle p-0.5">
+                    {(
+                      [
+                        { act: 'left' as AlignAction, title: 'Rata kiri', Icon: AlignStartVertical },
+                        { act: 'center_x' as AlignAction, title: 'Rata tengah horizontal', Icon: AlignCenterVertical },
+                        { act: 'right' as AlignAction, title: 'Rata kanan', Icon: AlignEndVertical },
+                        { act: 'top' as AlignAction, title: 'Rata atas', Icon: AlignStartHorizontal },
+                        { act: 'center_y' as AlignAction, title: 'Rata tengah vertikal', Icon: AlignCenterHorizontal },
+                        { act: 'bottom' as AlignAction, title: 'Rata bawah', Icon: AlignEndHorizontal },
+                      ]
+                    ).map((a) => (
+                      <button
+                        key={a.act}
+                        type="button"
+                        disabled={selectionLocked}
+                        onClick={() => onAlignSelected(a.act)}
+                        title={a.title}
+                        aria-label={a.title}
+                        className="flex h-7 items-center justify-center rounded-md text-ink hover:bg-surface disabled:opacity-40"
+                      >
+                        <a.Icon size={13} aria-hidden />
+                      </button>
+                    ))}
                   </div>
                 </div>
 
-                <div>
-                  <span className="mb-1.5 block text-xs font-bold text-mute">Bagi Jarak & Tata Otomatis</span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      disabled={selectionLocked || multiCount < 3}
-                      onClick={() => onAlignSelected('distribute_x')}
-                      title="Bagi jarak horizontal merata (min. 3 objek)"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
-                    >
-                      <AlignHorizontalSpaceAround size={14} aria-hidden /> Jarak H
-                    </button>
-                    <button
-                      type="button"
-                      disabled={selectionLocked || multiCount < 3}
-                      onClick={() => onAlignSelected('distribute_y')}
-                      title="Bagi jarak vertikal merata (min. 3 objek)"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
-                    >
-                      <AlignVerticalSpaceAround size={14} aria-hidden /> Jarak V
-                    </button>
-                  </div>
+                <div className="grid grid-cols-3 gap-0.5 rounded-xl bg-subtle p-0.5">
+                  <button
+                    type="button"
+                    disabled={selectionLocked || multiCount < 3}
+                    onClick={() => onAlignSelected('distribute_x')}
+                    title="Bagi jarak horizontal merata (min. 3 objek)"
+                    aria-label="Bagi jarak horizontal"
+                    className="flex h-7 items-center justify-center rounded-md text-ink hover:bg-surface disabled:opacity-40"
+                  >
+                    <AlignHorizontalSpaceAround size={13} aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectionLocked || multiCount < 3}
+                    onClick={() => onAlignSelected('distribute_y')}
+                    title="Bagi jarak vertikal merata (min. 3 objek)"
+                    aria-label="Bagi jarak vertikal"
+                    className="flex h-7 items-center justify-center rounded-md text-ink hover:bg-surface disabled:opacity-40"
+                  >
+                    <AlignVerticalSpaceAround size={13} aria-hidden />
+                  </button>
                   <button
                     type="button"
                     disabled={selectionLocked}
                     onClick={() => onAlignSelected('tidy_grid')}
-                    className="btn-tint mt-1.5 !min-h-[38px] w-full text-xs disabled:opacity-40"
+                    title="Rapikan baris / grid pilihan"
+                    aria-label="Rapikan baris atau grid"
+                    className="flex h-7 items-center justify-center rounded-md text-primary-text hover:bg-surface disabled:opacity-40"
                   >
-                    <LayoutGrid size={14} aria-hidden /> Rapikan Baris / Grid Pilihan
+                    <LayoutGrid size={13} aria-hidden />
                   </button>
                 </div>
 
-                <div className="space-y-2 border-t border-line pt-3">
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <button
-                      type="button"
-                      disabled={selectionLocked}
-                      onClick={onToggleOrientation90}
-                      title="Putar 90°"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
-                    >
-                      <RotateCw size={14} aria-hidden /> 90°
-                    </button>
-                    <button
-                      type="button"
-                      disabled={selectionLocked || !onFlipHorizontal}
-                      onClick={onFlipHorizontal}
-                      title="Balik Horizontal (Kiri ↔ Kanan)"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
-                    >
-                      <FlipVertical2 size={14} aria-hidden /> Balik H
-                    </button>
-                    <button
-                      type="button"
-                      disabled={selectionLocked || !onFlipVertical}
-                      onClick={onFlipVertical}
-                      title="Balik Vertikal (Atas ↕ Bawah)"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
-                    >
-                      <FlipHorizontal2 size={14} aria-hidden /> Balik V
-                    </button>
-                  </div>
+                <div className="flex items-center gap-0.5 rounded-xl bg-subtle p-0.5">
+                  <button
+                    type="button"
+                    disabled={selectionLocked}
+                    onClick={onToggleOrientation90}
+                    title="Putar 90°"
+                    aria-label="Putar 90 derajat"
+                    className="flex h-8 flex-1 items-center justify-center rounded-md text-primary-text hover:bg-surface disabled:opacity-40"
+                  >
+                    <RotateCw size={14} aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectionLocked || !onFlipHorizontal}
+                    onClick={onFlipHorizontal}
+                    title="Balik horizontal (kiri ↔ kanan)"
+                    aria-label="Balik horizontal"
+                    className="flex h-8 flex-1 items-center justify-center rounded-md text-ink hover:bg-surface disabled:opacity-40"
+                  >
+                    <FlipVertical2 size={14} aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectionLocked || !onFlipVertical}
+                    onClick={onFlipVertical}
+                    title="Balik vertikal (atas ↕ bawah)"
+                    aria-label="Balik vertikal"
+                    className="flex h-8 flex-1 items-center justify-center rounded-md text-ink hover:bg-surface disabled:opacity-40"
+                  >
+                    <FlipHorizontal2 size={14} aria-hidden />
+                  </button>
+                  <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />
                   <button
                     type="button"
                     disabled={selectionLocked}
                     onClick={onDeleteMulti}
-                    className="btn-danger !min-h-[40px] w-full text-xs disabled:opacity-40"
+                    title={`Hapus ${multiCount} objek terpilih`}
+                    aria-label={`Hapus ${multiCount} objek terpilih`}
+                    className="flex h-8 flex-1 items-center justify-center rounded-md text-mute hover:bg-warn-bg hover:text-warn-text disabled:opacity-40"
                   >
-                    <Trash2 size={15} aria-hidden /> Hapus {multiCount} Objek
+                    <Trash2 size={14} aria-hidden />
                   </button>
                 </div>
               </div>
@@ -543,23 +553,23 @@ export default function SelectionToolbar({
 
             {/* ---------- MEJA TUNGGAL DI ATUR DENAH ---------- */}
             {multiCount <= 1 && selectedTable && (
-              <div className="space-y-3.5">
+              <div className="space-y-2.5">
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-mute" htmlFor="insp-tname">
-                    Nama Meja
+                  <label className="mb-0.5 block text-[10px] font-bold uppercase tracking-wide text-mute" htmlFor="insp-tname">
+                    Nama meja
                   </label>
                   <input
                     id="insp-tname"
                     type="text"
                     value={selectedTable.name}
                     onChange={(e) => onRenameTable(selectedTable, e.target.value)}
-                    className="field !min-h-[40px] text-sm font-bold"
+                    className="field !min-h-[36px] text-sm font-bold"
                   />
                 </div>
 
                 <div>
-                  <span className="mb-1 block text-xs font-bold text-mute">Bentuk Meja</span>
-                  <div className="grid grid-cols-3 gap-1 rounded-xl bg-subtle p-1" role="group" aria-label="Bentuk meja">
+                  <span className="mb-0.5 block text-[10px] font-bold uppercase tracking-wide text-mute">Bentuk</span>
+                  <div className="grid grid-cols-3 gap-0.5 rounded-xl bg-subtle p-0.5" role="group" aria-label="Bentuk meja">
                     {SHAPE_OPTIONS.map((opt) => {
                       const Icon = opt.Icon
                       const active = (selectedTable.shape ?? 'round') === opt.shape
@@ -569,8 +579,10 @@ export default function SelectionToolbar({
                           type="button"
                           disabled={selectionLocked}
                           aria-pressed={active}
+                          title={`Bentuk ${opt.label}`}
+                          aria-label={`Bentuk ${opt.label}`}
                           onClick={() => onChangeTableShape(selectedTable, opt.shape)}
-                          className={`flex min-h-[34px] items-center justify-center gap-1 rounded-lg px-2 text-xs font-bold disabled:opacity-40 ${
+                          className={`flex h-8 items-center justify-center rounded-lg text-[11px] font-bold disabled:opacity-40 ${
                             active ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
                           }`}
                         >
@@ -581,299 +593,240 @@ export default function SelectionToolbar({
                   </div>
                 </div>
 
-                <div className="space-y-2 rounded-xl border border-line bg-canvas p-2.5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="block text-xs font-bold text-ink">Kapasitas Meja</span>
-                      <span className="text-[10px] text-mute tabular-nums">
-                        {selectedTableChairs.length} unit kursi · {selectedTable.capacity} dudukan
-                      </span>
-                    </div>
-                    <div className="inline-flex items-center gap-1.5 font-bold tabular-nums">
-                      <button
-                        type="button"
-                        aria-label="Kurangi dudukan meja"
-                        disabled={selectionLocked || selectedTable.capacity <= 0}
-                        onClick={() => onChangeTableCapacity(selectedTable, Math.max(0, selectedTable.capacity - 1))}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface disabled:opacity-40"
-                      >
-                        <Minus size={14} aria-hidden />
-                      </button>
-                      <span className="min-w-[2rem] text-center text-sm">{selectedTable.capacity}</span>
-                      <button
-                        type="button"
-                        aria-label="Tambah kursi biasa"
-                        disabled={selectionLocked}
-                        onClick={() => onChangeTableCapacity(selectedTable, Math.min(80, selectedTable.capacity + 1))}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface disabled:opacity-40"
-                      >
-                        <Plus size={14} aria-hidden />
-                      </button>
-                    </div>
+                {/* TAMBAH KURSI INSTAN + AUTO-LAYOUT.
+                    Satu jendela dudukan tetap: Kursi Biasa selalu 1 dudukan,
+                    Kursi Panjang memakai pemilih `dudukan` di sebelahnya. */}
+                <div className="space-y-1 rounded-xl border border-line bg-canvas p-1.5">
+                  <div className="flex items-center justify-between px-0.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wide text-mute">
+                      Kursi di meja ini
+                    </span>
+                    <span className="text-[10px] font-bold tabular-nums text-ink">
+                      {selectedTableChairs.length} kursi · {tableSeatUnits} dudukan
+                    </span>
                   </div>
-
-                  {/* Tambah cepat Kursi Biasa atau Kursi Panjang langsung ke meja ini */}
-                  <div className="grid grid-cols-2 gap-1.5 border-t border-line/70 pt-2">
+                  <div className="grid grid-cols-2 gap-1">
                     <button
                       type="button"
                       disabled={selectionLocked}
-                      onClick={async () => {
-                        await onPushUndo()
-                        await addChairsToTable({ eventId, tableId: selectedTable.id, chairKind: 'single', count: 1, roomId: selectedTable.roomId })
-                        flashNotice(`+1 Kursi Biasa ditambahkan ke ${selectedTable.name}`)
-                      }}
-                      className="flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-line bg-surface px-2 text-[11px] font-bold text-ink hover:border-primary-solid hover:bg-primary-bg/35 disabled:opacity-40"
+                      onClick={() => void handleAddChair('single')}
+                      title="Tambah 1 kursi biasa — langsung tersusun di meja"
+                      className="flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-primary-solid/40 bg-primary-bg/60 px-2 text-[11px] font-bold text-primary-text hover:bg-primary-bg disabled:opacity-40"
                     >
-                      <Plus size={12} className="text-primary-text" aria-hidden /> Kursi Biasa
+                      <Plus size={12} aria-hidden /> Kursi
                     </button>
                     <button
                       type="button"
                       disabled={selectionLocked}
-                      onClick={async () => {
-                        await onPushUndo()
-                        await addChairsToTable({
-                          eventId,
-                          tableId: selectedTable.id,
-                          chairKind: 'sofa',
-                          count: 1,
-                          seatCountPerChair: 3,
-                          roomId: selectedTable.roomId,
-                        })
-                        flashNotice(`+1 Kursi Panjang (3 Dudukan) ditambahkan ke ${selectedTable.name}`)
-                      }}
-                      className="flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-line bg-surface px-2 text-[11px] font-bold text-ink hover:border-primary-solid hover:bg-primary-bg/35 disabled:opacity-40"
+                      onClick={() => void handleAddChair('sofa')}
+                      title={`Tambah 1 kursi panjang ${sofaSeats} dudukan — langsung tersusun di meja`}
+                      className="flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-primary-solid/40 bg-primary-bg/60 px-2 text-[11px] font-bold text-primary-text hover:bg-primary-bg disabled:opacity-40"
                     >
-                      <Armchair size={12} className="text-primary-text" aria-hidden /> Kursi Panjang
+                      <Armchair size={12} aria-hidden /> Panjang
                     </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-1 rounded-lg bg-subtle/70 px-1.5 py-1">
+                    <span className="text-[10px] font-bold text-ink">dudukan</span>
+                    <div className="inline-flex items-center gap-1 font-bold tabular-nums">
+                      <button
+                        type="button"
+                        aria-label="Kurangi dudukan kursi panjang"
+                        onClick={() => setSofaSeats((v) => Math.max(2, v - 1))}
+                        className="flex h-6 w-6 items-center justify-center rounded-md border border-line bg-surface text-ink"
+                      >
+                        <Minus size={11} aria-hidden />
+                      </button>
+                      <span className="min-w-[1.25rem] text-center text-[11px] text-ink">{sofaSeats}</span>
+                      <button
+                        type="button"
+                        aria-label="Tambah dudukan kursi panjang"
+                        onClick={() => setSofaSeats((v) => Math.min(10, v + 1))}
+                        className="flex h-6 w-6 items-center justify-center rounded-md border border-line bg-surface text-ink"
+                      >
+                        <Plus size={11} aria-hidden />
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                {/* AUTO-LAYOUT KURSI DI SEKELILING MEJA (UKURAN MEJA DINAMIS BEBAS TUMPANG TINDIH) */}
+                {/* AUTO-LAYOUT PRESET — satu baris ikon, tanpa duplikasi. */}
                 {selectedTableChairs.length > 0 && (
-                  <div className="space-y-1.5 rounded-xl border border-line bg-subtle/45 p-2.5">
-                    <span className="flex items-center gap-1.5 text-[11px] font-extrabold text-ink">
-                      <Wand2 size={13} className="text-primary-text" aria-hidden /> Auto-Layout & Sesuaikan Ukuran Meja
+                  <div className="flex items-center gap-0.5 rounded-xl bg-subtle p-0.5" role="group" aria-label="Susun kursi otomatis">
+                    <span className="pl-1 pr-0.5 text-mute" aria-hidden>
+                      <Wand2 size={12} />
                     </span>
-                    <div className="grid grid-cols-3 gap-1">
-                      {(
-                        [
-                          { id: 'around', label: 'Keliling' },
-                          { id: 'two_sides', label: '2 Sisi' },
-                          { id: 'one_side', label: '1 Sisi VIP' },
-                        ] as { id: AutoLayoutPreset; label: string }[]
-                      ).map((pr) => (
-                        <button
-                          key={pr.id}
-                          type="button"
-                          disabled={selectionLocked}
-                          onClick={async () => {
-                            await onPushUndo()
-                            await autoLayoutTableChairs(selectedTable.id, pr.id)
-                            flashNotice(`Kursi & ukuran ${selectedTable.name} disesuaikan (${pr.label})`)
-                          }}
-                          className="rounded-lg border border-line bg-surface px-2 py-1.5 text-[11px] font-bold text-ink hover:border-primary-solid hover:bg-primary-bg/40 disabled:opacity-40"
-                        >
-                          {pr.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* PASANG KURSI MANDIRI KE MEJA INI */}
-                {looseChairsInRoom.length > 0 && (
-                  <div className="space-y-1.5 rounded-xl border border-dashed border-primary-solid/50 bg-primary-bg/20 p-2.5">
-                    <span className="flex items-center gap-1.5 text-[11px] font-extrabold text-primary-text">
-                      <Link2 size={13} aria-hidden /> Pasang Kursi Mandiri ke Meja Ini
-                    </span>
-                    <div className="flex gap-1.5">
-                      <SelectDropdown
-                        compact
-                        className="min-w-0 flex-1"
-                        ariaLabel="Pilih kursi mandiri untuk dipasang"
-                        value=""
-                        placeholder="Pilih 1 kursi / kursi panjang…"
-                        disabled={selectionLocked}
-                        onChange={async (cid) => {
-                          if (!cid) return
-                          await onPushUndo()
-                          await attachChairsToTable([cid], selectedTable.id, true)
-                          flashNotice(`Kursi dipasang ke ${selectedTable.name}`)
-                        }}
-                        options={looseChairsInRoom.map((ch) => ({
-                          value: ch.id,
-                          label: ch.label,
-                          badge:
-                            ch.kind === 'sofa' || (ch.seatCount ?? 1) >= 2
-                              ? `Kursi Panjang (${ch.seatCount}D)`
-                              : 'Kursi Biasa',
-                        }))}
-                      />
+                    {(
+                      [
+                        { id: 'around', label: 'Keliling' },
+                        { id: 'two_sides', label: '2 Sisi' },
+                        { id: 'one_side', label: '1 Sisi' },
+                      ] as { id: AutoLayoutPreset; label: string }[]
+                    ).map((pr) => (
                       <button
+                        key={pr.id}
                         type="button"
                         disabled={selectionLocked}
+                        title={`Susun kursi: ${pr.label}`}
                         onClick={async () => {
                           await onPushUndo()
-                          await attachChairsToTable(
-                            looseChairsInRoom.map((c) => c.id),
-                            selectedTable.id,
-                            true,
-                          )
-                          flashNotice(`${looseChairsInRoom.length} kursi dipasang ke ${selectedTable.name}`)
+                          await autoLayoutTableChairs(selectedTable.id, pr.id)
+                          flashNotice(`Kursi & ukuran ${selectedTable.name} disesuaikan (${pr.label})`)
                         }}
-                        className="btn-tint !min-h-[36px] shrink-0 !px-2.5 text-[11px]"
+                        className="min-h-[28px] flex-1 rounded-md px-1 text-[10px] font-bold text-ink hover:bg-surface disabled:opacity-40"
                       >
-                        Semua ({looseChairsInRoom.length})
+                        {pr.label}
                       </button>
-                    </div>
-                    <p className="text-[10px] text-mute">
-                      Atau seret langsung kursi mandiri di kanvas ke atas meja ini.
-                    </p>
+                    ))}
                   </div>
                 )}
 
-                <div>
-                  <span className="mb-1.5 block text-[11px] font-bold text-mute">Putar & Balik Arah Meja</span>
-                  <div className="grid grid-cols-3 gap-1.5">
+                {/* Pasang kursi mandiri — hanya muncul bila memang ada. */}
+                {looseChairsInRoom.length > 0 && (
+                  <div className="flex items-center gap-1 rounded-xl border border-dashed border-primary-solid/45 bg-primary-bg/20 p-1.5">
+                    <Link2 size={12} className="shrink-0 text-primary-text" aria-hidden />
+                    <SelectDropdown
+                      compact
+                      className="min-w-0 flex-1"
+                      ariaLabel="Pilih kursi mandiri untuk dipasang ke meja ini"
+                      value=""
+                      placeholder="Pasang kursi mandiri…"
+                      disabled={selectionLocked}
+                      onChange={async (cid) => {
+                        if (!cid) return
+                        await onPushUndo()
+                        await attachChairsToTable([cid], selectedTable.id, true)
+                        flashNotice(`Kursi dipasang ke ${selectedTable.name}`)
+                      }}
+                      options={looseChairsInRoom.map((ch) => ({
+                        value: ch.id,
+                        label: ch.label,
+                        badge: ch.kind === 'sofa' || (ch.seatCount ?? 1) >= 2 ? `${ch.seatCount}D` : '1D',
+                      }))}
+                    />
                     <button
                       type="button"
                       disabled={selectionLocked}
-                      onClick={onToggleOrientation90}
-                      title="Putar meja 90°"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
+                      onClick={async () => {
+                        await onPushUndo()
+                        await attachChairsToTable(looseChairsInRoom.map((c) => c.id), selectedTable.id, true)
+                        flashNotice(`${looseChairsInRoom.length} kursi dipasang ke ${selectedTable.name}`)
+                      }}
+                      title={`Pasang semua ${looseChairsInRoom.length} kursi mandiri`}
+                      className="shrink-0 rounded-lg bg-primary-bg px-2 py-1 text-[10px] font-extrabold text-primary-text disabled:opacity-40"
                     >
-                      <RotateCw size={14} aria-hidden /> 90°
+                      Semua
                     </button>
-                    <button
-                      type="button"
-                      disabled={selectionLocked || !onFlipHorizontal}
-                      onClick={onFlipHorizontal}
-                      title="Balik Horizontal (cerminkan posisi kursi Kiri ↔ Kanan)"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
-                    >
-                      <FlipVertical2 size={14} aria-hidden /> Balik H
-                    </button>
-                    <button
-                      type="button"
-                      disabled={selectionLocked || !onFlipVertical}
-                      onClick={onFlipVertical}
-                      title="Balik Vertikal (cerminkan posisi kursi Atas ↕ Bawah)"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
-                    >
-                      <FlipHorizontal2 size={14} aria-hidden /> Balik V
-                    </button>
-                  </div>
-                </div>
-
-                {selectedTableChairs.length > 0 && (
-                  <div className="border-t border-line pt-3">
-                    <span className="mb-1.5 block text-[11px] font-bold text-mute">
-                      Pilih Kursi Individual di Meja Ini
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {selectedTableChairs.map((ch, idx) => (
-                        <button
-                          key={ch.id}
-                          type="button"
-                          onClick={() => onSelectChair(ch.id)}
-                          className="rounded-lg border border-line bg-canvas px-2.5 py-1 text-xs font-bold text-ink hover:border-primary-solid hover:bg-subtle"
-                        >
-                          #{idx + 1}
-                        </button>
-                      ))}
-                    </div>
                   </div>
                 )}
 
-                <div className="border-t border-line pt-3">
-                  {confirmDelete ? (
-                    <div className="space-y-2 rounded-xl border border-warn-text/40 bg-warn-bg p-3">
-                      <p className="text-xs font-semibold text-warn-text">
-                        Hapus {selectedTable.name} beserta kursinya?
-                      </p>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDelete(false)}
-                          className="btn-soft !min-h-[36px] flex-1 !px-2 text-xs"
-                        >
-                          Batal
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmDelete(false)
-                            onDeleteTable(selectedTable)
-                          }}
-                          className="btn-danger !min-h-[36px] flex-1 !px-2 text-xs"
-                        >
-                          Ya, Hapus
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onDuplicateTable(selectedTable)}
-                        className="btn-soft !min-h-[40px] flex-1 !px-3 text-xs"
-                      >
-                        <Copy size={14} aria-hidden /> Duplikat
-                      </button>
-                      <button
-                        type="button"
-                        disabled={selectionLocked}
-                        onClick={() => setConfirmDelete(true)}
-                        className="btn-danger !min-h-[40px] flex-1 !px-3 text-xs disabled:opacity-40"
-                      >
-                        <Trash2 size={14} aria-hidden /> Hapus
-                      </button>
-                    </div>
-                  )}
+                {/* SATU baris aksi objek: putar 90°, balik H/V, duplikat, hapus. */}
+                <div className="flex items-center gap-0.5 rounded-xl bg-subtle p-0.5">
+                  <button
+                    type="button"
+                    disabled={selectionLocked}
+                    onClick={onToggleOrientation90}
+                    title="Putar 90°"
+                    aria-label="Putar meja 90 derajat"
+                    className="flex h-8 flex-1 items-center justify-center rounded-md text-primary-text hover:bg-surface disabled:opacity-40"
+                  >
+                    <RotateCw size={14} aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectionLocked || !onFlipHorizontal}
+                    onClick={onFlipHorizontal}
+                    title="Balik horizontal (kiri ↔ kanan)"
+                    aria-label="Balik horizontal"
+                    className="flex h-8 flex-1 items-center justify-center rounded-md text-ink hover:bg-surface disabled:opacity-40"
+                  >
+                    <FlipVertical2 size={14} aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectionLocked || !onFlipVertical}
+                    onClick={onFlipVertical}
+                    title="Balik vertikal (atas ↕ bawah)"
+                    aria-label="Balik vertikal"
+                    className="flex h-8 flex-1 items-center justify-center rounded-md text-ink hover:bg-surface disabled:opacity-40"
+                  >
+                    <FlipHorizontal2 size={14} aria-hidden />
+                  </button>
+                  <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />
+                  <button
+                    type="button"
+                    onClick={() => onDuplicateTable(selectedTable)}
+                    title="Duplikat meja"
+                    aria-label="Duplikat meja"
+                    className="flex h-8 flex-1 items-center justify-center rounded-md text-ink hover:bg-surface"
+                  >
+                    <Copy size={14} aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectionLocked}
+                    onClick={() => (confirmDelete ? onDeleteTable(selectedTable) : setConfirmDelete(true))}
+                    title={confirmDelete ? `Ketuk lagi untuk menghapus ${selectedTable.name}` : 'Hapus meja'}
+                    aria-label={confirmDelete ? 'Konfirmasi hapus meja' : 'Hapus meja'}
+                    className={`flex h-8 flex-1 items-center justify-center rounded-md disabled:opacity-40 ${
+                      confirmDelete ? 'bg-warn-text text-white' : 'text-mute hover:bg-warn-bg hover:text-warn-text'
+                    }`}
+                  >
+                    <Trash2 size={14} aria-hidden />
+                  </button>
                 </div>
+
+                {/* Pilih kursi individual bila meja punya lebih dari satu kursi. */}
+                {selectedTableChairs.length > 1 && (
+                  <div className="flex flex-wrap gap-1">
+                    {selectedTableChairs.map((ch, idx) => (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => onSelectChair(ch.id)}
+                        title={`Pilih ${ch.label}`}
+                        className="rounded-md border border-line bg-canvas px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-ink hover:border-primary-solid hover:bg-subtle"
+                      >
+                        #{idx + 1}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
             {/* ---------- KURSI BIASA / KURSI PANJANG TUNGGAL DI ATUR DENAH ---------- */}
             {multiCount <= 1 && selectedChair && (
-              <div className="space-y-3">
-                <div className="space-y-2 rounded-xl border border-line bg-canvas p-2.5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="block text-xs font-bold text-ink">
-                        {selectedChair.kind === 'sofa' || (selectedChair.seatCount ?? 1) >= 2
-                          ? `Kursi Panjang (${selectedChair.seatCount} Dudukan)`
-                          : 'Kursi Biasa (1 Dudukan)'}
-                      </span>
-                      <span className="text-[10px] text-mute">
-                        Ubah jumlah dudukan untuk mengubah jenis kursi
-                      </span>
-                    </div>
-                    <div className="inline-flex items-center gap-1.5 font-bold tabular-nums">
-                      <button
-                        type="button"
-                        aria-label="Kurangi dudukan"
-                        disabled={selectionLocked || (selectedChair.seatCount || 1) <= 1}
-                        onClick={() => onChangeSofaSeats(selectedChair, Math.max(1, (selectedChair.seatCount || 1) - 1))}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface disabled:opacity-40"
-                      >
-                        <Minus size={14} aria-hidden />
-                      </button>
-                      <span className="min-w-[3.2rem] text-center text-xs">{selectedChair.seatCount || 1} org</span>
-                      <button
-                        type="button"
-                        aria-label="Tambah dudukan"
-                        disabled={selectionLocked || (selectedChair.seatCount || 1) >= 10}
-                        onClick={() => onChangeSofaSeats(selectedChair, Math.min(10, (selectedChair.seatCount || 1) + 1))}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface disabled:opacity-40"
-                      >
-                        <Plus size={14} aria-hidden />
-                      </button>
-                    </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2 py-1.5">
+                  <span className="text-[11px] font-bold text-ink">
+                    {selectedChair.kind === 'sofa' || (selectedChair.seatCount ?? 1) >= 2
+                      ? `Kursi Panjang · ${selectedChair.seatCount} dudukan`
+                      : 'Kursi Biasa · 1 dudukan'}
+                  </span>
+                  <div className="inline-flex items-center gap-1 font-bold tabular-nums">
+                    <button
+                      type="button"
+                      aria-label="Kurangi dudukan"
+                      disabled={selectionLocked || (selectedChair.seatCount || 1) <= 1}
+                      onClick={() => onChangeSofaSeats(selectedChair, Math.max(1, (selectedChair.seatCount || 1) - 1))}
+                      className="flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface disabled:opacity-40"
+                    >
+                      <Minus size={12} aria-hidden />
+                    </button>
+                    <span className="min-w-[1.25rem] text-center text-[11px] text-ink">{selectedChair.seatCount || 1}</span>
+                    <button
+                      type="button"
+                      aria-label="Tambah dudukan"
+                      disabled={selectionLocked || (selectedChair.seatCount || 1) >= 10}
+                      onClick={() => onChangeSofaSeats(selectedChair, Math.min(10, (selectedChair.seatCount || 1) + 1))}
+                      className="flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface disabled:opacity-40"
+                    >
+                      <Plus size={12} aria-hidden />
+                    </button>
                   </div>
                 </div>
 
-                {/* Pasang ke Meja ATAU Lepas dari Meja */}
+                {/* Pasang ke meja atau lepas dari meja — satu kendali, bukan dua. */}
                 {selectedChair.tableId ? (
                   <button
                     type="button"
@@ -883,205 +836,193 @@ export default function SelectionToolbar({
                       await detachChairsFromTable([selectedChair.id])
                       flashNotice('Kursi dilepas menjadi kursi mandiri')
                     }}
-                    className="btn-soft !min-h-[40px] w-full text-xs disabled:opacity-40"
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas px-2 py-1.5 text-[11px] font-bold text-ink hover:bg-subtle disabled:opacity-40"
                   >
-                    <Unlink2 size={14} aria-hidden /> Lepas dari Meja (Kursi Mandiri)
+                    <Unlink2 size={12} aria-hidden /> Lepas dari meja
                   </button>
                 ) : roomTables.length > 0 ? (
-                  <div>
-                    <span className="mb-1 block text-xs font-bold text-mute">
-                      Pasang Kursi Ini ke Meja
-                    </span>
-                    <SelectDropdown
-                      compact
-                      ariaLabel="Pasang kursi ini ke meja"
-                      value=""
-                      placeholder="Pilih meja tujuan…"
-                      disabled={selectionLocked}
-                      onChange={async (tid) => {
-                        if (!tid) return
-                        await onPushUndo()
-                        await attachChairsToTable([selectedChair.id], tid, true)
-                        flashNotice('Kursi dipasang & ukuran meja disesuaikan')
-                      }}
-                      options={roomTables.map((tb) => ({
-                        value: tb.id,
-                        label: tb.name,
-                        badge: `${tb.capacity} dudukan`,
-                      }))}
-                    />
-                  </div>
+                  <SelectDropdown
+                    compact
+                    ariaLabel="Pasang kursi ini ke meja"
+                    value=""
+                    placeholder="Pasang ke meja…"
+                    disabled={selectionLocked}
+                    onChange={async (tid) => {
+                      if (!tid) return
+                      await onPushUndo()
+                      await attachChairsToTable([selectedChair.id], tid, true)
+                      flashNotice('Kursi dipasang & ukuran meja disesuaikan')
+                    }}
+                    options={roomTables.map((tb) => ({
+                      value: tb.id,
+                      label: tb.name,
+                      badge: `${tb.capacity} dudukan`,
+                    }))}
+                  />
                 ) : null}
 
-                <div>
-                  <span className="mb-1.5 block text-[11px] font-bold text-mute">
-                    Putar & Balik Arah Sandaran
-                  </span>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <button
-                      type="button"
-                      disabled={selectionLocked}
-                      onClick={onToggleOrientation90}
-                      title="Putar 90° searah jarum jam"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
-                    >
-                      <RotateCw size={14} aria-hidden /> 90°
-                    </button>
-                    <button
-                      type="button"
-                      disabled={selectionLocked || !onFlipHorizontal}
-                      onClick={onFlipHorizontal}
-                      title="Balik Horizontal (cerminkan arah Kiri ↔ Kanan)"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
-                    >
-                      <FlipVertical2 size={14} aria-hidden /> Balik H
-                    </button>
-                    <button
-                      type="button"
-                      disabled={selectionLocked || !onFlipVertical}
-                      onClick={onFlipVertical}
-                      title="Balik Vertikal (cerminkan arah Atas ↕ Bawah)"
-                      className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
-                    >
-                      <FlipHorizontal2 size={14} aria-hidden /> Balik V
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={selectionLocked}
-                  onClick={() => onDeleteChair(selectedChair)}
-                  className="btn-danger !min-h-[40px] w-full text-xs disabled:opacity-40"
-                >
-                  <Trash2 size={15} aria-hidden /> Hapus{' '}
-                  {selectedChair.kind === 'sofa' || (selectedChair.seatCount ?? 1) >= 2
-                    ? `Kursi Panjang (${selectedChair.seatCount} Dudukan)`
-                    : 'Kursi'}
-                </button>
-              </div>
-            )}
-
-            {/* ---------- AREA / FASILITAS DI ATUR DENAH ---------- */}
-            {multiCount <= 1 && selectedBlock && (
-              <div className="space-y-3">
-                <div>
-                  <span className="mb-1 block text-xs font-bold text-mute">Tipe Elemen</span>
-                  <div className="grid grid-cols-2 gap-1 rounded-xl bg-subtle p-1" role="group">
-                    <button
-                      type="button"
-                      aria-pressed={selectedBlock.elementType === 'area'}
-                      onClick={() => onChangeBlockType(selectedBlock, 'area')}
-                      className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold ${
-                        selectedBlock.elementType === 'area'
-                          ? 'bg-surface text-primary-text shadow-soft'
-                          : 'text-mute hover:text-ink'
-                      }`}
-                    >
-                      <MapPin size={13} aria-hidden /> Area
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={selectedBlock.elementType === 'fasilitas'}
-                      onClick={() => onChangeBlockType(selectedBlock, 'fasilitas')}
-                      className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold ${
-                        selectedBlock.elementType === 'fasilitas'
-                          ? 'bg-surface text-ink shadow-soft'
-                          : 'text-mute hover:text-ink'
-                      }`}
-                    >
-                      <Building2 size={13} aria-hidden /> Fasilitas
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-mute" htmlFor="insp-blabel">
-                    Nama {selectedBlock.elementType === 'fasilitas' ? 'Fasilitas' : 'Area'}
-                  </label>
-                  <input
-                    id="insp-blabel"
-                    type="text"
-                    value={selectedBlock.label}
-                    onChange={(e) => onRenameBlock(selectedBlock, e.target.value)}
-                    placeholder={
-                      selectedBlock.elementType === 'fasilitas'
-                        ? 'Pelaminan, Prasmanan, Pintu Masuk…'
-                        : 'Keluarga, Sahabat…'
-                    }
-                    className="field !min-h-[40px] text-sm font-bold"
-                  />
-                </div>
-
-                {selectedBlock.elementType === 'fasilitas' && (
-                  <div>
-                    <span className="mb-1 block text-xs font-bold text-mute">Ikon Fasilitas</span>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {FACILITY_KINDS.map((fk) => {
-                        const Icon = fk.Icon
-                        const active = selectedBlock.kind === fk.kind
-                        return (
-                          <button
-                            key={fk.kind}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => onChangeBlockKind(selectedBlock, fk.kind)}
-                            className={`flex min-h-[36px] items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold ${
-                              active
-                                ? 'border-primary-solid bg-primary-bg text-primary-text'
-                                : 'border-line bg-canvas text-ink hover:bg-subtle'
-                            }`}
-                          >
-                            <Icon size={13} /> {fk.label}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="flex items-center gap-0.5 rounded-xl bg-subtle p-0.5">
                   <button
                     type="button"
                     disabled={selectionLocked}
                     onClick={onToggleOrientation90}
-                    className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
+                    title="Putar 90°"
+                    aria-label="Putar 90 derajat"
+                    className="flex h-8 flex-1 items-center justify-center rounded-md text-primary-text hover:bg-surface disabled:opacity-40"
                   >
-                    <RotateCw size={14} aria-hidden /> 90°
+                    <RotateCw size={14} aria-hidden />
                   </button>
                   <button
                     type="button"
                     disabled={selectionLocked || !onFlipHorizontal}
                     onClick={onFlipHorizontal}
-                    className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
+                    title="Balik horizontal (kiri ↔ kanan)"
+                    aria-label="Balik horizontal"
+                    className="flex h-8 flex-1 items-center justify-center rounded-md text-ink hover:bg-surface disabled:opacity-40"
                   >
-                    <FlipVertical2 size={14} aria-hidden /> Balik H
+                    <FlipVertical2 size={14} aria-hidden />
                   </button>
                   <button
                     type="button"
                     disabled={selectionLocked || !onFlipVertical}
                     onClick={onFlipVertical}
-                    className="btn-soft !min-h-[38px] !px-2 text-xs disabled:opacity-40"
+                    title="Balik vertikal (atas ↕ bawah)"
+                    aria-label="Balik vertikal"
+                    className="flex h-8 flex-1 items-center justify-center rounded-md text-ink hover:bg-surface disabled:opacity-40"
                   >
-                    <FlipHorizontal2 size={14} aria-hidden /> Balik V
+                    <FlipHorizontal2 size={14} aria-hidden />
+                  </button>
+                  <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />
+                  <button
+                    type="button"
+                    disabled={selectionLocked}
+                    onClick={() => (confirmDelete ? onDeleteChair(selectedChair) : setConfirmDelete(true))}
+                    title={confirmDelete ? 'Ketuk lagi untuk menghapus kursi' : 'Hapus kursi'}
+                    aria-label="Hapus kursi"
+                    className={`flex h-8 flex-1 items-center justify-center rounded-md disabled:opacity-40 ${
+                      confirmDelete ? 'bg-warn-text text-white' : 'text-mute hover:bg-warn-bg hover:text-warn-text'
+                    }`}
+                  >
+                    <Trash2 size={14} aria-hidden />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* ---------- AREA / FASILITAS DI ATUR DENAH ---------- */}
+            {multiCount <= 1 && selectedBlock && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-0.5 rounded-xl bg-subtle p-0.5" role="group">
+                  <button
+                    type="button"
+                    aria-pressed={selectedBlock.elementType === 'area'}
+                    onClick={() => onChangeBlockType(selectedBlock, 'area')}
+                    className={`flex h-8 items-center justify-center gap-1 rounded-lg text-[11px] font-bold ${
+                      selectedBlock.elementType === 'area' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
+                    }`}
+                  >
+                    <MapPin size={12} aria-hidden /> Area
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={selectedBlock.elementType === 'fasilitas'}
+                    onClick={() => onChangeBlockType(selectedBlock, 'fasilitas')}
+                    className={`flex h-8 items-center justify-center gap-1 rounded-lg text-[11px] font-bold ${
+                      selectedBlock.elementType === 'fasilitas' ? 'bg-surface text-ink shadow-soft' : 'text-mute hover:text-ink'
+                    }`}
+                  >
+                    <Building2 size={12} aria-hidden /> Fasilitas
                   </button>
                 </div>
 
-                <div className="flex gap-2 border-t border-line pt-3">
+                <input
+                  id="insp-blabel"
+                  type="text"
+                  value={selectedBlock.label}
+                  onChange={(e) => onRenameBlock(selectedBlock, e.target.value)}
+                  aria-label={selectedBlock.elementType === 'fasilitas' ? 'Nama fasilitas' : 'Nama area'}
+                  placeholder={selectedBlock.elementType === 'fasilitas' ? 'Pelaminan, Prasmanan…' : 'Keluarga, Sahabat…'}
+                  className="field !min-h-[36px] text-sm font-bold"
+                />
+
+                {selectedBlock.elementType === 'fasilitas' && (
+                  <div className="grid grid-cols-4 gap-1">
+                    {FACILITY_KINDS.map((fk) => {
+                      const Icon = fk.Icon
+                      const active = selectedBlock.kind === fk.kind
+                      return (
+                        <button
+                          key={fk.kind}
+                          type="button"
+                          aria-pressed={active}
+                          title={fk.label}
+                          aria-label={fk.label}
+                          onClick={() => onChangeBlockKind(selectedBlock, fk.kind)}
+                          className={`flex h-8 items-center justify-center rounded-lg border ${
+                            active
+                              ? 'border-primary-solid bg-primary-bg text-primary-text'
+                              : 'border-line bg-canvas text-ink hover:bg-subtle'
+                          }`}
+                        >
+                          <Icon size={14} />
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-0.5 rounded-xl bg-subtle p-0.5">
+                  <button
+                    type="button"
+                    disabled={selectionLocked}
+                    onClick={onToggleOrientation90}
+                    title="Putar 90°"
+                    aria-label="Putar 90 derajat"
+                    className="flex h-8 flex-1 items-center justify-center rounded-md text-primary-text hover:bg-surface disabled:opacity-40"
+                  >
+                    <RotateCw size={14} aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectionLocked || !onFlipHorizontal}
+                    onClick={onFlipHorizontal}
+                    title="Balik horizontal (kiri ↔ kanan)"
+                    aria-label="Balik horizontal"
+                    className="flex h-8 flex-1 items-center justify-center rounded-md text-ink hover:bg-surface disabled:opacity-40"
+                  >
+                    <FlipVertical2 size={14} aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectionLocked || !onFlipVertical}
+                    onClick={onFlipVertical}
+                    title="Balik vertikal (atas ↕ bawah)"
+                    aria-label="Balik vertikal"
+                    className="flex h-8 flex-1 items-center justify-center rounded-md text-ink hover:bg-surface disabled:opacity-40"
+                  >
+                    <FlipHorizontal2 size={14} aria-hidden />
+                  </button>
+                  <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />
                   <button
                     type="button"
                     onClick={() => onDuplicateBlock(selectedBlock)}
-                    className="btn-soft !min-h-[40px] flex-1 !px-3 text-xs"
+                    title="Duplikat"
+                    aria-label="Duplikat elemen"
+                    className="flex h-8 flex-1 items-center justify-center rounded-md text-ink hover:bg-surface"
                   >
-                    <Copy size={14} aria-hidden /> Duplikat
+                    <Copy size={14} aria-hidden />
                   </button>
                   <button
                     type="button"
                     disabled={selectionLocked}
-                    onClick={() => onDeleteBlock(selectedBlock)}
-                    className="btn-danger !min-h-[40px] flex-1 !px-3 text-xs disabled:opacity-40"
+                    onClick={() => (confirmDelete ? onDeleteBlock(selectedBlock) : setConfirmDelete(true))}
+                    title={confirmDelete ? 'Ketuk lagi untuk menghapus' : 'Hapus'}
+                    aria-label="Hapus elemen"
+                    className={`flex h-8 flex-1 items-center justify-center rounded-md disabled:opacity-40 ${
+                      confirmDelete ? 'bg-warn-text text-white' : 'text-mute hover:bg-warn-bg hover:text-warn-text'
+                    }`}
                   >
-                    <Trash2 size={14} aria-hidden /> Hapus
+                    <Trash2 size={14} aria-hidden />
                   </button>
                 </div>
               </div>

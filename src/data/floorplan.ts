@@ -441,16 +441,34 @@ function computeRelayout(
   return { layout, childChairs }
 }
 
-/** Susun ulang kursi satu meja mengelilingi mejanya. */
-export async function autoLayoutTableChairs(tableId: string, preset: AutoLayoutPreset = 'around'): Promise<void> {
-  const snap = requireSnapshot()
-  const table = snap.tables.find((t) => t.id === tableId)
-  if (!table) return
-  const childChairs = snap.chairs
-    .filter((c) => c.tableId === tableId)
-    .sort((a, b) => a.label.localeCompare(b.label, 'id', { numeric: true }))
-  if (childChairs.length === 0) return
+/** Deskripsi ringkas satu kursi untuk perhitungan tata letak (tanpa perlu baris penuh). */
+export interface TableChairSpec {
+  id: string
+  label: string
+  kind: ChairKind
+  seatCount: number
+}
 
+export interface TableChairsLayoutPlan {
+  /** Kursi terurut menurut label — urutan inilah yang dipakai `placements`. */
+  sorted: TableChairSpec[]
+  layout: ReturnType<typeof computeSmartTableLayout>
+  placementsById: Map<string, { x: number; y: number; width: number; height: number; rotation: number }>
+}
+
+/**
+ * Hitung susunan kursi di sekeliling meja untuk daftar kursi EKSPLISIT.
+ *
+ * Murni (tanpa baca cache), supaya pemanggil dapat menyertakan kursi yang baru
+ * dibuat pada detik yang sama — inilah yang membuat `+ Kursi` langsung duduk
+ * rapi di keliling meja alih-alih menumpuk di sudut kanvas.
+ */
+export function planTableChairsLayout(
+  table: SeatTable,
+  chairs: TableChairSpec[],
+  preset: AutoLayoutPreset = 'around',
+): TableChairsLayoutPlan {
+  const sorted = [...chairs].sort((a, b) => a.label.localeCompare(b.label, 'id', { numeric: true }))
   const layout = computeSmartTableLayout({
     tableX: table.x,
     tableY: table.y,
@@ -458,12 +476,36 @@ export async function autoLayoutTableChairs(tableId: string, preset: AutoLayoutP
     tableHeight: table.height,
     tableRotation: table.rotation,
     shape: table.shape,
-    chairSizes: childChairs.map((c) =>
+    chairSizes: sorted.map((c) =>
       c.kind === 'sofa' || c.seatCount >= 2 ? sofaDimensionsForSeats(c.seatCount) : DEFAULT_CHAIR_SIZE,
     ),
     preset,
     allowShrinkToDefault: true,
   })
+  const placementsById = new Map<
+    string,
+    { x: number; y: number; width: number; height: number; rotation: number }
+  >()
+  sorted.forEach((c, i) => {
+    const pl = layout.placements[i]
+    if (pl) placementsById.set(c.id, pl)
+  })
+  return { sorted, layout, placementsById }
+}
+
+/** Susun ulang kursi satu meja mengelilingi mejanya. */
+export async function autoLayoutTableChairs(tableId: string, preset: AutoLayoutPreset = 'around'): Promise<void> {
+  const snap = requireSnapshot()
+  const table = snap.tables.find((t) => t.id === tableId)
+  if (!table) return
+  const childChairs = snap.chairs.filter((c) => c.tableId === tableId)
+  if (childChairs.length === 0) return
+
+  const { sorted, layout, placementsById } = planTableChairsLayout(
+    table,
+    childChairs.map((c) => ({ id: c.id, label: c.label, kind: c.kind, seatCount: c.seatCount })),
+    preset,
+  )
 
   // Terapkan seketika, lalu simpan sekali (bukan dua kali tunggu jaringan).
   await applyCanvasGeometryPatch({
@@ -477,9 +519,9 @@ export async function autoLayoutTableChairs(tableId: string, preset: AutoLayoutP
         rotation: table.rotation,
       },
     ],
-    chairs: childChairs.map((c, i) => ({
+    chairs: sorted.map((c, i) => ({
       id: c.id,
-      ...layout.placements[i],
+      ...(placementsById.get(c.id) ?? layout.placements[i]),
       label: `${table.name}-${i + 1}`,
     })),
   })
@@ -715,6 +757,119 @@ export async function updateChairSeatCount(chairId: string, seatCount: number): 
     throw new Error(res.message)
   }
   if (chair.tableId) await autoLayoutTableChairs(chair.tableId, 'around')
+}
+
+export interface AddChairToTableInput {
+  tableId: string
+  chairKind: ChairKind
+  /** Jumlah dudukan per kursi (kursi panjang). */
+  seatCount?: number
+  /** Ringkasan meja dari layar (dipakai bila cache belum siap). */
+  table?: SeatTable
+  /** Kursi yang SUDAH tersusun di meja ini, dari layar (sumber tersegar). */
+  existingChairs?: Chair[]
+}
+
+/**
+ * Tambah SATU kursi ke meja terpilih lalu langsung susun rapi mengelilinginya.
+ *
+ * Posisinya **dihitung lebih dulu** bersama seluruh kursi lain, lalu disimpan
+ * dalam satu tambalan optimistis: kursi baru maupun kursi lama sudah berada di
+ * keliling meja saat barisnya pertama kali muncul. Karena itu kursi tidak
+ * pernah sempat menumpuk di (0,0) atau "melompat" dari sudut kanvas.
+ */
+export async function addChairToTable(input: AddChairToTableInput): Promise<string | null> {
+  const snap = requireSnapshot()
+  const table = snap.tables.find((t) => t.id === input.tableId) ?? input.table
+  if (!table) throw new Error('Meja tidak ditemukan.')
+
+  const isSofa = input.chairKind === 'sofa'
+  const seatCount = isSofa ? Math.max(2, Math.min(10, Math.round(input.seatCount ?? 3))) : 1
+  const size = isSofa ? sofaDimensionsForSeats(seatCount) : DEFAULT_CHAIR_SIZE
+  // Layar memegang daftar kursi tersegar (termasuk kursi yang baru ditambahkan
+  // beberapa detik lalu); cache hanya cadangan.
+  const existing = (input.existingChairs ?? snap.chairs.filter((c) => c.tableId === table.id)).filter(
+    (c) => c.tableId === table.id,
+  )
+
+  // Nomor label melanjutkan urutan meja ini (Meja 1-7 → kursi berikutnya 8).
+  const usedNumbers = new Set<number>()
+  for (const c of existing) {
+    const m = /-(\d+)$/.exec(c.label)
+    if (m) usedNumbers.add(Number(m[1]))
+  }
+  let nextNumber = existing.length + 1
+  while (usedNumbers.has(nextNumber)) nextNumber++
+  const label = `${table.name}-${nextNumber}`
+
+  // Susunan akhir yang dituju: seluruh kursi lama + kursi baru, mengelilingi meja.
+  const newSpec: TableChairSpec = { id: '__new__', label, kind: isSofa ? 'sofa' : 'single', seatCount }
+  const plan = planTableChairsLayout(
+    table,
+    [...existing.map((c) => ({ id: c.id, label: c.label, kind: c.kind, seatCount: c.seatCount })), newSpec],
+    'around',
+  )
+  const newPlacement = plan.placementsById.get('__new__') ?? {
+    x: Math.round(table.x + table.width / 2 - size.width / 2),
+    y: Math.round(table.y + table.height / 2 - size.height / 2),
+    width: size.width,
+    height: size.height,
+    rotation: 0,
+  }
+
+  // Nama kursi mengikuti urutan susunan supaya label & posisi tidak pernah lepas.
+  const sortedIndex = plan.sorted.findIndex((s) => s.id === '__new__')
+  const finalLabel = sortedIndex >= 0 ? `${table.name}-${sortedIndex + 1}` : label
+
+  const res = await createChairs(
+    [
+      {
+        eventId: table.eventId,
+        roomId: table.roomId ?? null,
+        tableId: table.id,
+        label: finalLabel,
+        kind: isSofa ? 'sofa' : 'single',
+        seatCount,
+        x: newPlacement.x,
+        y: newPlacement.y,
+        width: size.width,
+        height: size.height,
+        rotation: newPlacement.rotation,
+      },
+    ],
+    { optimistic: true },
+  )
+  if (!res.ok) throw new Error(res.message)
+
+  // Rapikan kursi lama + labelnya dalam satu tambalan (kursi baru sudah di tempat).
+  try {
+    await applyCanvasGeometryPatch({
+      tables: [
+        {
+          id: table.id,
+          x: plan.layout.tableX,
+          y: plan.layout.tableY,
+          width: plan.layout.tableWidth,
+          height: plan.layout.tableHeight,
+          rotation: table.rotation,
+        },
+      ],
+      chairs: plan.sorted
+        .filter((s) => s.id !== '__new__')
+        .map((s) => {
+          const pl = plan.placementsById.get(s.id)
+          const idx = plan.sorted.indexOf(s)
+          return {
+            id: s.id,
+            ...(pl ?? { x: 0, y: 0, width: size.width, height: size.height, rotation: 0 }),
+            label: `${table.name}-${idx + 1}`,
+          }
+        }),
+    })
+  } catch {
+    /* Kursi baru sudah tampil & tersimpan; perapian boleh gagal diam-diam. */
+  }
+  return res.data.ids[0] ?? null
 }
 
 /** Pasang kursi mandiri ke sebuah meja lalu susun otomatis. */
