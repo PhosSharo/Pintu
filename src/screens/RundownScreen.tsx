@@ -308,7 +308,7 @@ export default function RundownScreen() {
   const teamFilterOptions = useMemo(
     () =>
       [
-        { value: 'semua' as const, label: 'PIC' },
+        { value: 'semua' as const, label: 'Tim' },
         { value: 'registration' as const, label: 'Meja Registrasi' },
         { value: 'usher' as const, label: 'Usher' },
         { value: 'penting' as const, label: 'Momen Kunci' },
@@ -627,7 +627,7 @@ export default function RundownScreen() {
           <SelectDropdown<TeamFilter>
             compact
             className="w-[8.5rem] shrink-0 min-w-0"
-            ariaLabel="Filter PIC dan tim tugas"
+            ariaLabel="Filter tim tugas"
             value={teamFilter}
             onChange={setTeamFilter}
             options={teamFilterOptions}
@@ -804,7 +804,7 @@ export default function RundownScreen() {
                               : 'border-line bg-surface shadow-soft hover:border-[#CFC3B6]'
                       }`}
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
                         <div className="min-w-0 flex-1">
                           {/* Lencana Konteks Sesi */}
                           <div className="mb-1.5 flex flex-wrap items-center gap-1.5">

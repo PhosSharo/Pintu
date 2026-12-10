@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import {
   AlertTriangle,
   Check,
@@ -253,33 +254,62 @@ export function SelectDropdown<T extends string = string>({
   disabled?: boolean
   fitTrigger?: boolean
 }) {
-  const [open, setOpen] = useState(false)
-  const [flipUp, setFlipUp] = useState(false)
+  const [menuPos, setMenuPos] = useState<{
+    left: number
+    top?: number
+    bottom?: number
+    width: number
+    minWidth: number
+  } | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const open = menuPos !== null
 
   const selected = options.find((o) => o.value === value)
 
+  const toggleOpen = () => {
+    if (disabled) return
+    if (open) {
+      setMenuPos(null)
+      return
+    }
+    const rect = rootRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const minWidth = fitTrigger ? rect.width : Math.max(rect.width, 200)
+    const spaceBelow = window.innerHeight - rect.bottom
+    const flipUp = spaceBelow < 240 && rect.top > 260
+    setMenuPos({
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - minWidth - 8)),
+      width: rect.width,
+      minWidth,
+      ...(flipUp ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
+    })
+  }
+
   useEffect(() => {
     if (!open) return
-    const rect = rootRef.current?.getBoundingClientRect()
-    if (rect) {
-      const spaceBelow = window.innerHeight - rect.bottom
-      setFlipUp(spaceBelow < 240 && rect.top > 260)
-    }
 
     const onPointerDown = (e: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false)
-      }
+      const target = e.target as Node
+      if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return
+      setMenuPos(null)
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.key === 'Escape') setMenuPos(null)
+    }
+    const onScrollOrResize = (e: Event) => {
+      if (e.type === 'scroll' && menuRef.current?.contains(e.target as Node)) return
+      setMenuPos(null)
     }
     window.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('scroll', onScrollOrResize, true)
+    window.addEventListener('resize', onScrollOrResize)
     return () => {
       window.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('scroll', onScrollOrResize, true)
+      window.removeEventListener('resize', onScrollOrResize)
     }
   }, [open])
 
@@ -291,7 +321,7 @@ export function SelectDropdown<T extends string = string>({
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggleOpen}
         className={`flex w-full select-none items-center justify-between gap-2 rounded-xl border bg-surface text-left font-semibold text-ink transition-[border-color,background-color,box-shadow] duration-150 disabled:pointer-events-none disabled:opacity-45 ${
           compact ? 'min-h-[42px] px-3 py-1.5 text-sm' : 'min-h-[48px] px-3.5 py-2 text-sm xl:text-base'
         } ${
@@ -313,29 +343,37 @@ export function SelectDropdown<T extends string = string>({
         />
       </button>
 
-      {open && (
-        <div
-          role="listbox"
-          aria-label={ariaLabel}
-          onWheel={(e) => e.stopPropagation()}
-          className={`animate-pop absolute left-0 right-0 z-50 max-h-[17rem] overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-soft [overscroll-behavior:contain] ${
-            fitTrigger ? 'min-w-full' : 'min-w-[12.5rem]'
-          } ${
-            flipUp ? 'bottom-[calc(100%+0.4rem)] origin-bottom' : 'top-[calc(100%+0.4rem)] origin-top'
-          }`}
-        >
-          {options.map((opt) => {
-            const active = opt.value === value
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                role="option"
-                aria-selected={active}
-                onClick={() => {
-                  onChange(opt.value)
-                  setOpen(false)
-                }}
+      {open &&
+        menuPos &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="listbox"
+            aria-label={ariaLabel}
+            onWheel={(e) => e.stopPropagation()}
+            style={{
+              position: 'fixed',
+              left: menuPos.left,
+              top: menuPos.top,
+              bottom: menuPos.bottom,
+              width: menuPos.width,
+              minWidth: menuPos.minWidth,
+              zIndex: 120,
+            }}
+            className="animate-pop max-h-[17rem] overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-soft [overscroll-behavior:contain]"
+          >
+            {options.map((opt) => {
+              const active = opt.value === value
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  onClick={() => {
+                    onChange(opt.value)
+                    setMenuPos(null)
+                  }}
                 className={`flex min-h-[40px] w-full select-none items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors ${
                   active
                     ? 'bg-primary-bg font-bold text-primary-text'
@@ -357,8 +395,9 @@ export function SelectDropdown<T extends string = string>({
               </button>
             )
           })}
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }
