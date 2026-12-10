@@ -256,66 +256,74 @@ export default function OverviewScreen({
         )}
       </div>
 
-      {/* Bilah kontrol atas */}
+      {/* Bilah kontrol atas — potret: satu baris (scroll horizontal jika perlu) */}
       <div className="no-print card flex flex-col gap-3 p-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1 rounded-2xl bg-subtle p-1" role="tablist" aria-label="Tampilan ringkasan">
-              {/* Papan Meja tersedia baik untuk Usher maupun Meja Registrasi (baca-saja bagi Registrasi) */}
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'papan'}
-                onClick={() => setView('papan')}
-                className={`inline-flex min-h-[42px] select-none items-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors ${
-                  view === 'papan' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
-                }`}
-              >
-                <LayoutGrid size={18} aria-hidden /> Papan Meja
-                <span className="rounded-full bg-primary-bg px-2 py-0.5 text-xs font-bold tabular-nums text-primary-text">
-                  {tables.length}
-                </span>
-              </button>
+        <div className="flex min-w-0 flex-nowrap items-center gap-2 overflow-x-auto [overscroll-behavior-x:contain] [scrollbar-width:none] md:landscape:flex-wrap md:landscape:justify-between md:landscape:gap-3 md:landscape:overflow-visible lg:flex-wrap lg:justify-between lg:overflow-visible [&::-webkit-scrollbar]:hidden">
+          <div
+            className="inline-flex shrink-0 items-center gap-1 rounded-2xl bg-subtle p-1"
+            role="tablist"
+            aria-label="Tampilan ringkasan"
+          >
+            {/* Papan Meja tersedia baik untuk Usher maupun Meja Registrasi (baca-saja bagi Registrasi) */}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === 'papan'}
+              onClick={() => setView('papan')}
+              className={`inline-flex min-h-[42px] shrink-0 select-none items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors md:landscape:gap-2 md:landscape:px-4 md:landscape:text-sm lg:gap-2 lg:px-4 lg:text-sm ${
+                view === 'papan' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
+              }`}
+            >
+              <LayoutGrid size={16} className="shrink-0 md:landscape:h-[18px] md:landscape:w-[18px] lg:h-[18px] lg:w-[18px]" aria-hidden />
+              <span className="whitespace-nowrap md:landscape:hidden lg:hidden">Papan</span>
+              <span className="hidden whitespace-nowrap md:landscape:inline lg:inline">Papan Meja</span>
+              <span className="rounded-full bg-primary-bg px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-primary-text md:landscape:px-2 md:landscape:text-xs lg:px-2 lg:text-xs">
+                {tables.length}
+              </span>
+            </button>
 
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'tamu'}
-                onClick={() => setView('tamu')}
-                className={`inline-flex min-h-[42px] select-none items-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors ${
-                  view === 'tamu' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
-                }`}
-              >
-                <List size={18} aria-hidden /> Semua Tamu
-                <span className="rounded-full bg-primary-bg px-2 py-0.5 text-xs font-bold tabular-nums text-primary-text">
-                  {guests.length}
-                </span>
-              </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === 'tamu'}
+              onClick={() => setView('tamu')}
+              className={`inline-flex min-h-[42px] shrink-0 select-none items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors md:landscape:gap-2 md:landscape:px-4 md:landscape:text-sm lg:gap-2 lg:px-4 lg:text-sm ${
+                view === 'tamu' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
+              }`}
+            >
+              <List size={16} className="shrink-0 md:landscape:h-[18px] md:landscape:w-[18px] lg:h-[18px] lg:w-[18px]" aria-hidden />
+              <span className="whitespace-nowrap md:landscape:hidden lg:hidden">Tamu</span>
+              <span className="hidden whitespace-nowrap md:landscape:inline lg:inline">Semua Tamu</span>
+              <span className="rounded-full bg-primary-bg px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-primary-text md:landscape:px-2 md:landscape:text-xs lg:px-2 lg:text-xs">
+                {guests.length}
+              </span>
+            </button>
 
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'area'}
-                onClick={() => setView('area')}
-                className={`inline-flex min-h-[42px] select-none items-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors ${
-                  view === 'area' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
-                }`}
-              >
-                <MapPin size={18} aria-hidden /> Area & Fasilitas
-                <span className="rounded-full bg-primary-bg px-2 py-0.5 text-xs font-bold tabular-nums text-primary-text">
-                  {areaBlocks.length + facilityBlocks.length}
-                </span>
-              </button>
-            </div>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === 'area'}
+              onClick={() => setView('area')}
+              className={`inline-flex min-h-[42px] shrink-0 select-none items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors md:landscape:gap-2 md:landscape:px-4 md:landscape:text-sm lg:gap-2 lg:px-4 lg:text-sm ${
+                view === 'area' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
+              }`}
+            >
+              <MapPin size={16} className="shrink-0 md:landscape:h-[18px] md:landscape:w-[18px] lg:h-[18px] lg:w-[18px]" aria-hidden />
+              <span className="whitespace-nowrap md:landscape:hidden lg:hidden">Area</span>
+              <span className="hidden whitespace-nowrap md:landscape:inline lg:inline">Area & Fasilitas</span>
+              <span className="rounded-full bg-primary-bg px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-primary-text md:landscape:px-2 md:landscape:text-xs lg:px-2 lg:text-xs">
+                {areaBlocks.length + facilityBlocks.length}
+              </span>
+            </button>
           </div>
 
-          <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => setFiltersOpen((o) => !o)}
               aria-expanded={filtersOpen}
               aria-label="Filter tamu dan ruangan"
-              className={`btn-soft relative !min-h-[42px] shrink-0 !px-3.5 text-sm font-bold ${
+              className={`btn-soft relative !min-h-[42px] shrink-0 whitespace-nowrap !px-3 text-xs font-bold md:landscape:!px-3.5 md:landscape:text-sm lg:!px-3.5 lg:text-sm ${
                 activeFilterCount > 0 ? '!border-primary-solid/45 !bg-primary-bg/50 !text-primary-text' : ''
               }`}
             >
@@ -326,7 +334,11 @@ export default function OverviewScreen({
                 </span>
               )}
             </button>
-            <button type="button" className="btn-soft !min-h-[42px] shrink-0 !px-4 text-sm" onClick={() => window.print()}>
+            <button
+              type="button"
+              className="btn-soft shrink-0 whitespace-nowrap !min-h-[42px] !px-3 text-xs md:landscape:!px-4 md:landscape:text-sm lg:!px-4 lg:text-sm"
+              onClick={() => window.print()}
+            >
               <Printer size={17} aria-hidden /> Cetak
             </button>
           </div>
