@@ -878,37 +878,37 @@ export default function RundownScreen() {
                           )}
                         </div>
 
-                        {/* Tombol Kontrol Cepat Sesi (Status + CRUD) */}
+                        {/* Tombol kontrol: baris atas = status + ubah, baris bawah = urutan / duplikat / hapus */}
                         {canManage && (
-                          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                            {item.status === 'belum' && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    await setRundownStatus(eventId!, item.id, 'berlangsung')
-                                    toast(`Sesi "${item.title}" dimulai`)
-                                  }}
-                                  className="btn-tint !min-h-[38px] !px-3 text-xs font-bold"
-                                >
-                                  <Play size={14} aria-hidden /> Mulai
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    await setRundownStatus(eventId!, item.id, 'selesai')
-                                    toast(`Sesi "${item.title}" ditandai selesai`)
-                                  }}
-                                  title="Tandai selesai"
-                                  className="btn-soft !min-h-[38px] !px-2.5 text-xs"
-                                >
-                                  <Check size={15} aria-hidden /> Selesai
-                                </button>
-                              </>
-                            )}
+                          <div className="flex shrink-0 flex-col items-end gap-1.5">
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              {item.status === 'belum' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await setRundownStatus(eventId!, item.id, 'berlangsung')
+                                      toast(`Sesi "${item.title}" dimulai`)
+                                    }}
+                                    className="btn-tint !min-h-[38px] !px-3 text-xs font-bold"
+                                  >
+                                    <Play size={14} aria-hidden /> Mulai
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await setRundownStatus(eventId!, item.id, 'selesai')
+                                      toast(`Sesi "${item.title}" ditandai selesai`)
+                                    }}
+                                    title="Tandai selesai"
+                                    className="btn-soft !min-h-[38px] !px-2.5 text-xs"
+                                  >
+                                    <Check size={15} aria-hidden /> Selesai
+                                  </button>
+                                </>
+                              )}
 
-                            {item.status === 'berlangsung' && (
-                              <>
+                              {item.status === 'berlangsung' && (
                                 <button
                                   type="button"
                                   onClick={async () => {
@@ -919,131 +919,136 @@ export default function RundownScreen() {
                                 >
                                   <CheckCircle2 size={15} aria-hidden /> Selesai
                                 </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmDeleteId(null)
+                                  setEditorState({ mode: 'edit', item })
+                                }}
+                                aria-label={`Ubah sesi ${item.title}`}
+                                title="Ubah rincian sesi"
+                                className={`btn-soft !min-h-[38px] !px-2.5 text-xs ${
+                                  isEditing ? 'border-primary-solid bg-primary-bg text-primary-text' : ''
+                                }`}
+                              >
+                                <Pencil size={14} aria-hidden /> Ubah
+                              </button>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              {item.status === 'berlangsung' && (
                                 <button
                                   type="button"
                                   onClick={() => void setRundownStatus(eventId!, item.id, 'belum')}
                                   title="Kembalikan ke Belum Mulai"
-                                  className="btn-soft !min-h-[38px] !px-2.5 text-xs"
+                                  className="btn-soft !min-h-[36px] !px-2.5 text-xs"
                                 >
                                   <RotateCcw size={14} aria-hidden />
                                 </button>
-                              </>
-                            )}
+                              )}
 
-                            {item.status === 'selesai' && (
+                              {item.status === 'selesai' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void setRundownStatus(eventId!, item.id, 'belum')}
+                                  className="btn-soft !min-h-[36px] !px-2.5 text-xs"
+                                >
+                                  <RotateCcw size={14} aria-hidden /> Buka Lagi
+                                </button>
+                              )}
+
+                              {query === '' && teamFilter === 'semua' && statusFilter === 'all' && items.length > 1 && (
+                                <div className="inline-flex rounded-xl border border-line bg-surface p-0.5">
+                                  <button
+                                    type="button"
+                                    disabled={globalIndex === 0}
+                                    onClick={async () => {
+                                      const res = await reorderRundownItems(reorderList(items, item.id, 'up'))
+                                      if (!res.ok) toast(res.message)
+                                    }}
+                                    aria-label={`Geser ${item.title} ke atas`}
+                                    title="Geser urutan ke atas (jam otomatis menyesuaikan)"
+                                    className="flex h-[36px] w-[32px] items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink disabled:opacity-35"
+                                  >
+                                    <ArrowUp size={14} aria-hidden />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={globalIndex === items.length - 1}
+                                    onClick={async () => {
+                                      const res = await reorderRundownItems(reorderList(items, item.id, 'down'))
+                                      if (!res.ok) toast(res.message)
+                                    }}
+                                    aria-label={`Geser ${item.title} ke bawah`}
+                                    title="Geser urutan ke bawah (jam otomatis menyesuaikan)"
+                                    className="flex h-[36px] w-[32px] items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink disabled:opacity-35"
+                                  >
+                                    <ArrowDown size={14} aria-hidden />
+                                  </button>
+                                </div>
+                              )}
+
                               <button
                                 type="button"
-                                onClick={() => void setRundownStatus(eventId!, item.id, 'belum')}
-                                className="btn-soft !min-h-[38px] !px-3 text-xs"
+                                onClick={async () => {
+                                  if (!eventId) return
+                                  const res = await saveRundownItem(eventId, {
+                                    startTime: item.endTime || item.startTime,
+                                    endTime: '',
+                                    title: `${item.title} (Salinan)`,
+                                    pic: item.pic,
+                                    location: item.location,
+                                    roleTarget: item.roleTarget,
+                                    notes: item.notes,
+                                    status: 'belum',
+                                    isImportant: item.isImportant,
+                                  })
+                                  toast(res.ok ? `Sesi "${item.title}" diduplikat` : res.message)
+                                }}
+                                aria-label={`Duplikat sesi ${item.title}`}
+                                title="Duplikat sesi"
+                                className="btn-soft !min-h-[36px] !w-[36px] !px-0 text-mute hover:text-ink"
                               >
-                                <RotateCcw size={14} aria-hidden /> Buka Lagi
+                                <Copy size={14} aria-hidden />
                               </button>
-                            )}
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setConfirmDeleteId(null)
-                                setEditorState({ mode: 'edit', item })
-                              }}
-                              aria-label={`Ubah sesi ${item.title}`}
-                              title="Ubah rincian sesi"
-                              className={`btn-soft !min-h-[38px] !px-2.5 text-xs ${
-                                isEditing ? 'border-primary-solid bg-primary-bg text-primary-text' : ''
-                              }`}
-                            >
-                              <Pencil size={14} aria-hidden /> Ubah
-                            </button>
-
-                            {query === '' && teamFilter === 'semua' && statusFilter === 'all' && items.length > 1 && (
-                              <div className="inline-flex rounded-xl border border-line bg-surface p-0.5">
+                              {isConfirmingDelete ? (
+                                <div className="inline-flex items-center gap-1 rounded-xl border border-warn-text/40 bg-warn-bg px-2 py-1 text-xs font-bold text-warn-text">
+                                  <span>Hapus?</span>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await deleteRundownItem(item.id)
+                                      setConfirmDeleteId(null)
+                                      if (isEditing) setEditorState(null)
+                                      toast(`Sesi "${item.title}" dihapus`)
+                                    }}
+                                    className="rounded-lg bg-warn-text px-2 py-1 text-white"
+                                  >
+                                    Ya
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    className="rounded-lg bg-surface px-2 py-1 text-ink"
+                                  >
+                                    Batal
+                                  </button>
+                                </div>
+                              ) : (
                                 <button
                                   type="button"
-                                  disabled={globalIndex === 0}
-                                  onClick={async () => {
-                                    const res = await reorderRundownItems(reorderList(items, item.id, 'up'))
-                                    if (!res.ok) toast(res.message)
-                                  }}
-                                  aria-label={`Geser ${item.title} ke atas`}
-                                  title="Geser urutan ke atas (jam otomatis menyesuaikan)"
-                                  className="flex h-[44px] w-[34px] items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink disabled:opacity-35"
+                                  onClick={() => setConfirmDeleteId(item.id)}
+                                  aria-label={`Hapus sesi ${item.title}`}
+                                  title="Hapus sesi"
+                                  className="btn-soft !min-h-[36px] !w-[36px] !px-0 text-mute hover:bg-warn-bg hover:text-warn-text"
                                 >
-                                  <ArrowUp size={14} aria-hidden />
+                                  <Trash2 size={14} aria-hidden />
                                 </button>
-                                <button
-                                  type="button"
-                                  disabled={globalIndex === items.length - 1}
-                                  onClick={async () => {
-                                    const res = await reorderRundownItems(reorderList(items, item.id, 'down'))
-                                    if (!res.ok) toast(res.message)
-                                  }}
-                                  aria-label={`Geser ${item.title} ke bawah`}
-                                  title="Geser urutan ke bawah (jam otomatis menyesuaikan)"
-                                  className="flex h-[44px] w-[34px] items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink disabled:opacity-35"
-                                >
-                                  <ArrowDown size={14} aria-hidden />
-                                </button>
-                              </div>
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                if (!eventId) return
-                                const res = await saveRundownItem(eventId, {
-                                  startTime: item.endTime || item.startTime,
-                                  endTime: '',
-                                  title: `${item.title} (Salinan)`,
-                                  pic: item.pic,
-                                  location: item.location,
-                                  roleTarget: item.roleTarget,
-                                  notes: item.notes,
-                                  status: 'belum',
-                                  isImportant: item.isImportant,
-                                })
-                                toast(res.ok ? `Sesi "${item.title}" diduplikat` : res.message)
-                              }}
-                              aria-label={`Duplikat sesi ${item.title}`}
-                              title="Duplikat sesi"
-                              className="btn-soft !min-h-[44px] !w-[44px] !px-0 text-mute hover:text-ink"
-                            >
-                              <Copy size={14} aria-hidden />
-                            </button>
-
-                            {isConfirmingDelete ? (
-                              <div className="inline-flex items-center gap-1 rounded-xl border border-warn-text/40 bg-warn-bg px-2 py-1 text-xs font-bold text-warn-text">
-                                <span>Hapus?</span>
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    await deleteRundownItem(item.id)
-                                    setConfirmDeleteId(null)
-                                    if (isEditing) setEditorState(null)
-                                    toast(`Sesi "${item.title}" dihapus`)
-                                  }}
-                                  className="rounded-lg bg-warn-text px-2 py-1 text-white"
-                                >
-                                  Ya
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="rounded-lg bg-surface px-2 py-1 text-ink"
-                                >
-                                  Batal
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(item.id)}
-                                aria-label={`Hapus sesi ${item.title}`}
-                                title="Hapus sesi"
-                                className="btn-soft !min-h-[38px] !w-[38px] !px-0 text-mute hover:bg-warn-bg hover:text-warn-text"
-                              >
-                                <Trash2 size={14} aria-hidden />
-                              </button>
-                            )}
+                              )}
+                            </div>
                           </div>
                         )}
                       </div>
