@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { KeyRound, ShieldCheck } from 'lucide-react'
 import PinPad from './PinPad'
 import { Modal } from './ui'
 import { isAdminPinSet, loginAdminWithPin, resolveTenantId, setAdminPin } from '../lib/adminPin'
@@ -70,6 +69,11 @@ export function AdminPinModal({
 
   const locked = lockSeconds > 0
   const tid = tenantId ?? null
+
+  // `Modal` di ui.tsx tidak punya prop `open`: ia tampil selama dipasang.
+  // Tanpa penjaga ini, dialog menempel terus di layar dan tombol Batal/Simpan
+  // tampak tidak bereaksi.
+  if (!open) return null
 
   const verifyCurrent = async (value: string) => {
     const resolved = tid ?? (await resolveTenantId())
@@ -173,13 +177,7 @@ export function AdminPinModal({
           submitLabel={submitLabel}
           error={locked ? `Terlalu banyak percobaan salah. Coba lagi dalam ${lockSeconds} detik.` : error}
         />
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="flex min-w-0 items-center gap-1.5 text-[11px] text-mute">
-            {mode === 'masuk' ? <ShieldCheck size={13} aria-hidden /> : <KeyRound size={13} aria-hidden />}
-            <span className="min-w-0">
-              PIN tidak diketik lewat papan ketik peramban, jadi tidak bisa tersimpan atau terisi otomatis.
-            </span>
-          </p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <button type="button" className="btn-soft !min-h-[40px] !px-3 text-xs" onClick={onClose} disabled={busy}>
             Batal
           </button>
