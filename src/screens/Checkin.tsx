@@ -941,7 +941,7 @@ function CheckinStatusColumn({
         <div className="flex items-center gap-2.5">
           {g.isWalkIn && <MetaText className="font-normal text-mute/75">Walk-in</MetaText>}
           <span className="text-xs font-semibold text-mute tabular-nums">
-            {arrived > 0 ? `${arrived}/${g.peopleInvited} hadir` : `${g.peopleInvited} orang`}
+            {arrived > 0 ? `${arrived}/${g.peopleInvited}` : `${g.peopleInvited} orang`}
           </span>
         </div>
       )}

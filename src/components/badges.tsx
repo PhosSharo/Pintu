@@ -179,7 +179,7 @@ export function PaxCountBadge({
   invited: number
   className?: string
 }) {
-  const label = arrived > 0 ? `${arrived}/${invited} hadir` : `${invited} orang`
+  const label = arrived > 0 ? `${arrived}/${invited}` : `${invited} orang`
   return (
     <span
       className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-subtle px-2.5 py-1 text-xs font-bold tabular-nums text-ink ${className}`}

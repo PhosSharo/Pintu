@@ -746,28 +746,28 @@ export default function Tables({
               }
               className="cv-row flex min-h-[66px] w-full select-none items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-2.5 text-left transition-colors hover:border-primary-solid/60 hover:bg-subtle active:scale-[0.99]"
             >
-              <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-2">
-                  <p className="min-w-0 flex-1 truncate text-base font-bold text-ink xl:text-lg">{fullName(g)}</p>
-                  <span className="flex shrink-0 flex-col items-end gap-1">
-                    <AttendanceBadge
-                      status={g.attendanceStatus}
-                      arrived={arrivedByGuest.get(g.id) ?? 0}
-                      invited={g.peopleInvited}
-                      compact
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-base font-bold text-ink xl:text-lg">{fullName(g)}</p>
+                  <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
+                    <CategoryBadge
+                      name={g.category}
+                      color={g.categoryColor}
+                      vip={Boolean(g.category && g.isVip && !g.tierIsPriority)}
                     />
-                    <PaxCountBadge arrived={arrivedByGuest.get(g.id) ?? 0} invited={g.peopleInvited} />
-                  </span>
+                    {g.isWalkIn && <MetaText className="font-medium text-mute/80">Walk-in</MetaText>}
+                  </div>
                 </div>
-                <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-                  <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
-                  <CategoryBadge
-                    name={g.category}
-                    color={g.categoryColor}
-                    vip={Boolean(g.category && g.isVip && !g.tierIsPriority)}
+                <span className="flex shrink-0 flex-col items-end justify-center gap-1">
+                  <AttendanceBadge
+                    status={g.attendanceStatus}
+                    arrived={arrivedByGuest.get(g.id) ?? 0}
+                    invited={g.peopleInvited}
+                    compact
                   />
-                  {g.isWalkIn && <MetaText className="font-medium text-mute/80">Walk-in</MetaText>}
-                </div>
+                  <PaxCountBadge arrived={arrivedByGuest.get(g.id) ?? 0} invited={g.peopleInvited} />
+                </span>
               </div>
               {(active || isLooseActive) && <Plus size={20} className="shrink-0 text-primary-text" aria-hidden />}
             </button>
