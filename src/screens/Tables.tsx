@@ -62,7 +62,7 @@ import {
   Stepper,
   type SelectOption,
 } from '../components/ui'
-import { AttendanceBadge, CategoryBadge, MetaText, TierBadge } from '../components/badges'
+import { AttendanceBadge, CategoryBadge, MetaText, PaxCountBadge, TierBadge } from '../components/badges'
 import { SeatedToggle } from '../features/overview/TableRowControls'
 import { SeatIcon } from '../icons'
 
@@ -554,11 +554,7 @@ export default function Tables({
 
   return (
     <div
-      className={`flex h-full min-h-0 flex-col gap-2.5 overflow-hidden md:landscape:grid md:landscape:gap-4 lg:grid lg:gap-4 ${
-        active || isLooseActive
-          ? 'md:landscape:grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)] lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)]'
-          : 'md:landscape:grid-cols-[minmax(0,0.92fr)_minmax(0,1.15fr)] lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.15fr)]'
-      }`}
+      className={`flex h-full min-h-0 flex-col gap-2.5 overflow-hidden md:landscape:grid md:landscape:grid-cols-[minmax(0,0.9fr)_minmax(0,1.18fr)] md:landscape:gap-4 lg:grid lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.18fr)] lg:gap-4`}
     >
       {/* Navigasi Potret: pisahkan Daftar Meja & Kursi vs Belum Dapat Kursi tanpa gulir panjang */}
       <div
@@ -753,12 +749,15 @@ export default function Tables({
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-2">
                   <p className="min-w-0 flex-1 truncate text-base font-bold text-ink xl:text-lg">{fullName(g)}</p>
-                  <AttendanceBadge
-                    status={g.attendanceStatus}
-                    arrived={arrivedByGuest.get(g.id) ?? 0}
-                    invited={g.peopleInvited}
-                    compact
-                  />
+                  <span className="flex shrink-0 flex-col items-end gap-1">
+                    <AttendanceBadge
+                      status={g.attendanceStatus}
+                      arrived={arrivedByGuest.get(g.id) ?? 0}
+                      invited={g.peopleInvited}
+                      compact
+                    />
+                    <PaxCountBadge arrived={arrivedByGuest.get(g.id) ?? 0} invited={g.peopleInvited} />
+                  </span>
                 </div>
                 <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
                   <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
@@ -1082,7 +1081,7 @@ export default function Tables({
 
         {isLooseActive ? (
           <div
-            className="flex shrink-0 items-center gap-2 rounded-2xl border-2 border-primary-solid bg-primary-bg px-3.5 py-2 text-primary-text md:landscape:gap-3 md:landscape:px-4 md:landscape:py-2.5 lg:gap-3 lg:px-4 lg:py-2.5"
+            className="flex min-h-[56px] shrink-0 items-center gap-2 rounded-2xl border-2 border-primary-solid bg-primary-bg px-3.5 py-2 text-primary-text md:landscape:gap-3 md:landscape:px-4 md:landscape:py-2.5 lg:gap-3 lg:px-4 lg:py-2.5"
             role="status"
           >
             <Armchair size={20} className="shrink-0" aria-hidden />
@@ -1107,7 +1106,7 @@ export default function Tables({
           </div>
         ) : active ? (
           <div
-            className="flex shrink-0 items-center gap-2 rounded-2xl border-2 border-primary-solid bg-primary-bg px-3.5 py-2 text-primary-text md:landscape:gap-3 md:landscape:px-4 md:landscape:py-2.5 lg:gap-3 lg:px-4 lg:py-2.5"
+            className="flex min-h-[56px] shrink-0 items-center gap-2 rounded-2xl border-2 border-primary-solid bg-primary-bg px-3.5 py-2 text-primary-text md:landscape:gap-3 md:landscape:px-4 md:landscape:py-2.5 lg:gap-3 lg:px-4 lg:py-2.5"
             role="status"
           >
             <CheckCircle2 size={20} className="shrink-0" aria-hidden />
@@ -1133,7 +1132,7 @@ export default function Tables({
         ) : (
           (tables.length > 0 || looseSummary.showCard) &&
           !editing && (
-            <p className="hidden rounded-2xl bg-subtle px-4 py-2.5 text-xs font-medium text-mute md:landscape:block lg:block">
+            <p className="hidden min-h-[56px] items-center rounded-2xl border-2 border-transparent bg-subtle px-4 py-2.5 text-xs font-medium text-mute md:landscape:flex lg:flex">
               Ketuk kartu meja atau Kursi Tanpa Meja untuk mengaktifkan penempatan 1-ketukan dari daftar tamu di sebelah kiri.
             </p>
           )
