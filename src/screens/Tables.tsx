@@ -16,7 +16,7 @@ import {
   Pencil,
   Plus,
   RectangleHorizontal,
-  SlidersHorizontal,
+  ListFilter,
   Trash2,
   UserCheck,
   UserMinus,
@@ -36,6 +36,7 @@ import {
   useGuests,
   useRooms,
   useTables,
+  useTiers,
   type ChairKind,
   type Guest,
   type SeatTable,
@@ -71,6 +72,9 @@ import { SeatIcon } from '../icons'
 
 type TableCapacityFilter = 'all' | 'available' | 'full_or_over' | 'empty'
 type SeatedFilter = 'all' | 'sudah_duduk' | 'belum_duduk' | 'pergi'
+type GuestAttendanceFilter = 'all' | 'arrived' | 'pending' | 'absent'
+
+const GUEST_FILTER_ALL = 'all'
 
 const LOOSE_TARGET_ID = '__loose_chairs__'
 
@@ -93,13 +97,17 @@ export default function Tables({
   const chairs = useChairs()
   const rooms = useRooms()
   const categories = useCategories()
+  const tiers = useTiers()
   const arrivals = useArrivals()
   const canCheckIn = useCan('checkin_guest')
 
   // Pencarian & filter tamu belum ada meja (kiri)
   const [guestQuery, setGuestQuery] = useState('')
   const deferredGuestQuery = useDeferredValue(guestQuery)
-  const [category, setCategory] = useState('')
+  const [guestCategoryTab, setGuestCategoryTab] = useState(GUEST_FILTER_ALL)
+  const [guestTierFilter, setGuestTierFilter] = useState(GUEST_FILTER_ALL)
+  const [guestAttendanceFilter, setGuestAttendanceFilter] = useState<GuestAttendanceFilter>('all')
+  const [guestFiltersOpen, setGuestFiltersOpen] = useState(false)
 
   // Pencarian & filter meja (kanan)
   const [tableQuery, setTableQuery] = useState('')
@@ -110,7 +118,7 @@ export default function Tables({
   const [seatedFilter, setSeatedFilter] = useState<SeatedFilter>('all')
   const [portraitSection, setPortraitSection] = useState<'meja' | 'belum'>('meja')
   const [portraitShowAll, setPortraitShowAll] = useState(false)
-  const [portraitFiltersOpen, setPortraitFiltersOpen] = useState(false)
+  const [tableFiltersOpen, setTableFiltersOpen] = useState(false)
   const [activeId, setActiveId] = useState<string | null>(null)
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set())
   const [editing, setEditing] = useState<SeatTable | 'new' | null>(null)
@@ -239,8 +247,19 @@ export default function Tables({
     [guests],
   )
   const filteredUnassigned = useMemo(
-    () => unassigned.filter((g) => matchesQuery(g, deferredGuestQuery) && (!category || g.categoryId === category)),
-    [unassigned, deferredGuestQuery, category],
+    () =>
+      unassigned.filter((g) => {
+        if (!matchesQuery(g, deferredGuestQuery)) return false
+        if (guestCategoryTab !== GUEST_FILTER_ALL && g.categoryId !== guestCategoryTab) return false
+        if (guestTierFilter !== GUEST_FILTER_ALL && g.tierId !== guestTierFilter) return false
+        const isAbsent = g.attendanceStatus === 'tidak_hadir'
+        const arrived = isAbsent ? 0 : (arrivedByGuest.get(g.id) ?? 0)
+        if (guestAttendanceFilter === 'arrived' && (isAbsent || arrived === 0)) return false
+        if (guestAttendanceFilter === 'pending' && (isAbsent || arrived > 0)) return false
+        if (guestAttendanceFilter === 'absent' && !isAbsent) return false
+        return true
+      }),
+    [unassigned, deferredGuestQuery, guestCategoryTab, guestTierFilter, guestAttendanceFilter, arrivedByGuest],
   )
   const unassignedPeople = useMemo(
     () => unassigned.reduce((s, g) => s + g.peopleInvited, 0),
@@ -478,16 +497,34 @@ export default function Tables({
     else flashNotice(res.message)
   }
 
-  const categoryOptions: SelectOption<string>[] = useMemo(
-    () => [
-      { value: '', label: 'Semua Kategori' },
-      ...categories.map((c) => ({ value: c.id, label: c.name })),
-    ],
+  const guestTierFilterOptions = useMemo(
+    () => [{ value: GUEST_FILTER_ALL, label: 'Tipe' }, ...tiers.map((t) => ({ value: t.id, label: t.name }))],
+    [tiers],
+  )
+  const guestCategoryFilterOptions = useMemo(
+    () => [{ value: GUEST_FILTER_ALL, label: 'Kategori' }, ...categories.map((c) => ({ value: c.id, label: c.name }))],
     [categories],
   )
+  const guestAttendanceFilterOptions = useMemo(
+    () =>
+      [
+        { value: 'all' as const, label: 'Kehadiran' },
+        { value: 'arrived' as const, label: 'Hadir' },
+        { value: 'pending' as const, label: 'Belum Hadir' },
+        { value: 'absent' as const, label: 'Tidak Hadir' },
+      ] satisfies { value: GuestAttendanceFilter; label: string }[],
+    [],
+  )
+  const activeGuestFilterCount = useMemo(() => {
+    let n = 0
+    if (guestCategoryTab !== GUEST_FILTER_ALL) n++
+    if (guestTierFilter !== GUEST_FILTER_ALL) n++
+    if (guestAttendanceFilter !== 'all') n++
+    return n
+  }, [guestCategoryTab, guestTierFilter, guestAttendanceFilter])
 
   const tableCapOptions: SelectOption<TableCapacityFilter>[] = [
-    { value: 'all', label: 'Status: Semua Meja' },
+    { value: 'all', label: 'Meja' },
     { value: 'available', label: 'Masih Ada Sisa Kursi' },
     { value: 'full_or_over', label: 'Penuh / Kelebihan' },
     { value: 'empty', label: 'Meja Kosong (0 Tamu)' },
@@ -495,11 +532,29 @@ export default function Tables({
 
   const roomOptions: SelectOption<string>[] = useMemo(
     () => [
-      { value: 'all', label: `Semua Ruangan (${rooms.length})` },
+      { value: 'all', label: `Ruangan (${rooms.length})` },
       ...rooms.map((r) => ({ value: r.id, label: r.name })),
     ],
     [rooms],
   )
+
+  const seatedFilterOptions: SelectOption<SeatedFilter>[] = useMemo(
+    () => [
+      { value: 'all', label: 'Kedudukan' },
+      { value: 'sudah_duduk', label: 'Sudah Duduk' },
+      { value: 'belum_duduk', label: 'Belum Duduk' },
+      { value: 'pergi', label: 'Sedang Pergi' },
+    ],
+    [],
+  )
+
+  const activeTableFilterCount = useMemo(() => {
+    let n = 0
+    if (tableCapFilter !== 'all') n++
+    if (roomFilter !== 'all') n++
+    if (seatedFilter !== 'all') n++
+    return n
+  }, [tableCapFilter, roomFilter, seatedFilter])
 
   return (
     <div
@@ -596,14 +651,94 @@ export default function Tables({
           </div>
         )}
 
-        <SearchBar compact value={guestQuery} onChange={setGuestQuery} placeholder="Cari tamu belum duduk…" />
-        <SelectDropdown
-          value={category}
-          onChange={setCategory}
-          options={categoryOptions}
-          ariaLabel="Filter grup relasi tamu"
-          compact
-        />
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 md:landscape:hidden lg:hidden">
+            <SearchBar
+              compact
+              className="min-w-0 flex-1"
+              value={guestQuery}
+              onChange={setGuestQuery}
+              placeholder="Cari tamu belum duduk…"
+            />
+            <button
+              type="button"
+              onClick={() => setGuestFiltersOpen((o) => !o)}
+              aria-expanded={guestFiltersOpen}
+              aria-label="Filter tamu"
+              className={`btn-soft relative !min-h-[42px] shrink-0 !px-3 text-xs font-bold ${
+                activeGuestFilterCount > 0 ? '!border-primary-solid/45 !bg-primary-bg/50 !text-primary-text' : ''
+              }`}
+            >
+              <ListFilter size={16} aria-hidden /> Filter
+              {activeGuestFilterCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary-text px-1 text-[10px] font-bold tabular-nums text-white">
+                  {activeGuestFilterCount}
+                </span>
+              )}
+            </button>
+          </div>
+          {guestFiltersOpen && (
+            <div className="flex flex-wrap items-center gap-2 md:landscape:hidden lg:hidden">
+              <SelectDropdown
+                value={guestTierFilter}
+                onChange={setGuestTierFilter}
+                ariaLabel="Filter tipe tamu"
+                compact
+                className="min-w-[8.5rem] flex-1"
+                options={guestTierFilterOptions}
+              />
+              <SelectDropdown
+                value={guestCategoryTab}
+                onChange={setGuestCategoryTab}
+                ariaLabel="Filter kategori tamu"
+                compact
+                className="min-w-[8.5rem] flex-1"
+                options={guestCategoryFilterOptions}
+              />
+              <SelectDropdown<GuestAttendanceFilter>
+                value={guestAttendanceFilter}
+                onChange={setGuestAttendanceFilter}
+                ariaLabel="Filter kehadiran"
+                compact
+                className="min-w-[8.5rem] flex-1"
+                options={guestAttendanceFilterOptions}
+              />
+            </div>
+          )}
+          <div className="hidden items-center gap-2 md:landscape:flex lg:flex">
+            <SearchBar
+              compact
+              className="min-w-0 flex-1"
+              value={guestQuery}
+              onChange={setGuestQuery}
+              placeholder="Cari tamu belum duduk…"
+            />
+            <SelectDropdown
+              value={guestTierFilter}
+              onChange={setGuestTierFilter}
+              ariaLabel="Filter tipe tamu"
+              compact
+              className="w-[9rem] shrink-0"
+              options={guestTierFilterOptions}
+            />
+            <SelectDropdown
+              value={guestCategoryTab}
+              onChange={setGuestCategoryTab}
+              ariaLabel="Filter kategori tamu"
+              compact
+              className="w-[9.5rem] shrink-0"
+              options={guestCategoryFilterOptions}
+            />
+            <SelectDropdown<GuestAttendanceFilter>
+              value={guestAttendanceFilter}
+              onChange={setGuestAttendanceFilter}
+              ariaLabel="Filter kehadiran"
+              compact
+              className="w-[9rem] shrink-0"
+              options={guestAttendanceFilterOptions}
+            />
+          </div>
+        </div>
 
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overflow-x-hidden pr-0.5 pb-1 [overscroll-behavior:contain]">
           {filteredUnassigned.map((g) => (
@@ -719,7 +854,7 @@ export default function Tables({
 
         {/* Bilah Pencarian & Penyaring */}
         <div className="card shrink-0 space-y-2 p-2.5 md:landscape:space-y-2.5 md:landscape:p-3 lg:space-y-2.5 lg:p-3">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 md:landscape:hidden lg:hidden">
             <SearchBar
               compact
               className="min-w-0 flex-1"
@@ -729,28 +864,67 @@ export default function Tables({
             />
             <button
               type="button"
-              aria-expanded={portraitFiltersOpen}
-              onClick={() => setPortraitFiltersOpen((v) => !v)}
-              className={`inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors md:landscape:hidden lg:hidden ${
-                portraitFiltersOpen || tableCapFilter !== 'all' || roomFilter !== 'all'
-                  ? 'border-primary-solid bg-primary-bg text-primary-text'
-                  : 'border-line bg-surface text-ink hover:bg-subtle'
+              aria-expanded={tableFiltersOpen}
+              onClick={() => setTableFiltersOpen((v) => !v)}
+              aria-label="Filter meja"
+              className={`btn-soft relative !min-h-[42px] shrink-0 !px-3 text-xs font-bold ${
+                activeTableFilterCount > 0 ? '!border-primary-solid/45 !bg-primary-bg/50 !text-primary-text' : ''
               }`}
             >
-              <SlidersHorizontal size={14} aria-hidden /> Filter
+              <ListFilter size={16} aria-hidden /> Filter
+              {activeTableFilterCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary-text px-1 text-[10px] font-bold tabular-nums text-white">
+                  {activeTableFilterCount}
+                </span>
+              )}
             </button>
           </div>
-          <div
-            className={`gap-2 ${rooms.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'} ${
-              portraitFiltersOpen ? 'grid' : 'hidden md:landscape:grid lg:grid'
-            }`}
-          >
+          {tableFiltersOpen && (
+            <div className="flex flex-wrap items-center gap-2 md:landscape:hidden lg:hidden">
+              <SelectDropdown<TableCapacityFilter>
+                value={tableCapFilter}
+                onChange={setTableCapFilter}
+                options={tableCapOptions}
+                ariaLabel="Filter kapasitas meja"
+                compact
+                className="min-w-[8.5rem] flex-1"
+              />
+              {rooms.length > 1 && (
+                <SelectDropdown
+                  value={roomFilter}
+                  onChange={setRoomFilter}
+                  options={roomOptions}
+                  ariaLabel="Filter lantai atau ruangan meja"
+                  leadingIcon={<Layers size={15} />}
+                  compact
+                  className="min-w-[8.5rem] flex-1"
+                />
+              )}
+              <SelectDropdown<SeatedFilter>
+                value={seatedFilter}
+                onChange={setSeatedFilter}
+                options={seatedFilterOptions}
+                ariaLabel="Filter kedudukan tamu"
+                compact
+                className="min-w-[8.5rem] flex-1"
+              />
+            </div>
+          )}
+          <div className="hidden items-center gap-2 md:landscape:flex lg:flex">
+            <SearchBar
+              compact
+              className="min-w-0 flex-1"
+              value={tableQuery}
+              onChange={setTableQuery}
+              placeholder="Cari meja, area, atau nama tamu…"
+            />
             <SelectDropdown<TableCapacityFilter>
               value={tableCapFilter}
               onChange={setTableCapFilter}
               options={tableCapOptions}
               ariaLabel="Filter kapasitas meja"
               compact
+              className="w-[9rem] shrink-0"
             />
             {rooms.length > 1 && (
               <SelectDropdown
@@ -760,33 +934,17 @@ export default function Tables({
                 ariaLabel="Filter lantai atau ruangan meja"
                 leadingIcon={<Layers size={15} />}
                 compact
+                className="w-[10rem] shrink-0"
               />
             )}
-          </div>
-          {/* Filter cepat: keadaan duduk. Satu ketukan, tanpa membuka panel. */}
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter status duduk">
-            {(
-              [
-                { id: 'all', label: 'Semua tamu', Icon: Users },
-                { id: 'sudah_duduk', label: 'Sudah Duduk', Icon: CheckCircle2 },
-                { id: 'belum_duduk', label: 'Belum duduk', Icon: Clock3 },
-                { id: 'pergi', label: 'Pergi', Icon: MoveRight },
-              ] as { id: SeatedFilter; label: string; Icon: typeof Users }[]
-            ).map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={seatedFilter === id}
-                onClick={() => setSeatedFilter(id)}
-                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3 text-[11px] font-bold transition-colors ${
-                  seatedFilter === id
-                    ? 'border-primary-solid bg-primary-bg text-primary-text'
-                    : 'border-line bg-surface text-mute hover:text-ink'
-                }`}
-              >
-                <Icon size={13} aria-hidden /> {label}
-              </button>
-            ))}
+            <SelectDropdown<SeatedFilter>
+              value={seatedFilter}
+              onChange={setSeatedFilter}
+              options={seatedFilterOptions}
+              ariaLabel="Filter kedudukan tamu"
+              compact
+              className="w-[9.5rem] shrink-0"
+            />
           </div>
         </div>
 

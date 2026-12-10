@@ -7,6 +7,7 @@ import {
   Layers,
   LayoutGrid,
   List,
+  ListFilter,
   MapPin,
   Printer,
   Sparkles,
@@ -22,12 +23,13 @@ import {
   useGuests,
   useRooms,
   useTables,
+  useTiers,
   type FloorBlock,
   type FloorBlockKind,
 } from '../../data/repository'
 import { useCan } from '../../lib/permissions'
 import { computeSeatedStats, computeStats, formatDate, matchesQuery } from '../../lib/guests'
-import { FilterPills, SearchBar, SelectDropdown } from '../../components/ui'
+import { SearchBar, SelectDropdown } from '../../components/ui'
 import TableBoardView from './TableBoardView'
 import GuestDirectoryView, { type DirectoryLayout, type GroupBy } from './GuestDirectoryView'
 import type { BoardMode } from './SeatDots'
@@ -36,6 +38,7 @@ type OverviewView = 'papan' | 'tamu' | 'area'
 type StatusFilter = 'all' | 'arrived' | 'pending' | 'absent' | 'unassigned'
 
 const ALL_CATEGORIES = 'all'
+const ALL_TIERS = 'all'
 
 const FACILITY_ICON: Record<FloorBlockKind, React.ComponentType<{ size?: number; className?: string }>> = {
   stage: Crown,
@@ -56,6 +59,7 @@ export default function OverviewScreen({
 }) {
   const event = useEvent()
   const categories = useCategories()
+  const tiers = useTiers()
   const rooms = useRooms()
   const guests = useGuests()
   const allTables = useTables()
@@ -74,9 +78,10 @@ export default function OverviewScreen({
 
   const [query, setQuery] = useState('')
   const deferredQuery = useDeferredValue(query)
-  const [categoryTab, setCategoryTab] = useState('all')
-  const [category, setCategory] = useState('')
+  const [categoryTab, setCategoryTab] = useState(ALL_CATEGORIES)
+  const [tierFilter, setTierFilter] = useState(ALL_TIERS)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [filtersOpen, setFiltersOpen] = useState(false)
 
   const tables = useMemo(
     () => (roomFilter === 'all' ? allTables : allTables.filter((t) => t.roomId === roomFilter)),
@@ -127,9 +132,9 @@ export default function OverviewScreen({
   const filteredGuests = useMemo(() => {
     return guests.filter((g) => {
       if (categoryTab !== ALL_CATEGORIES && g.categoryId !== categoryTab) return false
+      if (tierFilter !== ALL_TIERS && g.tierId !== tierFilter) return false
       const tLabel = g.tableId ? (tableNameById.get(g.tableId) ?? '') : ''
       if (!matchesQuery(g, deferredQuery, tLabel)) return false
-      if (category && g.category !== category) return false
       const isAbsent = g.attendanceStatus === 'tidak_hadir'
       const arrived = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
       if (statusFilter === 'arrived' && (arrived === 0 || isAbsent)) return false
@@ -138,14 +143,43 @@ export default function OverviewScreen({
       if (statusFilter === 'unassigned' && (g.tableId !== null || g.chairIds.length > 0)) return false
       return true
     })
-  }, [guests, deferredQuery, categoryTab, category, statusFilter, tableNameById, stats.arrivedByGuest])
+  }, [guests, deferredQuery, categoryTab, tierFilter, statusFilter, tableNameById, stats.arrivedByGuest])
 
   const roomFilteredDirectoryGuests = useMemo(() => {
     if (rooms.length <= 1 || roomFilter === 'all') return filteredGuests
     return filteredGuests.filter((g) => getGuestRoomId(g) === roomFilter)
   }, [filteredGuests, rooms.length, roomFilter, getGuestRoomId])
 
-  const hasNonQueryFilter = Boolean(categoryTab !== ALL_CATEGORIES || category || statusFilter !== 'all')
+  const hasNonQueryFilter = Boolean(
+    categoryTab !== ALL_CATEGORIES || tierFilter !== ALL_TIERS || statusFilter !== 'all',
+  )
+  const activeFilterCount = useMemo(() => {
+    let n = 0
+    if (categoryTab !== ALL_CATEGORIES) n++
+    if (tierFilter !== ALL_TIERS) n++
+    if (statusFilter !== 'all') n++
+    return n
+  }, [categoryTab, tierFilter, statusFilter])
+
+  const tierFilterOptions = useMemo(
+    () => [{ value: ALL_TIERS, label: 'Tipe' }, ...tiers.map((t) => ({ value: t.id, label: t.name }))],
+    [tiers],
+  )
+  const categoryFilterOptions = useMemo(
+    () => [{ value: ALL_CATEGORIES, label: 'Kategori' }, ...categories.map((c) => ({ value: c.id, label: c.name }))],
+    [categories],
+  )
+  const statusFilterOptions = useMemo(
+    () =>
+      [
+        { value: 'all' as const, label: 'Kehadiran' },
+        { value: 'arrived' as const, label: 'Hadir' },
+        { value: 'pending' as const, label: 'Belum Hadir' },
+        { value: 'absent' as const, label: 'Tidak Hadir' },
+        { value: 'unassigned' as const, label: 'Belum Ada Kursi' },
+      ] satisfies { value: StatusFilter; label: string }[],
+    [],
+  )
   const hasActiveFilter = Boolean(deferredQuery.trim() || hasNonQueryFilter)
   const filteredPeople = useMemo(() => filteredGuests.reduce((s, g) => s + g.peopleInvited, 0), [filteredGuests])
 
@@ -285,7 +319,7 @@ export default function OverviewScreen({
                 className="w-56"
                 leadingIcon={<Layers size={15} />}
                 options={[
-                  { value: 'all', label: `Semua Ruangan (${rooms.length})` },
+                  { value: 'all', label: `Ruangan (${rooms.length})` },
                   ...rooms.map((r) => ({ value: r.id, label: r.name })),
                 ]}
               />
@@ -293,13 +327,6 @@ export default function OverviewScreen({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {view !== 'area' && (
-              <FilterPills<string>
-                value={categoryTab}
-                onChange={setCategoryTab}
-                options={[{ id: ALL_CATEGORIES, label: 'Semua' }, ...categories.map((c) => ({ id: c.id, label: c.name }))]}
-              />
-            )}
             <button type="button" className="btn-soft !min-h-[42px] !px-4 text-sm" onClick={() => window.print()}>
               <Printer size={17} aria-hidden /> Cetak
             </button>
@@ -307,39 +334,113 @@ export default function OverviewScreen({
         </div>
 
         {view !== 'area' && (
-          <div className="grid grid-cols-1 items-center gap-2.5 lg:grid-cols-[minmax(19rem,1.7fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_auto]">
-            <SearchBar compact value={query} onChange={setQuery} placeholder="Cari nama tamu, gelar, meja, kategori, atau catatan…" />
-            <SelectDropdown
-              value={category}
-              onChange={setCategory}
-              ariaLabel="Filter grup relasi"
-              compact
-              options={[
-                { value: '', label: 'Semua Grup / Relasi' },
-                ...categories.map((c) => ({ value: c.id, label: c.name })),
-              ]}
-            />
-            <SelectDropdown<StatusFilter>
-              value={statusFilter}
-              onChange={setStatusFilter}
-              ariaLabel="Filter status kehadiran"
-              compact
-              options={[
-                { value: 'all', label: 'Status: Semua' },
-                { value: 'arrived', label: 'Hadir' },
-                { value: 'pending', label: 'Belum Hadir' },
-                { value: 'absent', label: 'Tidak Hadir' },
-                { value: 'unassigned', label: 'Belum Ada Kursi' },
-              ]}
-            />
-            <div>
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 lg:hidden">
+              <SearchBar
+                compact
+                className="min-w-0 flex-1"
+                value={query}
+                onChange={setQuery}
+                placeholder="Cari nama tamu, gelar, meja, kategori, atau catatan…"
+              />
+              <button
+                type="button"
+                onClick={() => setFiltersOpen((o) => !o)}
+                aria-expanded={filtersOpen}
+                aria-label="Filter tamu"
+                className={`btn-soft relative !min-h-[42px] shrink-0 !px-3 text-xs font-bold ${
+                  activeFilterCount > 0 ? '!border-primary-solid/45 !bg-primary-bg/50 !text-primary-text' : ''
+                }`}
+              >
+                <ListFilter size={16} aria-hidden /> Filter
+                {activeFilterCount > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary-text px-1 text-[10px] font-bold tabular-nums text-white">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
+            </div>
+            {filtersOpen && (
+              <div className="flex flex-wrap items-center gap-2 lg:hidden">
+                <SelectDropdown
+                  value={tierFilter}
+                  onChange={setTierFilter}
+                  ariaLabel="Filter tipe tamu"
+                  compact
+                  className="min-w-[8.5rem] flex-1"
+                  options={tierFilterOptions}
+                />
+                <SelectDropdown
+                  value={categoryTab}
+                  onChange={setCategoryTab}
+                  ariaLabel="Filter kategori tamu"
+                  compact
+                  className="min-w-[8.5rem] flex-1"
+                  options={categoryFilterOptions}
+                />
+                <SelectDropdown<StatusFilter>
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                  ariaLabel="Filter kehadiran"
+                  compact
+                  className="min-w-[8.5rem] flex-1"
+                  options={statusFilterOptions}
+                />
+                {hasActiveFilter && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery('')
+                      setCategoryTab(ALL_CATEGORIES)
+                      setTierFilter(ALL_TIERS)
+                      setStatusFilter('all')
+                    }}
+                    className="btn-soft !min-h-[42px] !px-3.5 text-sm"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="hidden items-center gap-2 lg:flex">
+              <SearchBar
+                compact
+                className="min-w-0 flex-[1.6]"
+                value={query}
+                onChange={setQuery}
+                placeholder="Cari nama tamu, gelar, meja, kategori, atau catatan…"
+              />
+              <SelectDropdown
+                value={tierFilter}
+                onChange={setTierFilter}
+                ariaLabel="Filter tipe tamu"
+                compact
+                className="w-[9.5rem] shrink-0"
+                options={tierFilterOptions}
+              />
+              <SelectDropdown
+                value={categoryTab}
+                onChange={setCategoryTab}
+                ariaLabel="Filter kategori tamu"
+                compact
+                className="w-[10.5rem] shrink-0"
+                options={categoryFilterOptions}
+              />
+              <SelectDropdown<StatusFilter>
+                value={statusFilter}
+                onChange={setStatusFilter}
+                ariaLabel="Filter kehadiran"
+                compact
+                className="w-[9.5rem] shrink-0"
+                options={statusFilterOptions}
+              />
               {hasActiveFilter && (
                 <button
                   type="button"
                   onClick={() => {
                     setQuery('')
                     setCategoryTab(ALL_CATEGORIES)
-                    setCategory('')
+                    setTierFilter(ALL_TIERS)
                     setStatusFilter('all')
                   }}
                   className="btn-soft !min-h-[44px] !px-3.5 text-sm"
