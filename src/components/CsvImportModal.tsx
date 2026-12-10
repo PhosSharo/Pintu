@@ -24,7 +24,6 @@ export default function CsvImportModal({
 
   const [parsed, setParsed] = useState<ParsedCsv | null>(null)
   const [fileName, setFileName] = useState<string | null>(null)
-  const [createTables, setCreateTables] = useState(true)
   /** Mode impor saat acara sudah punya tamu: tambahkan atau ganti seluruhnya. */
   const [mode, setMode] = useState<'append' | 'replace'>('append')
   const [busy, setBusy] = useState(false)
@@ -89,13 +88,10 @@ export default function CsvImportModal({
     setBusy(true)
     setError(null)
     const res = await importGuests(snapshot.event.id, snapshot, parsed.rows, {
-      createMissingTables: createTables,
       replaceExisting: replacing,
     })
     setBusy(false)
-    const extras = [res.tablesCreated > 0 ? `${res.tablesCreated} meja baru` : '', res.categoriesCreated > 0 ? `${res.categoriesCreated} kategori baru` : '']
-      .filter(Boolean)
-      .join(', ')
+    const extras = res.categoriesCreated > 0 ? `${res.categoriesCreated} kategori baru` : ''
     const message = replacing
       ? `${existingCount} tamu lama diganti · ${res.added} tamu diimpor${extras ? ` (${extras})` : ''}`
       : `${res.added} tamu diimpor${extras ? ` (${extras})` : ''}`
@@ -221,15 +217,10 @@ export default function CsvImportModal({
               </div>
             )}
 
-            <label className="flex items-center gap-2 text-sm text-ink">
-              <input
-                type="checkbox"
-                checked={createTables}
-                onChange={(e) => setCreateTables(e.target.checked)}
-                className="h-4 w-4 accent-primary-solid"
-              />
-              Buat meja otomatis untuk nama meja yang belum ada
-            </label>
+            <p className="rounded-xl bg-subtle/60 px-3.5 py-2.5 text-xs text-mute">
+              Pembagian meja tidak diambil dari berkas — meja dan kursi ditata di Denah setelah tamu masuk.
+              {parsed.rows.some((r) => r.tableName) ? ' Kolom Meja pada berkas ini akan diabaikan.' : ''}
+            </p>
 
             <div className="max-h-56 overflow-y-auto rounded-xl border border-line">
               <table className="w-full border-collapse text-left text-xs">
@@ -250,7 +241,9 @@ export default function CsvImportModal({
                       </td>
                       <td className="px-3 py-1.5 tabular-nums">{r.peopleInvited}</td>
                       <td className="px-3 py-1.5">{r.category ?? '—'}</td>
-                      <td className="px-3 py-1.5">{r.tableName ?? '—'}</td>
+                      <td className="px-3 py-1.5 text-mute">
+                        {r.tableName ? `${r.tableName} · diabaikan` : '—'}
+                      </td>
                       <td className="max-w-[14rem] truncate px-3 py-1.5 text-mute">{r.note || '—'}</td>
                     </tr>
                   ))}

@@ -45,8 +45,20 @@ const wrappedHeight = (text, charsPerLine, min = 24) => {
   return Math.max(min, 12 + lines * 16)
 }
 
-const SAMPLES = [
-  ['Bambang Wijaya', 'Bapak', 2, 'Pihak Pria', 'VIP', 'Orang tua mempelai pria'],
+/**
+ * Margin halaman wajib lengkap: `left`/`right` saja membuat `<pageMargins>`
+ * melanggar skema OOXML sehingga Excel melaporkan "Repaired Part" saat dibuka.
+ */
+const PAGE_MARGINS = {
+  left: 0.4,
+  right: 0.4,
+  top: 0.6,
+  bottom: 0.6,
+  header: 0.3,
+  footer: 0.3,
+}
+
+const SAMPLES = [  ['Bambang Wijaya', 'Bapak', 2, 'Pihak Pria', 'VIP', 'Orang tua mempelai pria'],
   ['Siti Rahmawati', 'Ibu', 4, 'Pihak Wanita', 'Reguler', 'Keluarga besar dari Bandung'],
   ['Andi Pratama', 'Sdr.', 1, 'Pihak Pria', 'Umum', 'Teman kantor'],
 ]
@@ -58,7 +70,7 @@ wb.created = new Date()
 // ── Sheet 1: Daftar Tamu ─────────────────────────────────────────────────────
 const ws = wb.addWorksheet('Daftar Tamu', {
   views: [{ state: 'frozen', ySplit: 1, activeCell: 'A2' }],
-  pageSetup: { orientation: 'landscape', fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4 } },
+  pageSetup: { orientation: 'landscape', fitToWidth: 1, fitToHeight: 0, margins: PAGE_MARGINS },
   properties: { tabColor: { argb: COLOR.headerFill } },
 })
 
@@ -151,7 +163,7 @@ for (let r = 2; r <= DATA_ROWS; r++) {
 // ── Sheet 2: Panduan ─────────────────────────────────────────────────────────
 const gu = wb.addWorksheet('Panduan', {
   views: [{ showGridLines: false }],
-  pageSetup: { orientation: 'portrait', fitToWidth: 1, fitToHeight: 0, margins: { left: 0.5, right: 0.5 } },
+  pageSetup: { orientation: 'portrait', fitToWidth: 1, fitToHeight: 0, margins: PAGE_MARGINS },
   properties: { tabColor: { argb: COLOR.opsionalFill } },
 })
 const GUIDE_COLS = [3, 16, 12, 30, 62, 3] // A..F
