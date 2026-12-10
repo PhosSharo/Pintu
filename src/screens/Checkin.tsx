@@ -52,7 +52,7 @@ import { useCan } from '../lib/permissions'
 import { computeStats, computeTableLoads, fullName, matchesQuery } from '../lib/guests'
 import { formatTime, relativeTime } from '../lib/format'
 import { scanner } from '../services/scanner'
-import { CategoryBadge, MetaText, TierBadge, AttendanceBadge } from '../components/badges'
+import { CategoryBadge, MetaText, TierBadge, AttendanceBadge, PaxCountBadge } from '../components/badges'
 import {
   EmptyState,
   SearchBar,
@@ -938,11 +938,9 @@ function CheckinStatusColumn({
         <AttendanceBadge status={status} arrived={arrived} invited={g.peopleInvited} />
       </div>
       {!isAbsent && (
-        <div className="flex items-center gap-2.5">
-          {g.isWalkIn && <MetaText className="font-normal text-mute/75">Walk-in</MetaText>}
-          <span className="text-xs font-semibold text-mute tabular-nums">
-            {arrived > 0 ? `${arrived}/${g.peopleInvited}` : `${g.peopleInvited} orang`}
-          </span>
+        <div className="flex items-center gap-2">
+          {g.isWalkIn && <MetaText className="text-[10px] font-medium text-mute/80">Walk-in</MetaText>}
+          <PaxCountBadge arrived={arrived} invited={g.peopleInvited} />
         </div>
       )}
     </div>

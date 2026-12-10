@@ -809,15 +809,19 @@ function TamuGuestStatusColumn({
   const isAbsent = g.attendanceStatus === 'tidak_hadir'
   const status: AttendanceStatus = isAbsent ? 'tidak_hadir' : arrived > 0 ? 'hadir' : 'belum_hadir'
   return (
-    <div className="flex shrink-0 items-center gap-2 pl-1">
-      {status === 'hadir' && arrivedAt && (
-        <span className="text-[10px] font-normal tabular-nums text-mute/75">{relativeTime(arrivedAt)}</span>
-      )}
-      {g.isWalkIn && <MetaText className="text-[10px] font-medium text-mute/80">Walk-in</MetaText>}
-      <div className="flex flex-col items-end justify-center gap-1">
+    <div className="flex shrink-0 flex-col items-end gap-1 pl-1">
+      <div className="flex items-center gap-2">
+        {status === 'hadir' && arrivedAt && (
+          <span className="text-[10px] font-normal tabular-nums text-mute/75">{relativeTime(arrivedAt)}</span>
+        )}
         <AttendanceBadge status={status} arrived={arrived} invited={g.peopleInvited} compact />
-        {!isAbsent && <PaxCountBadge arrived={arrived} invited={g.peopleInvited} />}
       </div>
+      {!isAbsent && (
+        <div className="flex items-center gap-2">
+          {g.isWalkIn && <MetaText className="text-[10px] font-medium text-mute/80">Walk-in</MetaText>}
+          <PaxCountBadge arrived={arrived} invited={g.peopleInvited} />
+        </div>
+      )}
     </div>
   )
 }

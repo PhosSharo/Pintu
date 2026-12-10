@@ -435,11 +435,14 @@ export default function Tables({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loads, deferredTableQuery, roomFilter, tableCapFilter, roomNameById, seatedFilter, seatedByGuest])
 
+  /**
+   * Potret: tanpa pilih-otomatis. Kartu hanya tampil setelah pengguna memilih
+   * meja di rail, agar tidak ada highlight yang muncul sendiri.
+   */
   const portraitSelectedId = useMemo(() => {
+    if (!activeId) return null
     if (activeId === LOOSE_TARGET_ID && looseSummary.showCard) return LOOSE_TARGET_ID
-    if (activeId && filteredLoads.some((l) => l.table.id === activeId)) return activeId
-    if (filteredLoads.length > 0) return filteredLoads[0].table.id
-    if (looseSummary.showCard) return LOOSE_TARGET_ID
+    if (filteredLoads.some((l) => l.table.id === activeId)) return activeId
     return null
   }, [activeId, filteredLoads, looseSummary.showCard])
 
