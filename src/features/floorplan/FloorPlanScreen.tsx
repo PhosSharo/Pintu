@@ -90,6 +90,7 @@ import FloorChairNode, {
 } from './FloorChairNode'
 import FloorTableNode, { type TableDropHighlight, type TableResizeDir } from './FloorTableNode'
 import FloorDock from './ModularCreationDock'
+import FloorTopBar from './FloorTopBar'
 import SelectionToolbar, { type MoveGuestScope } from './SelectionToolbar'
 import UnassignedGuestDrawer, { type DraggingGuestState } from './UnassignedGuestDrawer'
 
@@ -3123,14 +3124,12 @@ export default function FloorPlanScreen({
           </div>
         )}
 
-        {/* DOK KIRI-ATAS TETAP: lantai, alat pembuatan, putar bebas, urungkan.
-            Selalu tampil — ia satu-satunya pemindah lantai, termasuk saat denah kosong. */}
-        <FloorDock
+        {/* BATANG KIRI-ATAS: Lantai, Tamu (Pantau), dan Alat kanvas. */}
+        {!isEmptyDenah && (
+        <FloorTopBar
           pantauMode={pantauMode}
           canvasLocked={canvasLocked}
           onToggleCanvasLock={() => setCanvasLocked((v) => !v)}
-          freeRotate={freeRotateEnabled}
-          onToggleFreeRotate={() => setFreeRotateEnabled((v) => !v)}
           rooms={rooms}
           activeRoomId={activeRoomId}
           activeRoomName={activeRoom?.name ?? 'Lantai 1'}
@@ -3154,14 +3153,6 @@ export default function FloorPlanScreen({
           guestPanelOpen={guestPanelOpen}
           onToggleGuestPanel={() => setGuestPanelOpen((v) => !v)}
           arrivedUnseatedCount={arrivedUnseatedGuestsCount}
-          pointerTool={pointerTool}
-          onSelectTool={setPointerTool}
-          onRunBulkAdd={handleRunBulkAdd}
-          onAddBlockElement={handleAddBlockElement}
-          onUndo={() => void handleUndo()}
-          onRedo={() => void handleRedo()}
-          canUndo={historyCounts.undo > 0}
-          canRedo={historyCounts.redo > 0}
           seatedTrackingEnabled={seatedTrackingEnabled}
           onToggleSeatedTracking={() => {
             if (eventId) void setSeatedTracking({ eventId, tenantId: '' }, !seatedTrackingEnabled)
@@ -3186,6 +3177,21 @@ export default function FloorPlanScreen({
               : undefined
           }
           onPrint={() => window.print()}
+        />
+        )}
+
+        <FloorDock
+          canvasLocked={canvasLocked}
+          freeRotate={freeRotateEnabled}
+          onToggleFreeRotate={() => setFreeRotateEnabled((v) => !v)}
+          pointerTool={pointerTool}
+          onSelectTool={setPointerTool}
+          onRunBulkAdd={handleRunBulkAdd}
+          onAddBlockElement={handleAddBlockElement}
+          onUndo={() => void handleUndo()}
+          onRedo={() => void handleRedo()}
+          canUndo={historyCounts.undo > 0}
+          canRedo={historyCounts.redo > 0}
         />
 
         {/* KLASTER ZOOM — sudut kanan atas; legenda menempel di kiri tombol zoom.

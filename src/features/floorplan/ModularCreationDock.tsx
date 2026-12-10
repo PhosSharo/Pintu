@@ -18,7 +18,6 @@ import {
   RotateCw,
   Sparkles,
   Undo2,
-  Unlock,
   Utensils,
 } from 'lucide-react'
 import type {
@@ -26,7 +25,6 @@ import type {
   ChairKind,
   FloorBlockKind,
   FloorElementType,
-  Room,
   TableShape,
 } from '../../data/repository'
 
@@ -120,7 +118,7 @@ export function DockPopover({
   )
 }
 
-type DockMenu = 'lantai' | 'meja' | 'kursi' | 'fasilitas' | 'alat' | null
+type DockMenu = 'meja' | 'kursi' | 'fasilitas' | null
 
 const FACILITY_ITEMS: {
   label: string
@@ -187,21 +185,9 @@ export function DockIconButton({
  * tidak ada gulir di dalam dok.
  */
 export default function FloorDock({
-  pantauMode,
   canvasLocked,
-  onToggleCanvasLock,
   freeRotate,
   onToggleFreeRotate,
-  rooms,
-  activeRoomId,
-  activeRoomName,
-  onSelectRoom,
-  onAddRoom,
-  onRenameRoom,
-  onDeleteRoom,
-  guestPanelOpen,
-  onToggleGuestPanel,
-  arrivedUnseatedCount,
   pointerTool,
   onSelectTool,
   onRunBulkAdd,
@@ -210,27 +196,10 @@ export default function FloorDock({
   onRedo,
   canUndo = false,
   canRedo = false,
-  seatedTrackingEnabled,
-  onToggleSeatedTracking,
-  onAutoArrange,
-  onPrint,
-  onMarkAllSeated,
 }: {
-  pantauMode: boolean
   canvasLocked: boolean
-  onToggleCanvasLock: () => void
   freeRotate: boolean
   onToggleFreeRotate: () => void
-  rooms: Room[]
-  activeRoomId: string
-  activeRoomName: string
-  onSelectRoom: (roomId: string) => void
-  onAddRoom: (name: string) => Promise<void>
-  onRenameRoom: (roomId: string, name: string) => Promise<void>
-  onDeleteRoom: (roomId: string) => Promise<void>
-  guestPanelOpen: boolean
-  onToggleGuestPanel: () => void
-  arrivedUnseatedCount: number
   pointerTool: 'select' | 'pan'
   onSelectTool: (tool: 'select' | 'pan') => void
   onRunBulkAdd: (spec: Omit<BulkFloorAddSpec, 'originX' | 'originY'>) => Promise<void>
@@ -245,21 +214,14 @@ export default function FloorDock({
   onRedo?: () => void
   canUndo?: boolean
   canRedo?: boolean
-  seatedTrackingEnabled: boolean
-  onToggleSeatedTracking: () => void
-  onAutoArrange?: () => Promise<void>
-  onPrint: () => void
-  onMarkAllSeated?: () => Promise<void>
 }) {
   const [openMenu, setOpenMenu] = useState<DockMenu>(null)
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null)
   const dockRef = useRef<HTMLDivElement>(null)
   const triggerRefs = {
-    lantai: useRef<HTMLButtonElement>(null),
     meja: useRef<HTMLButtonElement>(null),
     kursi: useRef<HTMLButtonElement>(null),
     fasilitas: useRef<HTMLButtonElement>(null),
-    alat: useRef<HTMLButtonElement>(null),
   }
 
   const closeMenu = () => setOpenMenu(null)
@@ -301,10 +263,6 @@ export default function FloorDock({
   const [cLongSeats, setCLongSeats] = useState(3)
   const [blockTab, setBlockTab] = useState<'fasilitas' | 'area'>('fasilitas')
   const [customBlockName, setCustomBlockName] = useState('')
-  const [newRoomName, setNewRoomName] = useState('')
-  const [renamingRoomId, setRenamingRoomId] = useState<string | null>(null)
-  const [roomNameDraft, setRoomNameDraft] = useState('')
-  const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null)
 
   const totalTableSeats = tChairKind === 'sofa' ? tUnitCount * tLongSeats : tUnitCount
 
