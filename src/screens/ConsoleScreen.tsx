@@ -359,8 +359,8 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
                           <StatusPill status={t.status} />
                         </div>
                         <p className="mt-0.5 text-xs text-mute">
-                          Kuota {t.used_events}/{t.max_events} acara · {t.total_guests} tamu · {t.total_staff} staf ·{' '}
-                          aktif s.d. {formatConsoleDate(t.valid_until)}
+                          Kuota {t.used_events}/{t.max_events} acara · {t.total_staff} pengguna/admin · aktif s.d.{' '}
+                          {formatConsoleDate(t.valid_until)}
                         </p>
                       </div>
                       <div className="flex shrink-0 items-center gap-3 text-right">
@@ -701,8 +701,8 @@ function TenantDetailModal({
             <div className="flex items-center gap-2">
               <StatusPill status={tenant.status} />
               <span className="text-xs text-mute">
-                {tenant.used_events}/{tenant.max_events} acara · {tenant.total_guests} tamu · {tenant.total_staff} staf ·
-                aktif s.d. {formatConsoleDate(tenant.valid_until)}
+                {tenant.used_events}/{tenant.max_events} acara · {tenant.total_staff} pengguna/admin · aktif s.d.{' '}
+                {formatConsoleDate(tenant.valid_until)}
               </span>
             </div>
           </div>
@@ -1481,7 +1481,7 @@ function CreateEoAdminModal({
             onChange={setTenantId}
             placeholder="Pilih instansi…"
             leadingIcon={<Building2 size={16} aria-hidden />}
-            options={tenants.map((t) => ({ value: t.id, label: t.name, sub: `${t.total_guests} tamu` }))}
+            options={tenants.map((t) => ({ value: t.id, label: t.name, sub: `${t.total_staff} pengguna` }))}
           />
         </div>
         <div>
