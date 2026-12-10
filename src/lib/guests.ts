@@ -9,13 +9,13 @@ const fold = (s: string) =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
 
-/**
- * Sapaan di pintu berdasarkan gelar tamu: "Bpk. Hendra" → "Bapak Hendra".
- * Gelar ganda ("Bpk./Ibu") dan gelar tanpa gender (Dr., H., Hj.) memakai sapaan
- * netral "Kak" agar Meja Registrasi tidak salah sapa.
- */
-export function greetTitle(title: string | null | undefined): 'Bapak' | 'Ibu' | 'Kak' {
-  const normalized = (title ?? '')
+/** Gelar gender dipanjangkan menjadi sapaan yang enak dibaca. */
+const TITLE_MALE = new Set(['bpk', 'bapak', 'sdr', 'saudara'])
+const TITLE_FEMALE = new Set(['ibu', 'sdri', 'saudari'])
+
+/** Kunci pembanding gelar: huruf kecil, tanpa titik, spasi dirapatkan. */
+const titleKey = (title: string | null | undefined) =>
+  (title ?? '')
     .toLowerCase()
     .split('.')
     .join(' ')
@@ -23,25 +23,58 @@ export function greetTitle(title: string | null | undefined): 'Bapak' | 'Ibu' | 
     .split(' ')
     .filter(Boolean)
     .join(' ')
-  if (!normalized || normalized.includes('/')) return 'Kak'
-  if (normalized === 'bpk' || normalized === 'bapak' || normalized === 'sdr' || normalized === 'saudara') {
-    return 'Bapak'
-  }
-  if (normalized === 'ibu' || normalized === 'sdri' || normalized === 'saudari') return 'Ibu'
-  return 'Kak'
+
+/**
+ * Sapaan di pintu berdasarkan gelar tamu.
+ *
+ * Gelar gender dalam bentuk panjang agar enak dibaca: "Bpk." → "Bapak",
+ * "Sdri." → "Ibu". Semua gelar lain dipakai apa adanya — "Hj." tetap "Hj.",
+ * "H." tetap "H.", begitu juga "Dr.", "Prof.", gelar adat, dan gelar ganda
+ * seperti "Bpk./Ibu". Mengembalikan `null` bila tamu tidak punya gelar.
+ */
+export function greetTitle(title: string | null | undefined): string | null {
+  const raw = (title ?? '').trim()
+  if (!raw) return null
+  const key = titleKey(raw)
+  if (TITLE_MALE.has(key)) return 'Bapak'
+  if (TITLE_FEMALE.has(key)) return 'Ibu'
+  return raw.split(/\s+/).join(' ')
 }
 
 /**
- * Nama yang dibaca pada sapaan. Gelar dibuang bila staf mengetiknya dua kali
- * ("Bpk. Bpk. Rudi" → "Rudi"), karena sapaannya sudah menyebut Bapak/Ibu.
+ * Nama yang dibaca pada sapaan, tanpa gelar yang sudah disebut di depan.
+ * "Bpk. Bpk. Rudi" → "Rudi" dan "Hj. Hj. Siti" → "Siti", sedangkan nama yang
+ * memang tidak mengulang gelar dibiarkan utuh.
  */
 export function greetingName(g: Pick<Guest, 'title' | 'name'>): string {
-  const title = (g.title ?? '').trim().toLowerCase()
   const name = g.name.trim()
-  if (!title || !name.toLowerCase().startsWith(title)) return name
-  let rest = name.slice(title.length)
-  while (rest.startsWith(' ') || rest.startsWith('.')) rest = rest.slice(1)
+  if (!name) return name
+  const own = titleKey(g.title)
+  let rest = name
+  for (;;) {
+    const first = rest.split(' ')[0]
+    if (!first) break
+    const key = titleKey(first)
+    // Hanya gelar tamu ini sendiri (atau gelar ganda "Bpk./Ibu" yang menempel di
+    // nama) yang dibuang — kata seperti "Ibu" pada nama diri tidak ikut terpotong.
+    const isOwnTitle = (own !== '' && key === own) || key.includes('/')
+    if (!isOwnTitle) break
+    rest = rest.slice(first.length)
+    while (rest.startsWith(' ') || rest.startsWith('.')) rest = rest.slice(1)
+  }
   return rest.trim() || name
+}
+
+/**
+ * Kalimat sapaan lengkap setelah "Selamat datang, ".
+ * Rombongan lebih dari satu orang disapa sebagai keluarga:
+ * "Keluarga Hj. Ahmad" — satu tamu cukup "Bapak Hendra".
+ */
+export function greetingAddress(g: Pick<Guest, 'title' | 'name'>, people: number): string {
+  const title = greetTitle(g.title)
+  const name = greetingName(g)
+  const party = people > 1 ? 'Keluarga ' : ''
+  return title ? `${party}${title} ${name}` : `${party}${name}`
 }
 
 /** Cari per kata, urutan bebas, di gelar + nama + tipe + kategori + catatan (+ info tambahan opsional seperti nama meja/area). */
