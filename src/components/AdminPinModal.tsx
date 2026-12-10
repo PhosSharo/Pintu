@@ -4,17 +4,15 @@ import { Modal } from './ui'
 import { isAdminPinSet, loginAdminWithPin, resolveTenantId, setAdminPin } from '../lib/adminPin'
 import { useAuth } from '../lib/session'
 
-type Stage = 'current' | 'create' | 'confirm'
+type Stage = 'create' | 'confirm'
 
 /**
  * Modal PIN Admin berbasis numpad sentuh — tanpa satu pun kolom email atau
  * `<input type="password">`, sehingga peramban tidak pernah menawarkan
  * autofill maupun menyimpan kredensial admin di tablet.
  *
- * Tiga langkah:
- * - `current` : PIN lama diminta lebih dulu bila PIN Admin sudah ada (ubah PIN).
- * - `create`  : buat 6 angka baru.
- * - `confirm` : ketik ulang 6 angka yang sama.
+ * Dua langkah saat mengatur: `create` (6 angka baru) lalu `confirm` (ulangi).
+ * PIN lama tidak pernah diminta — mengganti PIN Admin cukup dua belas ketukan.
  */
 export function AdminPinModal({
   open,
@@ -54,11 +52,6 @@ export function AdminPinModal({
     setError(null)
     setBusy(false)
     setLockSeconds(0)
-    if (mode !== 'atur') return
-    // Ubah PIN selalu menuntut PIN lama lebih dulu.
-    void isAdminPinSet()
-      .then((isSet) => setStage(isSet ? 'current' : 'create'))
-      .catch(() => setStage('create'))
   }, [open, mode])
 
   useEffect(() => {
@@ -91,19 +84,13 @@ export function AdminPinModal({
       if (res.lockedForSeconds) setLockSeconds(res.lockedForSeconds)
       return
     }
-    if (mode === 'masuk') {
-      onVerified?.()
-      onClose()
-      return
-    }
-    // Sudah lolos PIN lama: lanjut membuat PIN baru.
-    setPin('')
-    setStage('create')
+    onVerified?.()
+    onClose()
   }
 
   const submit = async (value: string) => {
     if (busy || locked) return
-    if (mode === 'masuk' || stage === 'current') return verifyCurrent(value)
+    if (mode === 'masuk') return verifyCurrent(value)
     if (stage === 'create') {
       setFirstPin(value)
       setPin('')
@@ -136,20 +123,16 @@ export function AdminPinModal({
   const heading =
     mode === 'masuk'
       ? (title ?? 'Masuk Panel Admin')
-      : stage === 'current'
-        ? 'Masukkan PIN Lama'
-        : stage === 'confirm'
-          ? 'Ulangi PIN Admin Baru'
-          : (title ?? 'Atur PIN Admin')
+      : stage === 'confirm'
+        ? 'Ulangi PIN Admin Baru'
+        : (title ?? 'Atur PIN Admin')
 
   const hint =
     mode === 'masuk'
       ? 'Masukkan PIN Admin 6 angka untuk membuka panel.'
-      : stage === 'current'
-        ? 'PIN Admin sudah aktif. Masukkan PIN lama sebelum membuat yang baru.'
-        : stage === 'confirm'
-          ? 'Ketik ulang 6 angka yang sama untuk memastikan tidak ada salah tekan.'
-          : 'Buat PIN Admin 6 angka. PIN ini membuka Panel Admin dan menjadi kunci kembali dari layar petugas.'
+      : stage === 'confirm'
+        ? 'Ketik ulang 6 angka yang sama untuk memastikan tidak ada salah tekan.'
+        : 'Buat PIN Admin 6 angka. PIN ini membuka Panel Admin dan menjadi kunci kembali dari layar petugas.'
 
   const submitLabel = busy
     ? mode === 'masuk'
@@ -157,7 +140,7 @@ export function AdminPinModal({
       : 'Menyimpan…'
     : locked
       ? `Terkunci (${lockSeconds} dtk)`
-      : mode === 'masuk' || stage === 'current' || stage === 'create'
+      : mode === 'masuk' || stage === 'create'
         ? 'Lanjut'
         : 'Simpan PIN Admin'
 

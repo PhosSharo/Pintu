@@ -13,7 +13,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, Check, LayoutGrid, Loader2, Lock, Plus, ShieldCheck, Smartphone } from 'lucide-react'
 import { pairDeviceToEvent } from '../lib/pairing'
 import { redeemActivationCode, signInAdmin } from '../lib/onboarding'
-import { signOut, useAuth, roleLabel } from '../lib/session'
+import { accountLabel, signOut, useAuth, roleLabel } from '../lib/session'
 import { createEvent, type EventType } from '../data/repository'
 import { EVENT_TYPE_PRESETS } from '../data/repository'
 import { useAdminEvents } from '../lib/adminEvents'
@@ -333,7 +333,7 @@ export function AdminConsole({
         <div>
           <h1 className="font-display text-2xl font-semibold text-ink">Panel Admin</h1>
           <p className="text-sm text-mute">
-            {session?.user?.email} · {roleLabel('customer_admin')}
+            {accountLabel(session)} · {roleLabel('customer_admin')}
           </p>
         </div>
         <button type="button" className="btn-soft !min-h-[44px] text-sm" onClick={() => void signOut()}>

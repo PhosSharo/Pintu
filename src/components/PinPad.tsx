@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { Delete } from 'lucide-react'
 
 /**
@@ -31,6 +31,18 @@ export default function PinPad({
 }) {
   const exact = length === 6
   const canSubmit = !disabled && (exact ? pin.length === 6 : pin.length >= 4 && pin.length <= 6)
+
+  // Kirim otomatis begitu slot terakhir terisi (mode 6 angka): tiga belas
+  // ketukan jadi dua belas, baik saat masuk maupun saat membuat PIN.
+  // `onSubmit` dibaca lewat ref agar efek tidak terpicu ulang tiap render.
+  const submitRef = useRef(onSubmit)
+  submitRef.current = onSubmit
+  const lengthNow = pin.length
+  useEffect(() => {
+    if (!exact || disabled || lengthNow !== 6) return
+    const id = window.setTimeout(() => submitRef.current(), 140)
+    return () => window.clearTimeout(id)
+  }, [lengthNow, exact, disabled])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

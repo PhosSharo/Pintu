@@ -135,6 +135,21 @@ export function useRole(): Role | null {
   return useAuth().claims.role
 }
 
+/**
+ * Label akun yang aman ditampilkan. Sesi PIN memakai akun bayangan
+ * (`admin.<tenant>@pintu.local`, `staf.<id>@pintu.local`), jadi alamat email
+ * seperti itu tidak pernah layak muncul di layar sebagai "nama pengguna".
+ */
+export function accountLabel(session: Session | null, fallback = 'Admin'): string {
+  if (!session) return fallback
+  const meta = (session.user.app_metadata ?? {}) as Record<string, unknown>
+  const name = typeof meta.staff_name === 'string' ? meta.staff_name.trim() : ''
+  if (name) return name
+  const email = (session.user.email ?? '').trim()
+  if (!email || email.toLowerCase().endsWith('@pintu.local')) return fallback
+  return email
+}
+
 /** Benar bila sesi ini berhak mengubah tata letak denah (admin atau Usher Utama). */
 export function useIsLeadUsher(): boolean {
   return useAuth().isLeadUsher
