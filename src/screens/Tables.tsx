@@ -842,7 +842,7 @@ export default function Tables({
       >
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
-            <h2 className="font-display text-xl font-semibold text-ink sm:text-2xl">
+            <h2 className="hidden font-display text-xl font-semibold text-ink md:landscape:block sm:text-2xl lg:block">
               Daftar Meja{' '}
               {tables.length > 0 && (
                 <span className="text-sm font-normal text-mute tabular-nums sm:text-base">
@@ -894,7 +894,7 @@ export default function Tables({
 
             <button
               type="button"
-              className="btn-primary !min-h-[42px] !px-4 text-sm"
+              className="btn-primary hidden !min-h-[42px] !px-4 text-sm md:landscape:inline-flex lg:inline-flex"
               onClick={() => setEditing('new')}
             >
               <Plus size={18} aria-hidden /> Tambah Meja
@@ -927,6 +927,14 @@ export default function Tables({
                   {activeTableFilterCount}
                 </span>
               )}
+            </button>
+            <button
+              type="button"
+              aria-label="Tambah meja"
+              className="btn-primary !min-h-[42px] shrink-0 !px-3 text-xs font-bold"
+              onClick={() => setEditing('new')}
+            >
+              <Plus size={17} aria-hidden /> Tambah
             </button>
           </div>
           {tableFiltersOpen && (
@@ -1001,10 +1009,7 @@ export default function Tables({
         {/* Potret: Pemilih Daftar Meja horizontal cepat + judul Daftar Kursi */}
         {(filteredLoads.length > 0 || looseSummary.showCard) && (
           <div className="shrink-0 space-y-1.5 md:landscape:hidden lg:hidden">
-            <div className="flex items-center justify-between gap-2 px-0.5">
-              <span className="text-[11px] font-extrabold uppercase tracking-wide text-mute">
-                Pilih Meja
-              </span>
+            <div className="flex items-center justify-end gap-2 px-0.5">
               <span className="min-w-0 truncate text-xs font-semibold text-primary-text tabular-nums">
                 {portraitShowAll
                   ? `Daftar Kursi · Semua (${filteredLoads.length})`
