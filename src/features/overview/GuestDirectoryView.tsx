@@ -247,10 +247,10 @@ export default function GuestDirectoryView({
   return (
     <div className="space-y-3">
       {/* Pengelompokan, pencarian & tata letak — potret: satu baris (dropdown + cari + tata letak) */}
-      <div className="no-print flex flex-nowrap items-center gap-2 overflow-x-auto rounded-2xl border border-line bg-surface px-3 py-2.5 [overscroll-behavior-x:contain] [scrollbar-width:none] md:flex-wrap md:justify-between md:gap-3 md:px-4 md:overflow-visible [&::-webkit-scrollbar]:hidden">
+      <div className="no-print flex flex-nowrap items-center gap-2 overflow-x-auto rounded-2xl border border-line bg-surface px-3 py-2.5 [overscroll-behavior-x:contain] [scrollbar-width:none] md:landscape:flex-wrap md:landscape:justify-between md:landscape:gap-3 lg:flex-wrap lg:justify-between lg:gap-3 lg:px-4 lg:overflow-visible [&::-webkit-scrollbar]:hidden">
         <SelectDropdown<GroupBy>
           compact
-          className="w-[7.25rem] shrink-0 min-w-0 md:hidden"
+          className="w-[7.25rem] shrink-0 min-w-0 md:landscape:hidden lg:hidden"
           ariaLabel="Kelompokkan daftar tamu"
           value={groupBy}
           onChange={onGroupByChange}
@@ -258,7 +258,7 @@ export default function GuestDirectoryView({
         />
 
         <div
-          className="hidden max-w-full items-center gap-1 rounded-xl bg-subtle p-1 md:inline-flex"
+          className="hidden max-w-full items-center gap-1 rounded-xl bg-subtle p-1 md:landscape:inline-flex lg:inline-flex"
           role="group"
           aria-label="Kelompokkan daftar tamu"
         >
@@ -348,15 +348,16 @@ export default function GuestDirectoryView({
                         <span className={`block truncate font-semibold ${isAbsent ? 'text-absent-text' : 'text-ink'}`} title={fullName(g)}>
                           {fullName(g)}
                         </span>
-                        <TierBadge className="mt-0.5 hidden shrink-0 md:inline-flex" name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
-                        {g.category && groupBy !== 'kategori' && (
-                          <CategoryBadge
-                            className="mt-0.5 hidden shrink-0 md:inline-flex"
-                            name={g.category}
-                            color={g.categoryColor}
-                            vip={Boolean(g.category && g.isVip && !g.tierIsPriority)}
-                          />
-                        )}
+                        <div className="mt-0.5 hidden min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 md:landscape:flex lg:flex">
+                          <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
+                          {g.category && groupBy !== 'kategori' && (
+                            <CategoryBadge
+                              name={g.category}
+                              color={g.categoryColor}
+                              vip={Boolean(g.category && g.isVip && !g.tierIsPriority)}
+                            />
+                          )}
+                        </div>
                       </div>
                       <div className="flex max-w-[58%] shrink-0 flex-wrap items-center justify-end gap-1 tabular-nums sm:max-w-none sm:gap-2">
                         {hasMultiRoom && groupBy !== 'ruangan' && rName && (
