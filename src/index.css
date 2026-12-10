@@ -252,6 +252,20 @@
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 .animate-fade { animation: fade-in 140ms var(--ease-out); }
 
+/* Sapaan di panel Pintu: naik pelan dari bawah setelah tamu dicatat hadir, lalu
+   hilang begitu staf mengetuk atau mulai mengetik. Hanya opacity + transform yang
+   beranimasi agar tetap 60fps di tablet kelas menengah. */
+@keyframes greet-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+.greet-panel { animation: greet-in 260ms var(--ease-out); }
+@keyframes greet-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(6px) scale(0.99); }
+}
+.greet-panel--leaving { animation: greet-out 150ms var(--ease-out) forwards; }
+
 /* Panel samping kanvas: buka-tutup dari tepi yang sama (konsistensi spasial). */
 @keyframes slide-in-right {
   from { opacity: 0; transform: translateX(100%); }
@@ -296,6 +310,7 @@
 /* Gerak dikurangi: tetap ada kejelasan lewat pudar, tanpa pergeseran atau skala */
 @media (prefers-reduced-motion: reduce) {
   .animate-pop, .drawer-panel, .sheet-panel { animation-name: fade-in; }
+  .greet-panel, .greet-panel--leaving { animation-name: fade-in; }
   .toast { transform: none; }
   .btn:active, .sheet-panel { transform: none; }
 }

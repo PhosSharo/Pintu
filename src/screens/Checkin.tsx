@@ -49,7 +49,7 @@ import {
 import { createWalkIn, seatGuestAtLooseChairs, seatGuestAtTable, seatGuestOnChair } from '../data/actions'
 import { getChairFreeSlotCount } from '../data/geometry'
 import { useCan } from '../lib/permissions'
-import { computeStats, computeTableLoads, fullName, matchesQuery } from '../lib/guests'
+import { computeStats, computeTableLoads, fullName, greetTitle, greetingName, matchesQuery } from '../lib/guests'
 import { formatTime, relativeTime } from '../lib/format'
 import { scanner } from '../services/scanner'
 import { CategoryBadge, MetaText, TierBadge, AttendanceBadge, PaxCountBadge } from '../components/badges'
@@ -97,18 +97,44 @@ export default function Checkin({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [areaFilter, setAreaFilter] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [override, setOverride] = useState<{ key: string; n: number } | null>(null)
   const [walkIn, setWalkIn] = useState<string | null>(null)
   const [inlineFeedback, setInlineFeedback] = useState<{ text: string; undo?: () => Promise<void> } | null>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   /** Setelah staf mengetuk kosong / kartu aktif lagi, jangan paksa pilih satu-satunya hasil cari. */
   const [selectionDismissed, setSelectionDismissed] = useState(false)
 
+  /**
+   * Sapaan "Selamat datang" yang tampil setelah tamu dicatat hadir. Hilang pada
+   * sentuhan/ketukan berikutnya sehingga tidak pernah menghalangi tombol yang
+   * ingin ditekan staf.
+   */
+  const [greeting, setGreeting] = useState<{ guestId: string; arrivedNow: number } | null>(null)
+  const [greetingLeaving, setGreetingLeaving] = useState(false)
+  const greetingTimer = useRef<number | null>(null)
+  const greetingRef = useRef(greeting)
+  greetingRef.current = greeting
+
+  const clearGreetingTimer = useCallback(() => {
+    if (greetingTimer.current !== null) {
+      window.clearTimeout(greetingTimer.current)
+      greetingTimer.current = null
+    }
+  }, [])
+
+  /** Lepas sapaan seketika (tanpa animasi) — dipakai saat berpindah tamu. */
+  const dropGreeting = useCallback(() => {
+    clearGreetingTimer()
+    setGreeting(null)
+    setGreetingLeaving(false)
+  }, [clearGreetingTimer])
+
   const clearGuestSelection = useCallback(() => {
     setSelectedId(null)
     setSelectionDismissed(true)
     setWalkIn(null)
-  }, [])
+    setPicked(null)
+    dropGreeting()
+  }, [dropGreeting])
 
   const flashInline = (text: string, undo?: () => Promise<void>) => setInlineFeedback({ text, undo })
 
@@ -209,15 +235,28 @@ export default function Checkin({
 
   const soleMatch =
     !selectionDismissed && query.trim() && deferredQuery === query && list.length === 1 ? list[0] : null
+
+  /**
+   * Jumlah orang yang sedang dipilih. Bawaan **0** — bukan sisa undangan — supaya
+   * tombol Tandai hadir tidak bisa tertekan karena misklik saat staf baru
+   * menemukan tamunya. Staf pasti mengetuk +1..+N lebih dulu.
+   */
+  const [pickedCount, setPicked] = useState<{ guestId: string; n: number } | null>(null)
+  const setCountFor = useCallback(
+    (guestId: string, n: number) => setPicked({ guestId, n: Math.max(0, n) }),
+    [],
+  )
+  const clearCount = useCallback(() => setPicked(null), [])
+
   const selected = (selectedId ? guestById.get(selectedId) : undefined) ?? soleMatch ?? null
   const selectedArrived =
     selected && selected.attendanceStatus !== 'tidak_hadir' ? (stats.arrivedByGuest.get(selected.id) ?? 0) : 0
+  const count = selected && pickedCount?.guestId === selected.id ? pickedCount.n : 0
 
-  const countKey = selected ? `${selected.id}:${selectedArrived}` : ''
-  /** Bila undangan sudah terpenuhi, "Tambah hadir" mulai dari 1 orang agar tombolnya langsung siap. */
-  const defaultCount = selected ? Math.max(1, selected.peopleInvited - selectedArrived) : 1
-  const count = override?.key === countKey ? override.n : defaultCount
-  const setCount = (n: number) => setOverride({ key: countKey, n })
+  // Sapaan "Selamat datang" tampil untuk tamu yang baru saja dicatat hadir. Selama
+  // animasi keluar (`greetingLeaving`) tetap dirender dengan kelas keluar supaya
+  // tidak berkedip; setelah timer selesai barulah panel kembali ke keadaan kosong.
+  const greetGuest = greeting ? (guestById.get(greeting.guestId) ?? null) : null
 
   const lastArrival = arrivals[0]
   const lastGuest = lastArrival ? guestById.get(lastArrival.guestId) : undefined
@@ -226,8 +265,42 @@ export default function Checkin({
     const hadFocus = document.activeElement === searchRef.current
     setSelectedId(null)
     setQuery('')
+    // Jumlah orang selalu kembali ke 0 untuk tamu berikutnya: dua ketukan
+    // (jumlah + Tandai hadir) tidak boleh terwarisi dari tamu sebelumnya.
+    clearCount()
     if (hadFocus) searchRef.current?.focus()
+  }, [clearCount])
+
+  /**
+   * Tampilkan sapaan untuk tamu ini. Sapaan muncul **setelah** tamu dicatat hadir —
+   * bukan sebelumnya — supaya teks "selamat datang" tidak pernah menghalangi panel
+   * yang staf butuhkan saat mencari dan mengetuk jumlah orang.
+   */
+  const showGreeting = useCallback(
+    (guestId: string, arrivedNow: number) => {
+      clearGreetingTimer()
+      setGreetingLeaving(false)
+      setGreeting({ guestId, arrivedNow })
+    },
+    [clearGreetingTimer],
+  )
+
+  /**
+   * Tutup sapaan dengan animasi keluar singkat, lalu lepaskan dari DOM.
+   * Dipanggil pada sentuhan/ketukan pertama di mana pun, sehingga panel sapaan
+   * tidak pernah menelan ketukan untuk tombol berikutnya.
+   */
+  const dismissGreeting = useCallback(() => {
+    if (!greetingRef.current || greetingTimer.current !== null) return
+    setGreetingLeaving(true)
+    greetingTimer.current = window.setTimeout(() => {
+      setGreeting(null)
+      setGreetingLeaving(false)
+      greetingTimer.current = null
+    }, 150)
   }, [])
+
+  useEffect(() => clearGreetingTimer, [clearGreetingTimer])
 
   const doCheckIn = useCallback(
     async (guest: Guest, people: number, add = false) => {
@@ -251,8 +324,9 @@ export default function Checkin({
         return { ok: true as const, conflict: true }
       }
       const arrivalId = res.arrivalId
+      const arrivedPeople = res.message.match(/\((\d+) orang\)/)?.[1] ?? String(people)
       flashInline(
-        `${guestLabel} hadir (${res.message.match(/\((\d+) orang\)/)?.[1] ?? people} orang)`,
+        `${guestLabel} hadir (${arrivedPeople} orang)`,
         arrivalId
           ? async () => {
               await undoCheckIn(arrivalId)
@@ -260,10 +334,14 @@ export default function Checkin({
             }
           : undefined,
       )
+      // Tunjukkan sapaan "Selamat datang" untuk tamu yang baru masuk, lalu bersihkan
+      // pencarian supaya baris berikutnya bisa langsung diketik. Sapaan menghilang
+      // pada sentuhan atau ketukan tombol berikutnya (lihat `dismissGreeting`).
+      showGreeting(guest.id, Number(arrivedPeople))
       readyForNext()
       return { ok: true as const }
     },
-    [arrivals, guests, isStale, readyForNext],
+    [arrivals, guests, isStale, readyForNext, showGreeting],
   )
 
   const doUndoLast = async () => {
@@ -392,7 +470,15 @@ export default function Checkin({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden max-md:gap-2 md:landscape:gap-3 md:landscape:overflow-visible">
+    <div
+      className="flex h-full min-h-0 flex-col gap-2 overflow-hidden max-md:gap-2 md:landscape:gap-3 md:landscape:overflow-visible"
+      // Sentuhan pertama di mana pun menutup sapaan lebih dulu. Capture-phase
+      // membuatnya berjalan sebelum tombol di dalamnya bereaksi, jadi staf tidak
+      // perlu mengetuk dua kali — sekaligus tidak ada panel sapaan yang tertinggal.
+      onPointerDownCapture={(e) => {
+        if (!(e.target as HTMLElement).closest('[data-greeting]')) dismissGreeting()
+      }}
+    >
       <div className="shrink-0 md:landscape:hidden">
         <CheckinStats
           pct={pct}
@@ -417,11 +503,15 @@ export default function Checkin({
                   onChange={(v) => {
                     setQuery(v)
                     setSelectedId(null)
+                    clearCount()
+                    dismissGreeting()
                   }}
                   onEnter={() => {
                     if (list[0]) {
                       setSelectionDismissed(false)
                       setSelectedId(list[0].id)
+                      clearCount()
+                      dropGreeting()
                     }
                   }}
                   placeholder="Cari nama, tipe, kategori, meja…"
@@ -532,6 +622,8 @@ export default function Checkin({
                         setSelectionDismissed(false)
                         setWalkIn(null)
                         setSelectedId(g.id)
+                        clearCount()
+                        dropGreeting()
                       }}
                       aria-pressed={active}
                       className={`cv-row flex min-h-[64px] w-full items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-[transform,background-color,border-color,box-shadow] duration-150 active:scale-[0.99] portrait:h-16 portrait:min-h-16 portrait:max-h-16 portrait:gap-2 portrait:px-2.5 portrait:py-1 md:landscape:h-auto md:landscape:min-h-[72px] md:landscape:max-h-none md:landscape:gap-2.5 md:landscape:px-3 md:landscape:py-2.5 ${
@@ -639,6 +731,7 @@ export default function Checkin({
                   />
                 ) : selected ? (
                   <GuestPanel
+                    key={selected.id}
                     guest={selected}
                     tableName={selected.tableId ? tableName.get(selected.tableId) : undefined}
                     looseLabels={guestLooseChairLabels(selected, chairById)}
@@ -654,7 +747,7 @@ export default function Checkin({
                     areaLabel={selected.areaId ? areaById.get(selected.areaId)?.label : undefined}
                     arrived={selectedArrived}
                     count={count}
-                    setCount={setCount}
+                    setCount={(n) => setCountFor(selected.id, n)}
                     tableSelectOptions={tableSelectOptions}
                     looseSeatOptions={looseSeatOptions}
                     canManageSeating={canManageSeating}
@@ -674,9 +767,13 @@ export default function Checkin({
                         selectedArrived > 0,
                       )
                     }
+                    // Tamu "tidak hadir" yang ternyata datang: catat seluruh rombongannya
+                    // sekaligus — tidak ada stepper di panel itu, jadi `count` tetap 0.
+                    onCheckInAll={() => void doCheckIn(selected, Math.max(1, selected.peopleInvited))}
                     onReset={() => {
                       clearGuestSelection()
                       setQuery('')
+                      clearCount()
                       searchRef.current?.focus()
                     }}
                     onAssign={async (tableId) => {
@@ -704,15 +801,25 @@ export default function Checkin({
                       flashInline(res.message)
                     }}
                   />
+                ) : greetGuest ? (
+                  <WelcomeGreeting
+                    key={greetGuest.id}
+                    guest={greetGuest}
+                    arrivedNow={greeting?.arrivedNow ?? 0}
+                    tableName={greetGuest.tableId ? tableName.get(greetGuest.tableId) : undefined}
+                    looseLabels={guestLooseChairLabels(greetGuest, chairById)}
+                    areaLabel={greetGuest.areaId ? areaById.get(greetGuest.areaId)?.label : undefined}
+                    leaving={greetingLeaving}
+                  />
                 ) : (
                   <div className="flex h-full min-h-0 flex-col items-center justify-center gap-2 px-4 py-2 text-center max-md:gap-1.5 max-md:px-3 md:landscape:gap-2.5 md:landscape:px-6">
                     <Users size={32} strokeWidth={1.5} className="text-mute max-md:h-7 max-md:w-7 md:landscape:h-10 md:landscape:w-10" aria-hidden />
                     <p className="font-display text-lg font-semibold text-ink max-md:text-base md:landscape:text-xl">
-                      Siap menyambut tamu
+                      Antrean siap
                     </p>
                     <p className="max-w-xs text-sm text-mute max-md:text-xs max-md:leading-snug md:landscape:text-sm">
-                      Ketik nama tamu di atas. Bila hanya satu yang cocok, rinciannya tampil di sini dan tombol Tandai
-                      Hadir siap ditekan.
+                      Ketik nama tamu di atas. Satu hasil langsung terbuka: naikkan jumlah orang, lalu tekan Tandai hadir
+                      — sapaan untuk tamu muncul sesudahnya.
                     </p>
                   </div>
                 )}
@@ -949,6 +1056,61 @@ function CheckinStatusColumn({
 
 /* --------------------------- Panel tamu --------------------------- */
 
+/**
+ * Panel "Selamat datang" yang tampil setelah tamu dicatat hadir.
+ * Menggantikan buku petunjuk kosong ("Siap menyambut tamu…") dengan sesuatu yang
+ * berguna di barisan tamu: sapaan yang bisa langsung dibacakan staf. Panel hilang
+ * pada sentuhan pertama ke mana pun di layar (lihat `onPointerDownCapture` pada
+ * layar induk), jadi tidak pernah menghalangi tombol yang ingin ditekan berikutnya.
+ */
+function WelcomeGreeting({
+  guest,
+  arrivedNow,
+  tableName,
+  looseLabels,
+  areaLabel,
+  leaving,
+}: {
+  guest: Guest
+  /** Jumlah orang yang baru saja dicatat hadir — untuk konfirmasi singkat. */
+  arrivedNow: number
+  tableName?: string
+  looseLabels: string[]
+  areaLabel?: string
+  /** Sedang beranimasi keluar; teks tetap tampil sampai panel dilepas. */
+  leaving: boolean
+}) {
+  const seat = tableName ?? (looseLabels.length > 0 ? looseLabels.join(', ') : null)
+  const address = greetTitle(guest.title)
+  return (
+    <div
+      data-greeting
+      role="status"
+      aria-live="polite"
+      className={`greet-panel flex h-full min-h-0 flex-col justify-center rounded-2xl bg-primary-bg px-4 py-4 text-primary-text ${
+        leaving ? 'greet-panel--leaving' : ''
+      }`}
+    >
+      <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide opacity-80">
+        <CheckCircle2 size={13} className="shrink-0" aria-hidden />
+        Tercatat hadir{arrivedNow > 0 ? ` · ${arrivedNow} orang` : ''}
+      </p>
+      <p className="mt-1 font-display text-xl font-semibold leading-snug [overflow-wrap:anywhere] md:landscape:text-2xl">
+        Selamat datang, {address} <span className="font-bold">{greetingName(guest)}</span>
+      </p>
+      <p className="mt-1 text-sm font-semibold opacity-90">
+        {guest.peopleInvited > 1 ? `Rombongan ${guest.peopleInvited} orang` : 'Tamu undangan'}
+        {guest.category ? ` · ${guest.category}` : ''}
+      </p>
+      <p className="mt-2 flex items-center gap-1.5 text-sm font-semibold opacity-90">
+        <SeatIcon size={14} className="shrink-0" aria-hidden />
+        {seat ? `Silakan menuju ${seat}` : 'Mohon tunggu, kursi sedang disiapkan'}
+        {areaLabel ? <span className="opacity-75">· {areaLabel}</span> : null}
+      </p>
+    </div>
+  )
+}
+
 function GuestPanel({
   guest,
   tableName,
@@ -967,6 +1129,7 @@ function GuestPanel({
   disabled,
   history,
   onCheckIn,
+  onCheckInAll,
   onReset,
   onAssign,
   onAssignLooseChair,
@@ -992,6 +1155,8 @@ function GuestPanel({
   disabled: boolean
   history: { id: string; peopleArrived: number; arrivedAt: string }[]
   onCheckIn: () => void
+  /** Jalur "ternyata hadir" untuk tamu berstatus tidak hadir: catat seluruh rombongan. */
+  onCheckInAll: () => void
   onReset: () => void
   onAssign: (tableId: string) => void
   onAssignLooseChair: (chairId: string) => void | Promise<void>
@@ -1160,8 +1325,8 @@ function GuestPanel({
                     <RotateCcw size={17} aria-hidden /> Pulihkan
                   </button>
                 )}
-                <button type="button" className="btn-primary !min-h-[44px]" onClick={onCheckIn} disabled={disabled}>
-                  <CheckCircle2 size={17} aria-hidden /> Ternyata hadir ({count} orang)
+                <button type="button" className="btn-primary !min-h-[44px]" onClick={onCheckInAll} disabled={disabled}>
+                  <CheckCircle2 size={17} aria-hidden /> Ternyata hadir ({guest.peopleInvited} orang)
                 </button>
               </div>
             </div>
@@ -1200,14 +1365,19 @@ function GuestPanel({
                     type="button"
                     className={`min-h-[52px] flex-1 !text-base max-md:min-h-[48px] max-md:!text-sm md:landscape:min-h-[64px] md:landscape:!text-lg ${
                       count < 1
-                        ? 'btn border border-line bg-[#E6E1DB] text-mute disabled:!opacity-80'
+                        ? 'btn-soft !border-line !bg-subtle !text-mute/70 disabled:!opacity-100'
                         : 'btn-primary'
                     }`}
                     onClick={onCheckIn}
                     disabled={disabled || count < 1}
+                    title={
+                      count < 1
+                        ? 'Naikkan jumlah orang dulu supaya tamu tidak tercatat hadir karena misklik'
+                        : undefined
+                    }
                   >
                     <CheckCircle2 size={20} className="max-md:h-[18px] max-md:w-[18px] md:landscape:h-6 md:landscape:w-6" aria-hidden />{' '}
-                    {complete ? 'Tambah hadir' : 'Tandai hadir'} ({count})
+                    {count < 1 ? 'Pilih jumlah' : `${complete ? 'Tambah hadir' : 'Tandai hadir'} (${count})`}
                   </button>
                 </div>
               </div>

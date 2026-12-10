@@ -221,36 +221,67 @@ export default function OverviewScreen({
         </p>
       </div>
 
-      {/* Kartu Metrik Ringkasan Cepat */}
-      <div className={`no-print grid gap-3 ${seatedTrackingEnabled ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-3'}`}>
-        <div className="card px-4 py-2.5">
-          <p className="text-xs font-semibold text-mute">Hadir</p>
-          <p className="font-display text-2xl font-semibold tabular-nums text-primary-text">
-            {stats.totalArrived} <span className="text-sm font-normal text-mute">/ {stats.totalInvited} orang</span>
+      {/* Kartu Metrik Ringkasan Cepat — satu baris (potret & lanskap) agar hemat tinggi layar */}
+      <div
+        className={`no-print card grid overflow-hidden divide-x divide-line ${
+          seatedTrackingEnabled ? 'grid-cols-4' : 'grid-cols-3'
+        }`}
+      >
+        <div className="min-w-0 px-2 py-2 md:landscape:px-4 md:landscape:py-2.5 lg:px-4 lg:py-2.5">
+          <p className="truncate text-[10px] font-semibold leading-tight text-mute md:landscape:text-xs lg:text-xs">
+            Hadir
+          </p>
+          <p className="mt-0.5 font-display text-lg font-semibold leading-none tabular-nums text-primary-text md:landscape:mt-1 md:landscape:text-2xl lg:mt-1 lg:text-2xl">
+            {stats.totalArrived}
+            <span className="ml-0.5 text-[10px] font-normal leading-none text-mute md:landscape:ml-1 md:landscape:text-sm lg:ml-1 lg:text-sm">
+              /{stats.totalInvited}
+            </span>
           </p>
         </div>
 
-        <div className="card px-4 py-2.5">
-          <p className="text-xs font-semibold text-mute">Tidak Hadir</p>
-          <p className="font-display text-2xl font-semibold tabular-nums text-absent-text">
-            {stats.tidakHadirGuests}{' '}
-            <span className="text-sm font-normal text-mute">undangan ({stats.tidakHadirPeople} orang)</span>
+        <div className="min-w-0 px-2 py-2 md:landscape:px-4 md:landscape:py-2.5 lg:px-4 lg:py-2.5">
+          <p
+            className="truncate text-[10px] font-semibold leading-tight text-mute md:landscape:text-xs lg:text-xs"
+            title="Tidak Hadir"
+          >
+            Tidak Hadir
+          </p>
+          <p className="mt-0.5 font-display text-lg font-semibold leading-none tabular-nums text-absent-text md:landscape:mt-1 md:landscape:text-2xl lg:mt-1 lg:text-2xl">
+            {stats.tidakHadirGuests}
+            <span className="ml-0.5 text-[10px] font-normal leading-none text-mute md:landscape:ml-1 md:landscape:text-sm lg:ml-1 lg:text-sm">
+              /{stats.tidakHadirPeople}
+            </span>
           </p>
         </div>
 
-        <div className="card px-4 py-2.5">
-          <p className="text-xs font-semibold text-mute">Kapasitas Kursi</p>
-          <p className="font-display text-2xl font-semibold tabular-nums text-ink">
-            {seatedPeople} <span className="text-sm font-normal text-mute">/ {totalCapacity} kursi</span>
+        <div className="min-w-0 px-2 py-2 md:landscape:px-4 md:landscape:py-2.5 lg:px-4 lg:py-2.5">
+          <p
+            className="truncate text-[10px] font-semibold leading-tight text-mute md:landscape:text-xs lg:text-xs"
+            title="Kapasitas Kursi"
+          >
+            Kapasitas
+          </p>
+          <p className="mt-0.5 font-display text-lg font-semibold leading-none tabular-nums text-ink md:landscape:mt-1 md:landscape:text-2xl lg:mt-1 lg:text-2xl">
+            {seatedPeople}
+            <span className="ml-0.5 text-[10px] font-normal leading-none text-mute md:landscape:ml-1 md:landscape:text-sm lg:ml-1 lg:text-sm">
+              /{totalCapacity}
+            </span>
           </p>
         </div>
 
         {seatedTrackingEnabled && (
-          <div className="card border-primary-solid/40 bg-primary-bg/45 px-4 py-2.5">
-            <p className="text-xs font-bold text-primary-text">Pelacakan Kursi Aktif</p>
-            <p className="font-display text-2xl font-semibold tabular-nums text-primary-text">
-              Duduk {seatedStats.seatedCount}{' '}
-              <span className="text-sm font-semibold">dari {seatedStats.arrivedPeople} hadir</span>
+          <div className="min-w-0 bg-primary-bg/45 px-2 py-2 md:landscape:px-4 md:landscape:py-2.5 lg:px-4 lg:py-2.5">
+            <p
+              className="truncate text-[10px] font-bold leading-tight text-primary-text md:landscape:text-xs lg:text-xs"
+              title="Pelacakan Kursi Aktif — jumlah tamu hadir yang sudah duduk"
+            >
+              Duduk
+            </p>
+            <p className="mt-0.5 font-display text-lg font-semibold leading-none tabular-nums text-primary-text md:landscape:mt-1 md:landscape:text-2xl lg:mt-1 lg:text-2xl">
+              {seatedStats.seatedCount}
+              <span className="ml-0.5 text-[10px] font-semibold leading-none md:landscape:ml-1 md:landscape:text-sm lg:ml-1 lg:text-sm">
+                /{seatedStats.arrivedPeople}
+              </span>
             </p>
           </div>
         )}

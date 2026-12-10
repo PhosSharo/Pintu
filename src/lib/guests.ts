@@ -9,6 +9,41 @@ const fold = (s: string) =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
 
+/**
+ * Sapaan di pintu berdasarkan gelar tamu: "Bpk. Hendra" → "Bapak Hendra".
+ * Gelar ganda ("Bpk./Ibu") dan gelar tanpa gender (Dr., H., Hj.) memakai sapaan
+ * netral "Kak" agar Meja Registrasi tidak salah sapa.
+ */
+export function greetTitle(title: string | null | undefined): 'Bapak' | 'Ibu' | 'Kak' {
+  const normalized = (title ?? '')
+    .toLowerCase()
+    .split('.')
+    .join(' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean)
+    .join(' ')
+  if (!normalized || normalized.includes('/')) return 'Kak'
+  if (normalized === 'bpk' || normalized === 'bapak' || normalized === 'sdr' || normalized === 'saudara') {
+    return 'Bapak'
+  }
+  if (normalized === 'ibu' || normalized === 'sdri' || normalized === 'saudari') return 'Ibu'
+  return 'Kak'
+}
+
+/**
+ * Nama yang dibaca pada sapaan. Gelar dibuang bila staf mengetiknya dua kali
+ * ("Bpk. Bpk. Rudi" → "Rudi"), karena sapaannya sudah menyebut Bapak/Ibu.
+ */
+export function greetingName(g: Pick<Guest, 'title' | 'name'>): string {
+  const title = (g.title ?? '').trim().toLowerCase()
+  const name = g.name.trim()
+  if (!title || !name.toLowerCase().startsWith(title)) return name
+  let rest = name.slice(title.length)
+  while (rest.startsWith(' ') || rest.startsWith('.')) rest = rest.slice(1)
+  return rest.trim() || name
+}
+
 /** Cari per kata, urutan bebas, di gelar + nama + tipe + kategori + catatan (+ info tambahan opsional seperti nama meja/area). */
 export function matchesQuery(
   g: Pick<Guest, 'title' | 'name' | 'category' | 'tier' | 'note'>,
