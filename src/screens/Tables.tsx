@@ -55,7 +55,6 @@ import {
 import { computeTableLoads, fullName, matchesQuery } from '../lib/guests'
 import {
   EmptyState,
-  GuestPills,
   Modal,
   OverCapacity,
   SearchBar,
@@ -63,7 +62,7 @@ import {
   Stepper,
   type SelectOption,
 } from '../components/ui'
-import { AttendanceBadge, CategoryBadge, MetaText } from '../components/badges'
+import { AttendanceBadge, CategoryBadge, MetaText, TierBadge } from '../components/badges'
 import { SeatedToggle } from '../features/overview/TableRowControls'
 import { SeatIcon } from '../icons'
 
@@ -752,12 +751,25 @@ export default function Tables({
               className="cv-row flex min-h-[66px] w-full select-none items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-2.5 text-left transition-colors hover:border-primary-solid/60 hover:bg-subtle active:scale-[0.99]"
             >
               <div className="min-w-0 flex-1">
-                <p className="truncate text-base font-bold text-ink xl:text-lg">{fullName(g)}</p>
-                <div className="mt-1 flex flex-wrap gap-1.5">
-                  <GuestPills g={g} />
+                <div className="flex min-w-0 items-center gap-2">
+                  <p className="min-w-0 flex-1 truncate text-base font-bold text-ink xl:text-lg">{fullName(g)}</p>
+                  <AttendanceBadge
+                    status={g.attendanceStatus}
+                    arrived={arrivedByGuest.get(g.id) ?? 0}
+                    invited={g.peopleInvited}
+                    compact
+                  />
+                </div>
+                <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
+                  <CategoryBadge
+                    name={g.category}
+                    color={g.categoryColor}
+                    vip={Boolean(g.category && g.isVip && !g.tierIsPriority)}
+                  />
+                  {g.isWalkIn && <MetaText className="font-medium text-mute/80">Walk-in</MetaText>}
                 </div>
               </div>
-              <span className="shrink-0 text-base font-bold tabular-nums text-ink">{g.peopleInvited} org</span>
               {(active || isLooseActive) && <Plus size={20} className="shrink-0 text-primary-text" aria-hidden />}
             </button>
           ))}
