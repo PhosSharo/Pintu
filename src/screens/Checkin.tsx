@@ -308,7 +308,7 @@ export default function Checkin({
   const hasAnyData = guests.length > 0 || tables.length > 0
 
   const categoryFilters = useMemo(
-    () => [{ id: ALL, label: 'Semua Kategori' }, ...categories.map((c) => ({ id: c.id, label: c.name }))],
+    () => [{ id: ALL, label: 'Kategori' }, ...categories.map((c) => ({ id: c.id, label: c.name }))],
     [categories],
   )
 
@@ -321,7 +321,7 @@ export default function Checkin({
   )
 
   const tierSelectOptions = useMemo(
-    () => [{ value: ALL, label: 'Semua tipe' }, ...orderedTiers.map((t) => ({ value: t.id, label: t.name }))],
+    () => [{ value: ALL, label: 'Tipe' }, ...orderedTiers.map((t) => ({ value: t.id, label: t.name }))],
     [orderedTiers],
   )
 
@@ -450,13 +450,13 @@ export default function Checkin({
               </div>
 
               {filtersOpen && (
-                <div className="flex flex-wrap items-center gap-2 border-t border-line/80 pt-2">
+                <div className="grid grid-cols-3 gap-2 border-t border-line/80 pt-2">
                   <SelectDropdown<string>
                     value={tierFilter}
                     onChange={setTierFilter}
                     ariaLabel="Filter tipe tamu"
                     compact
-                    className="min-w-[8.5rem] flex-1 sm:flex-none sm:w-36"
+                    className="min-w-0"
                     options={tierSelectOptions}
                   />
                   <SelectDropdown<string>
@@ -464,7 +464,7 @@ export default function Checkin({
                     onChange={setCategoryFilter}
                     ariaLabel="Filter kategori tamu"
                     compact
-                    className="min-w-[9.5rem] flex-1 sm:flex-none sm:w-40"
+                    className="min-w-0"
                     options={categorySelectOptions}
                   />
                   <SelectDropdown<StatusFilter>
@@ -472,16 +472,16 @@ export default function Checkin({
                     onChange={setStatusFilter}
                     ariaLabel="Filter kehadiran"
                     compact
-                    className="min-w-[9.5rem] flex-1 sm:flex-none sm:w-40"
+                    className="min-w-0"
                     options={[
-                      { value: 'all', label: 'Semua status' },
+                      { value: 'all', label: 'Kehadiran' },
                       { value: 'pending', label: 'Belum hadir' },
                       { value: 'arrived', label: 'Hadir' },
                       { value: 'absent', label: 'Tidak hadir' },
                     ]}
                   />
                   {statusFilter === 'arrived' && (
-                    <span className="inline-flex items-center rounded-lg bg-subtle px-2.5 py-1.5 text-xs font-semibold text-mute">
+                    <span className="col-span-3 inline-flex w-fit items-center rounded-lg bg-subtle px-2.5 py-1.5 text-xs font-semibold text-mute">
                       Terbaru lebih dulu
                     </span>
                   )}
