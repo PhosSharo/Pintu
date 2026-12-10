@@ -47,7 +47,7 @@ import type {
  * ke dalam area kanvas, sehingga tidak pernah terpotong oleh `overflow-hidden`
  * kanvas dan tidak menutupi bilah navigasi aplikasi.
  */
-function DockPopover({
+export function DockPopover({
   anchor,
   width,
   children,
@@ -150,7 +150,7 @@ const FACILITY_ITEMS: {
 const AREA_PRESETS = ['Area VIP', 'Keluarga', 'Rekan Kerja', 'Sahabat']
 
 /** Tombol ikon seragam di dok: target sentuh 40px, tooltip lewat `title`. */
-function DockIconButton({
+export function DockIconButton({
   label,
   active,
   disabled,
@@ -328,49 +328,7 @@ export default function FloorDock({
       role="toolbar"
       aria-label="Alat denah"
     >
-      {/* LANTAI — selalu tersedia di kedua mode */}
-      <button
-        ref={triggerRefs.lantai}
-        type="button"
-        onClick={() => toggleMenu('lantai')}
-        aria-expanded={openMenu === 'lantai'}
-        title="Pilih lantai atau ruangan"
-        className={`inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition-colors ${
-          openMenu === 'lantai' ? 'bg-primary-solid text-white' : 'text-ink hover:bg-subtle'
-        }`}
-      >
-        <Layers size={15} className={openMenu === 'lantai' ? 'text-white' : 'text-primary-text'} aria-hidden />
-        <span className="max-w-[7.5rem] truncate">{activeRoomName}</span>
-        {rooms.length > 1 && (
-          <span className="rounded-full bg-subtle px-1.5 text-[10px] font-extrabold tabular-nums text-mute">
-            {rooms.findIndex((r) => r.id === activeRoomId) + 1}/{rooms.length}
-          </span>
-        )}
-        <ChevronDown size={13} aria-hidden className={openMenu === 'lantai' ? 'rotate-180 transition-transform' : 'transition-transform'} />
-      </button>
-
-      <span className="h-6 w-px bg-line" aria-hidden />
-
-      {pantauMode ? (
-        <button
-          type="button"
-          onClick={onToggleGuestPanel}
-          aria-pressed={guestPanelOpen}
-          title="Daftar tamu & kursi"
-          className={`inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition-colors ${
-            guestPanelOpen ? 'bg-primary-solid text-white' : 'bg-primary-bg text-primary-text hover:brightness-95'
-          }`}
-        >
-          <Users size={15} aria-hidden /> Tamu
-          {arrivedUnseatedCount > 0 && (
-            <span className="rounded-full bg-warn-bg px-1.5 py-0.5 text-[10px] font-extrabold leading-none tabular-nums text-warn-text">
-              {arrivedUnseatedCount}
-            </span>
-          )}
-        </button>
-      ) : (
-        <>
-          {/* ALAT KURSOR */}
+      {/* ALAT KURSOR */}
           <div className="inline-flex items-center gap-0.5 rounded-xl bg-subtle p-0.5" role="group" aria-label="Alat kursor">
             <button
               type="button"
@@ -399,7 +357,6 @@ export default function FloorDock({
             </button>
           </div>
 
-          <span className="h-6 w-px bg-line" aria-hidden />
 
           <button
             ref={triggerRefs.meja}
@@ -446,7 +403,6 @@ export default function FloorDock({
             <Building2 size={14} className={openMenu === 'fasilitas' ? 'text-white' : 'text-primary-text'} aria-hidden /> Fasilitas
           </button>
 
-          <span className="h-6 w-px bg-line" aria-hidden />
 
           {/* PUTAR BEBAS — memunculkan gagang rotasi pada objek terpilih */}
           <DockIconButton
@@ -463,145 +419,7 @@ export default function FloorDock({
           <DockIconButton label="Ulangi (Ctrl+Shift+Z)" onClick={() => onRedo?.()} disabled={!canRedo}>
             <Redo2 size={16} aria-hidden />
           </DockIconButton>
-        </>
-      )}
 
-      <span className="h-6 w-px bg-line" aria-hidden />
-
-      <DockIconButton
-        label="Alat kanvas: kunci, pelacakan duduk, cetak"
-        active={openMenu === 'alat'}
-        triggerRef={triggerRefs.alat}
-        onClick={() => toggleMenu('alat')}
-      >
-        <SlidersHorizontal size={16} aria-hidden />
-      </DockIconButton>
-
-      {/* ---------- PANEL: LANTAI ---------- */}
-      {openMenu === 'lantai' && (
-        <DockPopover anchor={anchorEl} width={296} className="space-y-1.5">
-          <p className="px-1 text-[10px] font-extrabold uppercase tracking-wide text-mute">Lantai & ruangan</p>
-          {rooms.map((rm) => {
-            const isCurrent = rm.id === activeRoomId
-            if (renamingRoomId === rm.id) {
-              return (
-                <form
-                  key={rm.id}
-                  onSubmit={async (e) => {
-                    e.preventDefault()
-                    if (roomNameDraft.trim()) await onRenameRoom(rm.id, roomNameDraft)
-                    setRenamingRoomId(null)
-                  }}
-                  className="flex items-center gap-1"
-                >
-                  <input
-                    autoFocus
-                    value={roomNameDraft}
-                    onChange={(e) => setRoomNameDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') setRenamingRoomId(null)
-                    }}
-                    aria-label="Nama lantai atau ruangan"
-                    className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 text-sm font-bold text-ink outline-none focus:border-primary-solid"
-                  />
-                  <button type="submit" aria-label="Simpan nama" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-solid text-white">
-                    <Check size={15} aria-hidden />
-                  </button>
-                </form>
-              )
-            }
-            if (confirmDeleteRoomId === rm.id) {
-              return (
-                <div key={rm.id} className="flex items-center gap-1 rounded-lg bg-warn-bg px-2 py-1.5 text-xs font-bold text-warn-text">
-                  <span className="min-w-0 flex-1 truncate">Hapus {rm.name}?</span>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setConfirmDeleteRoomId(null)
-                      await onDeleteRoom(rm.id)
-                    }}
-                    className="h-8 rounded-md bg-warn-text px-2 text-[11px] font-bold text-white"
-                  >
-                    Hapus
-                  </button>
-                  <button type="button" onClick={() => setConfirmDeleteRoomId(null)} className="h-8 rounded-md bg-surface px-2 text-[11px] font-bold text-ink">
-                    Batal
-                  </button>
-                </div>
-              )
-            }
-            return (
-              <div
-                key={rm.id}
-                className={`flex items-center gap-1 rounded-lg px-1 ${isCurrent ? 'bg-primary-bg text-primary-text' : 'hover:bg-subtle'}`}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSelectRoom(rm.id)
-                    closeMenu()
-                  }}
-                  className="h-9 min-w-0 flex-1 truncate rounded-md px-1.5 text-left text-sm font-bold"
-                >
-                  {rm.name}
-                </button>
-                {!pantauMode && (
-                  <>
-                    <button
-                      type="button"
-                      title="Ubah nama lantai"
-                      aria-label={`Ubah nama ${rm.name}`}
-                      onClick={() => {
-                        setRoomNameDraft(rm.name)
-                        setRenamingRoomId(rm.id)
-                      }}
-                      className="flex h-8 w-8 items-center justify-center rounded-md text-mute hover:bg-surface hover:text-ink"
-                    >
-                      <Pencil size={14} aria-hidden />
-                    </button>
-                    {rooms.length > 1 && (
-                      <button
-                        type="button"
-                        title="Hapus lantai"
-                        aria-label={`Hapus ${rm.name}`}
-                        onClick={() => setConfirmDeleteRoomId(rm.id)}
-                        className="flex h-8 w-8 items-center justify-center rounded-md text-mute hover:bg-warn-bg hover:text-warn-text"
-                      >
-                        <Trash2 size={14} aria-hidden />
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            )
-          })}
-
-          {!pantauMode && (
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault()
-                await onAddRoom(newRoomName.trim())
-                setNewRoomName('')
-                closeMenu()
-              }}
-              className="flex items-center gap-1 border-t border-line pt-1.5"
-            >
-              <input
-                value={newRoomName}
-                onChange={(e) => setNewRoomName(e.target.value)}
-                placeholder="Lantai baru…"
-                aria-label="Nama lantai baru"
-                className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-canvas px-2 text-sm font-semibold text-ink outline-none focus:border-primary-solid"
-              />
-              <button type="submit" aria-label="Tambah lantai" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-solid text-white">
-                <Plus size={15} aria-hidden />
-              </button>
-            </form>
-          )}
-        </DockPopover>
-      )}
-
-      {/* ---------- PANEL: MEJA ---------- */}
       {openMenu === 'meja' && (
         <DockPopover anchor={anchorEl} width={320} className="space-y-2">
           <p className="text-[10px] font-extrabold uppercase tracking-wide text-mute">Tambah cepat</p>
@@ -959,74 +777,6 @@ export default function FloorDock({
         </DockPopover>
       )}
 
-      {/* ---------- PANEL: ALAT KANVAS ---------- */}
-      {openMenu === 'alat' && (
-        <DockPopover anchor={anchorEl} width={300} className="space-y-1.5">
-          <button
-            type="button"
-            onClick={onToggleCanvasLock}
-            aria-pressed={canvasLocked}
-            className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs font-bold ${
-              canvasLocked ? 'border-warn-text/45 bg-warn-bg text-warn-text' : 'border-line bg-canvas text-ink hover:bg-subtle'
-            }`}
-          >
-            <span className="inline-flex items-center gap-1.5">
-              {canvasLocked ? <Lock size={14} aria-hidden /> : <Unlock size={14} aria-hidden />}
-              Kunci kanvas
-            </span>
-            <span className="text-[10px] font-extrabold">{canvasLocked ? 'AKTIF' : 'MATI'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleSeatedTracking}
-            aria-pressed={seatedTrackingEnabled}
-            className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs font-bold ${
-              seatedTrackingEnabled ? 'border-primary-solid bg-primary-bg text-primary-text' : 'border-line bg-canvas text-ink hover:bg-subtle'
-            }`}
-          >
-            <span>Pelacakan duduk</span>
-            <span className="text-[10px] font-extrabold">{seatedTrackingEnabled ? 'AKTIF' : 'MATI'}</span>
-          </button>
-
-          {onAutoArrange && (
-            <button
-              type="button"
-              onClick={async () => {
-                closeMenu()
-                await onAutoArrange()
-              }}
-              className="flex w-full items-center gap-1.5 rounded-xl border border-line bg-canvas px-2.5 py-2 text-left text-xs font-bold text-ink hover:bg-subtle"
-            >
-              <Wand2 size={14} className="text-primary-text" aria-hidden /> Rapikan meja ke grid
-            </button>
-          )}
-
-          {onMarkAllSeated && (
-            <button
-              type="button"
-              onClick={async () => {
-                closeMenu()
-                await onMarkAllSeated()
-              }}
-              className="flex w-full items-center gap-1.5 rounded-xl border border-line bg-canvas px-2.5 py-2 text-left text-xs font-bold text-ink hover:bg-subtle"
-            >
-              <Check size={14} className="text-primary-text" aria-hidden /> Semua tamu hadir → duduk
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              closeMenu()
-              onPrint()
-            }}
-            className="flex w-full items-center gap-1.5 rounded-xl border border-line bg-canvas px-2.5 py-2 text-left text-xs font-bold text-ink hover:bg-subtle"
-          >
-            <Printer size={14} className="text-primary-text" aria-hidden /> Cetak denah
-          </button>
-        </DockPopover>
-      )}
     </div>
   )
 }
