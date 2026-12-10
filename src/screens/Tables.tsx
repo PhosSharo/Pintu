@@ -138,6 +138,7 @@ export default function Tables({
   } | null>(null)
 
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map())
+  const portraitRailRef = useRef<HTMLDivElement>(null)
 
   const flashNotice = (text: string, undo?: () => Promise<void>) => {
     setInlineNotice({ text, undo })
@@ -1012,10 +1013,30 @@ export default function Tables({
               </span>
             </div>
             <div
-              className="flex w-full min-w-0 max-w-full gap-2 overflow-x-auto pb-1 [overscroll-behavior-x:contain]"
+              ref={portraitRailRef}
+              className="flex w-full min-w-0 max-w-full snap-x snap-mandatory gap-2 overflow-x-auto scroll-pl-1 px-1 pb-1.5 pt-1 [overscroll-behavior-x:contain] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               role="tablist"
               aria-label="Pemilih cepat daftar meja"
             >
+              {filteredLoads.length > 1 && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={portraitShowAll}
+                  aria-label={`Tampilkan daftar kursi semua meja (${filteredLoads.length})`}
+                  onClick={() => {
+                    setPortraitShowAll(true)
+                    portraitRailRef.current?.scrollTo({ left: 0, behavior: 'smooth' })
+                  }}
+                  className={`inline-flex min-h-[48px] shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
+                    portraitShowAll
+                      ? 'border-primary-solid bg-primary-solid text-white ring-2 ring-primary-solid'
+                      : 'border-line bg-surface text-ink hover:bg-subtle'
+                  }`}
+                >
+                  <span className="whitespace-nowrap">Semua ({filteredLoads.length})</span>
+                </button>
+              )}
               {looseSummary.showCard && (
                 <button
                   type="button"
@@ -1083,21 +1104,6 @@ export default function Tables({
                   </button>
                 )
               })}
-              {filteredLoads.length > 1 && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={portraitShowAll}
-                  onClick={() => setPortraitShowAll(true)}
-                  className={`inline-flex min-h-[48px] shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
-                    portraitShowAll
-                      ? 'border-primary-solid bg-primary-solid text-white'
-                      : 'border-line bg-surface text-mute hover:text-ink'
-                  }`}
-                >
-                  Semua ({filteredLoads.length})
-                </button>
-              )}
             </div>
           </div>
         )}
@@ -1117,69 +1123,115 @@ export default function Tables({
           />
         )}
 
-        {isLooseActive ? (
-          <div
-            className="flex min-h-[56px] shrink-0 items-center gap-2 rounded-2xl border-2 border-primary-solid bg-primary-bg px-3.5 py-2 text-primary-text md:landscape:gap-3 md:landscape:px-4 md:landscape:py-2.5 lg:gap-3 lg:px-4 lg:py-2.5"
-            role="status"
-          >
-            <Armchair size={20} className="shrink-0" aria-hidden />
-            <p className="min-w-0 flex-1 text-xs font-semibold sm:text-sm">
-              Mode Pilih: <span className="font-bold">Kursi Tanpa Meja</span>
-              <span className="ml-1 font-normal tabular-nums">(sisa {looseSummary.freeSeats} dudukan kosong)</span>
-            </p>
-            <button
-              type="button"
-              className="btn-primary !min-h-[38px] shrink-0 !px-3 text-xs md:landscape:hidden lg:hidden"
-              onClick={() => setPortraitSection('belum')}
-            >
-              Pilih Tamu
-            </button>
-            <button
-              type="button"
-              className="btn-soft !min-h-[38px] shrink-0 !px-3 text-xs"
-              onClick={() => setActiveId(null)}
-            >
-              <X size={15} aria-hidden /> Selesai
-            </button>
+        {/* Mode Pilih: di potret tampil sebagai bar melayang di bawah (tidak mendorong kartu). */}
+        <div className="pointer-events-none fixed inset-x-3 bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-40 md:landscape:hidden lg:hidden">
+          <div className="pointer-events-auto">
+            {isLooseActive ? (
+              <div
+                className="flex min-h-[56px] items-center gap-2 rounded-2xl border-2 border-primary-solid bg-primary-bg px-3.5 py-2 text-primary-text shadow-soft"
+                role="status"
+              >
+                <Armchair size={20} className="shrink-0" aria-hidden />
+                <p className="min-w-0 flex-1 text-xs font-semibold">
+                  Mode Pilih: <span className="font-bold">Kursi Tanpa Meja</span>
+                  <span className="ml-1 font-normal tabular-nums">(sisa {looseSummary.freeSeats} dudukan kosong)</span>
+                </p>
+                <button
+                  type="button"
+                  className="btn-primary !min-h-[38px] shrink-0 !px-3 text-xs"
+                  onClick={() => setPortraitSection('belum')}
+                >
+                  Pilih Tamu
+                </button>
+                <button
+                  type="button"
+                  className="btn-soft !min-h-[38px] shrink-0 !px-3 text-xs"
+                  onClick={() => setActiveId(null)}
+                >
+                  <X size={15} aria-hidden /> Selesai
+                </button>
+              </div>
+            ) : active ? (
+              <div
+                className="flex min-h-[56px] items-center gap-2 rounded-2xl border-2 border-primary-solid bg-primary-bg px-3.5 py-2 text-primary-text shadow-soft"
+                role="status"
+              >
+                <CheckCircle2 size={20} className="shrink-0" aria-hidden />
+                <p className="min-w-0 flex-1 text-xs font-semibold">
+                  Mode Pilih: <span className="font-bold">{active.table.name}</span>
+                  <span className="ml-1 font-normal tabular-nums">(sisa {Math.max(0, active.remaining)} kursi)</span>
+                </p>
+                <button
+                  type="button"
+                  className="btn-primary !min-h-[38px] shrink-0 !px-3 text-xs"
+                  onClick={() => setPortraitSection('belum')}
+                >
+                  Pilih Tamu
+                </button>
+                <button
+                  type="button"
+                  className="btn-soft !min-h-[38px] shrink-0 !px-3 text-xs"
+                  onClick={() => setActiveId(null)}
+                >
+                  <X size={15} aria-hidden /> Selesai
+                </button>
+              </div>
+            ) : null}
           </div>
-        ) : active ? (
-          <div
-            className="flex min-h-[56px] shrink-0 items-center gap-2 rounded-2xl border-2 border-primary-solid bg-primary-bg px-3.5 py-2 text-primary-text md:landscape:gap-3 md:landscape:px-4 md:landscape:py-2.5 lg:gap-3 lg:px-4 lg:py-2.5"
-            role="status"
-          >
-            <CheckCircle2 size={20} className="shrink-0" aria-hidden />
-            <p className="min-w-0 flex-1 text-xs font-semibold sm:text-sm">
-              Mode Pilih: <span className="font-bold">{active.table.name}</span>
-              <span className="ml-1 font-normal tabular-nums">(sisa {Math.max(0, active.remaining)} kursi)</span>
-            </p>
-            <button
-              type="button"
-              className="btn-primary !min-h-[38px] shrink-0 !px-3 text-xs md:landscape:hidden lg:hidden"
-              onClick={() => setPortraitSection('belum')}
+        </div>
+
+        {/* Lanskap/lebar: status tetap sebaris agar ruang daftar tidak bergeser. */}
+        <div className="hidden md:landscape:block lg:block">
+          {isLooseActive ? (
+            <div
+              className="flex min-h-[56px] shrink-0 items-center gap-3 rounded-2xl border-2 border-primary-solid bg-primary-bg px-4 py-2.5 text-primary-text"
+              role="status"
             >
-              Pilih Tamu
-            </button>
-            <button
-              type="button"
-              className="btn-soft !min-h-[38px] shrink-0 !px-3 text-xs"
-              onClick={() => setActiveId(null)}
+              <Armchair size={20} className="shrink-0" aria-hidden />
+              <p className="min-w-0 flex-1 text-sm font-semibold">
+                Mode Pilih: <span className="font-bold">Kursi Tanpa Meja</span>
+                <span className="ml-1 font-normal tabular-nums">(sisa {looseSummary.freeSeats} dudukan kosong)</span>
+              </p>
+              <button
+                type="button"
+                className="btn-soft !min-h-[38px] shrink-0 !px-3 text-xs"
+                onClick={() => setActiveId(null)}
+              >
+                <X size={15} aria-hidden /> Selesai
+              </button>
+            </div>
+          ) : active ? (
+            <div
+              className="flex min-h-[56px] shrink-0 items-center gap-3 rounded-2xl border-2 border-primary-solid bg-primary-bg px-4 py-2.5 text-primary-text"
+              role="status"
             >
-              <X size={15} aria-hidden /> Selesai
-            </button>
-          </div>
-        ) : (
-          (tables.length > 0 || looseSummary.showCard) &&
-          !editing && (
-            <p className="hidden min-h-[56px] items-center rounded-2xl border-2 border-transparent bg-subtle px-4 py-2.5 text-xs font-medium text-mute md:landscape:flex lg:flex">
-              Ketuk kartu meja atau Kursi Tanpa Meja untuk mengaktifkan penempatan 1-ketukan dari daftar tamu di sebelah kiri.
-            </p>
-          )
-        )}
+              <CheckCircle2 size={20} className="shrink-0" aria-hidden />
+              <p className="min-w-0 flex-1 text-sm font-semibold">
+                Mode Pilih: <span className="font-bold">{active.table.name}</span>
+                <span className="ml-1 font-normal tabular-nums">(sisa {Math.max(0, active.remaining)} kursi)</span>
+              </p>
+              <button
+                type="button"
+                className="btn-soft !min-h-[38px] shrink-0 !px-3 text-xs"
+                onClick={() => setActiveId(null)}
+              >
+                <X size={15} aria-hidden /> Selesai
+              </button>
+            </div>
+          ) : (
+            (tables.length > 0 || looseSummary.showCard) &&
+            !editing && (
+              <p className="flex min-h-[56px] items-center rounded-2xl border-2 border-transparent bg-subtle px-4 py-2.5 text-xs font-medium text-mute">
+                Ketuk kartu meja atau Kursi Tanpa Meja untuk mengaktifkan penempatan 1-ketukan dari daftar tamu di sebelah kiri.
+              </p>
+            )
+          )}
+        </div>
 
         {/* Daftar Kelompok Kursi Tanpa Meja + Kartu Meja / Daftar Kursi */}
         <div
           data-drop-bucket="table-list"
-          className={`min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden px-0.5 pb-2 pt-0.5 [overscroll-behavior:contain] ${
+          className={`min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden px-0.5 pb-24 pt-0.5 [overscroll-behavior:contain] md:landscape:pb-2 lg:pb-2 ${
             dragging?.targetTableId === 'table-list' ? 'rounded-2xl ring-2 ring-primary-solid/40' : ''
           }`}
         >
