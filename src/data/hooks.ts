@@ -207,9 +207,9 @@ export function useAuditLogs(): AuditLogEntry[] {
 
 export function sortRundownItems(items: RundownItem[]): RundownItem[] {
   return items.slice().sort((a, b) => {
+    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder
     const timeCmp = a.startTime.localeCompare(b.startTime)
     if (timeCmp !== 0) return timeCmp
-    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder
     return a.createdAt.localeCompare(b.createdAt)
   })
 }

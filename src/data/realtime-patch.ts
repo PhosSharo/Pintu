@@ -11,6 +11,7 @@
  * (atau `null` bila siaran tidak mengubah apa pun). Ia tidak menyentuh React.
  */
 import { mapArrival, mapBlock, mapCategory, mapChair, mapEvent, mapOccupancy, mapRoom, mapRundown, mapStaff, mapTier, type EventSnapshot } from './queries'
+import { sortRundownItems } from './hooks'
 import { isOptimisticId } from './optimistic'
 import type { Guest, GuestCategory, GuestTier, SeatTable } from './types'
 
@@ -327,12 +328,12 @@ export function applyRealtimeChange(snapshot: EventSnapshot, change: RealtimeCha
 
     case 'rundown_items': {
       if (isDelete) {
-        const rundown = removeById(snapshot.rundown, id)
+        const rundown = sortRundownItems(removeById(snapshot.rundown, id))
         return rundown.length === snapshot.rundown.length ? null : { ...snapshot, rundown }
       }
       const item = mapRundown(change.new)
       if (item.eventId !== eventId) return null
-      return { ...snapshot, rundown: replaceById(snapshot.rundown, item) }
+      return { ...snapshot, rundown: sortRundownItems(replaceById(snapshot.rundown, item)) }
     }
 
     case 'staff_members': {

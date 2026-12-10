@@ -8,7 +8,7 @@
  *   hasil bertipe, bukan lemparan galat mentah.
  */
 import { getSupabase } from '../lib/supabase'
-import { readSnapshot } from './cache'
+import { readSnapshot, patchSnapshot } from './cache'
 import { requestResync } from './refresh'
 import { isOptimisticId, optimisticPatch, optimisticSeat, optimisticUnseat } from './optimistic'
 import { reseat } from './realtime-patch'
@@ -1084,12 +1084,28 @@ export async function deleteRundownItem(id: string): Promise<ActionResult> {
 }
 
 export async function reorderRundownItems(ordered: { id: string; sortOrder: number }[]): Promise<ActionResult> {
+  if (ordered.length === 0) {
+    return { ok: false, code: 'NOOP', message: 'Urutan tidak berubah.' }
+  }
+
+  const orderById = new Map(ordered.map((o) => [o.id, o.sortOrder]))
+  patchSnapshot((snapshot) => ({
+    ...snapshot,
+    rundown: snapshot.rundown.map((it) =>
+      orderById.has(it.id) ? { ...it, sortOrder: orderById.get(it.id)! } : it,
+    ),
+  }))
+
   const supabase = getSupabase()
   const results = await Promise.all(
     ordered.map((item) => supabase.from('rundown_items').update({ sort_order: item.sortOrder }).eq('id', item.id)),
   )
   const failed = results.find((r) => r.error)
-  return failed?.error ? fail(failed.error) : done(undefined)
+  if (failed?.error) {
+    requestResync()
+    return fail(failed.error)
+  }
+  return done(undefined)
 }
 
 /* ---------------------------------------- Staf ---------------------------------------- */

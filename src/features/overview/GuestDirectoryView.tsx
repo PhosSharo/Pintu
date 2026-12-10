@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, Columns2, Layers, Table2, UserX } from 'lucide-react'
 import type { Chair, Guest, Room, SeatTable } from '../../data/repository'
 import { fullName } from '../../lib/guests'
-import { EmptyState, SearchBar } from '../../components/ui'
+import { EmptyState, SearchBar, SelectDropdown } from '../../components/ui'
 import { CategoryBadge, TierBadge } from '../../components/badges'
 
 export type DirectoryLayout = 'dua-kolom' | 'tabel'
@@ -233,30 +233,43 @@ export default function GuestDirectoryView({
     return sortAsc ? <ArrowUp size={14} className="text-primary-text" aria-hidden /> : <ArrowDown size={14} className="text-primary-text" aria-hidden />
   }
 
+  const groupByOptions = useMemo(
+    () =>
+      [
+        { value: 'semua' as const, label: 'Semua' },
+        ...(showSeating ? ([{ value: 'meja' as const, label: 'Per Meja' }] as const) : []),
+        ...(hasMultiRoom ? ([{ value: 'ruangan' as const, label: 'Per Ruangan' }] as const) : []),
+        { value: 'kategori' as const, label: 'Per Kategori' },
+      ] satisfies { value: GroupBy; label: string }[],
+    [showSeating, hasMultiRoom],
+  )
+
   return (
     <div className="space-y-3">
-      {/* Pengelompokan, pencarian & tata letak */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-2.5">
+      {/* Pengelompokan, pencarian & tata letak — potret: satu baris (dropdown + cari + tata letak) */}
+      <div className="no-print flex flex-nowrap items-center gap-2 overflow-x-auto rounded-2xl border border-line bg-surface px-3 py-2.5 [overscroll-behavior-x:contain] [scrollbar-width:none] md:flex-wrap md:justify-between md:gap-3 md:px-4 md:overflow-visible [&::-webkit-scrollbar]:hidden">
+        <SelectDropdown<GroupBy>
+          compact
+          className="w-[7.25rem] shrink-0 min-w-0 md:hidden"
+          ariaLabel="Kelompokkan daftar tamu"
+          value={groupBy}
+          onChange={onGroupByChange}
+          options={groupByOptions}
+        />
+
         <div
-          className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl bg-subtle p-1"
+          className="hidden max-w-full items-center gap-1 rounded-xl bg-subtle p-1 md:inline-flex"
           role="group"
           aria-label="Kelompokkan daftar tamu"
         >
-          {(
-            [
-              { id: 'semua', label: 'Semua' },
-              ...(showSeating ? ([{ id: 'meja', label: 'Per Meja' }] as const) : []),
-              ...(hasMultiRoom ? ([{ id: 'ruangan', label: 'Per Ruangan' }] as const) : []),
-              { id: 'kategori', label: 'Per Kategori' },
-            ] as const
-          ).map((g) => (
+          {groupByOptions.map((g) => (
             <button
-              key={g.id}
+              key={g.value}
               type="button"
-              aria-pressed={groupBy === g.id}
-              onClick={() => onGroupByChange(g.id)}
+              aria-pressed={groupBy === g.value}
+              onClick={() => onGroupByChange(g.value)}
               className={`min-h-[38px] select-none rounded-lg px-3.5 text-sm font-semibold transition-colors sm:px-4 ${
-                groupBy === g.id ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
+                groupBy === g.value ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
               }`}
             >
               {g.label}
@@ -266,7 +279,7 @@ export default function GuestDirectoryView({
 
         <SearchBar
           compact
-          className="min-w-[9rem] flex-1 basis-40"
+          className="min-w-[7rem] flex-1 basis-32 min-w-0 md:min-w-[9rem] md:basis-40"
           value={query}
           onChange={onQueryChange}
           placeholder="Cari tamu…"
@@ -277,21 +290,25 @@ export default function GuestDirectoryView({
             type="button"
             aria-pressed={layout === 'dua-kolom'}
             onClick={() => onLayoutChange('dua-kolom')}
-            className={`inline-flex min-h-[38px] select-none items-center gap-1.5 rounded-lg px-3.5 text-sm font-semibold transition-colors ${
+            className={`inline-flex min-h-[38px] select-none items-center gap-1 rounded-lg px-2.5 text-sm font-semibold transition-colors md:gap-1.5 md:px-3.5 ${
               layout === 'dua-kolom' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
             }`}
           >
-            <Columns2 size={16} aria-hidden /> Direktori 2 Kolom
+            <Columns2 size={16} aria-hidden />
+            <span className="hidden sm:inline">Direktori 2 Kolom</span>
+            <span className="sm:hidden">2 Kolom</span>
           </button>
           <button
             type="button"
             aria-pressed={layout === 'tabel'}
             onClick={() => onLayoutChange('tabel')}
-            className={`inline-flex min-h-[38px] select-none items-center gap-1.5 rounded-lg px-3.5 text-sm font-semibold transition-colors ${
+            className={`inline-flex min-h-[38px] select-none items-center gap-1 rounded-lg px-2.5 text-sm font-semibold transition-colors md:gap-1.5 md:px-3.5 ${
               layout === 'tabel' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
             }`}
           >
-            <Table2 size={16} aria-hidden /> Tabel Lengkap
+            <Table2 size={16} aria-hidden />
+            <span className="hidden sm:inline">Tabel Lengkap</span>
+            <span className="sm:hidden">Tabel</span>
           </button>
         </div>
       </div>
@@ -327,24 +344,24 @@ export default function GuestDirectoryView({
                         idx % 2 === 0 ? 'md:border-r md:border-r-line/70' : ''
                       } ${isAbsent ? 'bg-absent-bg/25' : ''}`}
                     >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className={`truncate font-semibold ${isAbsent ? 'text-absent-text' : 'text-ink'}`} title={fullName(g)}>
+                      <div className="min-w-0 flex-1">
+                        <span className={`block truncate font-semibold ${isAbsent ? 'text-absent-text' : 'text-ink'}`} title={fullName(g)}>
                           {fullName(g)}
                         </span>
-                        <TierBadge className="shrink-0" name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
+                        <TierBadge className="mt-0.5 hidden shrink-0 md:inline-flex" name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
                         {g.category && groupBy !== 'kategori' && (
                           <CategoryBadge
-                            className="shrink-0"
+                            className="mt-0.5 hidden shrink-0 md:inline-flex"
                             name={g.category}
                             color={g.categoryColor}
                             vip={Boolean(g.category && g.isVip && !g.tierIsPriority)}
                           />
                         )}
                       </div>
-                      <div className="flex shrink-0 items-center gap-2 tabular-nums">
+                      <div className="flex max-w-[58%] shrink-0 flex-wrap items-center justify-end gap-1 tabular-nums sm:max-w-none sm:gap-2">
                         {hasMultiRoom && groupBy !== 'ruangan' && rName && (
-                          <span className="hidden items-center gap-1 rounded-full bg-subtle px-2 py-0.5 text-[11px] font-bold text-mute sm:inline-flex">
-                            <Layers size={10} aria-hidden /> {rName}
+                          <span className="inline-flex max-w-[4.5rem] items-center gap-0.5 truncate rounded-full bg-subtle px-1.5 py-0.5 text-[10px] font-bold text-mute sm:max-w-none sm:gap-1 sm:px-2 sm:text-[11px]">
+                            <Layers size={10} className="shrink-0" aria-hidden /> <span className="truncate">{rName}</span>
                           </span>
                         )}
                         {showSeating && groupBy !== 'meja' && (
