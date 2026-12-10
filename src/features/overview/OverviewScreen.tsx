@@ -309,14 +309,49 @@ export default function OverviewScreen({
                 </span>
               </button>
             </div>
+          </div>
 
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {view !== 'area' && (
+              <SearchBar
+                compact
+                className="min-w-[10rem] flex-1 sm:flex-none sm:w-64 xl:w-80"
+                value={query}
+                onChange={setQuery}
+                placeholder="Cari nama tamu, meja, kategori…"
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => setFiltersOpen((o) => !o)}
+              aria-expanded={filtersOpen}
+              aria-label="Filter tamu dan ruangan"
+              className={`btn-soft relative !min-h-[42px] shrink-0 !px-3.5 text-sm font-bold ${
+                activeFilterCount > 0 ? '!border-primary-solid/45 !bg-primary-bg/50 !text-primary-text' : ''
+              }`}
+            >
+              <ListFilter size={16} aria-hidden /> Filter
+              {activeFilterCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary-text px-1 text-[10px] font-bold tabular-nums text-white">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+            <button type="button" className="btn-soft !min-h-[42px] shrink-0 !px-4 text-sm" onClick={() => window.print()}>
+              <Printer size={17} aria-hidden /> Cetak
+            </button>
+          </div>
+        </div>
+
+        {filtersOpen && (
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
             {rooms.length > 1 && (
               <SelectDropdown
                 value={roomFilter}
                 onChange={setRoomFilter}
                 ariaLabel="Filter lantai atau ruangan"
                 compact
-                className="w-56"
+                className="min-w-0"
                 leadingIcon={<Layers size={15} />}
                 options={[
                   { value: 'all', label: `Ruangan (${rooms.length})` },
@@ -324,50 +359,14 @@ export default function OverviewScreen({
                 ]}
               />
             )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className="btn-soft !min-h-[42px] !px-4 text-sm" onClick={() => window.print()}>
-              <Printer size={17} aria-hidden /> Cetak
-            </button>
-          </div>
-        </div>
-
-        {view !== 'area' && (
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 lg:hidden">
-              <SearchBar
-                compact
-                className="min-w-0 flex-1"
-                value={query}
-                onChange={setQuery}
-                placeholder="Cari nama tamu, gelar, meja, kategori, atau catatan…"
-              />
-              <button
-                type="button"
-                onClick={() => setFiltersOpen((o) => !o)}
-                aria-expanded={filtersOpen}
-                aria-label="Filter tamu"
-                className={`btn-soft relative !min-h-[42px] shrink-0 !px-3 text-xs font-bold ${
-                  activeFilterCount > 0 ? '!border-primary-solid/45 !bg-primary-bg/50 !text-primary-text' : ''
-                }`}
-              >
-                <ListFilter size={16} aria-hidden /> Filter
-                {activeFilterCount > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary-text px-1 text-[10px] font-bold tabular-nums text-white">
-                    {activeFilterCount}
-                  </span>
-                )}
-              </button>
-            </div>
-            {filtersOpen && (
-              <div className="flex flex-wrap items-center gap-2 lg:hidden">
+            {view !== 'area' && (
+              <>
                 <SelectDropdown
                   value={tierFilter}
                   onChange={setTierFilter}
                   ariaLabel="Filter tipe tamu"
                   compact
-                  className="min-w-[8.5rem] flex-1"
+                  className="min-w-0"
                   options={tierFilterOptions}
                 />
                 <SelectDropdown
@@ -375,7 +374,7 @@ export default function OverviewScreen({
                   onChange={setCategoryTab}
                   ariaLabel="Filter kategori tamu"
                   compact
-                  className="min-w-[8.5rem] flex-1"
+                  className="min-w-0"
                   options={categoryFilterOptions}
                 />
                 <SelectDropdown<StatusFilter>
@@ -383,72 +382,26 @@ export default function OverviewScreen({
                   onChange={setStatusFilter}
                   ariaLabel="Filter kehadiran"
                   compact
-                  className="min-w-[8.5rem] flex-1"
+                  className="min-w-0"
                   options={statusFilterOptions}
                 />
-                {hasActiveFilter && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuery('')
-                      setCategoryTab(ALL_CATEGORIES)
-                      setTierFilter(ALL_TIERS)
-                      setStatusFilter('all')
-                    }}
-                    className="btn-soft !min-h-[42px] !px-3.5 text-sm"
-                  >
-                    Reset
-                  </button>
-                )}
-              </div>
+              </>
             )}
-            <div className="hidden items-center gap-2 lg:flex">
-              <SearchBar
-                compact
-                className="min-w-0 flex-[1.6]"
-                value={query}
-                onChange={setQuery}
-                placeholder="Cari nama tamu, gelar, meja, kategori, atau catatan…"
-              />
-              <SelectDropdown
-                value={tierFilter}
-                onChange={setTierFilter}
-                ariaLabel="Filter tipe tamu"
-                compact
-                className="w-[9.5rem] shrink-0"
-                options={tierFilterOptions}
-              />
-              <SelectDropdown
-                value={categoryTab}
-                onChange={setCategoryTab}
-                ariaLabel="Filter kategori tamu"
-                compact
-                className="w-[10.5rem] shrink-0"
-                options={categoryFilterOptions}
-              />
-              <SelectDropdown<StatusFilter>
-                value={statusFilter}
-                onChange={setStatusFilter}
-                ariaLabel="Filter kehadiran"
-                compact
-                className="w-[9.5rem] shrink-0"
-                options={statusFilterOptions}
-              />
-              {hasActiveFilter && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuery('')
-                    setCategoryTab(ALL_CATEGORIES)
-                    setTierFilter(ALL_TIERS)
-                    setStatusFilter('all')
-                  }}
-                  className="btn-soft !min-h-[44px] !px-3.5 text-sm"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
+            {(hasActiveFilter || roomFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('')
+                  setCategoryTab(ALL_CATEGORIES)
+                  setTierFilter(ALL_TIERS)
+                  setStatusFilter('all')
+                  setRoomFilter('all')
+                }}
+                className="btn-soft !min-h-[42px] !px-3.5 text-sm"
+              >
+                Reset
+              </button>
+            )}
           </div>
         )}
       </div>
