@@ -8,11 +8,9 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Circle,
-  Clock3,
   Crown,
   GripVertical,
   Layers,
-  MoveRight,
   Pencil,
   Plus,
   RectangleHorizontal,
@@ -20,7 +18,6 @@ import {
   Trash2,
   UserCheck,
   UserMinus,
-  Users,
   X,
 } from 'lucide-react'
 import {
