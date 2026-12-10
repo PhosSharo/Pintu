@@ -1028,7 +1028,7 @@ export default function Tables({
                     setPortraitShowAll(true)
                     portraitRailRef.current?.scrollTo({ left: 0, behavior: 'smooth' })
                   }}
-                  className={`inline-flex min-h-[48px] shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
+                  className={`inline-flex min-h-[48px] shrink-0 snap-start items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
                     portraitShowAll
                       ? 'border-primary-solid bg-primary-solid text-white ring-2 ring-primary-solid'
                       : 'border-line bg-surface text-ink hover:bg-subtle'
@@ -1052,7 +1052,7 @@ export default function Tables({
                       return next
                     })
                   }}
-                  className={`inline-flex min-h-[48px] shrink-0 items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-xs font-bold transition-colors ${
+                  className={`inline-flex min-h-[48px] shrink-0 snap-start items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-xs font-bold transition-colors ${
                     !portraitShowAll && portraitSelectedId === LOOSE_TARGET_ID
                       ? 'border-primary-solid bg-primary-bg text-primary-text ring-2 ring-primary-solid'
                       : 'border-dashed border-primary-solid/50 bg-surface text-ink hover:bg-subtle'
@@ -1083,7 +1083,7 @@ export default function Tables({
                         return next
                       })
                     }}
-                    className={`inline-flex min-h-[48px] shrink-0 items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-xs font-bold transition-colors ${
+                    className={`inline-flex min-h-[48px] shrink-0 snap-start items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-xs font-bold transition-colors ${
                       selectedPortrait
                         ? 'border-primary-solid bg-primary-bg text-primary-text ring-2 ring-primary-solid'
                         : 'border-line bg-surface text-ink hover:bg-subtle'
