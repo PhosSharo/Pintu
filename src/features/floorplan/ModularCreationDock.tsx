@@ -58,7 +58,13 @@ function DockPopover({
   children: React.ReactNode
   className?: string
 }) {
-  const [pos, setPos] = useState<{ left: number; top: number; width: number; maxHeight: number } | null>(null)
+  const [pos, setPos] = useState<{
+    left: number
+    top: number
+    width: number
+    maxHeight: number
+    above: boolean
+  } | null>(null)
 
   useLayoutEffect(() => {
     if (!anchor) return
@@ -71,12 +77,17 @@ function DockPopover({
       const margin = 8
       const w = Math.min(width, Math.max(232, bounds.right - bounds.left - margin * 2))
       const left = Math.max(bounds.left + margin, Math.min(a.left, bounds.right - margin - w))
-      const top = Math.min(a.bottom + 8, bounds.bottom - margin - 160)
+      // Dok berada di bawah: panel membuka ke ATAS, jatuh ke bawah hanya bila sempit.
+      const roomAbove = a.top - margin * 2
+      const roomBelow = bounds.bottom - a.bottom - margin * 2
+      const openAbove = roomAbove >= 240 || roomAbove >= roomBelow
+      const top = openAbove ? a.top - 8 : a.bottom + 8
       setPos({
         left: Math.round(left),
-        top: Math.round(Math.max(bounds.top + margin, top)),
+        top: Math.round(top),
         width: Math.round(w),
-        maxHeight: Math.max(180, Math.round(bounds.bottom - margin - Math.max(bounds.top + margin, top))),
+        maxHeight: Math.max(180, Math.round(openAbove ? roomAbove : roomBelow)),
+        above: openAbove,
       })
     }
     place()
@@ -102,10 +113,16 @@ function DockPopover({
       onWheel={(e) => e.stopPropagation()}
       style={
         pos
-          ? { left: pos.left, top: pos.top, width: pos.width, zIndex: 90 }
+          ? {
+              left: pos.left,
+              width: pos.width,
+              zIndex: 90,
+              maxHeight: pos.maxHeight,
+              ...(pos.above ? { bottom: `calc(100vh - ${Math.round(pos.top)}px)` } : { top: pos.top }),
+            }
           : { left: -9999, top: -9999, width }
       }
-      className={`animate-pop fixed z-[90] rounded-2xl border border-line bg-surface p-2.5 shadow-soft ${className}`}
+      className={`animate-pop fixed z-[90] overflow-y-auto rounded-2xl border border-line bg-surface p-2.5 shadow-soft [overscroll-behavior:contain] ${className}`}
     >
       {children}
     </div>,
@@ -307,7 +324,7 @@ export default function FloorDock({
       data-floor-overlay
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
-      className="no-print absolute left-3 top-3 z-40 flex items-center gap-1 rounded-2xl border border-line bg-surface/95 p-1 shadow-soft backdrop-blur-sm"
+      className="no-print absolute inset-x-3 bottom-3 z-40 flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-line bg-surface/95 p-1 shadow-soft backdrop-blur-sm"
       role="toolbar"
       aria-label="Alat denah"
     >
@@ -700,7 +717,7 @@ export default function FloorDock({
             </div>
             {tChairKind === 'sofa' && tUnitCount > 0 && (
               <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2 py-1.5">
-                <span className="text-[11px] font-bold text-ink">Dudukan / unit</span>
+                <span className="text-[11px] font-bold text-ink">Dudukan kursi panjang</span>
                 <div className="inline-flex items-center gap-1 font-bold tabular-nums">
                   <button type="button" aria-label="Kurangi dudukan" onClick={() => setTLongSeats((s) => Math.max(2, s - 1))} className="flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface">
                     <Minus size={12} aria-hidden />
@@ -806,7 +823,7 @@ export default function FloorDock({
             </div>
             {cKind === 'sofa' && (
               <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2 py-1.5">
-                <span className="text-[11px] font-bold text-ink">Dudukan / unit</span>
+                <span className="text-[11px] font-bold text-ink">Dudukan kursi panjang</span>
                 <div className="inline-flex items-center gap-1 font-bold tabular-nums">
                   <button type="button" aria-label="Kurangi dudukan" onClick={() => setCLongSeats((s) => Math.max(2, s - 1))} className="flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface">
                     <Minus size={12} aria-hidden />

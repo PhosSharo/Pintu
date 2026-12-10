@@ -896,8 +896,8 @@ export default function FloorPlanScreen({
     const rightOffset = hasRightPanel ? POP_W + POP_GAP * 2 : 0
     const vw = el.clientWidth - leftOffset - rightOffset
     const vh = el.clientHeight
-    const topReserve = 68
-    const bottomReserve = 68
+    const topReserve = 96
+    const bottomReserve = 80
     const availW = Math.max(320, vw - 64)
     const availH = Math.max(240, vh - topReserve - bottomReserve)
     const nextZoom = clampZoom(Math.min(1.1, availW / roomBounds.width, availH / roomBounds.height))
@@ -3188,14 +3188,14 @@ export default function FloorPlanScreen({
           onPrint={() => window.print()}
         />
 
-        {/* KLASTER ZOOM & LEGENDA — sudut kiri bawah, tidak pernah bertumpuk
-            dengan dok kiri-atas maupun inspektur kanan-atas. */}
+        {/* KLASTER ZOOM — sudut kanan atas; legenda menempel di kiri tombol zoom.
+            Inspektur objek duduk tepat di bawahnya. */}
         {!isEmptyDenah && (
           <div
             data-zoom-cluster
             onPointerDown={(e) => e.stopPropagation()}
             onWheel={(e) => e.stopPropagation()}
-            className="no-print absolute bottom-3 left-3 z-20 flex items-end gap-1.5"
+            className="no-print absolute right-3 top-3 z-20 flex items-start gap-1.5"
           >
             <div className="flex items-center gap-0.5 rounded-xl border border-line bg-surface/95 p-0.5 shadow-soft backdrop-blur-sm">
               <button
@@ -3254,7 +3254,7 @@ export default function FloorPlanScreen({
             </div>
 
             {legendOpen && (
-              <div className="animate-pop flex w-[min(17rem,calc(100vw-2rem))] origin-bottom-left flex-col gap-1 rounded-xl border border-line bg-surface/95 p-2.5 text-[11px] font-semibold text-ink shadow-soft backdrop-blur-sm">
+              <div className="animate-pop flex w-[min(17rem,calc(100vw-2rem))] origin-top-right flex-col gap-1 rounded-xl border border-line bg-surface/95 p-2.5 text-[11px] font-semibold text-ink shadow-soft backdrop-blur-sm">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-3 w-3 shrink-0 rounded-sm border border-[#6A6158] bg-surface" /> Kosong
                 </span>

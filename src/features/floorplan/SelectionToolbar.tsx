@@ -341,7 +341,7 @@ export default function SelectionToolbar({
       className={
         popover
           ? 'no-print animate-pop absolute z-30 flex min-h-0 flex-col overflow-hidden rounded-2xl border border-line bg-surface/98 shadow-soft backdrop-blur-[2px]'
-          : 'no-print absolute right-3 top-3 z-30 flex min-h-0 w-[19.5rem] flex-col overflow-hidden rounded-2xl border border-line bg-surface/97 shadow-soft backdrop-blur-[2px]'
+          : 'no-print absolute right-3 top-16 z-30 flex min-h-0 w-[19.5rem] flex-col overflow-hidden rounded-2xl border border-line bg-surface/97 shadow-soft backdrop-blur-[2px]'
       }
     >
       {/* Header tetap */}
@@ -626,7 +626,7 @@ export default function SelectionToolbar({
                     </button>
                   </div>
                   <div className="flex items-center justify-between gap-1 rounded-lg bg-subtle/70 px-1.5 py-1">
-                    <span className="text-[10px] font-bold text-ink">dudukan</span>
+                    <span className="text-[10px] font-bold text-ink">dudukan kursi panjang</span>
                     <div className="inline-flex items-center gap-1 font-bold tabular-nums">
                       <button
                         type="button"
@@ -1122,6 +1122,8 @@ export default function SelectionToolbar({
                   <span className="block text-[11px] font-bold text-mute">
                     Daftar Kursi (ketuk pilih · seret pindah 1 kursi)
                   </span>
+                  {/* Tinggi dibatasi ±5 kursi agar inspektur tetap ringkas; sisanya digulir. */}
+                  <div className="max-h-[19rem] space-y-1.5 overflow-y-auto pr-0.5 [overscroll-behavior:contain]">
                   {selectedTableChairs.map((ch, idx) => {
                     const isSofaChair = ch.kind === 'sofa' || (ch.seatCount ?? 1) >= 2
                     if (isSofaChair) {
@@ -1303,6 +1305,7 @@ export default function SelectionToolbar({
                       </div>
                     )
                   })}
+                  </div>
                 </div>
               </div>
               )
