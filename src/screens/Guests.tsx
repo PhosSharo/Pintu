@@ -379,13 +379,13 @@ export default function Guests({
           </button>
         </div>
         {filtersOpen && (
-          <div className="flex flex-wrap items-center gap-2 lg:hidden">
+          <div className="grid grid-cols-4 gap-2 lg:hidden">
             <SelectDropdown
               value={tierFilter}
               onChange={setTierFilter}
               ariaLabel="Filter tipe tamu"
               compact
-              className="min-w-[8.5rem] flex-1"
+              className="min-w-0"
               options={tierFilterOptions}
             />
             <SelectDropdown
@@ -393,7 +393,7 @@ export default function Guests({
               onChange={setCategoryTab}
               ariaLabel="Filter kategori tamu"
               compact
-              className="min-w-[8.5rem] flex-1"
+              className="min-w-0"
               options={categoryFilterOptions}
             />
             <SelectDropdown<AttendanceFilter>
@@ -401,7 +401,7 @@ export default function Guests({
               onChange={setAttendanceFilter}
               ariaLabel="Filter kehadiran"
               compact
-              className="min-w-[8.5rem] flex-1"
+              className="min-w-0"
               options={attendanceFilterOptions}
             />
             <SelectDropdown<SeatFilter>
@@ -409,7 +409,7 @@ export default function Guests({
               onChange={setSeatFilter}
               ariaLabel="Filter tempat duduk"
               compact
-              className="min-w-[8.5rem] flex-1"
+              className="min-w-0"
               options={seatFilterOptions}
             />
           </div>
@@ -418,43 +418,45 @@ export default function Guests({
         <div className="hidden items-center gap-2 lg:flex">
           <SearchBar
             compact
-            className="min-w-0 flex-[1.6]"
+            className="min-w-0 flex-[1.35]"
             value={query}
             onChange={setQuery}
             placeholder="Cari nama tamu, meja, kursi, kategori, atau catatan…"
           />
-          <SelectDropdown
-            value={tierFilter}
-            onChange={setTierFilter}
-            ariaLabel="Filter tipe tamu"
-            compact
-            className="w-[9.5rem] shrink-0"
-            options={tierFilterOptions}
-          />
-          <SelectDropdown
-            value={categoryTab}
-            onChange={setCategoryTab}
-            ariaLabel="Filter kategori tamu"
-            compact
-            className="w-[10.5rem] shrink-0"
-            options={categoryFilterOptions}
-          />
-          <SelectDropdown<AttendanceFilter>
-            value={attendanceFilter}
-            onChange={setAttendanceFilter}
-            ariaLabel="Filter kehadiran"
-            compact
-            className="w-[9.5rem] shrink-0"
-            options={attendanceFilterOptions}
-          />
-          <SelectDropdown<SeatFilter>
-            value={seatFilter}
-            onChange={setSeatFilter}
-            ariaLabel="Filter tempat duduk"
-            compact
-            className="min-w-[10.5rem] shrink-0"
-            options={seatFilterOptions}
-          />
+          <div className="grid min-w-0 flex-[2.65] grid-cols-4 gap-2">
+            <SelectDropdown
+              value={tierFilter}
+              onChange={setTierFilter}
+              ariaLabel="Filter tipe tamu"
+              compact
+              className="min-w-0"
+              options={tierFilterOptions}
+            />
+            <SelectDropdown
+              value={categoryTab}
+              onChange={setCategoryTab}
+              ariaLabel="Filter kategori tamu"
+              compact
+              className="min-w-0"
+              options={categoryFilterOptions}
+            />
+            <SelectDropdown<AttendanceFilter>
+              value={attendanceFilter}
+              onChange={setAttendanceFilter}
+              ariaLabel="Filter kehadiran"
+              compact
+              className="min-w-0"
+              options={attendanceFilterOptions}
+            />
+            <SelectDropdown<SeatFilter>
+              value={seatFilter}
+              onChange={setSeatFilter}
+              ariaLabel="Filter tempat duduk"
+              compact
+              className="min-w-0"
+              options={seatFilterOptions}
+            />
+          </div>
         </div>
       </div>
 
