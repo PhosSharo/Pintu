@@ -670,8 +670,11 @@ export default function Tables({
           </div>
         )}
 
+        {/* Cari + satu tombol Filter: tipe, kategori, dan kehadiran jadi satu
+            kelompok yang dibuka bersama, agar baris pencarian tidak meluap di
+            lanskap tablet (pola sama dengan layar Pintu). */}
         <div className="space-y-2">
-          <div className="flex items-center gap-2 md:landscape:hidden lg:hidden">
+          <div className="flex items-center gap-2">
             <SearchBar
               compact
               className="min-w-0 flex-1"
@@ -684,7 +687,7 @@ export default function Tables({
               onClick={() => setGuestFiltersOpen((o) => !o)}
               aria-expanded={guestFiltersOpen}
               aria-label="Filter tamu"
-              className={`btn-soft relative !min-h-[42px] shrink-0 !px-3 text-xs font-bold ${
+              className={`btn-soft relative !min-h-[42px] shrink-0 !px-3 text-sm font-bold ${
                 activeGuestFilterCount > 0 ? '!border-primary-solid/45 !bg-primary-bg/50 !text-primary-text' : ''
               }`}
             >
@@ -697,13 +700,13 @@ export default function Tables({
             </button>
           </div>
           {guestFiltersOpen && (
-            <div className="flex flex-wrap items-center gap-2 md:landscape:hidden lg:hidden">
+            <div className="grid grid-cols-2 gap-2 border-t border-line/80 pt-2 sm:grid-cols-3">
               <SelectDropdown
                 value={guestTierFilter}
                 onChange={setGuestTierFilter}
                 ariaLabel="Filter tipe tamu"
                 compact
-                className="min-w-[8.5rem] flex-1"
+                className="min-w-0"
                 options={guestTierFilterOptions}
               />
               <SelectDropdown
@@ -711,7 +714,7 @@ export default function Tables({
                 onChange={setGuestCategoryTab}
                 ariaLabel="Filter kategori tamu"
                 compact
-                className="min-w-[8.5rem] flex-1"
+                className="min-w-0"
                 options={guestCategoryFilterOptions}
               />
               <SelectDropdown<GuestAttendanceFilter>
@@ -719,44 +722,11 @@ export default function Tables({
                 onChange={setGuestAttendanceFilter}
                 ariaLabel="Filter kehadiran"
                 compact
-                className="min-w-[8.5rem] flex-1"
+                className="min-w-0"
                 options={guestAttendanceFilterOptions}
               />
             </div>
           )}
-          <div className="hidden items-center gap-2 md:landscape:flex lg:flex">
-            <SearchBar
-              compact
-              className="min-w-0 flex-1"
-              value={guestQuery}
-              onChange={setGuestQuery}
-              placeholder="Cari tamu belum duduk…"
-            />
-            <SelectDropdown
-              value={guestTierFilter}
-              onChange={setGuestTierFilter}
-              ariaLabel="Filter tipe tamu"
-              compact
-              className="w-[9rem] shrink-0"
-              options={guestTierFilterOptions}
-            />
-            <SelectDropdown
-              value={guestCategoryTab}
-              onChange={setGuestCategoryTab}
-              ariaLabel="Filter kategori tamu"
-              compact
-              className="w-[9.5rem] shrink-0"
-              options={guestCategoryFilterOptions}
-            />
-            <SelectDropdown<GuestAttendanceFilter>
-              value={guestAttendanceFilter}
-              onChange={setGuestAttendanceFilter}
-              ariaLabel="Filter kehadiran"
-              compact
-              className="w-[9rem] shrink-0"
-              options={guestAttendanceFilterOptions}
-            />
-          </div>
         </div>
 
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overflow-x-hidden pr-0.5 pb-1 [overscroll-behavior:contain]">
