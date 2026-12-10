@@ -94,6 +94,7 @@ export {
   deleteCategory,
   deleteTier,
   deleteChairs as deleteGuestBatch,
+  deleteAllGuests,
   deleteGuest,
   deleteRoom,
   deleteRundownItem,

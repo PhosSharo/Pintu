@@ -5,6 +5,8 @@ dev-dist
 node_modules
 .agents
 .verify
+# Berkas kunci sementara Excel (~$nama.xlsx) saat template sedang dibuka
+~$*
 # Lingkungan
 .env
 .env.*

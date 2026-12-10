@@ -406,6 +406,27 @@ export async function deleteGuest(guestId: string): Promise<ActionResult> {
   return done(undefined)
 }
 
+/**
+ * Hapus seluruh tamu satu acara sebelum impor mode "Ganti Semua".
+ *
+ * `chair_occupancy`, `arrivals`, dan `guests.table_id` ikut terhapus lewat
+ * cascade / karena baris tamunya hilang, jadi tidak ada kursi yatim. Pengosongan
+ * ditambal ke potret lebih dulu agar tampilan tidak sempat menampilkan tamu
+ * hantu selagi baris baru ditulis.
+ */
+export async function deleteAllGuests(eventId: string): Promise<ActionResult<{ deleted: number }>> {
+  const optimistic = optimisticPatch((snapshot) => {
+    if (snapshot.guests.length === 0) return snapshot
+    return reseat({ ...snapshot, guests: [], occupancy: [], arrivals: [] })
+  })
+  const { error } = await getSupabase().from('guests').delete().eq('event_id', eventId)
+  if (error) {
+    optimistic.undo()
+    return fail(error)
+  }
+  return done({ deleted: 0 })
+}
+
 export interface GuestCheckInResult {
   status: 'checked_in' | 'already_checked_in'
   guestName: string

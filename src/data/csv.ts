@@ -3,7 +3,7 @@
  * sekaligus. Semua tulisan tetap melewati mutasi bertipe agar galat peran dan
  * bentrokan nama dapat dilaporkan per baris.
  */
-import { addCategory, addRoom, createChairs, createTable, saveGuest, updateChair } from './mutations'
+import { addCategory, addRoom, createChairs, createTable, deleteAllGuests, saveGuest, updateChair } from './mutations'
 import { computeAroundTablePlacements, defaultTableDimensions } from './geometry'
 import type { ImportRow } from '../lib/csvImport'
 import type { EventSnapshot } from './queries'
@@ -13,6 +13,12 @@ export interface ImportResult {
   tablesCreated: number
   categoriesCreated: number
   errors: string[]
+}
+
+export interface ImportOptions {
+  createMissingTables?: boolean
+  /** Hapus dulu seluruh tamu acara ini (mode "Ganti Semua") sebelum menulis. */
+  replaceExisting?: boolean
 }
 
 const clean = (s: string) => s.trim().replace(/\s+/g, ' ')
@@ -33,9 +39,18 @@ export async function importGuests(
   eventId: string,
   snapshot: EventSnapshot,
   rows: ImportRow[],
-  opts?: { createMissingTables?: boolean },
+  opts?: ImportOptions,
 ): Promise<ImportResult> {
   const result: ImportResult = { added: 0, tablesCreated: 0, categoriesCreated: 0, errors: [] }
+
+  // Mode "Ganti Semua": kosongkan dulu agar tidak ada tamu lama yang tertinggal.
+  if (opts?.replaceExisting) {
+    const cleared = await deleteAllGuests(eventId)
+    if (!cleared.ok) {
+      result.errors.push(`Gagal menghapus tamu lama: ${cleared.message}`)
+      return result
+    }
+  }
 
   const categoryByName = new Map(snapshot.categories.map((c) => [c.name.toLowerCase(), c.id]))
   const tierByName = new Map(snapshot.tiers.map((t) => [t.name.toLowerCase(), t.id]))

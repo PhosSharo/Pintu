@@ -14,6 +14,7 @@
     "db:test": "supabase test db",
     "db:serve": "supabase functions serve --no-verify-jwt",
     "tenant:create": "node scripts/create-tenant.mjs",
+    "template:guests": "node scripts/generate-guest-template.mjs",
     "check": "npm run typecheck && npm run lint && npm run test && npm run build"
   },
   "repository": {
@@ -31,7 +32,8 @@
     "lucide-react": "^1.87.0",
     "papaparse": "^5.7.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "read-excel-file": "^9.3.25"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
@@ -40,6 +42,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "autoprefixer": "^10.7.1",
+    "exceljs": "^4.4.0",
     "fake-indexeddb": "^6.2.9",
     "oxlint": "^1.96.0",
     "playwright": "^1.65.2",

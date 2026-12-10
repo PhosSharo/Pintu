@@ -320,7 +320,7 @@ export default function Guests({
                   setImporting(true)
                 }}
               >
-                <FileUp size={16} /> Impor CSV
+                <FileUp size={16} /> Impor Excel / CSV
               </button>
               <button
                 type="button"
