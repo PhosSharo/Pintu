@@ -68,6 +68,13 @@ export default function AdminScreen() {
     })
   }
 
+  // Keluar dari akun TIDAK pernah meminta PIN: keluar berarti keluar. Tablet
+  // langsung kembali ke layar kunci petugas, tanpa singgah di gerbang admin.
+  const leaveAdmin = async () => {
+    await signOut()
+    location.hash = '/pintu'
+  }
+
   // Panel admin juga berlangganan Realtime agar daftar staf, rundown, dan
   // kategori langsung mencerminkan perubahan dari perangkat lain.
   const eventId = useEventId()
@@ -155,7 +162,7 @@ export default function AdminScreen() {
           </button>
           <button
             type="button"
-            onClick={() => void signOut()}
+            onClick={() => void leaveAdmin()}
             className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-mute transition-colors hover:bg-subtle hover:text-ink"
           >
             <LogOut size={17} aria-hidden /> <span className="flex-1 text-left">Keluar dari akun</span>
@@ -188,7 +195,7 @@ export default function AdminScreen() {
               </button>
               <button
                 type="button"
-                onClick={() => void signOut()}
+                onClick={() => void leaveAdmin()}
                 className="btn-soft !min-h-[44px] !px-3 text-xs lg:hidden"
               >
                 <LogOut size={16} aria-hidden /> Keluar
@@ -546,13 +553,13 @@ function AdminPinCard() {
         </span>
         <div className="min-w-0">
           <h2 className="font-display text-xl font-semibold text-ink">PIN Admin</h2>
-          <p className="mt-0.5 text-sm text-mute">
-            {isSet === null
-              ? 'Memeriksa status PIN…'
-              : active
-                ? 'PIN Admin aktif — tablet dapat masuk panel tanpa mengetik kata sandi. Ganti kapan saja tanpa PIN lama.'
+          {!active && (
+            <p className="mt-0.5 text-sm text-mute">
+              {isSet === null
+                ? 'Memeriksa status PIN…'
                 : 'Belum diatur. Buat PIN agar petugas tidak perlu melihat kata sandi admin.'}
-          </p>
+            </p>
+          )}
         </div>
       </div>
 
