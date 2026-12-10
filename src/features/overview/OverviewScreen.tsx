@@ -607,6 +607,8 @@ export default function OverviewScreen({
             onLayoutChange={setDirLayout}
             groupBy={!canManageSeating && groupBy === 'meja' ? 'semua' : groupBy}
             onGroupByChange={setGroupBy}
+            query={query}
+            onQueryChange={setQuery}
           />
         )}
       </div>

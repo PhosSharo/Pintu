@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, Columns2, Layers, Table2, UserX } from 'lucide-react'
 import type { Chair, Guest, Room, SeatTable } from '../../data/repository'
 import { fullName } from '../../lib/guests'
-import { EmptyState } from '../../components/ui'
+import { EmptyState, SearchBar } from '../../components/ui'
 import { CategoryBadge, TierBadge } from '../../components/badges'
 
 export type DirectoryLayout = 'dua-kolom' | 'tabel'
@@ -28,6 +28,8 @@ export default function GuestDirectoryView({
   onLayoutChange,
   groupBy,
   onGroupByChange,
+  query,
+  onQueryChange,
 }: {
   guests: Guest[]
   tables: SeatTable[]
@@ -38,6 +40,8 @@ export default function GuestDirectoryView({
   onLayoutChange: (l: DirectoryLayout) => void
   groupBy: GroupBy
   onGroupByChange: (g: GroupBy) => void
+  query: string
+  onQueryChange: (q: string) => void
 }) {
   const firstRoomId = rooms?.[0]?.id ?? ''
   const [sortKey, setSortKey] = useState<SortKey>('nama')
@@ -231,10 +235,13 @@ export default function GuestDirectoryView({
 
   return (
     <div className="space-y-3">
-      {/* Pengelompokan & tata letak */}
+      {/* Pengelompokan, pencarian & tata letak */}
       <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold text-mute">Kelompokkan:</span>
+        <div
+          className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl bg-subtle p-1"
+          role="group"
+          aria-label="Kelompokkan daftar tamu"
+        >
           {(
             [
               { id: 'semua', label: 'Semua' },
@@ -248,8 +255,8 @@ export default function GuestDirectoryView({
               type="button"
               aria-pressed={groupBy === g.id}
               onClick={() => onGroupByChange(g.id)}
-              className={`min-h-[38px] select-none rounded-full border px-4 text-sm font-semibold transition-colors ${
-                groupBy === g.id ? 'border-primary-solid bg-primary-solid text-white' : 'border-line bg-surface text-ink hover:bg-subtle'
+              className={`min-h-[38px] select-none rounded-lg px-3.5 text-sm font-semibold transition-colors sm:px-4 ${
+                groupBy === g.id ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
               }`}
             >
               {g.label}
@@ -257,7 +264,15 @@ export default function GuestDirectoryView({
           ))}
         </div>
 
-        <div className="inline-flex items-center gap-1 rounded-xl bg-subtle p-1" role="group" aria-label="Tata letak daftar tamu">
+        <SearchBar
+          compact
+          className="min-w-[9rem] flex-1 basis-40"
+          value={query}
+          onChange={onQueryChange}
+          placeholder="Cari tamu…"
+        />
+
+        <div className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-subtle p-1" role="group" aria-label="Tata letak daftar tamu">
           <button
             type="button"
             aria-pressed={layout === 'dua-kolom'}
