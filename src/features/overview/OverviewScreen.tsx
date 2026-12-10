@@ -29,7 +29,7 @@ import {
 } from '../../data/repository'
 import { useCan } from '../../lib/permissions'
 import { computeSeatedStats, computeStats, formatDate, matchesQuery } from '../../lib/guests'
-import { SearchBar, SelectDropdown } from '../../components/ui'
+import { SelectDropdown } from '../../components/ui'
 import TableBoardView from './TableBoardView'
 import GuestDirectoryView, { type DirectoryLayout, type GroupBy } from './GuestDirectoryView'
 import type { BoardMode } from './SeatDots'
@@ -49,11 +49,9 @@ const FACILITY_ICON: Record<FloorBlockKind, React.ComponentType<{ size?: number;
 }
 
 export default function OverviewScreen({
-  onManageTable,
   onOpenAreaGuests: _onOpenAreaGuests,
   onJumpToBlock,
 }: {
-  onManageTable: (tableId: string | null) => void
   onOpenAreaGuests?: (areaId: string, destination: 'pintu' | 'tamu') => void
   onJumpToBlock?: (block: FloorBlock) => void
 }) {
@@ -312,15 +310,6 @@ export default function OverviewScreen({
           </div>
 
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            {view !== 'area' && (
-              <SearchBar
-                compact
-                className="min-w-[10rem] flex-1 sm:flex-none sm:w-64 xl:w-80"
-                value={query}
-                onChange={setQuery}
-                placeholder="Cari nama tamu, meja, kategori…"
-              />
-            )}
             <button
               type="button"
               onClick={() => setFiltersOpen((o) => !o)}
@@ -603,10 +592,9 @@ export default function OverviewScreen({
             hasActiveFilter={hasActiveFilter}
             statusFilter={statusFilter}
             arrivedByGuest={stats.arrivedByGuest}
-            arrivalsByGuest={stats.arrivalsByGuest}
             mode={boardMode}
             onModeChange={setBoardMode}
-            onManageTable={onManageTable}
+            onQueryChange={setQuery}
           />
         ) : (
           <GuestDirectoryView

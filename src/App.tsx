@@ -194,15 +194,6 @@ function AppShell() {
     [staff],
   )
 
-  const handleManageTable = useCallback(
-    (tableId: string | null) => {
-      if (!canDo(role, 'manage_seating')) return
-      setTableFocus((prev) => ({ tableId, seq: (prev?.seq ?? 0) + 1 }))
-      location.hash = '/meja'
-    },
-    [role],
-  )
-
   const handleJumpToSeat = useCallback((guest: Guest) => {
     setSeatFocusRequest((prev) => ({
       chairId: guest.chairIds[0] ?? null,
@@ -310,7 +301,6 @@ function AppShell() {
           {activeTab === 'rundown' && <RundownScreen />}
           {activeTab === 'ringkasan' && (
             <OverviewScreen
-              onManageTable={handleManageTable}
               onOpenAreaGuests={handleOpenAreaGuests}
               onJumpToBlock={canDo(role, 'view_denah') ? handleJumpToBlock : undefined}
             />

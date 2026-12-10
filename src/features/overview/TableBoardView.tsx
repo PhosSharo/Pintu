@@ -1,10 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { AlertTriangle, Armchair, Check, Crown, Layers } from 'lucide-react'
-import type { Arrival, Chair, Guest, Room, SeatTable } from '../../data/repository'
+import type { Chair, Guest, Room, SeatTable } from '../../data/repository'
 import { fullName } from '../../lib/guests'
-import { EmptyState } from '../../components/ui'
+import { EmptyState, SearchBar } from '../../components/ui'
 import { SeatDots, SeatLegend, type BoardMode } from './SeatDots'
-import TableInspectModal, { type InspectTarget } from './TableInspectModal'
 
 interface TableCardSummary {
   table: SeatTable
@@ -29,10 +28,9 @@ export default function TableBoardView({
   hasActiveFilter,
   statusFilter,
   arrivedByGuest,
-  arrivalsByGuest,
   mode,
   onModeChange,
-  onManageTable,
+  onQueryChange,
 }: {
   tables: SeatTable[]
   rooms?: Room[]
@@ -45,13 +43,11 @@ export default function TableBoardView({
   hasActiveFilter: boolean
   statusFilter: 'all' | 'arrived' | 'pending' | 'absent' | 'unassigned'
   arrivedByGuest: Map<string, number>
-  arrivalsByGuest: Map<string, Arrival[]>
   mode: BoardMode
   onModeChange: (m: BoardMode) => void
-  onManageTable: (tableId: string | null) => void
+  onQueryChange: (q: string) => void
 }) {
   const firstRoomId = rooms?.[0]?.id ?? ''
-  const [inspectingId, setInspectingId] = useState<string | 'unassigned' | null>(null)
 
   const roomNameById = useMemo(() => new Map(rooms.map((r) => [r.id, r.name])), [rooms])
   const chairById = useMemo(() => new Map(chairs.map((c) => [c.id, c])), [chairs])
@@ -201,47 +197,16 @@ export default function TableBoardView({
       .filter((entry) => entry.cards.length > 0)
   }, [groupByRoom, cards, rooms, mode])
 
-  const inspectTarget: InspectTarget | null = useMemo(() => {
-    if (!inspectingId) return null
-    if (inspectingId === 'unassigned') {
-      if (!unassignedCard) return null
-      return {
-        table: null,
-        guests: unassignedCard.allGuests,
-        plannedPeople: unassignedCard.plannedPeople,
-        arrivedPeople: unassignedCard.arrivedPeople,
-        stillExpected: unassignedCard.stillExpected,
-      }
-    }
-    const found = cards.find((c) => c.table.id === inspectingId)
-    if (found) {
-      return {
-        table: found.table,
-        roomName: found.roomName,
-        guests: found.allGuests,
-        plannedPeople: found.plannedPeople,
-        arrivedPeople: found.arrivedPeople,
-        stillExpected: found.stillExpected,
-      }
-    }
-    return null
-  }, [inspectingId, cards, unassignedCard])
 
   const renderTableCard = (c: TableCardSummary) => {
     const occupied = mode === 'rencana' ? c.plannedPeople : c.arrivedPeople
     const over = c.table.capacity > 0 ? occupied - c.table.capacity : 0
     const hiddenByFilter = c.allGuests.length - c.visibleGuests.length
-    const isSelected = inspectingId === c.table.id
 
     return (
-      <button
+      <div
         key={c.table.id}
-        type="button"
-        aria-pressed={isSelected}
-        onClick={() => setInspectingId(isSelected ? null : c.table.id)}
-        className={`print-card card flex select-none flex-col gap-3 p-4 text-left transition-[transform,border-color,background-color] duration-150 active:scale-[0.99] ${
-          isSelected ? 'border-primary-solid ring-2 ring-primary-solid' : 'hover:border-primary-solid/60'
-        }`}
+        className="print-card card flex select-none flex-col gap-3 p-4 text-left"
       >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
@@ -322,16 +287,12 @@ export default function TableBoardView({
             <p className="mt-1.5 text-xs text-mute">+{hiddenByFilter} tamu lain di meja ini (disembunyikan filter)</p>
           )}
         </div>
-      </button>
+      </div>
     )
   }
 
   return (
-    <div
-      className={`grid h-full min-h-0 gap-3.5 ${
-        inspectTarget ? 'grid-cols-1 lg:grid-cols-[minmax(0,1.35fr)_minmax(22rem,0.9fr)]' : 'grid-cols-1'
-      }`}
-    >
+    <div className="grid h-full min-h-0 grid-cols-1 gap-3.5">
       <div className="min-h-0 space-y-3 overflow-y-auto pb-2 [overscroll-behavior:contain]">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-2.5">
           <div className="no-print inline-flex items-center gap-1 rounded-xl bg-subtle p-1" role="group" aria-label="Mode tampilan kursi">
@@ -356,6 +317,13 @@ export default function TableBoardView({
               Kehadiran
             </button>
           </div>
+          <SearchBar
+            compact
+            className="no-print min-w-[9rem] flex-1 basis-40"
+            value={query}
+            onChange={onQueryChange}
+            placeholder="Cari meja atau tamu…"
+          />
           <span className="print-only text-xs font-bold uppercase tracking-wide text-ink">
             Mode Papan: {mode === 'rencana' ? 'Rencana Penempatan Kursi' : 'Kehadiran Aktual'}
           </span>
@@ -393,7 +361,7 @@ export default function TableBoardView({
 
                   <div
                     className={`print-board-grid grid grid-cols-1 gap-3.5 ${
-                      inspectTarget ? 'md:grid-cols-2' : 'md:grid-cols-2 lg:grid-cols-3'
+                      'md:grid-cols-2 lg:grid-cols-3'
                     }`}
                   >
                     {roomCards.map((c) => renderTableCard(c))}
@@ -404,7 +372,7 @@ export default function TableBoardView({
               cards.length > 0 && (
                 <div
                   className={`print-board-grid grid grid-cols-1 gap-3.5 ${
-                    inspectTarget ? 'md:grid-cols-2' : 'md:grid-cols-2 lg:grid-cols-3'
+                    'md:grid-cols-2 lg:grid-cols-3'
                   }`}
                 >
                   {cards.map((c) => renderTableCard(c))}
@@ -415,7 +383,7 @@ export default function TableBoardView({
             {(looseGuestsCard || unassignedCard) && (
               <div
                 className={`print-board-grid grid grid-cols-1 gap-3.5 ${
-                  inspectTarget ? 'md:grid-cols-2' : 'md:grid-cols-2 lg:grid-cols-3'
+                  'md:grid-cols-2 lg:grid-cols-3'
                 }`}
               >
                 {looseGuestsCard && (
@@ -472,14 +440,7 @@ export default function TableBoardView({
                 )}
 
                 {unassignedCard && (
-                  <button
-                    type="button"
-                    aria-pressed={inspectingId === 'unassigned'}
-                    onClick={() => setInspectingId(inspectingId === 'unassigned' ? null : 'unassigned')}
-                    className={`print-card flex select-none flex-col gap-3 rounded-2xl border-2 border-dashed bg-warn-bg/35 p-4 text-left transition-[transform,border-color,background-color] duration-150 active:scale-[0.99] ${
-                      inspectingId === 'unassigned' ? 'border-warn-text ring-2 ring-warn-text' : 'border-warn-text/50 hover:border-warn-text'
-                    }`}
-                  >
+                  <div className="print-card flex select-none flex-col gap-3 rounded-2xl border-2 border-dashed border-warn-text/50 bg-warn-bg/35 p-4 text-left">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <h3 className="font-display text-xl font-semibold leading-snug text-warn-text">Belum Ada Kursi</h3>
@@ -521,27 +482,13 @@ export default function TableBoardView({
                         })}
                       </ul>
                     </div>
-                  </button>
+                  </div>
                 )}
               </div>
             )}
           </div>
         )}
       </div>
-
-      {inspectTarget && (
-        <TableInspectModal
-          target={inspectTarget}
-          mode={mode}
-          arrivalsByGuest={arrivalsByGuest}
-          arrivedByGuest={arrivedByGuest}
-          onClose={() => setInspectingId(null)}
-          onManageTable={(tableId) => {
-            setInspectingId(null)
-            onManageTable(tableId)
-          }}
-        />
-      )}
     </div>
   )
 }
