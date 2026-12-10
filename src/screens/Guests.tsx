@@ -1,10 +1,8 @@
-import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import {
   Armchair,
   ArrowUpRight,
   Check,
-  ChevronDown,
   FileUp,
   ListFilter,
   MapPin,
@@ -41,7 +39,7 @@ import { useEventSnapshot } from '../data/hooks'
 import { updateEvent } from '../data/mutations'
 import { computeSeatedStats, computeStats, fullName, matchesQuery } from '../lib/guests'
 import { relativeTime } from '../lib/format'
-import { AttendanceBadge, CategoryBadge, PaxCountBadge, TierBadge } from '../components/badges'
+import { AttendanceBadge, CategoryBadge, MetaText, PaxCountBadge, TierBadge } from '../components/badges'
 import { SeatIcon } from '../icons'
 import {
   EmptyState,
@@ -51,6 +49,7 @@ import {
   useToast,
 } from '../components/ui'
 import GuestForm from '../components/GuestForm'
+import { SeatedToggle } from '../features/overview/TableRowControls'
 
 const CsvImportModal = lazy(() => import('../components/CsvImportModal'))
 
@@ -668,7 +667,7 @@ export default function Guests({
                         </div>
                         <div className="ml-auto flex shrink-0 items-center gap-2">
                           {canTrackSeat && (
-                            <GuestSeatedDropdown
+                            <SeatedToggle
                               state={seatedState}
                               ariaLabel={`Status duduk ${fullName(g)}`}
                               onChange={(next) => void setAllGuestChairsSeated(g, next)}
@@ -810,144 +809,15 @@ function TamuGuestStatusColumn({
   const isAbsent = g.attendanceStatus === 'tidak_hadir'
   const status: AttendanceStatus = isAbsent ? 'tidak_hadir' : arrived > 0 ? 'hadir' : 'belum_hadir'
   return (
-    <div className="flex shrink-0 items-start gap-2 pl-1">
+    <div className="flex shrink-0 items-center gap-2 pl-1">
       {status === 'hadir' && arrivedAt && (
-        <span className="pt-1 text-[10px] font-normal tabular-nums text-mute/75">{relativeTime(arrivedAt)}</span>
+        <span className="text-[10px] font-normal tabular-nums text-mute/75">{relativeTime(arrivedAt)}</span>
       )}
-      <div className="flex flex-col items-end gap-1">
-        <AttendanceBadge status={status} arrived={arrived} invited={g.peopleInvited} />
+      {g.isWalkIn && <MetaText className="text-[10px] font-medium text-mute/80">Walk-in</MetaText>}
+      <div className="flex flex-col items-end justify-center gap-1">
+        <AttendanceBadge status={status} arrived={arrived} invited={g.peopleInvited} compact />
         {!isAbsent && <PaxCountBadge arrived={arrived} invited={g.peopleInvited} />}
       </div>
-    </div>
-  )
-}
-
-const GUEST_SEATED_OPTS: { id: SeatedState; label: string }[] = [
-  { id: 'untracked', label: 'Blm Duduk' },
-  { id: 'duduk', label: 'Duduk' },
-  { id: 'sedang_pergi', label: 'Pergi' },
-]
-
-/** Dropdown status duduk — ukuran selaras dengan pil kehadiran (Hadir / Belum Hadir). */
-function GuestSeatedDropdown({
-  state,
-  onChange,
-  ariaLabel,
-}: {
-  state: SeatedState
-  onChange: (next: SeatedState) => void
-  ariaLabel: string
-}) {
-  const [menuPos, setMenuPos] = useState<{ left: number; top?: number; bottom?: number; width: number } | null>(null)
-  const rootRef = useRef<HTMLDivElement>(null)
-  const menuRef = useRef<HTMLDivElement>(null)
-  const open = menuPos !== null
-  const current = GUEST_SEATED_OPTS.find((o) => o.id === state) ?? GUEST_SEATED_OPTS[0]
-
-  const toggleOpen = () => {
-    if (open) {
-      setMenuPos(null)
-      return
-    }
-    const rect = rootRef.current?.getBoundingClientRect()
-    if (!rect) return
-    const spaceBelow = window.innerHeight - rect.bottom
-    const flipUp = spaceBelow < 160 && rect.top > 160
-    setMenuPos({
-      left: Math.max(8, Math.min(rect.right - 128, window.innerWidth - 136)),
-      width: Math.max(rect.width, 128),
-      ...(flipUp ? { bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 }),
-    })
-  }
-
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node
-      if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return
-      setMenuPos(null)
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuPos(null)
-    }
-    const onScrollOrResize = (e: Event) => {
-      if (e.type === 'scroll' && menuRef.current?.contains(e.target as Node)) return
-      setMenuPos(null)
-    }
-    window.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
-    window.addEventListener('scroll', onScrollOrResize, true)
-    window.addEventListener('resize', onScrollOrResize)
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('scroll', onScrollOrResize, true)
-      window.removeEventListener('resize', onScrollOrResize)
-    }
-  }, [open])
-
-  const triggerTone =
-    state === 'duduk'
-      ? 'bg-primary-bg text-primary-text'
-      : state === 'sedang_pergi'
-        ? 'bg-surface text-primary-text ring-1 ring-primary-text/35'
-        : 'bg-subtle text-ink'
-
-  return (
-    <div ref={rootRef} className="relative shrink-0">
-      <button
-        type="button"
-        aria-label={ariaLabel}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={toggleOpen}
-        className={`inline-flex max-w-[11rem] min-h-[30px] select-none items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold transition-colors ${triggerTone}`}
-      >
-        <span className="truncate">{current.label}</span>
-        <ChevronDown size={13} className={`shrink-0 opacity-70 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
-      </button>
-      {menuPos &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            ref={menuRef}
-            role="listbox"
-            aria-label={ariaLabel}
-            style={{
-              position: 'fixed',
-              left: menuPos.left,
-              top: menuPos.top,
-              bottom: menuPos.bottom,
-              width: menuPos.width,
-            }}
-            className={`animate-pop z-[80] rounded-xl border border-line bg-surface p-1 shadow-soft ${
-              menuPos.bottom !== undefined ? 'origin-bottom' : 'origin-top'
-            }`}
-          >
-            {GUEST_SEATED_OPTS.map(({ id, label }) => {
-              const active = state === id
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  onClick={() => {
-                    setMenuPos(null)
-                    if (!active) onChange(id)
-                  }}
-                  className={`flex min-h-[40px] w-full select-none items-center justify-between gap-2 rounded-lg px-2.5 text-left text-xs font-bold transition-colors ${
-                    active ? 'bg-primary-bg text-primary-text' : 'text-ink hover:bg-subtle'
-                  }`}
-                >
-                  {label}
-                  {active && <Check size={13} className="shrink-0" aria-hidden />}
-                </button>
-              )
-            })}
-          </div>,
-          document.body,
-        )}
     </div>
   )
 }
