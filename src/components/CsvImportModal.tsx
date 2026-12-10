@@ -2,8 +2,8 @@ import { useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Download, FileUp } from 'lucide-react'
 import { useEventSnapshot, useGuests } from '../data/repository'
 import { importGuests } from '../data/csv'
-import { FIELD_LABEL, parseGuestCsv, parseGuestSheet, type ParsedCsv } from '../lib/csvImport'
-import { fullName, nameKey } from '../lib/guests'
+import { parseGuestCsv, parseGuestSheet, type ParsedCsv } from '../lib/csvImport'
+import { nameKey } from '../lib/guests'
 import { Modal, useToast } from './ui'
 
 /**
@@ -26,6 +26,11 @@ export default function CsvImportModal({
   const [fileName, setFileName] = useState<string | null>(null)
   /** Mode impor saat acara sudah punya tamu: tambahkan atau ganti seluruhnya. */
   const [mode, setMode] = useState<'append' | 'replace'>('append')
+  /**
+   * Buang baris kembar dari berkas impor. Bawaan mati: dua tamu bisa benar-benar
+   * bernama sama (mis. dua "Ibu Siti"), jadi membuangnya diam-diam berisiko.
+   */
+  const [dropDuplicates, setDropDuplicates] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -38,11 +43,35 @@ export default function CsvImportModal({
     () => (parsed ? parsed.rows.filter((r) => existingKeys.has(nameKey(r.name))).length : 0),
     [parsed, existingKeys],
   )
+  /** Baris dalam berkas yang namanya sama dengan baris lain di berkas yang sama. */
+  const fileDuplicateCount = useMemo(() => {
+    if (!parsed) return 0
+    const seen = new Set<string>()
+    let dupes = 0
+    for (const r of parsed.rows) {
+      const key = nameKey(r.name)
+      if (seen.has(key)) dupes++
+      else seen.add(key)
+    }
+    return dupes
+  }, [parsed])
+  const rowsToImport = useMemo(() => {
+    if (!parsed) return []
+    if (!dropDuplicates) return parsed.rows
+    const seen = new Set<string>()
+    return parsed.rows.filter((r) => {
+      const key = nameKey(r.name)
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+  }, [parsed, dropDuplicates])
 
   const readFile = async (file?: File) => {
     if (!file) return
     setError(null)
     setFileName(file.name)
+    setDropDuplicates(false)
     if (/\.xlsx$/i.test(file.name)) {
       try {
         // Dimuat saat dibutuhkan saja agar bundel awal tetap ringan.
@@ -87,7 +116,7 @@ export default function CsvImportModal({
     if (!parsed || !snapshot || busy) return
     setBusy(true)
     setError(null)
-    const res = await importGuests(snapshot.event.id, snapshot, parsed.rows, {
+    const res = await importGuests(snapshot.event.id, snapshot, rowsToImport, {
       replaceExisting: replacing,
     })
     setBusy(false)
@@ -137,20 +166,16 @@ export default function CsvImportModal({
 
         {parsed && (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-ink">
-              {Object.entries(parsed.mapping).map(([field, header]) => (
-                <span key={field} className="rounded-full bg-primary-bg px-2.5 py-1 text-primary-text">
-                  {FIELD_LABEL[field as keyof typeof FIELD_LABEL]}: {header}
-                </span>
-              ))}
-              {Object.keys(parsed.mapping).length === 0 && (
-                <span className="text-warn-text">Tidak ada kolom yang dikenali. Pastikan ada kolom &ldquo;Nama&rdquo;.</span>
-              )}
-            </div>
+            {/* Hanya penanda masalah; daftar kolom yang dikenali tidak ditampilkan. */}
+            {Object.keys(parsed.mapping).length === 0 && (
+              <p className="text-xs font-semibold text-warn-text">
+                Tidak ada kolom yang dikenali. Pastikan ada kolom &ldquo;Nama&rdquo;.
+              </p>
+            )}
 
             <div className="flex flex-wrap gap-3 text-sm">
               <span className="rounded-xl bg-surface px-3 py-1.5 font-semibold text-ink ring-1 ring-line">
-                {parsed.rows.length} baris siap diimpor
+                {rowsToImport.length} dari {parsed.rows.length} baris akan diimpor
               </span>
               {parsed.skipped > 0 && (
                 <span className="rounded-xl bg-warn-bg px-3 py-1.5 font-semibold text-warn-text">
@@ -159,10 +184,35 @@ export default function CsvImportModal({
               )}
               {duplicateCount > 0 && !replacing && (
                 <span className="inline-flex items-center gap-1.5 rounded-xl bg-warn-bg px-3 py-1.5 font-semibold text-warn-text">
-                  <AlertTriangle size={14} aria-hidden /> {duplicateCount} nama mirip yang sudah terdaftar
+                  <AlertTriangle size={14} aria-hidden /> {duplicateCount} nama sudah ada di daftar
+                  {dropDuplicates ? ' — akan dibuang' : ' — tetap akan ditambahkan'}
+                </span>
+              )}
+              {fileDuplicateCount > 0 && (
+                <span className="inline-flex items-center gap-1.5 rounded-xl bg-warn-bg px-3 py-1.5 font-semibold text-warn-text">
+                  <AlertTriangle size={14} aria-hidden /> {fileDuplicateCount} nama kembar di dalam berkas
+                  {dropDuplicates ? ' — akan dibuang' : ' — tetap akan ditambahkan'}
                 </span>
               )}
             </div>
+
+            {(duplicateCount > 0 || fileDuplicateCount > 0) && !replacing && (
+              <label className="flex items-start gap-2 text-sm text-ink">
+                <input
+                  type="checkbox"
+                  checked={dropDuplicates}
+                  onChange={(e) => setDropDuplicates(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-primary-solid"
+                />
+                <span>
+                  Lewati baris dengan nama yang sudah ada
+                  <span className="block text-xs text-mute">
+                    Nama dibandingkan tanpa gelar dan tanpa peka huruf besar/kecil. Biarkan mati bila memang ada dua
+                    tamu berbeda dengan nama sama — keduanya akan tetap diimpor.
+                  </span>
+                </span>
+              </label>
+            )}
 
             {hasExisting && (
               <fieldset className="rounded-xl border border-line bg-subtle/50 p-3">
@@ -234,24 +284,34 @@ export default function CsvImportModal({
                   </tr>
                 </thead>
                 <tbody>
-                  {parsed.rows.slice(0, 50).map((r, i) => (
-                    <tr key={`${r.name}-${i}`} className="border-t border-line/70">
-                      <td className="px-3 py-1.5 font-semibold">
-                        {[r.title, fullName({ title: null, name: r.name })].filter(Boolean).join(' ')}
-                      </td>
-                      <td className="px-3 py-1.5 tabular-nums">{r.peopleInvited}</td>
-                      <td className="px-3 py-1.5">{r.category ?? '—'}</td>
-                      <td className="px-3 py-1.5 text-mute">
-                        {r.tableName ? `${r.tableName} · diabaikan` : '—'}
-                      </td>
-                      <td className="max-w-[14rem] truncate px-3 py-1.5 text-mute">{r.note || '—'}</td>
-                    </tr>
-                  ))}
+                  {rowsToImport.slice(0, 50).map((r, i) => {
+                    // Tandai nama kembar supaya baris yang mirip tetap bisa dibedakan.
+                    const dupInFile = rowsToImport.findIndex((x) => nameKey(x.name) === nameKey(r.name)) !== i
+                    const dupExisting = existingKeys.has(nameKey(r.name))
+                    return (
+                      <tr key={`${r.name}-${i}`} className="border-t border-line/70">
+                        <td className="px-3 py-1.5 font-semibold">
+                          {r.title ? <span className="text-mute">{r.title} </span> : null}
+                          {r.name}
+                          {dupInFile && <span className="ml-1.5 text-[10px] font-bold text-warn-text">KEMBAR</span>}
+                          {dupExisting && !replacing && (
+                            <span className="ml-1.5 text-[10px] font-bold text-warn-text">SUDAH ADA</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-1.5 tabular-nums">{r.peopleInvited}</td>
+                        <td className="px-3 py-1.5">{r.category ?? '—'}</td>
+                        <td className="px-3 py-1.5 text-mute">
+                          {r.tableName ? `${r.tableName} · diabaikan` : '—'}
+                        </td>
+                        <td className="max-w-[14rem] truncate px-3 py-1.5 text-mute">{r.note || '—'}</td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
-            {parsed.rows.length > 50 && (
-              <p className="text-xs text-mute">Menampilkan 50 baris pertama dari {parsed.rows.length}.</p>
+            {rowsToImport.length > 50 && (
+              <p className="text-xs text-mute">Menampilkan 50 baris pertama dari {rowsToImport.length}.</p>
             )}
           </div>
         )}
@@ -273,17 +333,17 @@ export default function CsvImportModal({
                 ? 'btn !min-h-[42px] !px-5 text-sm bg-[#B4472F] font-semibold text-white hover:brightness-95 disabled:opacity-50'
                 : 'btn-primary !min-h-[42px] !px-5 text-sm'
             }
-            disabled={!parsed || parsed.rows.length === 0 || busy}
+            disabled={rowsToImport.length === 0 || busy}
             onClick={() => void runImport()}
           >
             <FileUp size={16} aria-hidden />{' '}
             {busy
               ? 'Mengimpor…'
               : replacing
-                ? `Ganti & Impor ${parsed?.rows.length ?? 0} Tamu`
+                ? `Ganti & Impor ${rowsToImport.length} Tamu`
                 : hasExisting
-                  ? `Tambahkan ${parsed?.rows.length ?? 0} Tamu`
-                  : `Impor ${parsed?.rows.length ?? 0} Tamu`}
+                  ? `Tambahkan ${rowsToImport.length} Tamu`
+                  : `Impor ${rowsToImport.length} Tamu`}
           </button>
         </div>
       </div>
