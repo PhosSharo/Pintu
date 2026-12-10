@@ -1240,7 +1240,8 @@ export default function Tables({
         >
           {looseSummary.showCard && (() => {
             const isCollapsed = collapsedIds.has(LOOSE_TARGET_ID) && !tableQuery.trim()
-            const hiddenInPortrait = !portraitShowAll && portraitSelectedId !== LOOSE_TARGET_ID
+            const hiddenInPortrait =
+              !portraitShowAll && portraitSelectedId !== null && portraitSelectedId !== LOOSE_TARGET_ID
             const isLooseTarget = dragging?.targetTableId === LOOSE_TARGET_ID
             const loosePct =
               looseSummary.totalSeats > 0
@@ -1502,7 +1503,8 @@ export default function Tables({
           {filteredLoads.map((l) => {
             const isActive = l.table.id === activeId
             const isCollapsed = collapsedIds.has(l.table.id) && !tableQuery.trim()
-            const hiddenInPortrait = !portraitShowAll && portraitSelectedId !== l.table.id
+            const hiddenInPortrait =
+              !portraitShowAll && portraitSelectedId !== null && portraitSelectedId !== l.table.id
             const rName = rooms.length > 1 ? roomNameById.get(l.table.roomId || DEFAULT_ROOM_ID) : undefined
             const isConfirmingDelete = confirmDeleteTableId === l.table.id
 
@@ -1602,21 +1604,6 @@ export default function Tables({
                             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span
-                                    role="button"
-                                    tabIndex={0}
-                                    aria-label={`Seret ${fullName(g)} ke meja lain`}
-                                    title="Seret ke meja lain"
-                                    onPointerDown={(e) => {
-                                      if (!canDragCards()) return
-                                      e.preventDefault()
-                                      e.stopPropagation()
-                                      setDragging({ guest: g, x: e.clientX, y: e.clientY, targetTableId: null })
-                                    }}
-                                    className="flex h-6 w-4 shrink-0 cursor-grab items-center justify-center text-mute hover:text-ink active:cursor-grabbing [touch-action:none]"
-                                  >
-                                    <GripVertical size={14} aria-hidden />
-                                  </span>
                                   <p className="truncate text-sm font-bold text-ink xl:text-base">{fullName(g)}</p>
                                   <MetaText>{g.peopleInvited} org</MetaText>
                                 </div>
