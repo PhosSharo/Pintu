@@ -320,7 +320,7 @@ export default function GuestDirectoryView({
           {sections.map((sec) => (
             <section key={sec.key} className="print-section card overflow-hidden">
               {groupBy !== 'semua' && (
-                <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-line bg-subtle px-4 py-2.5">
+                <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-subtle px-4 py-2.5">
                   <div className="flex items-baseline gap-2">
                     <h3 className="font-display text-lg font-semibold text-ink">{sec.title}</h3>
                     {sec.meta && <span className="text-xs text-mute">({sec.meta})</span>}
@@ -330,7 +330,7 @@ export default function GuestDirectoryView({
                   </p>
                 </div>
               )}
-              <div className="print-two-col grid grid-cols-1 divide-y divide-line md:grid-cols-2 md:divide-y-0">
+              <div className="print-two-col grid grid-cols-1 md:grid-cols-2">
                 {sec.guests.map((g, idx) => {
                   const isAbsent = g.attendanceStatus === 'tidak_hadir'
                   const arrived = isAbsent ? 0 : (arrivedByGuest.get(g.id) ?? 0)
@@ -397,7 +397,7 @@ export default function GuestDirectoryView({
           {sections.map((sec) => (
             <section key={sec.key} className="print-section card overflow-hidden">
               {groupBy !== 'semua' && (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-subtle px-4 py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-subtle px-4 py-2.5">
                   <div className="flex items-baseline gap-2">
                     <h3 className="font-display text-lg font-semibold text-ink">{sec.title}</h3>
                     {sec.meta && <span className="text-xs text-mute">({sec.meta})</span>}
