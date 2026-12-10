@@ -41,7 +41,6 @@ import { useCan } from '../lib/permissions'
 import { formatDate } from '../lib/guests'
 import {
   EmptyState,
-  FilterPills,
   Modal,
   SearchBar,
   SelectDropdown,
@@ -305,6 +304,28 @@ export default function RundownScreen() {
     }
     return Array.from(names).slice(0, 8)
   }, [blocks, rooms])
+
+  const teamFilterOptions = useMemo(
+    () =>
+      [
+        { value: 'semua' as const, label: 'PIC' },
+        { value: 'registration' as const, label: 'Meja Registrasi' },
+        { value: 'usher' as const, label: 'Usher' },
+        { value: 'penting' as const, label: 'Momen Kunci' },
+      ] satisfies { value: TeamFilter; label: string }[],
+    [],
+  )
+
+  const statusFilterOptions = useMemo(
+    () =>
+      [
+        { value: 'all' as const, label: 'Status' },
+        { value: 'belum' as const, label: 'Belum Mulai' },
+        { value: 'berlangsung' as const, label: 'Sedang Berlangsung' },
+        { value: 'selesai' as const, label: 'Selesai' },
+      ] satisfies { value: StatusFilter; label: string }[],
+    [],
+  )
 
   const filteredItems = useMemo(() => {
     return items.filter((it) => {
@@ -583,64 +604,55 @@ export default function RundownScreen() {
         )}
       </section>
 
-      {/* ==================== BAR FILTER, PENCARIAN & TOMBOL AKSI ==================== */}
-      <section className="no-print card shrink-0 space-y-2.5 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <FilterPills<TeamFilter>
-            value={teamFilter}
-            onChange={setTeamFilter}
-            options={[
-              { id: 'semua', label: `Semua Tim (${stats.total})` },
-              { id: 'registration', label: `Meja Registrasi (${stats.regisCount})` },
-              { id: 'usher', label: `Usher (${stats.usherCount})` },
-              { id: 'penting', label: `Momen Kunci (${stats.penting})` },
-            ]}
-          />
-
-          <div className="flex flex-wrap items-center gap-2">
-            {stats.total > 0 && (
-              <button
-                type="button"
-                onClick={() => window.print()}
-                title="Cetak susunan acara"
-                className="btn-soft !min-h-[42px] !px-3.5 text-xs sm:text-sm"
-              >
-                <Printer size={16} aria-hidden /> Cetak
-              </button>
-            )}
-
-            {canManage && (
-              <button
-                type="button"
-                onClick={() => setEditorState({ mode: 'new' })}
-                className="btn-primary !min-h-[42px] !px-4 text-xs sm:text-sm"
-              >
-                <Plus size={17} aria-hidden /> Tambah Sesi
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 items-center gap-2.5 sm:grid-cols-[minmax(18rem,1fr)_13.5rem]">
+      {/* ==================== BAR FILTER, PENCARIAN & TOMBOL AKSI (satu baris) ==================== */}
+      <section className="no-print card shrink-0 p-3">
+        <div className="flex flex-nowrap items-center gap-2 overflow-x-auto [overscroll-behavior-x:contain] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <SearchBar
             compact
+            className="min-w-[9rem] flex-1 shrink"
             value={query}
             onChange={setQuery}
-            placeholder="Cari nama kegiatan, waktu, PIC, lokasi, atau catatan…"
+            placeholder="Cari kegiatan, waktu, PIC…"
           />
 
           <SelectDropdown<StatusFilter>
             compact
-            ariaLabel="Filter status sesi rundown"
+            className="w-[8.5rem] shrink-0 min-w-0"
+            ariaLabel="Filter status sesi"
             value={statusFilter}
             onChange={setStatusFilter}
-            options={[
-              { value: 'all', label: 'Semua Status' },
-              { value: 'belum', label: 'Belum Mulai' },
-              { value: 'berlangsung', label: 'Sedang Berlangsung' },
-              { value: 'selesai', label: 'Selesai' },
-            ]}
+            options={statusFilterOptions}
           />
+
+          <SelectDropdown<TeamFilter>
+            compact
+            className="w-[8.5rem] shrink-0 min-w-0"
+            ariaLabel="Filter PIC dan tim tugas"
+            value={teamFilter}
+            onChange={setTeamFilter}
+            options={teamFilterOptions}
+          />
+
+          {stats.total > 0 && (
+            <button
+              type="button"
+              onClick={() => window.print()}
+              title="Cetak susunan acara"
+              className="btn-soft shrink-0 whitespace-nowrap !min-h-[42px] !px-3 text-xs sm:text-sm"
+            >
+              <Printer size={16} aria-hidden /> Cetak
+            </button>
+          )}
+
+          {canManage && (
+            <button
+              type="button"
+              onClick={() => setEditorState({ mode: 'new' })}
+              className="btn-primary shrink-0 whitespace-nowrap !min-h-[42px] !px-3 text-xs sm:text-sm"
+            >
+              <Plus size={17} aria-hidden /> Tambah Sesi
+            </button>
+          )}
         </div>
       </section>
 
