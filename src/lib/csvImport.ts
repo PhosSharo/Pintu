@@ -41,10 +41,11 @@ export interface ParsedCsv {
   skipped: number
 }
 
+/** Label kolom yang dikenali pengimpor (dipakai panduan & pesan galat). */
 export const FIELD_LABEL: Record<Field, string> = {
   name: 'Nama',
   title: 'Gelar',
-  people: 'Jumlah',
+  people: 'Jumlah Orang',
   category: 'Kategori',
   tier: 'Tipe',
   note: 'Catatan',

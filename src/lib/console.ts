@@ -67,6 +67,24 @@ export interface ConsoleSupportRow {
   ended_at: string | null
 }
 
+/** Akun Admin EO sebagaimana dibaca dari `auth.users` oleh Edge Function. */
+export interface ConsoleEoAdmin {
+  user_id: string
+  email: string
+  name: string
+  tenant_id: string
+  tenant_name: string
+  last_sign_in_at: string | null
+  created_at: string | null
+  is_self: boolean
+}
+
+export interface ConsoleEoAdminList {
+  admins: ConsoleEoAdmin[]
+  /** True bila daftar pengguna Auth terlalu besar dan tidak terbaca seluruhnya. */
+  truncated: boolean
+}
+
 export interface ConsoleActivity {
   id: string
   action: string
@@ -285,18 +303,6 @@ export const consoleApi = {
     )
   },
 
-  async updateTenant(
-    tenantId: string,
-    maxEvents: number,
-    validUntil: string | null,
-  ): Promise<ActionResult<unknown>> {
-    return rpc(
-      'console_update_tenant',
-      { p_tenant_id: tenantId, p_max_events: maxEvents, p_valid_until: validUntil },
-      'Kuota & masa aktif tidak dapat disimpan.',
-    )
-  },
-
   async listEvents(tenantId: string): Promise<ActionResult<ConsoleEvent[]>> {
     return rpc<ConsoleEvent[]>('console_list_events', { p_tenant_id: tenantId }, 'Daftar acara tidak dapat dimuat.')
   },
@@ -422,6 +428,161 @@ export async function endSupportMode(): Promise<ActionResult<null>> {
 export async function endSupportSessionFromConsole(sessionId: string): Promise<ActionResult<null>> {
   const res = await invokeSupport<unknown>({ action: 'end', session_id: sessionId })
   return res.ok ? { ok: true, data: null } : res as { ok: false; code: string; message: string }
+}
+
+/* ---------------------- Panggilan Edge Function konsol ---------------------- */
+
+/** Panggil Edge Function dengan token sesi KONSOL, membawa pesan galat server apa adanya. */
+async function invokeConsole<T>(name: string, body: Record<string, unknown>, fallback: string): Promise<ActionResult<T>> {
+  const { data, error } = await getConsoleClient().functions.invoke(name, { body })
+  if (error) {
+    let message = fallback
+    const context = (error as { context?: { body?: unknown } }).context
+    const payload = context?.body
+    if (payload && typeof payload === 'object' && typeof (payload as Record<string, unknown>).message === 'string') {
+      message = (payload as Record<string, unknown>).message as string
+    }
+    return { ok: false, code: 'CONSOLE_FUNCTION_FAILED', message }
+  }
+  return { ok: true, data: data as T }
+}
+
+/* -------------------------- Instansi: ubah & hapus -------------------------- */
+
+export interface ConsoleUpdatedTenant {
+  id: string
+  name: string
+  max_events: number
+  valid_until: string | null
+  updated_at: string
+}
+
+export interface ConsoleDeletedTenant {
+  tenant_name: string
+  deleted_events: number
+  deleted_guests: number
+  deleted_accounts: number
+  orphaned_accounts: number
+}
+
+/** "Ubah" instansi: nama, kuota acara, dan masa aktif sekaligus. */
+export async function updateTenantDetails(input: {
+  tenantId: string
+  name: string
+  maxEvents: number
+  validUntil: string | null
+}): Promise<ActionResult<ConsoleUpdatedTenant>> {
+  return invokeConsole<{ tenant: ConsoleUpdatedTenant }>(
+    'console-admin',
+    {
+      action: 'update_tenant',
+      tenant_id: input.tenantId,
+      name: input.name,
+      max_events: input.maxEvents,
+      valid_until: input.validUntil,
+    },
+    'Instansi tidak dapat diperbarui.',
+  ).then((res) => (res.ok ? { ok: true, data: res.data.tenant } : res))
+}
+
+/**
+ * "Hapus" instansi: data acara/tamu/denah/staf dihapus di database, lalu akun
+ * auth milik instansi dihapus dari `auth.users` agar emailnya tidak menganggur.
+ */
+export async function deleteTenant(tenantId: string): Promise<ActionResult<ConsoleDeletedTenant>> {
+  return invokeConsole<ConsoleDeletedTenant>(
+    'console-admin',
+    { action: 'delete_tenant', tenant_id: tenantId },
+    'Instansi tidak dapat dihapus.',
+  )
+}
+
+/* --------------------------- Akun Admin EO --------------------------- */
+
+export async function listEoAdmins(tenantId?: string): Promise<ActionResult<ConsoleEoAdminList>> {
+  return invokeConsole<ConsoleEoAdminList>(
+    'console-admin',
+    { action: 'list_eo_admins', tenant_id: tenantId ?? null },
+    'Daftar Admin EO tidak dapat dimuat.',
+  )
+}
+
+export async function createEoAdmin(input: {
+  tenantId: string
+  name: string
+  email: string
+  password: string
+}): Promise<ActionResult<{ admin: ConsoleEoAdmin }>> {
+  return invokeConsole<{ admin: ConsoleEoAdmin }>(
+    'console-admin',
+    {
+      action: 'create_eo_admin',
+      tenant_id: input.tenantId,
+      name: input.name,
+      email: input.email,
+      password: input.password,
+    },
+    'Akun Admin EO tidak dapat dibuat.',
+  )
+}
+
+export async function updateEoAdmin(input: {
+  userId: string
+  tenantId: string
+  name: string
+}): Promise<ActionResult<{ admin: ConsoleEoAdmin }>> {
+  return invokeConsole<{ admin: ConsoleEoAdmin }>(
+    'console-admin',
+    { action: 'update_eo_admin', user_id: input.userId, tenant_id: input.tenantId, name: input.name },
+    'Akun Admin EO tidak dapat diperbarui.',
+  )
+}
+
+export async function resetEoAdminPassword(
+  userId: string,
+  password: string,
+): Promise<ActionResult<null>> {
+  const res = await invokeConsole<{ ok: true }>(
+    'console-admin',
+    { action: 'reset_eo_admin_password', user_id: userId, password },
+    'Kata sandi tidak dapat diatur ulang.',
+  )
+  return res.ok ? { ok: true, data: null } : res
+}
+
+export async function deleteEoAdmin(userId: string): Promise<ActionResult<null>> {
+  const res = await invokeConsole<{ ok: true }>(
+    'console-admin',
+    { action: 'delete_eo_admin', user_id: userId },
+    'Akun Admin EO tidak dapat dihapus.',
+  )
+  return res.ok ? { ok: true, data: null } : res
+}
+
+/**
+ * Kata sandi acak yang mudah dibacakan lewat telepon: hanya huruf/angka tanpa
+ * pasangan mirip (0/O, 1/l/I), panjang 14, selalu memuat ketiga jenis karakter.
+ */
+export function generatePassword(length = 14): string {
+  const letters = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ'
+  const digits = '23456789'
+  const symbols = '!@#$%*?'
+  const all = letters + digits + symbols
+  const pick = (pool: string) => {
+    const buffer = new Uint32Array(1)
+    crypto.getRandomValues(buffer)
+    return pool[buffer[0] % pool.length]
+  }
+  const out = [pick(letters), pick(digits), pick(symbols)]
+  while (out.length < length) out.push(pick(all))
+  // Sebar karakter wajib agar tidak selalu di posisi awal.
+  for (let i = out.length - 1; i > 0; i--) {
+    const buffer = new Uint32Array(1)
+    crypto.getRandomValues(buffer)
+    const j = buffer[0] % (i + 1)
+    ;[out[i], out[j]] = [out[j], out[i]]
+  }
+  return out.join('')
 }
 
 let supportSnapshot: SupportSessionInfo | null = null
