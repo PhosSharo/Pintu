@@ -74,6 +74,12 @@ const GUEST_FILTER_ALL = 'all'
 
 const LOOSE_TARGET_ID = '__loose_chairs__'
 
+/** Seret-kartu hanya di tablet/lanskap lebar, tempat daftar tamu & meja tampil berdampingan. */
+function canDragCards(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false
+  return window.matchMedia('(min-width: 1024px), (min-width: 768px) and (orientation: landscape)').matches
+}
+
 /** Posisi meja baru: grid rapi 4 kolom di bawah meja terpasang terakhir. */
 function nextTablePosition(tables: SeatTable[]): { x: number; y: number } {
   const lastRow = tables.reduce((max, t) => Math.max(max, Math.floor((t.y - 208) / 240)), -1)
@@ -198,32 +204,49 @@ export default function Tables({
   )
 
   /**
-   * Seret-lepas tamu antar meja lewat gagang. Menjaga pergerakan 1:1 dengan jari
+   * Seret-lepas lewat gagang. Menjaga pergerakan 1:1 dengan jari
    * (tanpa state render per frame selain posisi label yang sudah dibatasi rAF
-   * oleh browser) dan hanya melepas saat di atas kartu meja.
+   * oleh browser) dan hanya melepas saat di atas target yang sah:
+   * kartu meja lain, atau daftar meja / Kartu Kursi Tanpa Meja.
    */
   useEffect(() => {
     if (!dragging) return
     const guest = dragging.guest
     let frame = 0
+    /** Tentukan id target dari elemen di bawah pointer. */
+    const resolveTarget = (x: number, y: number): string | null => {
+      const el = document.elementFromPoint(x, y) as HTMLElement | null
+      const card = el?.closest('[data-meja-table]') as HTMLElement | null
+      if (card?.dataset.mejaTable) return card.dataset.mejaTable
+      const bucket = el?.closest('[data-drop-bucket]') as HTMLElement | null
+      return bucket?.dataset.dropBucket || null
+    }
     const onMove = (ev: PointerEvent) => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
-        const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null
-        const card = el?.closest('[data-meja-table]') as HTMLElement | null
-        const targetTableId = card?.dataset.mejaTable || null
+        const targetTableId = resolveTarget(ev.clientX, ev.clientY)
         setDragging({ guest, x: ev.clientX, y: ev.clientY, targetTableId })
       })
     }
     const onUp = (ev: PointerEvent) => {
       cancelAnimationFrame(frame)
-      const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null
-      const card = el?.closest('[data-meja-table]') as HTMLElement | null
-      const targetTableId = card?.dataset.mejaTable || null
+      const target = resolveTarget(ev.clientX, ev.clientY)
       setDragging(null)
-      if (!targetTableId || targetTableId === guest.tableId) return
+      if (!target || target === guest.tableId) return
+      if (target === LOOSE_TARGET_ID) {
+        // Tamu yang sudah punya kursi dipindah dulu, karena kursi lama masih terisi.
+        void (async () => {
+          const res = await unseatGuest({ chairs, guests, tables }, guest.id)
+          if (!res.ok) {
+            flashNotice(res.message)
+            return
+          }
+          await seatToLoose(guest)
+        })()
+        return
+      }
       // Rencana diletakkan langsung: satu permintaan, tampilan berubah seketika.
-      void moveGuestToTable(guest, targetTableId)
+      void moveGuestToTable(guest, target)
     }
     const onCancel = () => setDragging(null)
     window.addEventListener('pointermove', onMove)
@@ -747,6 +770,21 @@ export default function Tables({
               className="cv-row flex min-h-[66px] w-full select-none items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-2.5 text-left transition-colors hover:border-primary-solid/60 hover:bg-subtle active:scale-[0.99]"
             >
               <div className="flex min-w-0 flex-1 items-center gap-2">
+                <span
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Seret ${fullName(g)} ke meja`}
+                  title="Seret ke meja"
+                  onPointerDown={(e) => {
+                    if (!canDragCards()) return
+                    e.preventDefault()
+                    e.stopPropagation()
+                    setDragging({ guest: g, x: e.clientX, y: e.clientY, targetTableId: null })
+                  }}
+                  className="hidden h-7 w-5 shrink-0 cursor-grab items-center justify-center text-mute hover:text-ink active:cursor-grabbing md:landscape:flex lg:flex [touch-action:none]"
+                >
+                  <GripVertical size={15} aria-hidden />
+                </span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-base font-bold text-ink xl:text-lg">{fullName(g)}</p>
                   <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -1139,22 +1177,31 @@ export default function Tables({
         )}
 
         {/* Daftar Kelompok Kursi Tanpa Meja + Kartu Meja / Daftar Kursi */}
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden pr-0.5 pb-2 [overscroll-behavior:contain]">
+        <div
+          data-drop-bucket="table-list"
+          className={`min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden px-0.5 pb-2 pt-0.5 [overscroll-behavior:contain] ${
+            dragging?.targetTableId === 'table-list' ? 'rounded-2xl ring-2 ring-primary-solid/40' : ''
+          }`}
+        >
           {looseSummary.showCard && (() => {
             const isCollapsed = collapsedIds.has(LOOSE_TARGET_ID) && !tableQuery.trim()
             const hiddenInPortrait = !portraitShowAll && portraitSelectedId !== LOOSE_TARGET_ID
+            const isLooseTarget = dragging?.targetTableId === LOOSE_TARGET_ID
             const loosePct =
               looseSummary.totalSeats > 0
                 ? Math.min(1, looseSummary.occupiedSeats / looseSummary.totalSeats)
                 : 0
             return (
               <div
+                data-drop-bucket={LOOSE_TARGET_ID}
                 className={`overflow-hidden rounded-2xl border-2 border-dashed transition-colors ${
                   hiddenInPortrait ? 'hidden md:landscape:block lg:block' : ''
                 } ${
-                  isLooseActive
-                    ? 'border-primary-solid bg-primary-bg/20 ring-2 ring-primary-solid'
-                    : 'border-primary-solid/45 bg-canvas/90'
+                  isLooseTarget
+                    ? 'border-primary-solid bg-primary-bg/35 ring-2 ring-primary-solid'
+                    : isLooseActive
+                      ? 'border-primary-solid bg-primary-bg/20 ring-2 ring-primary-solid'
+                      : 'border-primary-solid/45 bg-canvas/90'
                 } shadow-soft`}
               >
                 <div className="flex min-h-[64px] items-center gap-2 px-4 py-2.5">
@@ -1259,6 +1306,12 @@ export default function Tables({
                                   </div>
                                 </div>
 
+                                <SeatedToggle
+                                  size="sm"
+                                  state={seatedByGuest.get(g.id) ?? 'untracked'}
+                                  disabled={g.attendanceStatus === 'tidak_hadir'}
+                                  onChange={(next) => void setGuestSeated(g.id, next)}
+                                />
                                 <button
                                   type="button"
                                   aria-expanded={isMovingThis}
@@ -1500,6 +1553,7 @@ export default function Tables({
                                     aria-label={`Seret ${fullName(g)} ke meja lain`}
                                     title="Seret ke meja lain"
                                     onPointerDown={(e) => {
+                                      if (!canDragCards()) return
                                       e.preventDefault()
                                       e.stopPropagation()
                                       setDragging({ guest: g, x: e.clientX, y: e.clientY, targetTableId: null })
@@ -1551,7 +1605,7 @@ export default function Tables({
                                   type="button"
                                   aria-expanded={isMovingThis}
                                   aria-label={`Pindahkan ${fullName(g)}`}
-                                  title="Pindah ke kursi atau meja lain"
+                                  title="Pindah ke meja lain"
                                   className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold ring-1 transition-colors ${
                                     isMovingThis
                                       ? 'bg-primary-bg text-primary-text ring-primary-solid'
@@ -1578,27 +1632,7 @@ export default function Tables({
                               </div>
                             </div>
 
-                            {/* Pindah 2-ketuk: kursi & meja tujuan sebagai chip, tanpa seret. */}
-                            {isMovingThis && (
-                              <SeatTargetPicker
-                                guest={g}
-                                chairs={chairs}
-                                tables={tables}
-                                currentTableId={l.table.id}
-                                onPickChair={async (chairId) => {
-                                  setMovingGuestId(null)
-                                  const res = await seatGuestOnChair({ chairs, guests, tables }, g.id, chairId)
-                                  flashNotice(res.message)
-                                }}
-                                onPickTable={async (tableId) => {
-                                  setMovingGuestId(null)
-                                  await seat(g, tableId)
-                                }}
-                                onClose={() => setMovingGuestId(null)}
-                              />
-                            )}
-
-                            {/* Pemilih meja tujuan inline saat tombol Pindah ditekan */}
+                            {/* Pindah 2-ketuk: tujuan hanya meja lain, tanpa seret. */}
                             {isMovingThis && (
                               <div className="space-y-2 rounded-xl border border-primary-solid/35 bg-primary-bg/25 p-2.5">
                                 <div>
@@ -1743,9 +1777,11 @@ export default function Tables({
         >
           <span className="text-xs font-bold text-ink">{fullName(dragging.guest)}</span>
           <span className="rounded-full bg-primary-bg px-2 py-0.5 text-[10px] font-extrabold text-primary-text">
-            {dragging.targetTableId
-              ? (tables.find((t) => t.id === dragging.targetTableId)?.name ?? 'Meja')
-              : 'Ke meja mana?'}
+            {dragging.targetTableId === LOOSE_TARGET_ID
+              ? 'Kursi Tanpa Meja'
+              : dragging.targetTableId
+                ? (tables.find((t) => t.id === dragging.targetTableId)?.name ?? 'Meja')
+                : 'Ke meja mana?'}
           </span>
         </div>
       )}
@@ -2055,100 +2091,5 @@ function TableFormModal({
         </div>
       </form>
     </Modal>
-  )
-}
-
-/**
- * Pemilih tujuan pindah 2-ketuk.
- *
- * Usher memilih tujuan tanpa harus menyeret apa pun: daftar kursi kosong per
- * meja (chip besar), lalu daftar meja sebagai jalan pintas ke "kursi kosong
- * terdekat". Ini membuat pemindahan aman di tablet potret yang ruang
- * sampingnya sempit, dan tidak pernah salah pindah karena seret tak sengaja.
- */
-function SeatTargetPicker({
-  guest,
-  chairs,
-  tables,
-  currentTableId,
-  onPickChair,
-  onPickTable,
-  onClose,
-}: {
-  guest: Guest
-  chairs: Array<{ id: string; label: string; tableId: string | null; seatCount: number; slots: Array<{ guestId: string | null }> }>
-  tables: SeatTable[]
-  currentTableId: string
-  onPickChair: (chairId: string) => void
-  onPickTable: (tableId: string) => void
-  onClose: () => void
-}) {
-  const freeChairs = chairs
-    .filter((c) => c.id !== guest.chairIds[0])
-    .filter((c) => c.slots.some((s) => !s.guestId))
-  const tablesWithFree = tables.filter((t) =>
-    chairs.some((c) => c.tableId === t.id && c.slots.some((s) => !s.guestId)),
-  )
-
-  return (
-    <div className="space-y-2.5 rounded-xl border border-primary-solid/35 bg-primary-bg/25 p-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-bold text-ink">
-          Pindah {fullName(guest)} ke kursi kosong
-        </p>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-lg bg-surface px-2 py-1 text-[11px] font-bold text-mute ring-1 ring-line hover:text-ink"
-        >
-          Batal
-        </button>
-      </div>
-
-      {freeChairs.length === 0 ? (
-        <p className="rounded-lg bg-surface px-3 py-2 text-[11px] font-semibold text-mute ring-1 ring-line">
-          Tidak ada kursi kosong. Kosongkan kursi lain dulu, atau tambah kursi di Denah.
-        </p>
-      ) : (
-        <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto [overscroll-behavior:contain]">
-          {freeChairs.slice(0, 40).map((c) => {
-            const tableName = tables.find((t) => t.id === c.tableId)?.name
-            return (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => onPickChair(c.id)}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 text-[11px] font-bold text-ink hover:border-primary-solid hover:bg-subtle"
-              >
-                <Armchair size={12} className="text-primary-text" aria-hidden />
-                <span className="max-w-[9rem] truncate">{c.label}</span>
-                {tableName && c.tableId !== currentTableId && (
-                  <span className="max-w-[6rem] truncate text-[10px] font-semibold text-mute">{tableName}</span>
-                )}
-              </button>
-            )
-          })}
-        </div>
-      )}
-
-      {tablesWithFree.length > 0 && (
-        <div className="border-t border-primary-solid/20 pt-2">
-          <p className="mb-1.5 text-[11px] font-bold text-mute">Atau isi kursi kosong di meja:</p>
-          <div className="flex flex-wrap gap-1.5">
-            {tablesWithFree.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => onPickTable(t.id)}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 text-[11px] font-bold text-ink hover:border-primary-solid hover:bg-subtle"
-              >
-                {t.name}
-                {t.id === currentTableId && <span className="text-[10px] font-semibold text-mute">(meja ini)</span>}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
   )
 }
