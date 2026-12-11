@@ -39,7 +39,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEventRealtime } from '../data/realtime'
 import { formatDate, formatTime } from '../lib/guests'
 import PinPad from '../components/PinPad'
-import { AdminPinModal, useEnsureAdminPin } from '../components/AdminPinModal'
+import { AdminPinModal } from '../components/AdminPinModal'
 import { isAdminPinSet } from '../lib/adminPin'
 import RundownScreen from './RundownScreen'
 import { AdminConsole } from '../components/OnboardingFlow'
@@ -60,15 +60,11 @@ export default function AdminScreen() {
   const [confirmSwitchEvent, setConfirmSwitchEvent] = useState(false)
   // Menentukan acara yang sedang dibuka admin untuk SELURUH tab panel.
   const adminEvents = useAdminEvents()
-  const ensurePin = useEnsureAdminPin()
-
-  // "Ke Layar Petugas" menyerahkan tablet ke staf, jadi PIN Admin harus ada
-  // lebih dulu — kalau belum, admin membuatnya sekarang lalu otomatis lanjut.
-  // Pintu adalah layar pertama di navigasi petugas.
+  // "Ke Layar Petugas" langsung berpindah layar. PIN Admin bersifat OPSIONAL:
+  // tanpa PIN pun tablet boleh dipakai petugas (mereka masuk dengan PIN staf),
+  // jadi tidak ada lagi gerbang pembuatan PIN yang memaksa di sini.
   const goToStaffScreen = () => {
-    void ensurePin.guard(() => {
-      location.hash = '/pintu'
-    })
+    location.hash = '/pintu'
   }
 
   // Keluar dari akun TIDAK pernah meminta PIN: keluar berarti keluar. Tablet
@@ -305,8 +301,6 @@ export default function AdminScreen() {
           </div>
         </Modal>
       )}
-
-      {ensurePin.modal}
     </div>
   )
 }
@@ -416,8 +410,26 @@ function EventSwitcher({ currentName }: { currentName?: string }) {
  */
 function AdminSignIn() {
   const paired = usePairedDevice()
+  // PIN Admin OPSIONAL. Bila instansi belum pernah membuat PIN, numpad tidak
+  // berguna — tablet langsung menawarkan email + kata sandi supaya admin tidak
+  // terjebak di layar PIN yang pasti ditolak.
+  const [pinAvailable, setPinAvailable] = useState<boolean | null>(() => (paired ? null : false))
   const [byEmail, setByEmail] = useState(() => !paired)
-  const [pinOpen, setPinOpen] = useState(true)
+  const [pinOpen, setPinOpen] = useState(false)
+
+  useEffect(() => {
+    if (!paired) return
+    let cancelled = false
+    void isAdminPinSet().then((set) => {
+      if (cancelled) return
+      setPinAvailable(set)
+      setByEmail(!set)
+      setPinOpen(set)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [paired])
 
   if (paired && !byEmail) {
     return (
@@ -437,11 +449,18 @@ function AdminSignIn() {
               <RingsIcon size={30} />
             </span>
             <h1 className="font-display text-3xl font-semibold text-ink">Masuk Admin</h1>
-            <p className="mt-1 text-sm text-mute">Masukkan PIN Admin 6 angka untuk tablet ini.</p>
+            <p className="mt-1 text-sm text-mute">
+              {pinAvailable === null ? 'Memeriksa PIN Admin…' : 'Masukkan PIN Admin 6 angka untuk tablet ini.'}
+            </p>
           </div>
 
           <div className="flex flex-col items-center gap-2">
-            <button type="button" className="btn-primary min-h-[52px] w-full !text-base" onClick={() => setPinOpen(true)}>
+            <button
+              type="button"
+              className="btn-primary min-h-[52px] w-full !text-base"
+              onClick={() => setPinOpen(true)}
+              disabled={pinAvailable === null}
+            >
               <KeyRound size={20} aria-hidden /> Masukkan PIN Admin
             </button>
             <button
@@ -449,7 +468,7 @@ function AdminSignIn() {
               onClick={() => setByEmail(true)}
               className="rounded-lg px-2 py-1 text-xs font-semibold text-mute underline underline-offset-2 hover:text-ink"
             >
-              Lupa PIN? Masuk dengan Email
+              Masuk dengan Email
             </button>
           </div>
 
@@ -603,38 +622,35 @@ function AdminPinCard() {
       <div className="flex min-w-0 items-start gap-3">
         <span
           className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
-            active ? 'bg-primary-bg text-primary-text' : 'bg-warn-bg text-warn-text'
+            active ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-mute'
           }`}
         >
           <KeyRound size={21} aria-hidden />
         </span>
         <div className="min-w-0">
           <h2 className="font-display text-xl font-semibold text-ink">PIN Admin</h2>
-          {!active && (
-            <p className="mt-0.5 text-sm text-mute">
-              {isSet === null
-                ? 'Memeriksa status PIN…'
-                : 'Belum diatur. Buat PIN agar petugas tidak perlu melihat kata sandi admin.'}
-            </p>
-          )}
+          <p className="mt-0.5 text-sm text-mute">
+            Login dengan PIN untuk kemudahan. Opsional — tanpa PIN, panel admin tetap dapat dibuka dengan email dan kata
+            sandi.
+          </p>
         </div>
       </div>
 
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         <span
           className={`rounded-full px-3 py-1 text-xs font-bold ${
-            active ? 'bg-primary-bg text-primary-text' : 'bg-warn-bg text-warn-text'
+            active ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-mute'
           }`}
         >
-          {isSet === null ? 'Memeriksa…' : active ? 'PIN Admin aktif' : 'Belum diatur'}
+          {isSet === null ? 'Memeriksa…' : active ? 'PIN Admin aktif' : 'Tanpa PIN'}
         </span>
         <button
           type="button"
           onClick={() => setOpen(true)}
           disabled={isSet === null}
-          className="btn-primary !min-h-[44px] !px-4 text-sm"
+          className={`!min-h-[44px] !px-4 text-sm ${active ? 'btn-soft' : 'btn-primary'}`}
         >
-          <KeyRound size={16} aria-hidden /> {active ? 'Ubah PIN' : 'Atur PIN'}
+          <KeyRound size={16} aria-hidden /> {active ? 'Ubah PIN' : 'Aktifkan PIN'}
         </button>
       </div>
 
