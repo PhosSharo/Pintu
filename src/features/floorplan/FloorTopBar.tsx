@@ -14,6 +14,7 @@ import {
   Wand2,
 } from 'lucide-react'
 import type { Room } from '../../data/repository'
+import { useCan } from '../../lib/permissions'
 import { DockIconButton, DockPopover } from './ModularCreationDock'
 
 /**
@@ -71,8 +72,15 @@ export default function FloorTopBar({
   const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null)
   const [newRoomName, setNewRoomName] = useState('')
   const [legendOpen, setLegendOpen] = useState(false)
+  const canPrint = useCan('print_denah')
 
   const closeMenu = () => setOpenMenu(null)
+
+  const handlePrint = () => {
+    closeMenu()
+    setLegendOpen(false)
+    onPrint()
+  }
 
   useLayoutEffect(() => {
     setAnchorEl(openMenu === 'lantai' ? lantaiRef.current : openMenu === 'alat' ? alatRef.current : null)
@@ -171,6 +179,22 @@ export default function FloorTopBar({
       >
         <SlidersHorizontal size={16} aria-hidden />
       </DockIconButton>
+
+      {canPrint && (
+        <>
+          <span className="h-6 w-px bg-line" aria-hidden />
+          <button
+            type="button"
+            onClick={handlePrint}
+            title="Cetak denah ruangan"
+            aria-label="Cetak denah ruangan"
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold text-ink transition-colors hover:bg-subtle"
+          >
+            <Printer size={15} className="text-primary-text" aria-hidden />
+            <span className="hidden sm:inline">Cetak</span>
+          </button>
+        </>
+      )}
 
       <span className="h-6 w-px bg-line" aria-hidden />
 
@@ -389,16 +413,15 @@ export default function FloorTopBar({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              closeMenu()
-              onPrint()
-            }}
-            className="flex w-full items-center gap-1.5 rounded-xl border border-line bg-canvas px-2.5 py-2 text-left text-xs font-bold text-ink hover:bg-subtle"
-          >
-            <Printer size={14} className="text-primary-text" aria-hidden /> Cetak denah
-          </button>
+          {canPrint && (
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="flex w-full items-center gap-1.5 rounded-xl border border-line bg-canvas px-2.5 py-2 text-left text-xs font-bold text-ink hover:bg-subtle"
+            >
+              <Printer size={14} className="text-primary-text" aria-hidden /> Cetak denah
+            </button>
+          )}
         </DockPopover>
       )}
 

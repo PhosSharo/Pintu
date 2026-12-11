@@ -21,6 +21,7 @@ export type AppAction =
   | 'mark_tidak_hadir'
   | 'manage_seating'
   | 'edit_denah'
+  | 'print_denah'
   | 'seated_tracking'
   | 'manage_staff'
   | 'manage_event'
@@ -50,6 +51,7 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<AppAction>> = {
     'mark_tidak_hadir',
     'manage_seating',
     'seated_tracking',
+    'print_denah',
   ]),
   customer_admin: new Set<AppAction>([
     'view_ringkasan',
@@ -65,6 +67,7 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<AppAction>> = {
     'mark_tidak_hadir',
     'manage_seating',
     'edit_denah',
+    'print_denah',
     'seated_tracking',
     'manage_staff',
     'manage_event',

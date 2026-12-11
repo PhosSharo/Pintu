@@ -110,7 +110,7 @@ export function DockPopover({
             }
           : { left: -9999, top: -9999, width }
       }
-      className={`animate-pop fixed z-[90] overflow-y-auto rounded-2xl border border-line bg-surface p-2.5 shadow-soft [overscroll-behavior:contain] ${className}`}
+      className={`no-print animate-pop fixed z-[90] overflow-y-auto rounded-2xl border border-line bg-surface p-2.5 shadow-soft [overscroll-behavior:contain] ${className}`}
     >
       {children}
     </div>,

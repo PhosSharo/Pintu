@@ -353,6 +353,13 @@
   .no-print { display: none !important; }
   .print-only { display: block !important; }
 
+  /* Denah: sembunyikan semua alat UI (termasuk popover portal ke body). */
+  [data-floor-overlay],
+  [data-dock-menu],
+  [data-zoom-cluster] {
+    display: none !important;
+  }
+
   html, body, #root, .print-shell, .print-unlock {
     height: auto !important;
     min-height: 0 !important;
