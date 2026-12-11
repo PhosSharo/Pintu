@@ -630,8 +630,7 @@ function AdminPinCard() {
         <div className="min-w-0">
           <h2 className="font-display text-xl font-semibold text-ink">PIN Admin</h2>
           <p className="mt-0.5 text-sm text-mute">
-            Login dengan PIN untuk kemudahan. Opsional — tanpa PIN, panel admin tetap dapat dibuka dengan email dan kata
-            sandi.
+            Login dengan PIN untuk kemudahan.
           </p>
         </div>
       </div>
