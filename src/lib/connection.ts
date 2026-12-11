@@ -12,6 +12,8 @@ export type ConnectionState = 'online' | 'offline' | 'connecting'
 interface ConnectionSnapshot {
   network: NetworkStatus
   realtime: 'subscribed' | 'connecting' | 'disconnected'
+  /** Benar saat layar acara sedang membuka langganan saluran Realtime. */
+  realtimeActive: boolean
   /** Naik setiap kali tersambung kembali — memicu muat ulang data. */
   reconnectSeq: number
 }
@@ -19,6 +21,7 @@ interface ConnectionSnapshot {
 let snap: ConnectionSnapshot = {
   network: network.getStatus(),
   realtime: 'connecting',
+  realtimeActive: false,
   reconnectSeq: 0,
 }
 
@@ -33,6 +36,12 @@ network.subscribe((status) => {
   emit({ network: status })
   if (status === 'online') emit({ reconnectSeq: snap.reconnectSeq + 1 })
 })
+
+/** Tandai apakah saluran Realtime acara sedang aktif berlangganan. */
+export function setRealtimeActive(active: boolean): void {
+  if (snap.realtimeActive === active) return
+  emit({ realtimeActive: active })
+}
 
 /** Dipanggil lapisan realtime saat status saluran berubah. */
 export function reportChannelStatus(status: string): void {

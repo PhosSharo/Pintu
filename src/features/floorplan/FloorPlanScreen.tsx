@@ -79,6 +79,7 @@ import { useCanEditLayout } from '../../lib/permissions'
 import { useSession } from '../../lib/session'
 import { beginLayoutGesture } from '../../data/realtime'
 import { computeStats, formatDate, fullName, matchesQuery } from '../../lib/guests'
+import { useTapGuard } from '../../lib/useTapGuard'
 import { SeatLegend } from '../overview/SeatDots'
 import FloorBlockNode, { type ResizeHandleDir } from './FloorBlockNode'
 import FloorChairNode, {
@@ -2675,33 +2676,42 @@ export default function FloorPlanScreen({
    * petugas yang sedang memegang tablet, dan jumlah orang mengikuti sisa
    * undangan tamu tersebut.
    */
+  const tapGuard = useTapGuard()
+
   const onQuickCheckIn = useCallback(
     async (guestId: string, people: number) => {
       const guest = guestById.get(guestId)
       if (!guest) return { ok: false, message: 'Tamu tidak ditemukan.' }
       const arrived = stats.arrivedByGuest.get(guestId) ?? 0
       const remaining = Math.max(1, guest.peopleInvited - arrived)
-      const res = await checkIn(
-        { guests, arrivals },
-        guestId,
-        arrived > 0 ? remaining : Math.max(1, Math.min(people, guest.peopleInvited)),
+      // Satu ketukan "Hadir" di Denah = satu catatan kedatangan, sekalipun
+      // tombol tersentuh dua kali saat tablet dipegang sambil berdiri.
+      const res = await tapGuard.once(`checkin:${guestId}`, () =>
+        checkIn(
+          { guests, arrivals },
+          guestId,
+          arrived > 0 ? remaining : Math.max(1, Math.min(people, guest.peopleInvited)),
+        ),
       )
-      return { ok: res.ok, message: res.message }
+      return res ? { ok: res.ok, message: res.message } : { ok: false, message: '' }
     },
-    [guestById, guests, arrivals, stats.arrivedByGuest],
+    [guestById, guests, arrivals, stats.arrivedByGuest, tapGuard],
   )
 
   /** Ubah status duduk tamu pada kursi terpilih, sekalian mengaktifkan pelacakan. */
   const onSetSeated = useCallback(
     (chairId: string, state: 'duduk' | 'sedang_pergi' | 'untracked') => {
-      if (state !== 'untracked' && !seatedTrackingEnabled && eventId) {
-        void setSeatedTracking({ eventId, tenantId: '' }, true)
-      }
-      void markChairSeated(chairId, state).then((res) => {
+      // Ketukan ganda pada segmen status yang sama diabaikan selama tulisan
+      // pertama berjalan; staf tetap melihat perubahan seketika.
+      void tapGuard.once(`seat:${chairId}:all`, async () => {
+        if (state !== 'untracked' && !seatedTrackingEnabled && eventId) {
+          void setSeatedTracking({ eventId, tenantId: '' }, true)
+        }
+        const res = await markChairSeated(chairId, state)
         if (!res.ok) flashCanvasFeedback(res.message)
       })
     },
-    [seatedTrackingEnabled, eventId, flashCanvasFeedback],
+    [seatedTrackingEnabled, eventId, flashCanvasFeedback, tapGuard],
   )
 
   // Referensi handler terbaru agar callback node stabil untuk React.memo saat drag 60fps.
@@ -2965,7 +2975,7 @@ export default function FloorPlanScreen({
         onPointerUp={handleCanvasPointerUp}
         onPointerCancel={handleCanvasPointerUp}
         style={{ ...printVars, backgroundColor: 'var(--floor-viewport-bg)' }}
-        className={`floor-viewport relative min-h-0 flex-1 select-none overflow-hidden rounded-2xl border border-ink/20 shadow-inner [touch-action:none] ${
+        className={`floor-viewport relative min-h-0 flex-1 select-none overflow-hidden rounded-2xl border border-ink/20 shadow-inner [overscroll-behavior:contain] [touch-action:none] ${
           spaceDown || pantauMode || pointerTool === 'pan'
             ? 'cursor-grab active:cursor-grabbing'
             : canvasLocked

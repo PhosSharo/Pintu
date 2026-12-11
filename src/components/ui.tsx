@@ -586,10 +586,51 @@ export function LoadingBlock({ rows = 3, label = 'Memuat data acara' }: { rows?:
       {Array.from({ length: rows }, (_, i) => (
         <div
           key={i}
-          className="h-16 animate-pulse rounded-xl border border-line bg-subtle/70"
+          className="skeleton h-16 rounded-xl border border-line"
           style={{ animationDelay: `${i * 60}ms` }}
         />
       ))}
+    </div>
+  )
+}
+
+/**
+ * Kerangka daftar yang menyerupai baris aslinya (tinggi, padding, dan ritme
+ * sama) sehingga daftar tidak "melompat" saat data tiba. Hanya dipakai untuk
+ * pemuatan pertama; penyegaran di latar belakang tetap menampilkan data lama.
+ */
+export function ListSkeleton({
+  rows = 6,
+  rowHeight = 64,
+  label = 'Memuat data acara',
+}: {
+  rows?: number
+  /** Tinggi tiap baris dalam px — samakan dengan baris asli agar nol pergeseran. */
+  rowHeight?: number
+  label?: string
+}) {
+  return (
+    <div className="space-y-1.5" role="status" aria-label={label} aria-busy="true">
+      {Array.from({ length: rows }, (_, i) => (
+        <div
+          key={i}
+          className="skeleton rounded-xl border border-line"
+          style={{ height: rowHeight, animationDelay: `${i * 55}ms` }}
+        />
+      ))}
+    </div>
+  )
+}
+
+/**
+ * Kerangka kanvas Denah: kotak besar berbingkai yang meniru bingkai kanvas,
+ * supaya area kerja tidak pernah menyusut lalu meluas setelah data tiba.
+ */
+export function CanvasSkeleton({ label = 'Memuat denah' }: { label?: string }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2" role="status" aria-label={label} aria-busy="true">
+      <div className="skeleton h-11 shrink-0 rounded-xl border border-line" />
+      <div className="skeleton min-h-0 flex-1 rounded-2xl border border-line" />
     </div>
   )
 }

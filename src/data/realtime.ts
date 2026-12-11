@@ -12,7 +12,7 @@
 import { useEffect, useRef } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import { getSupabase } from '../lib/supabase'
-import { reportChannelStatus } from '../lib/connection'
+import { reportChannelStatus, setRealtimeActive } from '../lib/connection'
 import { applyRealtimeChange, type RealtimeChange } from './realtime-patch'
 
 export const eventQueryKey = (eventId: string) => ['event', eventId, 'snapshot'] as const
@@ -154,9 +154,11 @@ export function useEventRealtime(
       onRow('events'),
     )
 
+    setRealtimeActive(true)
     channel.subscribe((status: string) => reportChannelStatus(status))
 
     return () => {
+      setRealtimeActive(false)
       reportChannelStatus('CLOSED')
       void supabase.removeChannel(channel)
     }

@@ -61,6 +61,7 @@ import {
 import { markChairSeated, releaseChairSeat } from '../../data/actions'
 import { getChairSlots } from '../../data/geometry'
 import { formatTime, fullName, matchesQuery } from '../../lib/guests'
+import { useTapGuard } from '../../lib/useTapGuard'
 import { GuestPills, SelectDropdown, StatusPill } from '../../components/ui'
 
 export type AlignAction =
@@ -301,12 +302,21 @@ export default function SelectionToolbar({
     setTimeout(() => setInlineNotice((cur) => (cur === msg ? null : cur)), 2500)
   }
 
+  const tapGuard = useTapGuard()
+
+  /**
+   * Angkat segmen status duduk pada kursi. Key mencakup dudukan sehingga
+   * pengaturan sofa per-dudukan tetap bisa berjalan berurutan, sementara
+   * ketukan ganda pada segmen yang sama diabaikan.
+   */
   const updateSeatedWithAutoEnable = async (chairId: string, nextState: SeatedState, slotIndex?: number) => {
-    if (nextState !== 'untracked' && !seatedTrackingEnabled && onEnableSeatedTracking) {
-      void onEnableSeatedTracking()
-    }
-    const res = await markChairSeated(chairId, nextState, slotIndex)
-    if (!res.ok) flashNotice(res.message)
+    await tapGuard.once(`seat:${chairId}:${slotIndex ?? 'all'}`, async () => {
+      if (nextState !== 'untracked' && !seatedTrackingEnabled && onEnableSeatedTracking) {
+        void onEnableSeatedTracking()
+      }
+      const res = await markChairSeated(chairId, nextState, slotIndex)
+      if (!res.ok) flashNotice(res.message)
+    })
   }
 
   const chairArrived = selectedChairGuest ? (arrivedByGuest.get(selectedChairGuest.id) ?? 0) : 0

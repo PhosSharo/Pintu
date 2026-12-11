@@ -59,6 +59,7 @@ import {
   DEFAULT_CHAIR_SIZE,
 } from '../data/geometry'
 import { countGuestSeatsOnTable, seatsShortOf } from '../data/seating'
+import { useTapGuard } from '../lib/useTapGuard'
 import { computeTableLoads, fullName, matchesQuery } from '../lib/guests'
 import {
   EmptyState,
@@ -179,16 +180,26 @@ export default function Tables({
     return map
   }, [guests])
 
-  /** Ubah status duduk seluruh kursi milik satu tamu (satu ketukan, 0ms). */
-  const setGuestSeated = async (guestId: string, next: SeatedState) => {
-    const res = await setGuestSeatedState(guestId, next)
-    if (!res.ok) flashNotice(res.message)
+  const tapGuard = useTapGuard()
+
+  /**
+   * Ubah status duduk seluruh kursi milik satu tamu (satu ketukan, 0ms).
+   * Ketukan ganda pada pil status yang sama diabaikan selama tulisan pertama
+   * masih berjalan; status baru langsung terasa karena tambalan optimistis.
+   */
+  const setGuestSeated = (guestId: string, next: SeatedState) => {
+    tapGuard.run(`seated:${guestId}`, async () => {
+      const res = await setGuestSeatedState(guestId, next)
+      if (!res.ok) flashNotice(res.message)
+    })
   }
 
-  const quickCheckIn = async (g: Guest) => {
-    const remaining = Math.max(1, g.peopleInvited - (arrivedByGuest.get(g.id) ?? 0))
-    const res = await checkIn({ guests, arrivals }, g.id, remaining)
-    flashNotice(res.message)
+  const quickCheckIn = (g: Guest) => {
+    tapGuard.run(`checkin:${g.id}`, async () => {
+      const remaining = Math.max(1, g.peopleInvited - (arrivedByGuest.get(g.id) ?? 0))
+      const res = await checkIn({ guests, arrivals }, g.id, remaining)
+      flashNotice(res.message)
+    })
   }
 
   useEffect(() => {
@@ -1490,7 +1501,7 @@ export default function Tables({
                                   size="sm"
                                   state={seatedByGuest.get(g.id) ?? 'untracked'}
                                   disabled={g.attendanceStatus === 'tidak_hadir'}
-                                  onChange={(next) => void setGuestSeated(g.id, next)}
+                                  onChange={(next) => setGuestSeated(g.id, next)}
                                 />
                                 <button
                                   type="button"
@@ -1693,13 +1704,13 @@ export default function Tables({
                                   <SeatedToggle
                                     size="sm"
                                     state={seatedByGuest.get(g.id) ?? 'untracked'}
-                                    onChange={(next) => void setGuestSeated(g.id, next)}
+                                    onChange={(next) => setGuestSeated(g.id, next)}
                                   />
                                 ) : (
                                   canCheckIn && (
                                     <button
                                       type="button"
-                                      onClick={() => void quickCheckIn(g)}
+                                      onClick={() => quickCheckIn(g)}
                                       className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-primary-bg px-2.5 text-[11px] font-extrabold text-primary-text transition-colors hover:brightness-95"
                                     >
                                       <UserCheck size={13} aria-hidden /> Tandai Hadir

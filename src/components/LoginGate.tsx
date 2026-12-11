@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react'
 import { ArrowLeft, Check, ClipboardCheck, Compass, MapPin, WifiOff } from 'lucide-react'
 import { useEventSnapshot, useStaff, useStaffCounts } from '../data/hooks'
 import { usePairedDevice } from '../data/device'
@@ -7,13 +7,17 @@ import { loginStaffWithPin } from '../lib/staffAuth'
 import { isAdminPinSet } from '../lib/adminPin'
 import { takePairNotice } from '../lib/pairing'
 import { useConnection } from '../lib/connection'
-import AdminScreen from '../screens/AdminScreen'
-import ConsoleScreen from '../screens/ConsoleScreen'
 import OnboardingFlow from './OnboardingFlow'
 import PinPad from './PinPad'
 import { AdminPinModal } from './AdminPinModal'
 import { LoadingBlock, useToast } from './ui'
 import { RingsIcon } from '../icons'
+
+// Konsol Developer dan Panel Admin adalah alat pengelolaan, bukan layar
+// operasional. Keduanya diunduh hanya bila rute itu yang dibuka, supaya tablet
+// di pintu tidak pernah menunggu bundel panel pengaturan.
+const AdminScreen = lazy(() => import('../screens/AdminScreen'))
+const ConsoleScreen = lazy(() => import('../screens/ConsoleScreen'))
 
 /**
  * Gerbang masuk aplikasi.
@@ -47,18 +51,26 @@ export default function LoginGate({ children }: { children: ReactNode }) {
     if (shouldRedirectAdmin) location.hash = '/admin'
   }, [shouldRedirectAdmin])
 
-  if (route === 'console') return <ConsoleScreen />
-  if (!ready || shouldRedirectAdmin) {
+  if (route === 'console') {
     return (
-      <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
-        <LoadingBlock label={shouldRedirectAdmin ? 'Menyiapkan Panel Admin…' : 'Memeriksa sesi…'} />
-      </main>
+      <Suspense fallback={<GateLoading label="Menyiapkan Konsol…" />}>
+        <ConsoleScreen />
+      </Suspense>
     )
+  }
+  if (!ready || shouldRedirectAdmin) {
+    return <GateLoading label={shouldRedirectAdmin ? 'Menyiapkan Panel Admin…' : 'Memeriksa sesi…'} />
   }
 
   if (route === 'aktivasi' || route === 'onboarding') return <OnboardingFlow />
 
-  if (adminRoute) return <AdminScreen />
+  if (adminRoute) {
+    return (
+      <Suspense fallback={<GateLoading label="Menyiapkan Panel Admin…" />}>
+        <AdminScreen />
+      </Suspense>
+    )
+  }
 
   // Sesi admin boleh membuka layar petugas pada tablet yang sama: satu tablet
   // dipakai bergantian untuk konfigurasi dan operasional lantai. Kontrol admin
@@ -70,6 +82,15 @@ export default function LoginGate({ children }: { children: ReactNode }) {
   if (pairNotice) return <PairSuccessScreen eventName={paired.eventName} onContinue={() => setPairNotice(null)} />
 
   return <StaffPinEntry eventId={paired.eventId} eventName={paired.eventName} />
+}
+
+/** Layar tunggu gerbang: latar tema, tanpa kedipan putih dan tanpa teks besar. */
+function GateLoading({ label }: { label: string }) {
+  return (
+    <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
+      <LoadingBlock label={label} />
+    </main>
+  )
 }
 
 /** Layar sekali tampil setelah tablet berhasil dipasangkan. */

@@ -224,6 +224,11 @@
     -webkit-backdrop-filter: blur(18px) saturate(160%);
     backdrop-filter: blur(18px) saturate(160%);
   }
+  /* Kerangka muat: denyut lembut pada warna panel, bukan putih menyala. */
+  .skeleton {
+    background-color: color-mix(in srgb, var(--bg-subtle) 78%, transparent);
+    animation: skeleton-pulse 1.5s var(--ease-in-out) infinite;
+  }
   /* Target sentuh minimum 44x44 tanpa mengubah tata letak visual. */
   .tap {
     position: relative;
@@ -251,6 +256,21 @@
 .animate-pop { animation: pop-in 180ms var(--ease-out); }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 .animate-fade { animation: fade-in 140ms var(--ease-out); }
+
+/* Kerangka muat: denyut halus pada tint panel. Hanya opacity yang beranimasi
+   supaya tetap murah di tablet, dan tidak pernah berkedip putus-putus. */
+@keyframes skeleton-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+/* Perpindahan layar: pudar singkat + naik 4px. Cukup untuk menyatakan "ini
+   layar baru" tanpa menunda sentuhan berikutnya. */
+@keyframes screen-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+.screen-in { animation: screen-in 160ms var(--ease-out); }
 
 /* Sapaan di panel Pintu: naik pelan dari bawah setelah tamu dicatat hadir, lalu
    hilang begitu staf mengetuk atau mulai mengetik. Hanya opacity + transform yang
@@ -311,6 +331,8 @@
 @media (prefers-reduced-motion: reduce) {
   .animate-pop, .drawer-panel, .sheet-panel { animation-name: fade-in; }
   .greet-panel, .greet-panel--leaving { animation-name: fade-in; }
+  .screen-in { animation-name: fade-in; }
+  .skeleton { animation: none; }
   .toast { transform: none; }
   .btn:active, .sheet-panel { transform: none; }
 }

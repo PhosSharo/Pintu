@@ -33,6 +33,7 @@ import {
   type SeatedState,
 } from '../data/repository'
 import { setGuestSeatedState } from '../data/actions'
+import { useTapGuard } from '../lib/useTapGuard'
 import { getChairSlots } from '../data/geometry'
 import { useCan } from '../lib/permissions'
 import { useEventSnapshot } from '../data/hooks'
@@ -173,9 +174,12 @@ export default function Guests({
     return 'untracked'
   }
 
+  const tapGuard = useTapGuard()
+
   // Satu permintaan untuk seluruh rombongan, tampilan berubah pada frame yang sama.
-  const setAllGuestChairsSeated = async (g: Guest, next: SeatedState) => {
-    await setGuestSeatedState(g.id, next)
+  // Ketukan ganda pada status yang sama diabaikan selama tulisan pertama berjalan.
+  const setAllGuestChairsSeated = (g: Guest, next: SeatedState) => {
+    tapGuard.run(`seated:${g.id}`, () => setGuestSeatedState(g.id, next))
   }
 
   const list = useMemo(
@@ -570,8 +574,11 @@ export default function Guests({
                             onClick={async () => {
                               setConfirmAction(null)
                               if (activeConfirm === 'hadir') {
-                                const res = await checkIn({ guests, arrivals }, g.id, remainingToArrive)
-                                flashNotice(res.message)
+                                // Satu ketukan konfirmasi = satu catatan kedatangan.
+                                await tapGuard.once(`checkin:${g.id}`, async () => {
+                                  const res = await checkIn({ guests, arrivals }, g.id, remainingToArrive)
+                                  flashNotice(res.message)
+                                })
                               } else if (activeConfirm === 'tidak_hadir') {
                                 const res = await setGuestAttendance(g.id, 'tidak_hadir')
                                 flashNotice(res.message)

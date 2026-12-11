@@ -10,7 +10,7 @@
  * - Umpan balik koneksi memakai toast tenang, bukan spanduk yang menggeser tata
  *   letak setiap kali sinyal tenda goyang.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AlertTriangle, LogOut, Minimize2, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEvent, useEventSnapshot, useRundownItems, useStaff, useStaffCounts } from './data/repository'
@@ -23,7 +23,7 @@ import { useConnection } from './lib/connection'
 import { formatDateShort } from './lib/format'
 import MobileBlocker from './components/MobileBlocker'
 import { AdminPinModal } from './components/AdminPinModal'
-import { LoadingBlock, useFullScreen, useToast } from './components/ui'
+import { CanvasSkeleton, ListSkeleton, useFullScreen, useToast } from './components/ui'
 import { useEventRealtime } from './data/realtime'
 import { endSupportMode, useSupportSession } from './lib/console'
 import { usePairedDevice } from './data/device'
@@ -46,9 +46,14 @@ import Checkin from './screens/Checkin'
 import Guests from './screens/Guests'
 import Tables from './screens/Tables'
 import RundownScreen from './screens/RundownScreen'
-import FloorPlanScreen, { type SeatFocusRequest } from './features/floorplan/FloorPlanScreen'
+// Denah adalah layar terberat (kanvas, geometri, dan alat tata letak). Ia hanya
+// diunduh saat tab Denah benar-benar dibuka, sehingga pintu registrasi dan
+// pemindaian QR di awal acara tidak menunggu bundel kanvas.
+import type { SeatFocusRequest } from './features/floorplan/FloorPlanScreen'
 import OverviewScreen from './features/overview/OverviewScreen'
 import type { FloorBlock, Guest } from './data/repository'
+
+const FloorPlanScreen = lazy(() => import('./features/floorplan/FloorPlanScreen'))
 
 export type { Tab }
 
@@ -276,42 +281,69 @@ function AppShell() {
           }`}
         >
           {isLoading ? (
-            <div className="mx-auto w-full max-w-3xl space-y-3 p-2">
-              <LoadingBlock rows={5} />
+            // Kerangka mengikuti layar yang akan dibuka: daftar tetap setinggi
+            // daftar, kanvas tetap setinggi kanvas. Tidak ada lompatan tata letak
+            // saat data tiba, dan tidak ada teks "Memuat…" yang berkedip.
+            <div className="flex min-h-0 flex-1 flex-col p-1">
+              {activeTab === 'denah' ? (
+                <CanvasSkeleton />
+              ) : activeTab === 'meja' || activeTab === 'ringkasan' ? (
+                <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-2">
+                  <ListSkeleton rows={7} rowHeight={72} />
+                  <ListSkeleton rows={7} rowHeight={72} />
+                </div>
+              ) : (
+                <ListSkeleton rows={8} rowHeight={activeTab === 'pintu' ? 64 : 68} />
+              )}
             </div>
           ) : (
-            <>
-          {activeTab === 'pintu' && (
-            <Checkin
-              onNavigate={go}
-              areaFilterRequest={areaFilterRequest}
-              onClearAreaFilter={() => setAreaFilterRequest(null)}
-            />
-          )}
-          {activeTab === 'tamu' && (
-            <Guests
-              areaFilterRequest={areaFilterRequest}
-              onClearAreaFilter={() => setAreaFilterRequest(null)}
-              onJumpToSeat={canDo(role, 'manage_seating') ? handleJumpToSeat : undefined}
-            />
-          )}
-          {activeTab === 'meja' && canDo(role, 'view_meja') && (
-            <Tables focusRequest={tableFocus} onFocusHandled={clearTableFocus} />
-          )}
-          {activeTab === 'denah' && canDo(role, 'view_denah') && (
-            <FloorPlanScreen
-              seatFocusRequest={seatFocusRequest}
-              onSeatFocusHandled={() => setSeatFocusRequest(null)}
-            />
-          )}
-          {activeTab === 'rundown' && <RundownScreen />}
-          {activeTab === 'ringkasan' && (
-            <OverviewScreen
-              onOpenAreaGuests={handleOpenAreaGuests}
-              onJumpToBlock={canDo(role, 'view_denah') ? handleJumpToBlock : undefined}
-            />
-          )}
-            </>
+            // `key` mengganti simpul layar saat tab berubah sehingga animasi pudar
+            // masuk berjalan sekali per perpindahan — layar berikutnya langsung
+            // dapat disentuh, tidak ada penundaan.
+            <div key={activeTab} className="screen-in flex min-h-0 flex-1 flex-col">
+              <Suspense
+                fallback={
+                  activeTab === 'denah' ? (
+                    <CanvasSkeleton />
+                  ) : (
+                    <div className="p-1">
+                      <ListSkeleton rows={7} rowHeight={68} />
+                    </div>
+                  )
+                }
+              >
+                {activeTab === 'pintu' && (
+                  <Checkin
+                    onNavigate={go}
+                    areaFilterRequest={areaFilterRequest}
+                    onClearAreaFilter={() => setAreaFilterRequest(null)}
+                  />
+                )}
+                {activeTab === 'tamu' && (
+                  <Guests
+                    areaFilterRequest={areaFilterRequest}
+                    onClearAreaFilter={() => setAreaFilterRequest(null)}
+                    onJumpToSeat={canDo(role, 'manage_seating') ? handleJumpToSeat : undefined}
+                  />
+                )}
+                {activeTab === 'meja' && canDo(role, 'view_meja') && (
+                  <Tables focusRequest={tableFocus} onFocusHandled={clearTableFocus} />
+                )}
+                {activeTab === 'denah' && canDo(role, 'view_denah') && (
+                  <FloorPlanScreen
+                    seatFocusRequest={seatFocusRequest}
+                    onSeatFocusHandled={() => setSeatFocusRequest(null)}
+                  />
+                )}
+                {activeTab === 'rundown' && <RundownScreen />}
+                {activeTab === 'ringkasan' && (
+                  <OverviewScreen
+                    onOpenAreaGuests={handleOpenAreaGuests}
+                    onJumpToBlock={canDo(role, 'view_denah') ? handleJumpToBlock : undefined}
+                  />
+                )}
+              </Suspense>
+            </div>
           )}
         </div>
       )}

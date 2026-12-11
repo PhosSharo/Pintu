@@ -47,6 +47,7 @@ import {
   type SeatTable,
 } from '../data/repository'
 import { createWalkIn, seatGuestAtLooseChairs, seatGuestAtTable, seatGuestOnChair } from '../data/actions'
+import { useTapGuard } from '../lib/useTapGuard'
 import { getChairFreeSlotCount } from '../data/geometry'
 import { useCan } from '../lib/permissions'
 import { computeStats, computeTableLoads, fullName, greetingAddress, matchesQuery } from '../lib/guests'
@@ -313,13 +314,11 @@ export default function Checkin({
 
   useEffect(() => clearGreetingTimer, [clearGreetingTimer])
 
-  const doCheckIn = useCallback(
-    async (guest: Guest, people: number, add = false) => {
-      if (people < 1) return { ok: false as const }
-      if (isStale) {
-        flashInline('Tidak ada koneksi. Sambungkan tablet sebelum mencatat kehadiran.')
-        return { ok: false as const }
-      }
+  const tapGuard = useTapGuard()
+
+  /** Tulis kedatangan ke server dan tampilkan hasilnya. Tanpa penjaga ketukan. */
+  const commitCheckIn = useCallback(
+    async (guest: Guest, people: number, add: boolean) => {
       const guestLabel = fullName(guest)
       const res = await checkIn({ guests, arrivals }, guest.id, people, add)
       if (!res.ok) {
@@ -352,7 +351,23 @@ export default function Checkin({
       readyForNext()
       return { ok: true as const }
     },
-    [arrivals, guests, isStale, readyForNext, showGreeting],
+    [arrivals, guests, flashInline, readyForNext, showGreeting],
+  )
+
+  const doCheckIn = useCallback(
+    async (guest: Guest, people: number, add = false) => {
+      if (people < 1) return { ok: false as const }
+      if (isStale) {
+        flashInline('Tidak ada koneksi. Sambungkan tablet sebelum mencatat kehadiran.')
+        return { ok: false as const }
+      }
+      // Dua ketukan cepat pada "Tandai hadir" — atau satu pindai yang terbaca
+      // dua kali — hanya boleh menghasilkan satu catatan kedatangan. Tampilan
+      // tetap berubah seketika karena `checkIn` menambal potret lebih dulu.
+      const done = await tapGuard.once(`checkin:${guest.id}`, () => commitCheckIn(guest, people, add))
+      return done ?? { ok: false as const }
+    },
+    [commitCheckIn, isStale, tapGuard],
   )
 
   const doUndoLast = async () => {

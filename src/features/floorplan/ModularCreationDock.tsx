@@ -106,7 +106,7 @@ export function DockPopover({
               width: pos.width,
               zIndex: 90,
               maxHeight: pos.maxHeight,
-              ...(pos.above ? { bottom: `calc(100vh - ${Math.round(pos.top)}px)` } : { top: pos.top }),
+              ...(pos.above ? { bottom: `calc(100dvh - ${Math.round(pos.top)}px)` } : { top: pos.top }),
             }
           : { left: -9999, top: -9999, width }
       }

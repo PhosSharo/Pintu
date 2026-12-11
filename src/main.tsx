@@ -15,6 +15,8 @@ import { startSessionListener } from './lib/session'
 import { startConsoleSessionListener, syncSupportSession } from './lib/console'
 import { isSupabaseConfigured } from './lib/supabase'
 import SetupNotice from './components/SetupNotice'
+import { ErrorBoundary } from './components/ErrorBoundary'
+import ConnectionPill from './components/ConnectionPill'
 
 registerSW({ immediate: true })
 
@@ -92,19 +94,24 @@ async function bootstrap() {
 
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <QueryClientProvider client={queryClient}>
-        <ToastProvider>
-          <FullScreenProvider>
-            {isSupabaseConfigured ? (
-              <LoginGate>
-                <App />
-              </LoginGate>
-            ) : (
-              <SetupNotice />
-            )}
-          </FullScreenProvider>
-        </ToastProvider>
-      </QueryClientProvider>
+      <ErrorBoundary>
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <FullScreenProvider>
+              {isSupabaseConfigured ? (
+                <LoginGate>
+                  <App />
+                </LoginGate>
+              ) : (
+                <SetupNotice />
+              )}
+              {/* Penanda koneksi hidup di luar layar mana pun: tidak pernah
+                  ikut ter-unmount saat berpindah tab, dan tidak menggeser tata letak. */}
+              {isSupabaseConfigured && <ConnectionPill />}
+            </FullScreenProvider>
+          </ToastProvider>
+        </QueryClientProvider>
+      </ErrorBoundary>
     </StrictMode>,
   )
 }
