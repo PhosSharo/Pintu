@@ -3075,8 +3075,8 @@ export default function FloorPlanScreen({
           <div
             onPointerDown={(e) => e.stopPropagation()}
             onWheel={(e) => e.stopPropagation()}
-            style={{ height: 'min(28rem, calc(100% - 4.5rem))' }}
-            className="no-print absolute left-3 top-16 z-30 w-[19rem] overflow-hidden rounded-2xl border border-line bg-surface/96 shadow-soft backdrop-blur-sm"
+            style={{ height: 'min(28rem, calc(100% - 5.75rem))' }}
+            className="no-print absolute left-3 top-20 z-30 w-[19rem] overflow-hidden rounded-2xl border border-line bg-surface/96 shadow-soft backdrop-blur-sm"
           >
             <UnassignedGuestDrawer
               open

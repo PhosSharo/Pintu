@@ -426,7 +426,13 @@ export default function FloorTopBar({
       )}
 
       {legendOpen && (
-        <div className="animate-pop flex w-full flex-col gap-1 rounded-2xl border border-line bg-surface/95 p-2.5 text-[11px] font-semibold text-ink shadow-soft backdrop-blur-sm">
+        <div
+          className={`animate-pop flex flex-col gap-1 rounded-2xl border border-line bg-surface/95 p-2.5 text-[11px] font-semibold text-ink shadow-soft backdrop-blur-sm ${
+            pantauMode && guestPanelOpen
+              ? 'pointer-events-auto absolute left-[calc(19rem+0.5rem)] top-[4.25rem] z-50 w-[min(17rem,calc(100vw-1.5rem-19rem-1rem))]'
+              : 'w-full'
+          }`}
+        >
           <span className="inline-flex items-center gap-1.5">
             <span className="h-3 w-3 shrink-0 rounded-sm border border-[#6A6158] bg-surface" /> Kosong
           </span>
