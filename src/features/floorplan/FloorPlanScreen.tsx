@@ -3,6 +3,7 @@ import {
   Armchair,
   ChevronRight,
   Clock as ClockIcon,
+  Info,
   Lock,
   Maximize2,
   Minimize2,
@@ -293,6 +294,7 @@ export default function FloorPlanScreen({
   const [searchQuery, setSearchQuery] = useState('')
   /** Panel Tamu (Pantau Acara) kini menempel non-blokir di sudut kiri atas. */
   const [guestPanelOpen, setGuestPanelOpen] = useState(true)
+  const [seatLegendOpen, setSeatLegendOpen] = useState(false)
   /** Putar Bebas: memunculkan gagang rotasi sudut bebas pada objek terpilih. */
   const [freeRotateEnabled, setFreeRotateEnabled] = useState(false)
   const [draggingGuest, setDraggingGuest] = useState<(DraggingGuestState & { fromChairId?: string }) | null>(null)
@@ -3192,7 +3194,59 @@ export default function FloorPlanScreen({
           canRedo={historyCounts.redo > 0}
         />
 
-        {/* KLASTER ZOOM — sudut kanan atas (legenda ada di batang Lantai/Alat). */}
+        {/* Legenda warna kursi — bilah mengambang kiri bawah (di atas dok pembuat). */}
+        {!isEmptyDenah && (
+          <div
+            data-floor-overlay
+            onPointerDown={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+            className="no-print pointer-events-none absolute bottom-[4.25rem] left-3 z-30 flex max-w-[min(100vw-1.5rem,20rem)] flex-col items-start gap-1.5"
+          >
+            {seatLegendOpen && (
+              <div className="pointer-events-auto animate-pop flex w-full flex-col gap-1 rounded-2xl border border-line bg-surface/95 p-2.5 text-[11px] font-semibold text-ink shadow-soft backdrop-blur-sm">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-3 w-3 shrink-0 rounded-sm border border-[#6A6158] bg-surface" /> Kosong
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-3 w-3 shrink-0 rounded-sm border border-[#6A6158] bg-[#DDD4C8]" /> Terisi, belum hadir
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-bold text-warn-text">
+                  <span className="relative h-3 w-3 shrink-0 rounded-sm border-2 border-primary-text bg-primary-bg">
+                    <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-[#D97706]" />
+                  </span>
+                  Hadir, belum duduk
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-bold text-primary-text">
+                  <span className="h-3 w-3 shrink-0 rounded-sm bg-primary-text" /> Sudah duduk
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-3 w-3 shrink-0 rounded-sm border-2 border-dashed border-primary-text bg-surface" /> Sedang pergi
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-bold text-absent-text">
+                  <span className="h-3 w-3 shrink-0 rounded-sm bg-absent-solid" /> Tidak hadir
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-3 w-3 shrink-0 rounded-sm border border-vip-text bg-vip-bg" /> VIP
+                </span>
+              </div>
+            )}
+            <button
+              type="button"
+              aria-expanded={seatLegendOpen}
+              aria-pressed={seatLegendOpen}
+              onClick={() => setSeatLegendOpen((v) => !v)}
+              title="Legenda warna kursi"
+              className={`pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-xl border border-line bg-surface/95 px-2.5 text-[11px] font-bold text-ink shadow-soft backdrop-blur-sm transition-colors ${
+                seatLegendOpen ? 'text-primary-text' : 'hover:bg-subtle'
+              }`}
+            >
+              <Info size={14} className="text-primary-text" aria-hidden />
+              Legenda
+            </button>
+          </div>
+        )}
+
+        {/* KLASTER ZOOM — sudut kanan atas. */}
         {!isEmptyDenah && (
           <div
             data-zoom-cluster

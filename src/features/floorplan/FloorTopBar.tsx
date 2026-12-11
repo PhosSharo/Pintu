@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Check,
   ChevronDown,
-  Info,
   Layers,
   Lock,
   Pencil,
@@ -71,14 +70,12 @@ export default function FloorTopBar({
   const [roomNameDraft, setRoomNameDraft] = useState('')
   const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null)
   const [newRoomName, setNewRoomName] = useState('')
-  const [legendOpen, setLegendOpen] = useState(false)
   const canPrint = useCan('print_denah')
 
   const closeMenu = () => setOpenMenu(null)
 
   const handlePrint = () => {
     closeMenu()
-    setLegendOpen(false)
     onPrint()
   }
 
@@ -196,20 +193,6 @@ export default function FloorTopBar({
         </>
       )}
 
-      <span className="h-6 w-px bg-line" aria-hidden />
-
-      <button
-        type="button"
-        aria-pressed={legendOpen}
-        onClick={() => setLegendOpen((v) => !v)}
-        title="Legenda warna kursi"
-        aria-label="Legenda warna kursi"
-        className={`inline-flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
-          legendOpen ? 'bg-primary-solid text-white' : 'text-ink hover:bg-subtle'
-        }`}
-      >
-        <Info size={16} aria-hidden />
-      </button>
     </div>
 
       {/* ---------- DROPDOWN: LANTAI ---------- */}
@@ -425,40 +408,6 @@ export default function FloorTopBar({
         </DockPopover>
       )}
 
-      {legendOpen && (
-        <div
-          className={`animate-pop flex flex-col gap-1 rounded-2xl border border-line bg-surface/95 p-2.5 text-[11px] font-semibold text-ink shadow-soft backdrop-blur-sm ${
-            pantauMode && guestPanelOpen
-              ? 'pointer-events-auto absolute left-[calc(19rem+0.5rem)] top-[4.25rem] z-50 w-[min(17rem,calc(100vw-1.5rem-19rem-1rem))]'
-              : 'w-full'
-          }`}
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-3 shrink-0 rounded-sm border border-[#6A6158] bg-surface" /> Kosong
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-3 shrink-0 rounded-sm border border-[#6A6158] bg-[#DDD4C8]" /> Terisi, belum hadir
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-bold text-warn-text">
-            <span className="relative h-3 w-3 shrink-0 rounded-sm border-2 border-primary-text bg-primary-bg">
-              <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-[#D97706]" />
-            </span>
-            Hadir, belum duduk
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-bold text-primary-text">
-            <span className="h-3 w-3 shrink-0 rounded-sm bg-primary-text" /> Sudah duduk
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-3 shrink-0 rounded-sm border-2 border-dashed border-primary-text bg-surface" /> Sedang pergi
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-bold text-absent-text">
-            <span className="h-3 w-3 shrink-0 rounded-sm bg-absent-solid" /> Tidak hadir
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-3 shrink-0 rounded-sm border border-vip-text bg-vip-bg" /> VIP
-          </span>
-        </div>
-      )}
     </div>
   )
 }

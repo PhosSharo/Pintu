@@ -346,7 +346,9 @@ export default function SelectionToolbar({
       }
     >
       {/* Header tetap */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2">
+      <div
+        className={`flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 pb-2 ${pantauMode ? 'pt-4' : 'pt-3'}`}
+      >
         <div className="min-w-0 flex-1">
           <p className="truncate text-[10px] font-bold uppercase tracking-wide text-mute">{headerSub}</p>
           {multiCount <= 1 && selectedTable && !pantauMode ? (
@@ -1122,9 +1124,7 @@ export default function SelectionToolbar({
                 )}
 
                 <div className="space-y-1.5">
-                  <span className="block text-[11px] font-bold text-mute">
-                    Daftar Kursi (ketuk pilih · seret pindah 1 kursi)
-                  </span>
+                  <span className="block text-[11px] font-bold text-mute">Daftar Kursi</span>
                   {/* Tinggi dibatasi ±5 kursi agar inspektur tetap ringkas; sisanya digulir. */}
                   <div className="max-h-[19rem] space-y-1.5 overflow-y-auto pr-0.5 [overscroll-behavior:contain]">
                   {selectedTableChairs.map((ch, idx) => {
@@ -1191,7 +1191,7 @@ export default function SelectionToolbar({
                     return (
                       <div
                         key={ch.id}
-                        className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-xs transition-colors ${
+                        className={`rounded-xl border px-2.5 py-2 text-xs transition-colors ${
                           isAbs
                             ? 'border-absent-text/45 bg-absent-bg/35'
                             : arrivedNotSeated
@@ -1201,110 +1201,117 @@ export default function SelectionToolbar({
                                 : 'border-dashed border-line bg-surface hover:border-primary-solid'
                         }`}
                       >
-                        {g && onStartSeatDrag && (
-                          <span
-                            onPointerDown={(e) => {
-                              e.stopPropagation()
-                              onStartSeatDrag(g, ch.id, e.clientX, e.clientY)
-                            }}
-                            title="Seret untuk memindahkan kursi ini"
-                            className="flex h-6 w-4 shrink-0 cursor-grab items-center justify-center text-mute hover:text-ink [touch-action:none]"
-                          >
-                            <GripVertical size={14} />
-                          </span>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => onSelectChair(ch.id)}
-                          className="min-w-0 flex-1 text-left"
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <span className="rounded bg-subtle px-1.5 py-0.2 text-[10px] font-extrabold tabular-nums text-mute">
-                              #{idx + 1}
-                            </span>
-                            <p className={`truncate font-bold ${g ? 'text-ink' : 'text-mute'}`}>
-                              {g
-                                ? `${fullName(g)}${gIdx > 0 ? ` (${gIdx}/${gValidChairs.length})` : ''}`
-                                : 'Kursi Kosong — Ketuk untuk isi'}
-                            </p>
-                          </div>
-                          {g && (
-                            <p className="mt-0.5 text-[10px] font-semibold text-mute">
-                              {isAbs
-                                ? 'Tidak Hadir (Kursi Merah)'
-                                : arr > 0
-                                  ? ch.seatedState === 'duduk'
-                                    ? 'Hadir · Sudah Duduk'
-                                    : ch.seatedState === 'sedang_pergi'
-                                      ? 'Hadir · Sedang Pergi'
-                                      : 'Hadir di Pintu · Belum Duduk'
-                                  : 'Belum Hadir'}
-                            </p>
-                          )}
-                        </button>
-
-                        {g && !isAbs && onQuickCheckIn && arr === 0 && (
-                          <button
-                            type="button"
-                            title={`Tandai ${fullName(g)} hadir`}
-                            onClick={async (e) => {
-                              e.stopPropagation()
-                              const res = await onQuickCheckIn(g.id, g.peopleInvited)
-                              flashNotice(res.message)
-                            }}
-                            className="flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg bg-primary-bg px-2 text-[10px] font-extrabold text-primary-text"
-                          >
-                            <UserCheck size={12} aria-hidden /> Hadir
-                          </button>
-                        )}
-
-                        {g && !isAbs ? (
-                          (arr > 0 || g.attendanceStatus === 'hadir') && (
-                            <div
-                              className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-subtle p-0.5"
-                              role="group"
-                              aria-label={`Status duduk ${fullName(g)}`}
+                        <div className="flex items-start gap-1.5">
+                          {g && onStartSeatDrag && (
+                            <span
+                              onPointerDown={(e) => {
+                                e.stopPropagation()
+                                onStartSeatDrag(g, ch.id, e.clientX, e.clientY)
+                              }}
+                              title="Seret untuk memindahkan kursi ini"
+                              className="mt-0.5 flex h-6 w-4 shrink-0 cursor-grab items-center justify-center text-mute hover:text-ink [touch-action:none]"
                             >
-                              {(
-                                [
-                                  { id: 'untracked', label: 'Belum' },
-                                  { id: 'duduk', label: 'Duduk' },
-                                  { id: 'sedang_pergi', label: 'Pergi' },
-                                ] as { id: SeatedState; label: string }[]
-                              ).map((st) => (
-                                <button
-                                  key={st.id}
-                                  type="button"
-                                  aria-pressed={ch.seatedState === st.id}
-                                  // Ketukan ulang tidak membatalkan; pilih "Belum" untuk menghapus.
-                                  onClick={() => {
-                                    if (ch.seatedState === st.id) return
-                                    if (onSetSeated) onSetSeated(ch.id, st.id)
-                                    else void updateSeatedWithAutoEnable(ch.id, st.id)
-                                  }}
-                                  className={`rounded-md px-2 py-1 text-[10px] font-extrabold transition-colors ${
-                                    ch.seatedState === st.id
-                                      ? st.id === 'duduk'
-                                        ? 'bg-primary-text text-white'
-                                        : 'bg-surface text-primary-text shadow-soft'
-                                      : 'text-ink/75 hover:text-ink'
-                                  }`}
-                                >
-                                  {st.label}
-                                </button>
-                              ))}
-                            </div>
-                          )
-                        ) : isAbs ? (
+                              <GripVertical size={14} />
+                            </span>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => onSelectChair(ch.id)}
-                            className="rounded-lg bg-absent-solid px-2 py-1 text-[10px] font-bold text-white"
+                            className="min-w-0 flex-1 text-left"
                           >
-                            Alihkan
+                            <div className="flex items-start gap-1.5">
+                              <span className="mt-0.5 shrink-0 rounded bg-subtle px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums text-mute">
+                                #{idx + 1}
+                              </span>
+                              <p
+                                className={`min-w-0 flex-1 break-words font-bold leading-snug ${g ? 'text-ink' : 'text-mute'}`}
+                              >
+                                {g
+                                  ? `${fullName(g)}${gIdx > 0 ? ` (${gIdx}/${gValidChairs.length})` : ''}`
+                                  : 'Kursi Kosong — Ketuk untuk isi'}
+                              </p>
+                            </div>
                           </button>
-                        ) : null}
+                        </div>
+
+                        {g && (
+                          <div
+                            className={`mt-1.5 flex items-center justify-between gap-2 ${g && onStartSeatDrag ? 'pl-5' : ''}`}
+                          >
+                            <span className="shrink-0 whitespace-nowrap text-[10px] font-semibold text-mute">
+                              {isAbs
+                                ? 'Tidak hadir'
+                                : arr > 0 || g.attendanceStatus === 'hadir'
+                                  ? 'Hadir'
+                                  : 'Belum hadir'}
+                            </span>
+
+                            <div className="flex shrink-0 items-center gap-1">
+                              {isAbs ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectChair(ch.id)}
+                                  className="rounded-lg bg-absent-solid px-2 py-1 text-[10px] font-bold text-white"
+                                >
+                                  Alihkan
+                                </button>
+                              ) : (
+                                <>
+                                  {onQuickCheckIn && arr === 0 && g.attendanceStatus !== 'hadir' && (
+                                    <button
+                                      type="button"
+                                      title={`Tandai ${fullName(g)} hadir`}
+                                      onClick={async (e) => {
+                                        e.stopPropagation()
+                                        const res = await onQuickCheckIn(g.id, g.peopleInvited)
+                                        flashNotice(res.message)
+                                      }}
+                                      className="flex min-h-[28px] shrink-0 items-center gap-1 rounded-lg bg-primary-bg px-2 text-[10px] font-extrabold text-primary-text"
+                                    >
+                                      <UserCheck size={12} aria-hidden /> Hadir
+                                    </button>
+                                  )}
+                                  {(arr > 0 || g.attendanceStatus === 'hadir') && (
+                                    <div
+                                      className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-subtle p-0.5"
+                                      role="group"
+                                      aria-label={`Status duduk ${fullName(g)}`}
+                                    >
+                                      {(
+                                        [
+                                          { id: 'untracked', label: 'Belum' },
+                                          { id: 'duduk', label: 'Duduk' },
+                                          { id: 'sedang_pergi', label: 'Pergi' },
+                                        ] as { id: SeatedState; label: string }[]
+                                      ).map((st) => (
+                                        <button
+                                          key={st.id}
+                                          type="button"
+                                          aria-pressed={ch.seatedState === st.id}
+                                          onClick={() => {
+                                            if (ch.seatedState === st.id) return
+                                            if (onSetSeated) onSetSeated(ch.id, st.id)
+                                            else void updateSeatedWithAutoEnable(ch.id, st.id)
+                                          }}
+                                          className={`rounded-md px-1.5 py-1 text-[10px] font-extrabold transition-colors ${
+                                            ch.seatedState === st.id
+                                              ? st.id === 'duduk'
+                                                ? 'bg-primary-text text-white'
+                                                : 'bg-surface text-primary-text shadow-soft'
+                                              : 'text-ink/75 hover:text-ink'
+                                          }`}
+                                        >
+                                          {st.label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )
                   })}
