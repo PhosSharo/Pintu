@@ -39,13 +39,9 @@ export default function UnassignedGuestDrawer({
   onSelectRoom: _onSelectRoom,
   arrivedByGuest,
   seatedTrackingEnabled,
-  selectedTable,
-  selectedChair,
   onClose: _onClose,
   onStartGuestDrag,
-  onQuickPlaceGuest,
   onStartTapPlaceGuest,
-  onAutoSeatGuest,
   activePlacingGuestId,
   onFocusGuestSeat,
   onEnableSeatedTracking,
@@ -61,14 +57,10 @@ export default function UnassignedGuestDrawer({
   onSelectRoom?: (roomId: string) => void
   arrivedByGuest: Map<string, number>
   seatedTrackingEnabled: boolean
-  selectedTable: SeatTable | null
-  selectedChair: Chair | null
   onClose: () => void
   onStartGuestDrag: (guest: Guest, clientX: number, clientY: number) => void
-  onQuickPlaceGuest: (guest: Guest) => void
-  onStartTapPlaceGuest?: (guest: Guest) => void
-  /** Tempatkan langsung ke kursi kosong terbaik tanpa memilih meja. */
-  onAutoSeatGuest?: (guest: Guest) => void
+  /** Aktifkan mode pilih: usher mengetuk meja/kursi di denah. */
+  onStartTapPlaceGuest: (guest: Guest) => void
   activePlacingGuestId?: string | null
   onFocusGuestSeat: (guest: Guest) => void
   onEnableSeatedTracking?: () => void
@@ -220,12 +212,6 @@ export default function UnassignedGuestDrawer({
     pendingDragRef.current = null
   }
 
-  const quickTargetLabel = selectedChair
-    ? selectedChair.label
-    : selectedTable
-      ? selectedTable.name
-      : null
-
   const renderGuestRow = (g: Guest, mode: 'need_seat' | 'en_route' | 'assigned') => {
     const isAbsent = g.attendanceStatus === 'tidak_hadir'
     const arrived = isAbsent ? 0 : (safeArrivedMap.get(g.id) ?? 0)
@@ -266,9 +252,7 @@ export default function UnassignedGuestDrawer({
       ) : null
 
     const handleTempatkan = () => {
-      if (quickTargetLabel) onQuickPlaceGuest(g)
-      else if (onAutoSeatGuest) onAutoSeatGuest(g)
-      else onStartTapPlaceGuest?.(g)
+      onStartTapPlaceGuest(g)
     }
 
     return (
@@ -352,7 +336,7 @@ export default function UnassignedGuestDrawer({
               e.stopPropagation()
               handleTempatkan()
             }}
-            title={quickTargetLabel ? `Tempatkan ke ${quickTargetLabel}` : 'Tempatkan tamu di kursi'}
+            title="Ketuk lalu pilih meja atau kursi di denah"
             className={`inline-flex h-8 shrink-0 items-center self-center rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
               activePlacingGuestId === g.id
                 ? 'bg-primary-solid text-white'
@@ -367,7 +351,7 @@ export default function UnassignedGuestDrawer({
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
-              onStartTapPlaceGuest?.(g)
+              onStartTapPlaceGuest(g)
             }}
             title="Pindahkan ke meja atau kursi lain"
             className={`inline-flex h-8 shrink-0 items-center self-center rounded-lg px-2.5 text-[11px] font-bold transition-colors ${

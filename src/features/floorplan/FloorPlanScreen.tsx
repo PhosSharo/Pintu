@@ -872,21 +872,6 @@ export default function FloorPlanScreen({
     return { minX: rx, minY: ry, maxX: rx + rw, maxY: ry + rh, width: rw, height: rh }
   }, [isEmptyDenah, tables, chairs, blocks])
 
-  // Meja dengan kursi kosong terbanyak — target "kursi" satu ketukan untuk usher.
-  const bestFitTableId = useMemo(() => {
-    let bestId: string | null = null
-    let bestFree = 0
-    for (const t of tables) {
-      const m = tableMetrics.get(t.id)
-      const free = m?.freeChairCount ?? 0
-      if (free > bestFree) {
-        bestFree = free
-        bestId = t.id
-      }
-    }
-    return bestId
-  }, [tables, tableMetrics])
-
   const hasRightPanel = selectedKeys.size > 0
 
   const fitToScreen = useCallback(() => {
@@ -3094,23 +3079,10 @@ export default function FloorPlanScreen({
               }}
               arrivedByGuest={stats.arrivedByGuest}
               seatedTrackingEnabled={seatedTrackingEnabled}
-              selectedTable={selectedTable}
-              selectedChair={selectedChair}
               onClose={() => setGuestPanelOpen(false)}
               onStartGuestDrag={startGuestDrag}
-              onQuickPlaceGuest={(g) => {
-                if (selectedChair) void handleDropGuestOnChair(g, selectedChair.id)
-                else if (selectedTable) void handleDropGuestOnTable(g, selectedTable.id)
-              }}
               onStartTapPlaceGuest={(g) => {
                 setMovingGuest((cur) => (cur?.guest.id === g.id ? null : { scope: 'bundle', guest: g }))
-              }}
-              onAutoSeatGuest={(g) => {
-                if (g.chairIds.length > 0 || g.tableId) {
-                  void handleDropGuestOnTable(g, g.tableId ?? '')
-                  return
-                }
-                void handleDropGuestOnTable(g, bestFitTableId ?? '')
               }}
               activePlacingGuestId={movingGuest?.guest.id ?? null}
               onFocusGuestSeat={(g) => {
