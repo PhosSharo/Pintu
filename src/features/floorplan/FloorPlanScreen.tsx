@@ -263,10 +263,17 @@ export default function FloorPlanScreen({
     () => allTables.filter((t) => t.roomId === activeRoomId),
     [allTables, activeRoomId],
   )
-  const chairs = useMemo(
-    () => allChairs.filter((c) => c.roomId === activeRoomId),
-    [allChairs, activeRoomId],
-  )
+  /**
+   * Kursi mengikuti lantai MEJANYA bila `room_id` kosong. Kursi lama dibuat
+   * sebelum ruangan aktif ada, sehingga tanpa cadangan ini kursi tamu yang
+   * dipindah ke meja lintas-lantai tidak tampil di lantai mana pun.
+   */
+  const chairs = useMemo(() => {
+    const tableRoomById = new Map(allTables.map((t) => [t.id, t.roomId]))
+    return allChairs.filter(
+      (c) => (c.roomId ?? (c.tableId ? tableRoomById.get(c.tableId) : null) ?? null) === activeRoomId,
+    )
+  }, [allChairs, allTables, activeRoomId])
   const blocks = useMemo(
     () => allBlocks.filter((b) => b.roomId === activeRoomId),
     [allBlocks, activeRoomId],
@@ -699,7 +706,22 @@ export default function FloorPlanScreen({
       }
     }
 
+    // Tamu pada sebuah meja ditentukan oleh KURSI yang benar-benar ditempati,
+    // bukan `guests.table_id` (satu kolom saja). Satu rombongan dapat dibagi ke
+    // beberapa meja, sehingga Meja 3 harus tetap menampilkan tamu yang kursinya
+    // ada di Meja 3 walau `table_id` menunjuk Meja 2.
     const byTableGuests = new Map<string, Guest[]>()
+    const guestsByTable = new Map<string, Set<string>>()
+    for (const c of allChairs) {
+      if (!c.tableId) continue
+      const ownerHint = c.guestId ? guestById.get(c.guestId)?.peopleInvited : undefined
+      for (const s of getChairSlots(c, ownerHint)) {
+        if (!s.guestId) continue
+        const set = guestsByTable.get(c.tableId) ?? new Set<string>()
+        set.add(s.guestId)
+        guestsByTable.set(c.tableId, set)
+      }
+    }
     const globalSlotsByGuest = new Map<string, { seatedState: Chair['seatedState'] }[]>()
     for (const c of allChairs) {
       const ownerHint = c.guestId ? guestById.get(c.guestId)?.peopleInvited : undefined
@@ -719,11 +741,18 @@ export default function FloorPlanScreen({
       if (!isAbsent && arr > 0 && !isDuduk) {
         arrivedUnseatedTotal++
       }
-      if (g.tableId) {
-        const l = byTableGuests.get(g.tableId) ?? []
-        l.push(g)
-        byTableGuests.set(g.tableId, l)
+      // Rombongan tanpa kursi sama sekali tetapi masih ditautkan ke meja.
+      if (g.tableId && !guestsByTable.has(g.tableId) && mySlots.length === 0) {
+        const set = guestsByTable.get(g.tableId) ?? new Set<string>()
+        set.add(g.id)
+        guestsByTable.set(g.tableId, set)
       }
+    }
+    for (const [tid, set] of guestsByTable) {
+      byTableGuests.set(
+        tid,
+        [...set].map((gid) => guestById.get(gid)).filter((g): g is Guest => Boolean(g)),
+      )
     }
 
     const metrics = new Map<
@@ -731,7 +760,6 @@ export default function FloorPlanScreen({
       {
         guests: Guest[]
         chairs: Chair[]
-        planned: number
         arrived: number
         hasVip: boolean
         totalSeats: number
@@ -747,12 +775,10 @@ export default function FloorPlanScreen({
       const tChairs = (chairsByTable.get(t.id) ?? []).slice().sort((a, b) =>
         a.label.localeCompare(b.label, 'id', { numeric: true }),
       )
-      let planned = 0
       let arrived = 0
       let hasVip = false
       for (const g of mine) {
         const a = g.attendanceStatus === 'tidak_hadir' ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
-        planned += g.peopleInvited
         arrived += a
         if (g.isVip) hasVip = true
       }
@@ -780,7 +806,6 @@ export default function FloorPlanScreen({
       metrics.set(t.id, {
         guests: mine,
         chairs: tChairs,
-        planned,
         arrived,
         hasVip,
         totalSeats: tSeats,

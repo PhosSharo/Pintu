@@ -647,20 +647,6 @@ export default function Tables({
     flashNotice(res.message)
   }
 
-  const confirmMovePickToUnassigned = async () => {
-    if (!movePick) return
-    const pick = movePick
-    setMovePick(null)
-    const res = await moveGuestTablePortion(
-      { chairs, guests, tables },
-      pick.guest.id,
-      pick.fromTableId,
-      null,
-      pick.count,
-    )
-    flashNotice(res.message)
-  }
-
   const renderMovePickPanel = (fromTableId: string | null, excludeTableId?: string) => {
     if (!movePick || movePick.fromTableId !== fromTableId) return null
     return (
@@ -701,13 +687,6 @@ export default function Tables({
               )
             })}
         </div>
-        <button
-          type="button"
-          onClick={() => void confirmMovePickToUnassigned()}
-          className="inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-line bg-surface px-3 py-1 text-xs font-bold text-ink hover:bg-subtle"
-        >
-          Lepas ke Daftar Belum Duduk
-        </button>
       </div>
     )
   }

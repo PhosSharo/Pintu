@@ -1464,12 +1464,28 @@ export type MoveChairResult =
   | { status: 'same_guest_overlap'; occupiedBy: string }
   | { status: 'occupied'; occupiedBy: string }
 
-/** Letakkan tamu ke meja atau lepas (null) — dipakai seret-lepas ke meja. */
+/**
+ * Letakkan tamu ke meja atau lepas (null) — dipakai seret-lepas ke meja.
+ *
+ * Hanya orang yang BELUM punya kursi di meja tujuan yang ditempatkan; kursi
+ * tamu di meja lain tidak pernah dicabut. Dengan begitu memindah sebagian
+ * rombongan (mis. 2 dari 3) tidak menghapus 1 orang yang tetap di meja asal —
+ * dan kursi Meja 3 di Denah ikut terisi.
+ */
 export async function assignGuest(guestId: string, tableId: string | null): Promise<void> {
   const snap = requireSnapshot()
   const payload = { chairs: snap.chairs, guests: snap.guests, tables: snap.tables }
-  if (tableId === null) await unseatGuest(payload, guestId)
-  else await seatGuestAtTable(payload, guestId, tableId)
+  if (tableId === null) {
+    await unseatGuest(payload, guestId)
+    return
+  }
+  const guest = snap.guests.find((g) => g.id === guestId)
+  const here = snap.chairs
+    .filter((c) => c.tableId === tableId)
+    .reduce((n, c) => n + c.slots.filter((s) => s.guestId === guestId).length, 0)
+  const headcount = Math.max(0, (guest?.peopleInvited ?? 1) - here)
+  if (headcount === 0) return
+  await seatGuestAtTable(payload, guestId, tableId, { headcount })
 }
 
 /** Letakkan tamu pada satu kursi / dudukan spesifik. */

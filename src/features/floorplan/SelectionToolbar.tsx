@@ -280,6 +280,19 @@ export default function SelectionToolbar({
       })
   }, [allGuests, selectedChairGuest?.id, isSelectedSofa, selectedSofaSlots, assignSearch, arrivedByGuest])
 
+  /**
+   * Berapa orang pada undangan ini yang belum punya kursi DI MEJA INI.
+   * Rombongan boleh terbagi antar meja, jadi yang dihitung hanya kursi meja ini —
+   * Meja 3 tetap menawarkan 2 orang sisa walau 2 lainnya duduk di Meja 2.
+   */
+  const seatsShortOnSelectedTable = (g: Guest) => {
+    if (!selectedTable) return 0
+    const here = selectedTableChairs.filter((ch) =>
+      getChairSlots(ch).some((s) => s.guestId === g.id),
+    ).length
+    return Math.max(0, g.peopleInvited - here)
+  }
+
   if (pantauMode && selectedBlock && !selectedTable && !selectedChair) return null
   if (multiCount === 0 && !selectedTable && !selectedChair && !selectedBlock) return null
 
@@ -1109,13 +1122,14 @@ export default function SelectionToolbar({
                         if (g) flashNotice(`${fullName(g)} ditempatkan di ${selectedTable.name}`)
                       }}
                       options={candidates
-                        .filter((g) => g.chairIds.length === 0 && (!g.tableId || g.tableId === selectedTable.id))
+                        .filter((g) => seatsShortOnSelectedTable(g) > 0)
                         .map((g) => {
                           const arr = arrivedByGuest.get(g.id) ?? 0
+                          const short = seatsShortOnSelectedTable(g)
                           return {
                             value: g.id,
                             label: fullName(g),
-                            sub: `${g.peopleInvited} org · ${g.category ?? 'Tanpa kategori'}`,
+                            sub: `${short} dari ${g.peopleInvited} org belum berkursi di meja ini · ${g.category ?? 'Tanpa kategori'}`,
                             badge: arr > 0 ? 'HADIR' : undefined,
                           }
                         })}

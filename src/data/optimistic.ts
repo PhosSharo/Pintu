@@ -207,12 +207,34 @@ export function optimisticSeat(args: {
     })
 
     const moved = { ...snapshot, chairs, occupancy: deriveOccupancy(chairs, snapshot.event.id) }
+    // Meja utama tamu = meja dengan dudukan TERBANYAK (seri: label kursi terkecil),
+    // sama dengan `sync_guest_table` di database. Dengan begitu rombongan yang
+    // dibagi ke beberapa meja tetap tampil di meja yang menampung paling banyak.
+    const ownChairs = chairs.filter((c) => c.slots.some((s) => s.guestId === args.guestId))
+    const seatCountByTable = new Map<string | null, { count: number; label: string }>()
+    for (const c of ownChairs) {
+      const seats = c.slots.filter((s) => s.guestId === args.guestId).length
+      const cur = seatCountByTable.get(c.tableId)
+      if (!cur) seatCountByTable.set(c.tableId, { count: seats, label: c.label })
+      else {
+        cur.count += seats
+        if (c.label.localeCompare(cur.label, 'id', { numeric: true }) < 0) cur.label = c.label
+      }
+    }
+    let dominantTable: string | null = args.tableId
+    let best: { count: number; label: string } | null = null
+    for (const [tid, info] of seatCountByTable) {
+      if (!best || info.count > best.count || (info.count === best.count && info.label < best.label)) {
+        best = info
+        dominantTable = tid
+      }
+    }
     return reseat({
       ...withGuests(moved, (g) =>
         g.id === args.guestId
           ? {
               ...g,
-              tableId: args.tableId,
+              tableId: dominantTable,
               chairIds: targetChairIds,
               seatedState: args.entries[0]?.seatedState ?? g.seatedState,
             }

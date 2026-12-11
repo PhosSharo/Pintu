@@ -125,20 +125,31 @@ export default function UnassignedGuestDrawer({
       const isAbsent = g.attendanceStatus === 'tidak_hadir'
       const arrived = isAbsent ? 0 : (safeArrivedMap.get(g.id) ?? 0)
       const myChairs = chairsByGuest.get(g.id) ?? []
-      const hasSeat = myChairs.length > 0 || Boolean(g.tableId)
+      // Rombongan boleh terbagi antar meja: sisa orang yang belum berkursi
+      // tetap harus muncul di daftar agar bagian yang tertinggal bisa ditempatkan.
+      const seatedCount = myChairs.reduce(
+        (n, c) => n + getChairSlots(c).filter((s) => s.guestId === g.id).length,
+        0,
+      )
+      const stillNeedsSeat = seatedCount < g.peopleInvited
       const isSeatedDuduk = myChairs.some((c) =>
         getChairSlots(c).some((s) => s.guestId === g.id && s.seatedState === 'duduk'),
       )
 
-      if (!hasSeat && !isAbsent) {
+      if (stillNeedsSeat && !isAbsent && seatedCount === 0) {
         unass.push(g)
         if (arrived > 0) needSeat.push(g)
-      } else if (hasSeat) {
+      } else if (seatedCount > 0) {
         if (effectiveRoomFilter !== 'all') {
           const matchesRoom =
             myChairs.some((c) => (c.roomId ?? firstRoomId) === effectiveRoomFilter) ||
             (g.tableId ? (tableById.get(g.tableId)?.roomId ?? firstRoomId) === effectiveRoomFilter : false)
           if (!matchesRoom) continue
+        }
+        // Masih ada orang tanpa kursi: tetap tawarkan, sekaligus catat yang sudah duduk.
+        if (stillNeedsSeat && !isAbsent) {
+          unass.push(g)
+          if (arrived > 0) needSeat.push(g)
         }
         ass.push(g)
         if (arrived > 0 && !isAbsent && !isSeatedDuduk) {
