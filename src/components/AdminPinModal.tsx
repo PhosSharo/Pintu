@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
 import PinPad from './PinPad'
 import { Modal } from './ui'
-import { isAdminPinSet, loginAdminWithPin, resolveTenantId, setAdminPin } from '../lib/adminPin'
-import { useAuth } from '../lib/session'
+import { loginAdminWithPin, resolveTenantId, setAdminPin } from '../lib/adminPin'
 
 type Stage = 'create' | 'confirm'
 
@@ -171,42 +170,3 @@ export function AdminPinModal({
   )
 }
 
-/**
- * Pastikan PIN Admin sudah ada sebelum tablet diserahkan ke layar petugas.
- * Bila belum diatur, modal pembuatan PIN tampil lebih dulu; setelah tersimpan
- * pemanggil melanjutkan sendiri apa yang tadi tertahan.
- */
-export function useEnsureAdminPin() {
-  const { claims } = useAuth()
-  const [pending, setPending] = useState<(() => void) | null>(null)
-  const [checking, setChecking] = useState(false)
-
-  const guard = async (proceed: () => void) => {
-    if (checking) return
-    setChecking(true)
-    const isSet = await isAdminPinSet().catch(() => false)
-    setChecking(false)
-    if (isSet) {
-      proceed()
-      return
-    }
-    setPending(() => proceed)
-  }
-
-  const modal = (
-    <AdminPinModal
-      open={pending !== null}
-      mode="atur"
-      tenantId={claims.tenantId}
-      onClose={() => setPending(null)}
-      onSaved={() => {
-        const after = pending
-        setPending(null)
-        after?.()
-      }}
-      title="Buat PIN Admin"
-    />
-  )
-
-  return { checking, guard, modal, open: pending !== null }
-}
