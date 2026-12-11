@@ -6,12 +6,14 @@ import {
   useDefaultTierId,
   useEventId,
   useFloorBlocks,
+  useChairs,
   useGuests,
   useTables,
   useTiers,
   type Guest,
 } from '../data/repository'
 import { useCan } from '../lib/permissions'
+import { countGuestSeatsOnTable } from '../data/seating'
 import { computeTableLoads, findSimilar, fullName } from '../lib/guests'
 import { Modal, SelectDropdown, Stepper, useToast } from './ui'
 
@@ -36,6 +38,7 @@ export default function GuestForm({
   const defaultTierId = useDefaultTierId()
   const guests = useGuests()
   const tables = useTables()
+  const chairs = useChairs()
   const blocks = useFloorBlocks()
   const toast = useToast()
 
@@ -53,11 +56,13 @@ export default function GuestForm({
   const [saving, setSaving] = useState(false)
 
   const areaBlocks = useMemo(() => blocks.filter((b) => b.elementType === 'area'), [blocks])
-  const loads = useMemo(() => computeTableLoads(tables, guests), [tables, guests])
+  const loads = useMemo(() => computeTableLoads(tables, guests, chairs), [tables, guests, chairs])
   const similar = useMemo(() => findSimilar(guests, name, guest?.id), [guests, name, guest?.id])
 
   const chosen = loads.find((l) => l.table.id === tableId)
-  const projected = chosen ? chosen.people + people - (guest?.tableId === chosen.table.id ? guest.peopleInvited : 0) : 0
+  const seatsAlreadyHere =
+    guest && tableId ? countGuestSeatsOnTable(chairs, guest.id, tableId) : 0
+  const projected = chosen ? chosen.people + people - seatsAlreadyHere : 0
   const overBy = chosen ? projected - chosen.table.capacity : 0
 
   const submit = async (keepOpenForNext = false) => {
@@ -293,7 +298,9 @@ export default function GuestForm({
                 options={[
                   { value: '', label: 'Belum Ada Meja' },
                   ...loads.map((l) => {
-                    const rem = l.table.capacity - (l.people - (guest?.tableId === l.table.id ? guest.peopleInvited : 0))
+                    const onTable =
+                      guest && guest.id ? countGuestSeatsOnTable(chairs, guest.id, l.table.id) : 0
+                    const rem = l.table.capacity - (l.people - onTable)
                     return {
                       value: l.table.id,
                       label: l.table.name,

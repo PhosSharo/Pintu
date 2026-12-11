@@ -152,7 +152,7 @@ export default function Checkin({
   }, [deferredQuery, categoryFilter, tierFilter, statusFilter, areaFilter])
 
   const stats = useMemo(() => computeStats(guests, arrivals), [guests, arrivals])
-  const loads = useMemo(() => computeTableLoads(tables, guests), [tables, guests])
+  const loads = useMemo(() => computeTableLoads(tables, guests, chairs), [tables, guests, chairs])
   const hasMultiRoom = rooms.length > 1
   const firstRoomId = rooms[0]?.id ?? ''
   const roomNameById = useMemo(() => new Map(rooms.map((r) => [r.id, r.name])), [rooms])
@@ -1463,7 +1463,7 @@ function WalkInForm({
   const [looseChairId, setLooseChairId] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const loads = useMemo(() => computeTableLoads(tables, guests), [tables, guests])
+  const loads = useMemo(() => computeTableLoads(tables, guests, chairs), [tables, guests, chairs])
   const hasMultiRoom = rooms.length > 1
   const firstRoomId = rooms[0]?.id ?? ''
   const roomNameById = useMemo(() => new Map(rooms.map((r) => [r.id, r.name])), [rooms])

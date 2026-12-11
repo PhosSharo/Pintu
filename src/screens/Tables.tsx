@@ -41,7 +41,13 @@ import {
   type TableShape,
 } from '../data/repository'
 import { optimisticPatch } from '../data/optimistic'
-import { seatGuestAtLooseChairs, seatGuestAtTable, unseatGuest, seatGuestOnChair, setGuestSeatedState } from '../data/actions'
+import {
+  moveGuestTablePortion,
+  seatGuestAtLooseChairs,
+  seatGuestAtTable,
+  setGuestSeatedState,
+  unseatGuestFromTable,
+} from '../data/actions'
 import { useCan } from '../lib/permissions'
 import { DEFAULT_ROOM_ID } from '../lib/constants'
 import {
@@ -52,6 +58,7 @@ import {
   sofaDimensionsForSeats,
   DEFAULT_CHAIR_SIZE,
 } from '../data/geometry'
+import { countGuestSeatsOnTable, seatsShortOf } from '../data/seating'
 import { computeTableLoads, fullName, matchesQuery } from '../lib/guests'
 import {
   EmptyState,
@@ -125,7 +132,19 @@ export default function Tables({
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set())
   const [editing, setEditing] = useState<SeatTable | 'new' | null>(null)
   const [confirmDeleteTableId, setConfirmDeleteTableId] = useState<string | null>(null)
-  const [movingGuestId, setMovingGuestId] = useState<string | null>(null)
+  const [movePick, setMovePick] = useState<{
+    guest: Guest
+    fromTableId: string | null
+    maxCount: number
+    count: number
+  } | null>(null)
+  const [dragSeatConfirm, setDragSeatConfirm] = useState<{
+    guest: Guest
+    destTableId: string
+    destName: string
+    headcount: number
+    need: number
+  } | null>(null)
   /**
    * Seret lewat gagang khusus. Meja tidak pernah menjadi target seret yang
    * tersentuh saat menggulir layar karena hanya gagang kecil ini yang
@@ -145,7 +164,7 @@ export default function Tables({
   }
 
   const roomNameById = useMemo(() => new Map(rooms.map((r) => [r.id, r.name])), [rooms])
-  const loads = useMemo(() => computeTableLoads(tables, guests), [tables, guests])
+  const loads = useMemo(() => computeTableLoads(tables, guests, chairs), [tables, guests, chairs])
   const active = loads.find((l) => l.table.id === activeId)
 
   /** Peta kehadiran per tamu + status duduk turunan (dari dudukan kursi). */
@@ -196,9 +215,9 @@ export default function Tables({
   }, [focusRequest, onFocusHandled])
 
   /** Pindah tamu ke meja lain dengan satu permintaan (dipakai seret & chip). */
-  const moveGuestToTable = useCallback(
-    async (g: Guest, tableId: string) => {
-      const res = await seatGuestAtTable({ chairs, guests, tables }, g.id, tableId)
+  const placeGuestHeadcount = useCallback(
+    async (g: Guest, tableId: string, headcount: number) => {
+      const res = await seatGuestAtTable({ chairs, guests, tables }, g.id, tableId, { headcount })
       flashNotice(res.message)
     },
     [chairs, guests, tables],
@@ -233,21 +252,40 @@ export default function Tables({
       cancelAnimationFrame(frame)
       const target = resolveTarget(ev.clientX, ev.clientY)
       setDragging(null)
-      if (!target || target === guest.tableId) return
+      if (!target) return
       if (target === LOOSE_TARGET_ID) {
-        // Tamu yang sudah punya kursi dipindah dulu, karena kursi lama masih terisi.
         void (async () => {
-          const res = await unseatGuest({ chairs, guests, tables }, guest.id)
-          if (!res.ok) {
-            flashNotice(res.message)
-            return
-          }
-          await seatToLoose(guest)
+          const need = Math.max(1, seatsShortOf(chairs, guest))
+          const res = await seatGuestAtLooseChairs(
+            { chairs, guests, tables },
+            guest.id,
+            roomFilter === 'all' ? null : roomFilter,
+            { headcount: need },
+          )
+          flashNotice(res.message)
         })()
         return
       }
       // Rencana diletakkan langsung: satu permintaan, tampilan berubah seketika.
-      void moveGuestToTable(guest, target)
+      const dest = loads.find((l) => l.table.id === target)
+      if (!dest) return
+      const need = Math.max(1, seatsShortOf(chairs, guest))
+      const cap = dest.remaining
+      if (cap <= 0) {
+        flashNotice(`${dest.table.name} penuh — tidak ada kursi kosong`)
+        return
+      }
+      if (cap >= need) {
+        void placeGuestHeadcount(guest, target, need)
+        return
+      }
+      setDragSeatConfirm({
+        guest,
+        destTableId: target,
+        destName: dest.table.name,
+        headcount: cap,
+        need,
+      })
     }
     const onCancel = () => setDragging(null)
     window.addEventListener('pointermove', onMove)
@@ -260,12 +298,9 @@ export default function Tables({
       window.removeEventListener('pointercancel', onCancel)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dragging?.guest.id, moveGuestToTable])
+  }, [dragging?.guest.id, placeGuestHeadcount, chairs, loads])
 
-  const unassigned = useMemo(
-    () => guests.filter((g) => !g.tableId && g.chairIds.length === 0),
-    [guests],
-  )
+  const unassigned = useMemo(() => guests.filter((g) => seatsShortOf(chairs, g) > 0), [guests, chairs])
   const filteredUnassigned = useMemo(
     () =>
       unassigned.filter((g) => {
@@ -282,8 +317,8 @@ export default function Tables({
     [unassigned, deferredGuestQuery, guestCategoryTab, guestTierFilter, guestAttendanceFilter, arrivedByGuest],
   )
   const unassignedPeople = useMemo(
-    () => unassigned.reduce((s, g) => s + g.peopleInvited, 0),
-    [unassigned],
+    () => unassigned.reduce((s, g) => s + seatsShortOf(chairs, g), 0),
+    [unassigned, chairs],
   )
 
   const chairById = useMemo(() => new Map(chairs.map((c) => [c.id, c])), [chairs])
@@ -418,19 +453,20 @@ export default function Tables({
         if (tableCapFilter === 'full_or_over' && l.remaining > 0) return false
         if (tableCapFilter === 'empty' && l.people > 0) return false
 
-        if (seatedFilter !== 'all' && !l.guests.some(guestMatchesSeated)) return false
+        if (seatedFilter !== 'all' && !l.guests.some(({ guest }) => guestMatchesSeated(guest))) return false
 
         if (!q) return true
         const rName = roomNameById.get(rId) ?? ''
         const tableMatches = matchesQuery({ title: null, name: l.table.name, category: 'Meja', note: rName }, q)
         if (tableMatches) return true
-        return l.guests.some((g) => matchesQuery(g, q))
+        return l.guests.some(({ guest }) => matchesQuery(guest, q))
       })
       .map((l) => ({
         ...l,
         // Saat filter duduk aktif, hanya tampilkan tamu yang cocok agar meja
         // tetap rapi dan tidak menyisakan baris yang mengaburkan fokus.
-        visibleGuests: seatedFilter === 'all' ? l.guests : l.guests.filter(guestMatchesSeated),
+        visibleGuests:
+          seatedFilter === 'all' ? l.guests : l.guests.filter(({ guest }) => guestMatchesSeated(guest)),
       }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loads, deferredTableQuery, roomFilter, tableCapFilter, roomNameById, seatedFilter, seatedByGuest])
@@ -497,12 +533,18 @@ export default function Tables({
   const seat = async (g: Guest, tableId: string) => {
     const l = loads.find((x) => x.table.id === tableId)
     if (!l) return
-    const res = await seatGuestAtTable({ chairs, guests, tables }, g.id, tableId)
+    const need = seatsShortOf(chairs, g)
+    const headcount = Math.min(need, Math.max(0, l.remaining))
+    if (headcount <= 0) {
+      flashNotice('Meja penuh — tidak ada kursi kosong')
+      return
+    }
+    const res = await seatGuestAtTable({ chairs, guests, tables }, g.id, tableId, { headcount })
     if (!res.ok) {
       flashNotice(res.message)
       return
     }
-    const over = l.people + g.peopleInvited - l.table.capacity
+    const over = l.people + headcount - l.table.capacity
     flashNotice(over > 0 ? `${res.message} (kelebihan +${over} kursi)` : res.message)
   }
 
@@ -511,10 +553,12 @@ export default function Tables({
       flashNotice('Semua kursi tanpa meja penuh — tambah kursi di Denah atau lepas tamu lain')
       return
     }
+    const need = seatsShortOf(chairs, g)
     const res = await seatGuestAtLooseChairs(
       { chairs, guests, tables },
       g.id,
       roomFilter === 'all' ? null : roomFilter,
+      { headcount: need },
     )
     if (!res.ok) flashNotice(res.message)
     else flashNotice(res.message)
@@ -578,6 +622,95 @@ export default function Tables({
     if (seatedFilter !== 'all') n++
     return n
   }, [tableCapFilter, roomFilter, seatedFilter])
+
+  const openMovePick = (guest: Guest, fromTableId: string | null) => {
+    const maxCount = Math.max(1, countGuestSeatsOnTable(chairs, guest.id, fromTableId))
+    setMovePick({ guest, fromTableId, maxCount, count: maxCount })
+  }
+
+  const confirmMovePickToTable = async (destTableId: string, destRemaining: number) => {
+    if (!movePick) return
+    const n = Math.min(movePick.count, Math.max(0, destRemaining))
+    if (n <= 0) {
+      flashNotice('Meja tujuan penuh')
+      return
+    }
+    const pick = movePick
+    setMovePick(null)
+    const res = await moveGuestTablePortion(
+      { chairs, guests, tables },
+      pick.guest.id,
+      pick.fromTableId,
+      destTableId,
+      n,
+    )
+    flashNotice(res.message)
+  }
+
+  const confirmMovePickToUnassigned = async () => {
+    if (!movePick) return
+    const pick = movePick
+    setMovePick(null)
+    const res = await moveGuestTablePortion(
+      { chairs, guests, tables },
+      pick.guest.id,
+      pick.fromTableId,
+      null,
+      pick.count,
+    )
+    flashNotice(res.message)
+  }
+
+  const renderMovePickPanel = (fromTableId: string | null, excludeTableId?: string) => {
+    if (!movePick || movePick.fromTableId !== fromTableId) return null
+    return (
+      <div className="space-y-2 rounded-xl border border-primary-solid/35 bg-primary-bg/25 p-2.5">
+        {movePick.maxCount > 1 && (
+          <Stepper
+            label="Jumlah dipindah"
+            value={movePick.count}
+            min={1}
+            max={movePick.maxCount}
+            onChange={(count) => setMovePick((cur) => (cur ? { ...cur, count } : cur))}
+          />
+        )}
+        <p className="text-xs font-bold text-ink">Pindahkan {fullName(movePick.guest)} ke:</p>
+        <div className="flex flex-wrap gap-1.5">
+          {loads
+            .filter((dest) => dest.table.id !== excludeTableId && dest.table.id !== fromTableId)
+            .map((dest) => {
+              const cap = dest.remaining
+              const disabled = cap <= 0
+              return (
+                <button
+                  key={dest.table.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => void confirmMovePickToTable(dest.table.id, cap)}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1 text-xs font-bold text-ink hover:border-primary-solid hover:bg-subtle disabled:opacity-40"
+                >
+                  <span>{dest.table.name}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
+                      cap <= 0 ? 'bg-warn-bg text-warn-text' : 'bg-primary-bg text-primary-text'
+                    }`}
+                  >
+                    sisa {Math.max(0, cap)} kursi
+                  </span>
+                </button>
+              )
+            })}
+        </div>
+        <button
+          type="button"
+          onClick={() => void confirmMovePickToUnassigned()}
+          className="inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-line bg-surface px-3 py-1 text-xs font-bold text-ink hover:bg-subtle"
+        >
+          Lepas ke Daftar Belum Duduk
+        </button>
+      </div>
+    )
+  }
 
   return (
     <div
@@ -761,6 +894,9 @@ export default function Tables({
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-base font-bold text-ink xl:text-lg">{fullName(g)}</p>
+                  <p className="text-xs font-semibold tabular-nums text-mute">
+                    {seatsShortOf(chairs, g)} orang butuh kursi
+                  </p>
                   <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
                     <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
                     <CategoryBadge
@@ -1101,6 +1237,38 @@ export default function Tables({
           />
         )}
 
+        {dragSeatConfirm && (
+          <Modal
+            title="Konfirmasi penempatan"
+            onClose={() => setDragSeatConfirm(null)}
+            dismissOnBackdrop
+          >
+            <p className="text-sm text-ink">
+              <strong>{dragSeatConfirm.destName}</strong> hanya tersisa{' '}
+              <span className="tabular-nums">{dragSeatConfirm.headcount}</span> kursi. Pindahkan{' '}
+              <span className="tabular-nums">{dragSeatConfirm.headcount}</span> dari{' '}
+              <span className="tabular-nums">{dragSeatConfirm.need}</span> orang ke{' '}
+              {dragSeatConfirm.destName}?
+            </p>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button type="button" className="btn-soft" onClick={() => setDragSeatConfirm(null)}>
+                Batal
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  const pick = dragSeatConfirm
+                  setDragSeatConfirm(null)
+                  void placeGuestHeadcount(pick.guest, pick.destTableId, pick.headcount)
+                }}
+              >
+                Pindahkan {dragSeatConfirm.headcount} orang
+              </button>
+            </div>
+          </Modal>
+        )}
+
         {/* Mode Pilih: di potret tampil sebagai bar melayang di bawah (tidak mendorong kartu). */}
         <div className="pointer-events-none fixed inset-x-3 bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-40 md:landscape:hidden lg:hidden">
           <div className="pointer-events-auto">
@@ -1310,7 +1478,8 @@ export default function Tables({
                     {looseSummary.visibleEntries.length > 0 ? (
                       <ul className="space-y-2">
                         {looseSummary.visibleEntries.map(({ guest: g, chairSummary, roomLabels }) => {
-                          const isMovingThis = movingGuestId === g.id
+                          const seatsLoose = countGuestSeatsOnTable(chairs, g.id, null)
+                          const isMovingThis = movePick?.guest.id === g.id && movePick.fromTableId === null
                           return (
                             <li key={g.id} className="space-y-2 rounded-xl border border-line bg-surface px-3 py-2">
                               <div className="flex min-h-[44px] items-center gap-2.5">
@@ -1324,7 +1493,7 @@ export default function Tables({
                                     )}
                                   </div>
                                   <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-mute tabular-nums">
-                                    <span>{g.peopleInvited} orang</span>
+                                    <span>{seatsLoose} org</span>
                                     <span>·</span>
                                     <span className="inline-flex items-center gap-1 font-semibold text-primary-text">
                                       <Armchair size={12} aria-hidden /> {chairSummary}
@@ -1349,7 +1518,10 @@ export default function Tables({
                                   className={`btn-soft !min-h-[38px] !px-3 text-xs ${
                                     isMovingThis ? 'border-primary-solid bg-primary-bg text-primary-text' : ''
                                   }`}
-                                  onClick={() => setMovingGuestId(isMovingThis ? null : g.id)}
+                                  onClick={() => {
+                                    if (isMovingThis) setMovePick(null)
+                                    else openMovePick(g, null)
+                                  }}
                                 >
                                   <ArrowRightLeft size={15} aria-hidden /> Pindah
                                 </button>
@@ -1357,7 +1529,7 @@ export default function Tables({
                                   type="button"
                                   className="btn-soft !min-h-[38px] !px-3 text-xs"
                                   onClick={async () => {
-                                    const res = await unseatGuest({ chairs, guests, tables }, g.id)
+                                    const res = await unseatGuestFromTable({ chairs, guests, tables }, g.id, null)
                                     flashNotice(res.message)
                                   }}
                                 >
@@ -1365,71 +1537,7 @@ export default function Tables({
                                 </button>
                               </div>
 
-                              {isMovingThis && (
-                                <div className="space-y-2 rounded-xl border border-primary-solid/35 bg-primary-bg/25 p-2.5">
-                                  <div>
-                                    <p className="mb-1.5 text-xs font-bold text-ink">
-                                      Pindahkan {fullName(g)} ({g.peopleInvited} org) ke meja:
-                                    </p>
-                                    <div className="flex flex-wrap gap-1.5">
-                                      {loads.map((dest) => {
-                                        const after = dest.remaining - g.peopleInvited
-                                        return (
-                                          <button
-                                            key={dest.table.id}
-                                            type="button"
-                                            onClick={async () => {
-                                              setMovingGuestId(null)
-                                              await seat(g, dest.table.id)
-                                            }}
-                                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1 text-xs font-bold text-ink hover:border-primary-solid hover:bg-subtle"
-                                          >
-                                            <span>{dest.table.name}</span>
-                                            <span
-                                              className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
-                                                after < 0 ? 'bg-warn-bg text-warn-text' : 'bg-primary-bg text-primary-text'
-                                              }`}
-                                            >
-                                              {after < 0 ? `+${-after}` : `sisa ${after}`}
-                                            </span>
-                                          </button>
-                                        )
-                                      })}
-                                      {loads.length === 0 && (
-                                        <span className="text-xs text-mute">Belum ada meja tersedia.</span>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  {looseSummary.freeLooseChairs.length > 0 && (
-                                    <div className="border-t border-primary-solid/20 pt-2">
-                                      <p className="mb-1.5 text-[11px] font-bold text-mute">
-                                        Atau pindah ke kursi tanpa meja lain:
-                                      </p>
-                                      <div className="flex flex-wrap gap-1.5">
-                                        {looseSummary.freeLooseChairs.slice(0, 12).map((ch) => (
-                                          <button
-                                            key={ch.id}
-                                            type="button"
-                                            onClick={async () => {
-                                              setMovingGuestId(null)
-                                              const res = await seatGuestOnChair({ chairs, guests, tables }, g.id, ch.id)
-                                              flashNotice(res.message)
-                                            }}
-                                            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-dashed border-primary-solid/50 bg-surface px-2.5 py-1 text-xs font-bold text-primary-text hover:bg-primary-bg/40"
-                                          >
-                                            <Armchair size={12} aria-hidden />
-                                            <span>{ch.label}</span>
-                                            {(ch.seatCount ?? 1) > 1 && (
-                                              <span className="text-[10px] text-mute">({ch.seatCount}D)</span>
-                                            )}
-                                          </button>
-                                        ))}
-                                      </div>
-                                    </div>
-                                  )}
-                                </div>
-                              )}
+                              {renderMovePickPanel(null)}
                             </li>
                           )
                         })}
@@ -1569,8 +1677,9 @@ export default function Tables({
                 {!isCollapsed && (
                   <>
                     <ul className="space-y-2 px-4 pt-3">
-                      {l.visibleGuests.map((g) => {
-                        const isMovingThis = movingGuestId === g.id
+                      {l.visibleGuests.map(({ guest: g, seatsHere }) => {
+                        const isMovingThis =
+                          movePick?.guest.id === g.id && movePick.fromTableId === l.table.id
                         return (
                           <li
                             key={g.id}
@@ -1580,7 +1689,7 @@ export default function Tables({
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <p className="truncate text-sm font-bold text-ink xl:text-base">{fullName(g)}</p>
-                                  <MetaText>{g.peopleInvited} org</MetaText>
+                                  <MetaText>{seatsHere} org</MetaText>
                                 </div>
                                 <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                                   <CategoryBadge name={g.category} color={g.categoryColor} vip={g.isVip} />
@@ -1628,7 +1737,10 @@ export default function Tables({
                                       ? 'bg-primary-bg text-primary-text ring-primary-solid'
                                       : 'bg-surface text-ink ring-line hover:bg-subtle'
                                   }`}
-                                  onClick={() => setMovingGuestId(isMovingThis ? null : g.id)}
+                                  onClick={() => {
+                                    if (isMovingThis) setMovePick(null)
+                                    else openMovePick(g, l.table.id)
+                                  }}
                                 >
                                   <ArrowRightLeft size={14} aria-hidden />
                                   <span className="hidden sm:inline">Pindah</span>
@@ -1636,10 +1748,14 @@ export default function Tables({
                                 <button
                                   type="button"
                                   aria-label={`Lepas kursi ${fullName(g)}`}
-                                  title="Kosongkan kursi tamu ini"
+                                  title="Kosongkan kursi tamu di meja ini saja"
                                   className="inline-flex min-h-[38px] items-center gap-1 rounded-xl bg-surface px-2.5 text-[11px] font-bold text-ink ring-1 ring-line transition-colors hover:bg-subtle"
                                   onClick={async () => {
-                                    const res = await unseatGuest({ chairs, guests, tables }, g.id)
+                                    const res = await unseatGuestFromTable(
+                                      { chairs, guests, tables },
+                                      g.id,
+                                      l.table.id,
+                                    )
                                     flashNotice(res.message)
                                   }}
                                 >
@@ -1649,65 +1765,7 @@ export default function Tables({
                               </div>
                             </div>
 
-                            {/* Pindah 2-ketuk: tujuan hanya meja lain, tanpa seret. */}
-                            {isMovingThis && (
-                              <div className="space-y-2 rounded-xl border border-primary-solid/35 bg-primary-bg/25 p-2.5">
-                                <div>
-                                  <p className="mb-1.5 text-xs font-bold text-ink">
-                                    Pindahkan {fullName(g)} ({g.peopleInvited} org) ke meja:
-                                  </p>
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {loads
-                                      .filter((dest) => dest.table.id !== l.table.id)
-                                      .map((dest) => {
-                                        const after = dest.remaining - g.peopleInvited
-                                        return (
-                                          <button
-                                            key={dest.table.id}
-                                            type="button"
-                                            onClick={async () => {
-                                              setMovingGuestId(null)
-                                              await seat(g, dest.table.id)
-                                            }}
-                                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1 text-xs font-bold text-ink hover:border-primary-solid hover:bg-subtle"
-                                          >
-                                            <span>{dest.table.name}</span>
-                                            <span
-                                              className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
-                                                after < 0 ? 'bg-warn-bg text-warn-text' : 'bg-primary-bg text-primary-text'
-                                              }`}
-                                            >
-                                              {after < 0 ? `+${-after}` : `sisa ${after}`}
-                                            </span>
-                                          </button>
-                                        )
-                                      })}
-                                    {loads.length < 2 && looseSummary.freeLooseChairs.length === 0 && (
-                                      <span className="text-xs text-mute">Belum ada meja tujuan lain.</span>
-                                    )}
-                                  </div>
-                                </div>
-
-                                {looseSummary.freeLooseChairs.length > 0 && (
-                                  <div className="border-t border-primary-solid/20 pt-2">
-                                    <button
-                                      type="button"
-                                      onClick={async () => {
-                                        setMovingGuestId(null)
-                                        await seatToLoose(g)
-                                      }}
-                                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-dashed border-primary-solid/60 bg-surface px-3 py-1 text-xs font-bold text-primary-text hover:bg-primary-bg/40"
-                                    >
-                                      <Armchair size={13} aria-hidden />
-                                      <span>Pindah ke Kursi Tanpa Meja</span>
-                                      <span className="rounded-full bg-primary-bg px-1.5 py-0.5 text-[10px] tabular-nums">
-                                        sisa {looseSummary.freeSeats} dudukan
-                                      </span>
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            )}
+                            {renderMovePickPanel(l.table.id, l.table.id)}
                           </li>
                         )
                       })}

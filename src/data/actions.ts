@@ -21,7 +21,14 @@ import {
   type ActionResult,
   type SeatEntry,
 } from './mutations'
-import { dominantSeatedStateForGuest, planLooseSeating, planTableSeating, slotsOfGuest } from './seating'
+import {
+  countGuestSeats,
+  countGuestSeatsOnTable,
+  dominantSeatedStateForGuest,
+  planLooseSeating,
+  planTableSeating,
+  slotsOfGuest,
+} from './seating'
 import {
   optimisticAttendance,
   optimisticCheckIn,
@@ -68,35 +75,151 @@ function labelOf(chairs: import('./types').Chair[], ids: string[]): string {
  * Tempatkan tamu ke meja: pilih dudukan kosong di meja itu.
  * Konflik kursi (tablet lain menang lebih dulu) dipetakan ke pesan yang ramah.
  */
+function entriesFromGuestSlots(slots: ReturnType<typeof slotsOfGuest>): SeatEntry[] {
+  return slots.map((s) => ({
+    chairId: s.chair.id,
+    slotIndex: s.slotIndex,
+    seatedState: s.slot.seatedState,
+  }))
+}
+
+async function commitGuestSeatPlan(
+  guest: { name: string },
+  guestId: string,
+  entries: SeatEntry[],
+  tableId: string | null,
+  data: SeatingSnapshot,
+): Promise<SeatOutcome> {
+  const optimistic = optimisticSeat({ guestId, tableId, entries, releaseGuest: true })
+  const res = await assignGuestSeats(guestId, entries, tableId, { releaseGuest: true })
+  if (!res.ok) {
+    optimistic.undo()
+    return { ok: false, message: res.code === 'SEAT_TAKEN' ? CHAIR_TAKEN : res.message, code: res.code }
+  }
+  await getSupabase().rpc('sync_guest_table', { p_guest_id: guestId })
+  const labels = labelOf(data.chairs, res.data.chairIds)
+  return { ok: true, chairIds: res.data.chairIds, message: `${guest.name} masuk ${labels || 'kursi ini'}` }
+}
+
+/** Tempatkan sebagian / seluruh rombongan ke meja (sinkron dengan kursi fisik di Denah). */
 export async function seatGuestAtTable(
   data: SeatingSnapshot,
   guestId: string,
   tableId: string,
+  opts?: { headcount?: number },
 ): Promise<SeatOutcome> {
   const guest = data.guests.find((g) => g.id === guestId)
   if (!guest) return { ok: false, message: 'Tamu tidak ditemukan.' }
 
+  const already = countGuestSeats(data.chairs, guestId)
+  const headcount = opts?.headcount ?? Math.max(1, guest.peopleInvited - already)
+  if (headcount <= 0) {
+    return { ok: false, message: 'Semua orang dalam undangan ini sudah punya kursi.' }
+  }
+
   const chairsOfTable = data.chairs.filter((c) => c.tableId === tableId)
-  const plan = planTableSeating(chairsOfTable, guestId, guest.peopleInvited)
+  const plan = planTableSeating(chairsOfTable, guestId, headcount)
   if (plan.choices.length === 0) {
     return { ok: false, message: 'Tidak ada kursi kosong di meja ini. Tambah kursi di Denah terlebih dahulu.' }
   }
 
   const seatedState = dominantSeatedStateForGuest(data.chairs, guestId, plan.seatedState)
-  const entries: SeatEntry[] = plan.choices.map((c) => ({
+  const newEntries: SeatEntry[] = plan.choices.map((c) => ({
     chairId: c.chairId,
     slotIndex: c.slotIndex,
     seatedState,
   }))
+  const existing = already > 0 ? entriesFromGuestSlots(slotsOfGuest(data.chairs, guestId)) : []
+  const entries = [...existing, ...newEntries]
 
-  const optimistic = optimisticSeat({ guestId, tableId, entries })
-  const res = await assignGuestSeats(guestId, entries, tableId)
-  if (!res.ok) {
-    optimistic.undo()
-    return { ok: false, message: res.code === 'SEAT_TAKEN' ? CHAIR_TAKEN : res.message, code: res.code }
+  return commitGuestSeatPlan(guest, guestId, entries, tableId, data)
+}
+
+/**
+ * Pindahkan N dudukan dari satu meja (atau kursi tanpa meja) ke meja lain,
+ * atau lepaskan kembali ke daftar belum duduk bila `toTableId` null.
+ */
+export async function moveGuestTablePortion(
+  data: SeatingSnapshot,
+  guestId: string,
+  fromTableId: string | null,
+  toTableId: string | null,
+  count: number,
+): Promise<SeatOutcome> {
+  const guest = data.guests.find((g) => g.id === guestId)
+  if (!guest) return { ok: false, message: 'Tamu tidak ditemukan.' }
+
+  const onFrom = slotsOfGuest(data.chairs, guestId)
+    .filter((s) => (s.chair.tableId ?? null) === fromTableId)
+    .sort(
+      (a, b) =>
+        a.chair.label.localeCompare(b.chair.label, 'id', { numeric: true }) || a.slotIndex - b.slotIndex,
+    )
+  const moveN = Math.min(Math.max(1, count), onFrom.length)
+  if (onFrom.length === 0 || moveN <= 0) {
+    return { ok: false, message: 'Tamu tidak punya kursi di asal yang dipilih.' }
   }
-  const labels = labelOf(data.chairs, res.data.chairIds)
-  return { ok: true, chairIds: res.data.chairIds, message: `${guest.name} masuk ${labels || 'kursi ini'}` }
+
+  const movingKeys = new Set(onFrom.slice(0, moveN).map((s) => `${s.chair.id}:${s.slotIndex}`))
+  const kept = slotsOfGuest(data.chairs, guestId).filter((s) => !movingKeys.has(`${s.chair.id}:${s.slotIndex}`))
+
+  if (toTableId === null) {
+    const entries = entriesFromGuestSlots(kept)
+    const tableId = kept[0]?.chair.tableId ?? null
+    return commitGuestSeatPlan(
+      guest,
+      guestId,
+      entries,
+      tableId,
+      data,
+    ).then((r) =>
+      r.ok
+        ? {
+            ...r,
+            message: `${moveN} orang ${guest.name} dikembalikan ke daftar belum duduk`,
+          }
+        : r,
+    )
+  }
+
+  const chairsOfTable = data.chairs.filter((c) => c.tableId === toTableId)
+  const plan = planTableSeating(chairsOfTable, guestId, moveN)
+  if (plan.choices.length === 0) {
+    return { ok: false, message: 'Tidak ada kursi kosong di meja tujuan.' }
+  }
+  const placed = plan.choices.length
+  const seatedState = dominantSeatedStateForGuest(data.chairs, guestId, plan.seatedState)
+  const newEntries = plan.choices.map((c) => ({
+    chairId: c.chairId,
+    slotIndex: c.slotIndex,
+    seatedState,
+  }))
+  const entries = [...entriesFromGuestSlots(kept), ...newEntries]
+  const res = await commitGuestSeatPlan(guest, guestId, entries, toTableId, data)
+  if (!res.ok) return res
+  if (placed < moveN) {
+    return {
+      ...res,
+      message: `${placed} dari ${moveN} orang ${guest.name} dipindah — sisa kursi di meja tujuan tidak mencukupi`,
+    }
+  }
+  return { ...res, message: `${moveN} orang ${guest.name} dipindah ke meja tujuan` }
+}
+
+/** Kosongkan hanya kursi tamu di satu meja (rombongan di meja lain tidak tersentuh). */
+export async function unseatGuestFromTable(
+  data: SeatingSnapshot,
+  guestId: string,
+  tableId: string | null,
+  count?: number,
+): Promise<SeatOutcome> {
+  const onTable = countGuestSeatsOnTable(data.chairs, guestId, tableId)
+  if (onTable === 0) return { ok: false, message: 'Tamu tidak duduk di meja ini.' }
+  const n = count ?? onTable
+  if (n >= onTable) {
+    return moveGuestTablePortion(data, guestId, tableId, null, onTable)
+  }
+  return moveGuestTablePortion(data, guestId, tableId, null, n)
 }
 
 /** Tempatkan tamu ke kursi/sofa tanpa meja yang paling sesuai. */
@@ -104,25 +227,32 @@ export async function seatGuestAtLooseChairs(
   data: SeatingSnapshot,
   guestId: string,
   roomId?: string | null,
+  opts?: { headcount?: number },
 ): Promise<SeatOutcome> {
   const guest = data.guests.find((g) => g.id === guestId)
   if (!guest) return { ok: false, message: 'Tamu tidak ditemukan.' }
 
+  const already = countGuestSeats(data.chairs, guestId)
+  const headcount = opts?.headcount ?? Math.max(1, guest.peopleInvited - already)
+
   const loose = data.chairs.filter((c) => !c.tableId)
-  const plan = planLooseSeating(loose, guestId, guest.peopleInvited, roomId)
+  const plan = planLooseSeating(loose, guestId, headcount, roomId)
   if (plan.choices.length === 0) {
     return { ok: false, message: 'Tidak ada kursi kosong tanpa meja di ruangan ini.' }
   }
 
-  const entries = plan.choices.map((c) => ({ chairId: c.chairId, slotIndex: c.slotIndex, seatedState: plan.seatedState }))
-  const optimistic = optimisticSeat({ guestId, tableId: null, entries })
-  const res = await assignGuestSeats(guestId, entries, null)
-  if (!res.ok) {
-    optimistic.undo()
-    return { ok: false, message: res.code === 'SEAT_TAKEN' ? CHAIR_TAKEN : res.message, code: res.code }
-  }
-  const labels = labelOf(data.chairs, res.data.chairIds)
-  return { ok: true, chairIds: res.data.chairIds, message: `${guest.name} duduk di ${labels || 'kursi tanpa meja'}` }
+  const seatedState = dominantSeatedStateForGuest(data.chairs, guestId, plan.seatedState)
+  const newEntries = plan.choices.map((c) => ({
+    chairId: c.chairId,
+    slotIndex: c.slotIndex,
+    seatedState,
+  }))
+  const existing = already > 0 ? entriesFromGuestSlots(slotsOfGuest(data.chairs, guestId)) : []
+  const entries = [...existing, ...newEntries]
+  const res = await commitGuestSeatPlan(guest, guestId, entries, null, data)
+  if (!res.ok) return res
+  const labels = labelOf(data.chairs, res.chairIds)
+  return { ...res, message: `${guest.name} duduk di ${labels || 'kursi tanpa meja'}` }
 }
 
 /**

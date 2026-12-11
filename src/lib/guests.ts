@@ -1,6 +1,12 @@
 import type { Arrival, AttendanceStatus, Chair, Guest, SeatTable } from '../data/repository'
 import { getChairSlots } from '../data/geometry'
 
+export interface TableLoadGuest {
+  guest: Guest
+  /** Jumlah dudukan fisik tamu ini di meja tersebut. */
+  seatsHere: number
+}
+
 export const fullName = (g: Pick<Guest, 'title' | 'name'>) => (g.title ? `${g.title} ${g.name}` : g.name)
 
 const fold = (s: string) =>
@@ -206,24 +212,39 @@ export function computeSeatedStats(chairs: Chair[], guests: Guest[], arrivedByGu
 
 export interface TableLoad {
   table: SeatTable
-  guests: Guest[]
+  guests: TableLoadGuest[]
   people: number
   remaining: number // negatif bila kelebihan
 }
 
-export function computeTableLoads(tables: SeatTable[], guests: Guest[]): TableLoad[] {
-  const byTable = new Map<string, Guest[]>()
-  for (const g of guests) {
-    if (!g.tableId) continue
-    const list = byTable.get(g.tableId)
-    if (list) list.push(g)
-    else byTable.set(g.tableId, [g])
-  }
+/** Muatan meja dari dudukan kursi fisik (sinkron dengan Denah). */
+export function computeTableLoads(tables: SeatTable[], guests: Guest[], chairs: Chair[] = []): TableLoad[] {
+  const guestById = new Map(guests.map((g) => [g.id, g]))
   return tables.map((table) => {
-    const mine = byTable.get(table.id) ?? []
+    const seatCountByGuest = new Map<string, number>()
+    if (chairs.length > 0) {
+      for (const ch of chairs) {
+        if (ch.tableId !== table.id) continue
+        for (const slot of getChairSlots(ch)) {
+          if (!slot.guestId) continue
+          seatCountByGuest.set(slot.guestId, (seatCountByGuest.get(slot.guestId) ?? 0) + 1)
+        }
+      }
+    } else {
+      for (const g of guests) {
+        if (g.tableId === table.id) seatCountByGuest.set(g.id, g.peopleInvited)
+      }
+    }
+    const rows: TableLoadGuest[] = []
     let people = 0
-    for (const g of mine) people += g.peopleInvited
-    return { table, guests: mine, people, remaining: table.capacity - people }
+    for (const [guestId, seatsHere] of seatCountByGuest) {
+      const guest = guestById.get(guestId)
+      if (!guest) continue
+      rows.push({ guest, seatsHere })
+      people += seatsHere
+    }
+    rows.sort((a, b) => a.guest.name.localeCompare(b.guest.name, 'id'))
+    return { table, guests: rows, people, remaining: table.capacity - people }
   })
 }
 

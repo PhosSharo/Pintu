@@ -166,6 +166,16 @@ export function planLooseSeating(
   return { choices, seatedState: 'duduk' }
 }
 
+/** Jumlah dudukan fisik yang sedang dialokasikan ke tamu. */
+export function countGuestSeats(chairs: Chair[], guestId: string): number {
+  return slotsOfGuest(chairs, guestId).length
+}
+
+/** Dudukan tamu pada satu meja (atau kursi tanpa meja bila `tableId` null). */
+export function countGuestSeatsOnTable(chairs: Chair[], guestId: string, tableId: string | null): number {
+  return slotsOfGuest(chairs, guestId).filter((s) => (s.chair.tableId ?? null) === tableId).length
+}
+
 /** Status duduk yang dipakai ulang saat tamu dipindah ke meja/kursi lain (bukan penempatan pertama). */
 export function dominantSeatedStateForGuest(
   chairs: Chair[],

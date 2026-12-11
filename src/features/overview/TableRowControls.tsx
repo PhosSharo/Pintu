@@ -26,7 +26,7 @@ const SEATED_OPTIONS: {
   },
   {
     id: 'sedang_pergi',
-    label: 'Sudah Pergi',
+    label: 'Pergi',
     Icon: CircleSlash,
     triggerTone: 'border-primary-text/45 bg-primary-bg text-primary-text hover:brightness-95',
     optionTone: 'bg-primary-bg/60 font-bold text-primary-text',
@@ -35,7 +35,7 @@ const SEATED_OPTIONS: {
 
 /**
  * Dropdown status duduk dengan lebar konsisten untuk baris tamu di layar Tamu dan Meja.
- * Menampilkan keadaan aktif secara eksplisit (Belum Duduk / Sudah Duduk / Sudah Pergi)
+ * Menampilkan keadaan aktif secara eksplisit (Belum Duduk / Sudah Duduk / Pergi)
  * agar tidak ambigu antara status saat ini dan aksi berikutnya.
  */
 export function SeatedToggle({
