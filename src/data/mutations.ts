@@ -13,6 +13,7 @@ import { requestResync } from './refresh'
 import { isOptimisticId, optimisticPatch, optimisticSeat, optimisticUnseat } from './optimistic'
 import { reseat } from './realtime-patch'
 import { planTableSeating, slotsOfGuest } from './seating'
+import type { EventSnapshot } from './queries'
 import type {
   AttendanceStatus,
   Chair,
@@ -925,18 +926,28 @@ function seatingSignature(chairIds: string[], tableId: string | null): string {
 /**
  * Pulihkan denah ke potret Undo/Redo: buat ulang meja/kursi/blok yang terhapus,
  * hapus yang baru ditambah, samakan geometri & metadata, lalu dudukan tamu.
+ *
+ * `baseline` wajib dipakai saat UI sudah ditambal optimistis (undo hapus): kalau
+ * hanya `readSnapshot()`, baris yang baru dipulihkan dianggap sudah ada di server
+ * dan INSERT tidak pernah dikirim — lalu resync beberapa detik kemudian menghapusnya.
  */
-export async function applyCanvasLayoutRestore(target: CanvasLayoutRestoreTarget): Promise<ActionResult> {
+export async function applyCanvasLayoutRestore(
+  target: CanvasLayoutRestoreTarget,
+  opts?: {
+    baseline?: Pick<EventSnapshot, 'tables' | 'chairs' | 'blocks'>
+  },
+): Promise<ActionResult> {
   const snap = readSnapshot()
   if (!snap) return { ok: false, code: 'NO_SNAPSHOT', message: 'Data acara belum siap.' }
   const tenantId = snap.event.tenantId
   const supabase = getSupabase()
+  const baseline = opts?.baseline ?? snap
 
-  const curTableIds = new Set(snap.tables.map((t) => t.id))
+  const curTableIds = new Set(baseline.tables.map((t) => t.id))
   const tgtTableIds = new Set(target.tables.map((t) => t.id))
-  const curChairIds = new Set(snap.chairs.map((c) => c.id))
+  const curChairIds = new Set(baseline.chairs.map((c) => c.id))
   const tgtChairIds = new Set(target.chairs.map((c) => c.id))
-  const curBlockIds = new Set(snap.blocks.map((b) => b.id))
+  const curBlockIds = new Set(baseline.blocks.map((b) => b.id))
   const tgtBlockIds = new Set(target.blocks.map((b) => b.id))
 
   for (const t of snap.tables) {

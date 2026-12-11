@@ -74,9 +74,11 @@ export function beginLayoutGesture(): () => void {
       queued = []
       dirtyGeomEntities = new Set()
       for (const item of pending) {
-        if (item.change.eventType === 'UPDATE') {
-          const k = geomEntityKey(item.change.table, item.change.new)
-          if (k && dirty.has(k)) continue
+        const geomRow = item.change.eventType === 'DELETE' ? item.change.old : item.change.new
+        const k = geomEntityKey(item.change.table, geomRow)
+        if (k && dirty.has(k) && (item.change.eventType === 'DELETE' || item.change.eventType === 'UPDATE')) {
+          // Abaikan gema geometri lama (mis. DELETE terlambat) setelah undo/redo restore.
+          continue
         }
         patchAllSnapshots(item.client, item.change)
       }

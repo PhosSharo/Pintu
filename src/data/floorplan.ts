@@ -1441,7 +1441,9 @@ export async function restoreCanvasSnapshot(snapshot: CanvasSnapshot, _label: 'U
     }),
   )
   try {
-    const res = await applyCanvasLayoutRestore(snapshot)
+    const res = await applyCanvasLayoutRestore(snapshot, {
+      baseline: { tables: current.tables, chairs: current.chairs, blocks: current.blocks },
+    })
     if (!res.ok) throw new Error(res.message)
     markLayoutEntitiesDirty(dirtyKeysForSnapshot(snapshot))
   } catch (err) {
