@@ -547,11 +547,11 @@ function AdminEmailFallback({
   }
 
   return (
-    <BottomSheet open={open} onClose={onClose} title="Masuk dengan Email" hint="Khusus bila PIN Admin tidak diingat">
+    <BottomSheet open={open} onClose={onClose} title="Masuk dengan Email" hint="Pakai akun admin instansi">
       <form className="space-y-4" onSubmit={submit}>
         <p className="text-sm text-mute">
-          Setelah masuk, atur PIN Admin baru di <strong className="text-ink">Panel Admin</strong> agar petugas tidak
-          perlu mengetik kata sandi di tablet.
+          PIN Admin bersifat opsional. Setelah masuk, Anda dapat mengaktifkannya di{' '}
+          <strong className="text-ink">Panel Admin</strong> agar petugas bisa masuk tanpa mengetik kata sandi.
         </p>
         <div>
           <label className="label" htmlFor="gate-email">
