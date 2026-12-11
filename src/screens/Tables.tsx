@@ -270,7 +270,7 @@ export default function Tables({
       const dest = loads.find((l) => l.table.id === target)
       if (!dest) return
       const need = Math.max(1, seatsShortOf(chairs, guest))
-      const cap = dest.remaining
+      const cap = dest.freeChairs
       if (cap <= 0) {
         flashNotice(`${dest.table.name} penuh — tidak ada kursi kosong`)
         return
@@ -534,7 +534,7 @@ export default function Tables({
     const l = loads.find((x) => x.table.id === tableId)
     if (!l) return
     const need = seatsShortOf(chairs, g)
-    const headcount = Math.min(need, Math.max(0, l.remaining))
+    const headcount = Math.min(need, Math.max(0, l.freeChairs))
     if (headcount <= 0) {
       flashNotice('Meja penuh — tidak ada kursi kosong')
       return
@@ -665,7 +665,8 @@ export default function Tables({
           {loads
             .filter((dest) => dest.table.id !== excludeTableId && dest.table.id !== fromTableId)
             .map((dest) => {
-              const cap = dest.remaining
+              // Sisa = kursi FISIK yang kosong (Denah), bukan kapasitas meja.
+              const cap = dest.freeChairs
               const disabled = cap <= 0
               return (
                 <button

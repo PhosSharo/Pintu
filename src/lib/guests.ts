@@ -214,7 +214,9 @@ export interface TableLoad {
   table: SeatTable
   guests: TableLoadGuest[]
   people: number
-  remaining: number // negatif bila kelebihan
+  remaining: number // negatif bila kelebihan (kapasitas)
+  /** Kursi fisik yang benar-benar kosong — sumber kebenaran Denah. */
+  freeChairs: number
 }
 
 /** Muatan meja dari dudukan kursi fisik (sinkron dengan Denah). */
@@ -244,7 +246,12 @@ export function computeTableLoads(tables: SeatTable[], guests: Guest[], chairs: 
       people += seatsHere
     }
     rows.sort((a, b) => a.guest.name.localeCompare(b.guest.name, 'id'))
-    return { table, guests: rows, people, remaining: table.capacity - people }
+    let freeChairs = 0
+    for (const ch of chairs) {
+      if (ch.tableId !== table.id) continue
+      freeChairs += getChairSlots(ch).filter((s) => !s.guestId).length
+    }
+    return { table, guests: rows, people, remaining: table.capacity - people, freeChairs }
   })
 }
 

@@ -93,7 +93,13 @@ function FloorTableNode({
         transform: `translate3d(${x}px, ${y}px, 0) rotate(${rotation}deg)`,
         transformOrigin: '50% 50%',
       }}
-      onPointerDown={(e) => onPointerDown(table.id, e)}
+      onPointerDown={(e) => {
+        // Mode Pantau: ketukan di meja harus sampai ke `click` untuk menempatkan
+        // tamu. Tanpa ini pointerdown menggelembung ke kanvas, kanvas mengambil
+        // pointer capture, dan `click` meja tidak pernah terpicu.
+        if (!interactiveDrag) e.stopPropagation()
+        if (interactiveDrag) onPointerDown(table.id, e)
+      }}
       onClick={(e) => onClick(table.id, e)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {

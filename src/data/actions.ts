@@ -185,7 +185,10 @@ export async function moveGuestTablePortion(
   const chairsOfTable = data.chairs.filter((c) => c.tableId === toTableId)
   const plan = planTableSeating(chairsOfTable, guestId, moveN)
   if (plan.choices.length === 0) {
-    return { ok: false, message: 'Tidak ada kursi kosong di meja tujuan.' }
+    return {
+      ok: false,
+      message: `Tidak ada kursi kosong di meja tujuan untuk ${moveN} orang — ${onFrom.length} orang di meja asal tidak diubah.`,
+    }
   }
   const placed = plan.choices.length
   const seatedState = dominantSeatedStateForGuest(data.chairs, guestId, plan.seatedState)

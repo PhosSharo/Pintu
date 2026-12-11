@@ -23,6 +23,7 @@ import {
   updateTable,
 } from './mutations'
 import {
+  moveGuestTablePortion,
   relocateGuestToChair,
   seatGuestAtChairForDenah,
   seatGuestAtLooseChairs,
@@ -1467,10 +1468,10 @@ export type MoveChairResult =
 /**
  * Letakkan tamu ke meja atau lepas (null) — dipakai seret-lepas ke meja.
  *
- * Hanya orang yang BELUM punya kursi di meja tujuan yang ditempatkan; kursi
- * tamu di meja lain tidak pernah dicabut. Dengan begitu memindah sebagian
- * rombongan (mis. 2 dari 3) tidak menghapus 1 orang yang tetap di meja asal —
- * dan kursi Meja 3 di Denah ikut terisi.
+ * Bila tamu SUDAH punya kursi, ini adalah PINDAH: seluruh kursinya dicabut lalu
+ * dibuat ulang di meja tujuan (tidak pernah menambah salinan baru, yang dulu
+ * membuat rombongan tampak ganda). Bila belum punya kursi, seluruh rombongan
+ * ditempatkan.
  */
 export async function assignGuest(guestId: string, tableId: string | null): Promise<void> {
   const snap = requireSnapshot()
@@ -1480,10 +1481,26 @@ export async function assignGuest(guestId: string, tableId: string | null): Prom
     return
   }
   const guest = snap.guests.find((g) => g.id === guestId)
-  const here = snap.chairs
-    .filter((c) => c.tableId === tableId)
-    .reduce((n, c) => n + c.slots.filter((s) => s.guestId === guestId).length, 0)
-  const headcount = Math.max(0, (guest?.peopleInvited ?? 1) - here)
+  const seated = snap.chairs.reduce(
+    (list, c) => {
+      const n = c.slots.filter((s) => s.guestId === guestId).length
+      if (n > 0) list.push({ chair: c, count: n })
+      return list
+    },
+    [] as { chair: (typeof snap.chairs)[number]; count: number }[],
+  )
+  const alreadyOnTarget = seated.filter((s) => s.chair.tableId === tableId).reduce((n, s) => n + s.count, 0)
+  const elsewhere = seated.reduce((n, s) => n + s.count, 0) - alreadyOnTarget
+  // Semua orang sudah di meja ini — tidak ada yang perlu dipindah.
+  if (elsewhere === 0 && alreadyOnTarget >= (guest?.peopleInvited ?? 1)) return
+  // Pindah: cabut kursi di meja lain, lalu tempatkan ulang di tujuan.
+  const fromTableId = seated.find((s) => s.chair.tableId !== tableId)?.chair.tableId ?? null
+  if (elsewhere > 0) {
+    const moved = await moveGuestTablePortion(payload, guestId, fromTableId, tableId, elsewhere)
+    if (moved.ok) return
+    // Gagal memindah (mis. kursi tujuan kurang): jatuhkan ke penempatan sisa.
+  }
+  const headcount = Math.max(0, (guest?.peopleInvited ?? 1) - alreadyOnTarget)
   if (headcount === 0) return
   await seatGuestAtTable(payload, guestId, tableId, { headcount })
 }
