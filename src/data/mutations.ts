@@ -19,8 +19,10 @@ import type {
   ChairKind,
   EventStatus,
   EventType,
+  FloorBlock,
   FloorBlockKind,
   FloorElementType,
+  SeatTable,
   Guest,
   GuestInput,
   RundownInput,
@@ -907,6 +909,188 @@ export async function deleteChairs(chairIds: string[]): Promise<ActionResult> {
   if (chairIds.length === 0) return { ok: true, data: undefined }
   const { error } = await getSupabase().from('chairs').delete().in('id', chairIds)
   return error ? fail(error) : done(undefined)
+}
+
+export interface CanvasLayoutRestoreTarget {
+  tables: SeatTable[]
+  chairs: Chair[]
+  blocks: FloorBlock[]
+  guests: { id: string; chairIds: string[]; tableId: string | null }[]
+}
+
+function seatingSignature(chairIds: string[], tableId: string | null): string {
+  return `${tableId ?? ''}:${[...chairIds].sort().join(',')}`
+}
+
+/**
+ * Pulihkan denah ke potret Undo/Redo: buat ulang meja/kursi/blok yang terhapus,
+ * hapus yang baru ditambah, samakan geometri & metadata, lalu dudukan tamu.
+ */
+export async function applyCanvasLayoutRestore(target: CanvasLayoutRestoreTarget): Promise<ActionResult> {
+  const snap = readSnapshot()
+  if (!snap) return { ok: false, code: 'NO_SNAPSHOT', message: 'Data acara belum siap.' }
+  const tenantId = snap.event.tenantId
+  const supabase = getSupabase()
+
+  const curTableIds = new Set(snap.tables.map((t) => t.id))
+  const tgtTableIds = new Set(target.tables.map((t) => t.id))
+  const curChairIds = new Set(snap.chairs.map((c) => c.id))
+  const tgtChairIds = new Set(target.chairs.map((c) => c.id))
+  const curBlockIds = new Set(snap.blocks.map((b) => b.id))
+  const tgtBlockIds = new Set(target.blocks.map((b) => b.id))
+
+  for (const t of snap.tables) {
+    if (tgtTableIds.has(t.id) || isOptimisticId(t.id)) continue
+    const res = await deleteTable(t.id)
+    if (!res.ok) return res
+  }
+
+  for (const c of snap.chairs) {
+    if (tgtChairIds.has(c.id) || isOptimisticId(c.id)) continue
+    const res = await deleteChair(c.id)
+    if (!res.ok) return res
+  }
+
+  for (const b of snap.blocks) {
+    if (tgtBlockIds.has(b.id) || isOptimisticId(b.id)) continue
+    const res = await deleteBlock(b.id)
+    if (!res.ok) return res
+  }
+
+  for (const t of target.tables) {
+    if (isOptimisticId(t.id)) continue
+    if (!curTableIds.has(t.id)) {
+      const { error } = await supabase.from('seat_tables').insert({
+        id: t.id,
+        tenant_id: tenantId,
+        event_id: t.eventId,
+        room_id: t.roomId,
+        name: t.name.trim(),
+        capacity: Math.max(0, Math.round(t.capacity)),
+        shape: t.shape,
+        x: t.x,
+        y: t.y,
+        width: t.width,
+        height: t.height,
+        rotation: t.rotation,
+        locked: t.locked,
+      })
+      if (error) return fail(error)
+    } else {
+      const res = await updateTable(t.id, {
+        name: t.name,
+        capacity: t.capacity,
+        shape: t.shape,
+        roomId: t.roomId,
+        x: t.x,
+        y: t.y,
+        width: t.width,
+        height: t.height,
+        rotation: t.rotation,
+        locked: t.locked,
+      })
+      if (!res.ok) return res
+    }
+  }
+
+  for (const c of target.chairs) {
+    if (isOptimisticId(c.id)) continue
+    if (!curChairIds.has(c.id)) {
+      const { error } = await supabase.from('chairs').insert({
+        id: c.id,
+        tenant_id: tenantId,
+        event_id: c.eventId,
+        room_id: c.roomId,
+        table_id: c.tableId,
+        label: c.label,
+        kind: c.kind,
+        seat_count: Math.max(1, Math.round(c.seatCount)),
+        x: c.x,
+        y: c.y,
+        width: c.width,
+        height: c.height,
+        rotation: c.rotation,
+        locked: c.locked,
+      })
+      if (error) return fail(error)
+    } else {
+      const res = await updateChair(c.id, {
+        label: c.label,
+        tableId: c.tableId,
+        roomId: c.roomId,
+        seatCount: c.seatCount,
+        kind: c.kind,
+        x: c.x,
+        y: c.y,
+        width: c.width,
+        height: c.height,
+        rotation: c.rotation,
+        locked: c.locked,
+      })
+      if (!res.ok) return res
+    }
+  }
+
+  for (const b of target.blocks) {
+    if (isOptimisticId(b.id)) continue
+    if (!curBlockIds.has(b.id)) {
+      const { error } = await supabase.from('floor_blocks').insert({
+        id: b.id,
+        tenant_id: tenantId,
+        event_id: b.eventId,
+        room_id: b.roomId,
+        label: b.label.trim() || (b.elementType === 'fasilitas' ? 'Fasilitas' : 'Area'),
+        element_type: b.elementType,
+        kind: b.kind,
+        x: b.x,
+        y: b.y,
+        width: b.width,
+        height: b.height,
+        rotation: b.rotation,
+        locked: b.locked,
+      })
+      if (error) return fail(error)
+    } else {
+      const res = await updateBlock(b.id, {
+        label: b.label,
+        elementType: b.elementType,
+        kind: b.kind,
+        x: b.x,
+        y: b.y,
+        width: b.width,
+        height: b.height,
+        rotation: b.rotation,
+        locked: b.locked,
+      })
+      if (!res.ok) return res
+    }
+  }
+
+  const tgtGuestById = new Map(target.guests.map((g) => [g.id, g]))
+  for (const g of snap.guests) {
+    const tg = tgtGuestById.get(g.id)
+    if (!tg) continue
+    if (seatingSignature(g.chairIds, g.tableId) === seatingSignature(tg.chairIds, tg.tableId)) continue
+
+    const entries: SeatEntry[] = []
+    for (const chair of target.chairs) {
+      chair.slots.forEach((slot, slotIndex) => {
+        if (slot.guestId === g.id) {
+          entries.push({ chairId: chair.id, slotIndex, seatedState: slot.seatedState })
+        }
+      })
+    }
+
+    if (entries.length === 0) {
+      const res = await releaseGuestSeats(g.id)
+      if (!res.ok) return res
+    } else {
+      const res = await assignGuestSeats(g.id, entries, tg.tableId, { releaseGuest: true })
+      if (!res.ok) return res
+    }
+  }
+
+  return done(undefined)
 }
 
 /**

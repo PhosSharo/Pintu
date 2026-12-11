@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Check,
   ChevronDown,
+  Info,
   Layers,
   Lock,
   Pencil,
@@ -69,6 +70,7 @@ export default function FloorTopBar({
   const [roomNameDraft, setRoomNameDraft] = useState('')
   const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null)
   const [newRoomName, setNewRoomName] = useState('')
+  const [legendOpen, setLegendOpen] = useState(false)
 
   const closeMenu = () => setOpenMenu(null)
 
@@ -101,7 +103,10 @@ export default function FloorTopBar({
       data-floor-overlay
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
-      className="no-print absolute left-3 top-3 z-40 flex items-center gap-1 rounded-2xl border border-line bg-surface/95 p-1 shadow-soft backdrop-blur-sm"
+      className="no-print absolute left-3 top-3 z-40 flex max-w-[min(100vw-1.5rem,28rem)] flex-col items-start gap-1.5"
+    >
+    <div
+      className="flex w-full items-center gap-1 rounded-2xl border border-line bg-surface/95 p-1 shadow-soft backdrop-blur-sm"
       role="toolbar"
       aria-label="Lantai, tamu, dan alat kanvas"
     >
@@ -166,6 +171,22 @@ export default function FloorTopBar({
       >
         <SlidersHorizontal size={16} aria-hidden />
       </DockIconButton>
+
+      <span className="h-6 w-px bg-line" aria-hidden />
+
+      <button
+        type="button"
+        aria-pressed={legendOpen}
+        onClick={() => setLegendOpen((v) => !v)}
+        title="Legenda warna kursi"
+        aria-label="Legenda warna kursi"
+        className={`inline-flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+          legendOpen ? 'bg-primary-solid text-white' : 'text-ink hover:bg-subtle'
+        }`}
+      >
+        <Info size={16} aria-hidden />
+      </button>
+    </div>
 
       {/* ---------- DROPDOWN: LANTAI ---------- */}
       {openMenu === 'lantai' && (
@@ -379,6 +400,35 @@ export default function FloorTopBar({
             <Printer size={14} className="text-primary-text" aria-hidden /> Cetak denah
           </button>
         </DockPopover>
+      )}
+
+      {legendOpen && (
+        <div className="animate-pop flex w-full flex-col gap-1 rounded-2xl border border-line bg-surface/95 p-2.5 text-[11px] font-semibold text-ink shadow-soft backdrop-blur-sm">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-3 w-3 shrink-0 rounded-sm border border-[#6A6158] bg-surface" /> Kosong
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-3 w-3 shrink-0 rounded-sm border border-[#6A6158] bg-[#DDD4C8]" /> Terisi, belum hadir
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-bold text-warn-text">
+            <span className="relative h-3 w-3 shrink-0 rounded-sm border-2 border-primary-text bg-primary-bg">
+              <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-[#D97706]" />
+            </span>
+            Hadir, belum duduk
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-bold text-primary-text">
+            <span className="h-3 w-3 shrink-0 rounded-sm bg-primary-text" /> Sudah duduk
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-3 w-3 shrink-0 rounded-sm border-2 border-dashed border-primary-text bg-surface" /> Sedang pergi
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-bold text-absent-text">
+            <span className="h-3 w-3 shrink-0 rounded-sm bg-absent-solid" /> Tidak hadir
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-3 w-3 shrink-0 rounded-sm border border-vip-text bg-vip-bg" /> VIP
+          </span>
+        </div>
       )}
     </div>
   )

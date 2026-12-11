@@ -3,7 +3,6 @@ import {
   Armchair,
   ChevronRight,
   Clock as ClockIcon,
-  Info,
   Lock,
   Maximize2,
   Minimize2,
@@ -294,7 +293,6 @@ export default function FloorPlanScreen({
   const [searchQuery, setSearchQuery] = useState('')
   /** Panel Tamu (Pantau Acara) kini menempel non-blokir di sudut kiri atas. */
   const [guestPanelOpen, setGuestPanelOpen] = useState(true)
-  const [legendOpen, setLegendOpen] = useState(false)
   /** Putar Bebas: memunculkan gagang rotasi sudut bebas pada objek terpilih. */
   const [freeRotateEnabled, setFreeRotateEnabled] = useState(false)
   const [draggingGuest, setDraggingGuest] = useState<(DraggingGuestState & { fromChairId?: string }) | null>(null)
@@ -3194,14 +3192,13 @@ export default function FloorPlanScreen({
           canRedo={historyCounts.redo > 0}
         />
 
-        {/* KLASTER ZOOM — sudut kanan atas; legenda menempel di kiri tombol zoom.
-            Inspektur objek duduk tepat di bawahnya. */}
+        {/* KLASTER ZOOM — sudut kanan atas (legenda ada di batang Lantai/Alat). */}
         {!isEmptyDenah && (
           <div
             data-zoom-cluster
             onPointerDown={(e) => e.stopPropagation()}
             onWheel={(e) => e.stopPropagation()}
-            className="no-print absolute right-3 top-3 z-20 flex items-start gap-1.5"
+            className="no-print absolute right-3 top-3 z-20"
           >
             <div className="flex items-center gap-0.5 rounded-xl border border-line bg-surface/95 p-0.5 shadow-soft backdrop-blur-sm">
               <button
@@ -3245,48 +3242,7 @@ export default function FloorPlanScreen({
               >
                 <Maximize2 size={16} aria-hidden />
               </button>
-              <button
-                type="button"
-                aria-pressed={legendOpen}
-                onClick={() => setLegendOpen((v) => !v)}
-                title="Legenda warna kursi"
-                aria-label="Legenda warna kursi"
-                className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
-                  legendOpen ? 'bg-primary-bg text-primary-text' : 'text-ink hover:bg-subtle'
-                }`}
-              >
-                <Info size={16} aria-hidden />
-              </button>
             </div>
-
-            {legendOpen && (
-              <div className="animate-pop flex w-[min(17rem,calc(100vw-2rem))] origin-top-right flex-col gap-1 rounded-xl border border-line bg-surface/95 p-2.5 text-[11px] font-semibold text-ink shadow-soft backdrop-blur-sm">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-3 w-3 shrink-0 rounded-sm border border-[#6A6158] bg-surface" /> Kosong
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-3 w-3 shrink-0 rounded-sm border border-[#6A6158] bg-[#DDD4C8]" /> Terisi, belum hadir
-                </span>
-                <span className="inline-flex items-center gap-1.5 font-bold text-warn-text">
-                  <span className="relative h-3 w-3 shrink-0 rounded-sm border-2 border-primary-text bg-primary-bg">
-                    <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-[#D97706]" />
-                  </span>
-                  Hadir, belum duduk
-                </span>
-                <span className="inline-flex items-center gap-1.5 font-bold text-primary-text">
-                  <span className="h-3 w-3 shrink-0 rounded-sm bg-primary-text" /> Sudah duduk
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-3 w-3 shrink-0 rounded-sm border-2 border-dashed border-primary-text bg-surface" /> Sedang pergi
-                </span>
-                <span className="inline-flex items-center gap-1.5 font-bold text-absent-text">
-                  <span className="h-3 w-3 shrink-0 rounded-sm bg-absent-solid" /> Tidak hadir
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-3 w-3 shrink-0 rounded-sm border border-vip-text bg-vip-bg" /> VIP
-                </span>
-              </div>
-            )}
           </div>
         )}
 

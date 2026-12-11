@@ -9,6 +9,7 @@
 import {
   addBlock,
   addRoom,
+  applyCanvasLayoutRestore,
   applyGeometry,
   createChairs,
   createTable,
@@ -31,7 +32,8 @@ import {
 import { readSnapshot } from './cache'
 import { optimisticPatch } from './optimistic'
 import { beginLayoutGesture, markLayoutEntitiesDirty } from './realtime'
-import { reseat } from './realtime-patch'
+import { deriveOccupancy, reseat } from './realtime-patch'
+import { isOptimisticId } from './optimistic'
 import type { EventSnapshot } from './queries'
 import {
   computeLooseChairPlacements,
@@ -1322,9 +1324,79 @@ export async function captureCanvasSnapshot(): Promise<CanvasSnapshot> {
   return captureCanvasSnapshotSync()
 }
 
-/** Pulihkan potret geometri (Undo/Redo tetap lokal di sesi tablet ini). */
+function seatingSignature(chairIds: string[], tableId: string | null): string {
+  return `${tableId ?? ''}:${[...chairIds].sort().join(',')}`
+}
+
+function entitySetChanged<T extends { id: string }>(current: T[], target: T[]): boolean {
+  const cur = new Set(current.filter((x) => !isOptimisticId(x.id)).map((x) => x.id))
+  const tgt = new Set(target.filter((x) => !isOptimisticId(x.id)).map((x) => x.id))
+  if (cur.size !== tgt.size) return true
+  for (const id of tgt) if (!cur.has(id)) return true
+  return false
+}
+
+function canvasSnapshotNeedsFullRestore(current: ReturnType<typeof requireSnapshot>, target: CanvasSnapshot): boolean {
+  if (entitySetChanged(current.tables, target.tables)) return true
+  if (entitySetChanged(current.chairs, target.chairs)) return true
+  if (entitySetChanged(current.blocks, target.blocks)) return true
+
+  const tgtGuestById = new Map(target.guests.map((g) => [g.id, g]))
+  for (const g of current.guests) {
+    const tg = tgtGuestById.get(g.id)
+    if (!tg) continue
+    if (seatingSignature(g.chairIds, g.tableId) !== seatingSignature(tg.chairIds, tg.tableId)) return true
+  }
+
+  const curTableById = new Map(current.tables.map((t) => [t.id, t]))
+  for (const t of target.tables) {
+    const cur = curTableById.get(t.id)
+    if (!cur) continue
+    if (cur.name !== t.name || cur.capacity !== t.capacity || (cur.shape ?? 'round') !== (t.shape ?? 'round') || cur.locked !== t.locked || cur.roomId !== t.roomId) {
+      return true
+    }
+  }
+
+  const curChairById = new Map(current.chairs.map((c) => [c.id, c]))
+  for (const c of target.chairs) {
+    const cur = curChairById.get(c.id)
+    if (!cur) continue
+    if (
+      cur.label !== c.label ||
+      cur.tableId !== c.tableId ||
+      cur.roomId !== c.roomId ||
+      cur.kind !== c.kind ||
+      cur.seatCount !== c.seatCount ||
+      cur.locked !== c.locked
+    ) {
+      return true
+    }
+  }
+
+  const curBlockById = new Map(current.blocks.map((b) => [b.id, b]))
+  for (const b of target.blocks) {
+    const cur = curBlockById.get(b.id)
+    if (!cur) continue
+    if (cur.label !== b.label || cur.kind !== b.kind || cur.elementType !== b.elementType || cur.locked !== b.locked || cur.roomId !== b.roomId) {
+      return true
+    }
+  }
+
+  return false
+}
+
+function dirtyKeysForSnapshot(snapshot: CanvasSnapshot): string[] {
+  const keys: string[] = []
+  for (const t of snapshot.tables) keys.push(`table:${t.id}`)
+  for (const c of snapshot.chairs) keys.push(`chair:${c.id}`)
+  for (const b of snapshot.blocks) keys.push(`block:${b.id}`)
+  return keys
+}
+
+/** Pulihkan potret denah (Undo/Redo tetap lokal di sesi tablet ini). */
 export async function restoreCanvasSnapshot(snapshot: CanvasSnapshot, _label: 'Undo' | 'Redo'): Promise<void> {
-  await applyCanvasGeometryPatch({
+  const current = requireSnapshot()
+  const geometryPatch = {
     tables: snapshot.tables.map((t) => ({ id: t.id, x: t.x, y: t.y, width: t.width, height: t.height, rotation: t.rotation })),
     chairs: snapshot.chairs.map((c) => ({
       id: c.id,
@@ -1345,7 +1417,39 @@ export async function restoreCanvasSnapshot(snapshot: CanvasSnapshot, _label: 'U
       height: b.height,
       rotation: b.rotation,
     })),
-  })
+  }
+
+  if (!canvasSnapshotNeedsFullRestore(current, snapshot)) {
+    await applyCanvasGeometryPatch(geometryPatch)
+    return
+  }
+
+  const endGesture = beginLayoutGesture()
+  const guestPatch = new Map(snapshot.guests.map((g) => [g.id, g]))
+  const occupancy = deriveOccupancy(snapshot.chairs, current.event.id)
+  const optimistic = optimisticPatch((s) =>
+    reseat({
+      ...s,
+      tables: snapshot.tables,
+      chairs: snapshot.chairs,
+      blocks: snapshot.blocks,
+      occupancy,
+      guests: s.guests.map((g) => {
+        const p = guestPatch.get(g.id)
+        return p ? { ...g, chairIds: [...p.chairIds], tableId: p.tableId } : g
+      }),
+    }),
+  )
+  try {
+    const res = await applyCanvasLayoutRestore(snapshot)
+    if (!res.ok) throw new Error(res.message)
+    markLayoutEntitiesDirty(dirtyKeysForSnapshot(snapshot))
+  } catch (err) {
+    optimistic.undo()
+    throw err
+  } finally {
+    endGesture()
+  }
 }
 
 /* ---------------------------- Penempatan tamu ---------------------------- */

@@ -28,6 +28,7 @@ import {
   RectangleHorizontal,
   RotateCw,
   Sparkles,
+  Square,
   Trash2,
   Unlink2,
   Unlock,
@@ -84,9 +85,9 @@ const FACILITY_KINDS: { kind: FloorBlockKind; label: string; Icon: React.Compone
   { kind: 'custom', label: 'Fasilitas Lain', Icon: Sparkles },
 ]
 
-const SHAPE_OPTIONS: { shape: TableShape; label: string; Icon: React.ComponentType<{ size?: number }> }[] = [
+const SHAPE_OPTIONS: { shape: TableShape; label: string; Icon: React.ComponentType<{ size?: number; className?: string }> }[] = [
   { shape: 'round', label: 'Bundar', Icon: Circle },
-  { shape: 'rect', label: 'Persegi', Icon: RectangleHorizontal },
+  { shape: 'rect', label: 'Persegi', Icon: Square },
   { shape: 'long', label: 'Panjang', Icon: RectangleHorizontal },
 ]
 
@@ -346,9 +347,20 @@ export default function SelectionToolbar({
     >
       {/* Header tetap */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <p className="truncate text-[10px] font-bold uppercase tracking-wide text-mute">{headerSub}</p>
-          <h3 className="truncate font-display text-base font-bold leading-tight text-ink">{headerTitle}</h3>
+          {multiCount <= 1 && selectedTable && !pantauMode ? (
+            <input
+              type="text"
+              value={selectedTable.name}
+              onChange={(e) => onRenameTable(selectedTable, e.target.value)}
+              aria-label="Nama meja"
+              title="Ketuk untuk mengubah nama meja"
+              className="group/header mt-0.5 w-full min-w-0 truncate rounded-md border border-transparent bg-transparent px-0.5 py-0.5 font-display text-base font-bold leading-tight text-ink outline-none transition-colors hover:border-line/60 hover:bg-canvas/80 focus:border-primary-solid/50 focus:bg-canvas focus:ring-2 focus:ring-primary-solid/25"
+            />
+          ) : (
+            <h3 className="truncate font-display text-base font-bold leading-tight text-ink">{headerTitle}</h3>
+          )}
           {selectedChair?.tableId && onSelectParentTable && (
             <button
               type="button"
@@ -555,19 +567,6 @@ export default function SelectionToolbar({
             {multiCount <= 1 && selectedTable && (
               <div className="space-y-2.5">
                 <div>
-                  <label className="mb-0.5 block text-[10px] font-bold uppercase tracking-wide text-mute" htmlFor="insp-tname">
-                    Nama meja
-                  </label>
-                  <input
-                    id="insp-tname"
-                    type="text"
-                    value={selectedTable.name}
-                    onChange={(e) => onRenameTable(selectedTable, e.target.value)}
-                    className="field !min-h-[36px] text-sm font-bold"
-                  />
-                </div>
-
-                <div>
                   <span className="mb-0.5 block text-[10px] font-bold uppercase tracking-wide text-mute">Bentuk</span>
                   <div className="grid grid-cols-3 gap-0.5 rounded-xl bg-subtle p-0.5" role="group" aria-label="Bentuk meja">
                     {SHAPE_OPTIONS.map((opt) => {
@@ -582,11 +581,16 @@ export default function SelectionToolbar({
                           title={`Bentuk ${opt.label}`}
                           aria-label={`Bentuk ${opt.label}`}
                           onClick={() => onChangeTableShape(selectedTable, opt.shape)}
-                          className={`flex h-8 items-center justify-center rounded-lg text-[11px] font-bold disabled:opacity-40 ${
+                          className={`flex h-8 items-center justify-center gap-1.5 rounded-lg text-[11px] font-bold disabled:opacity-40 ${
                             active ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
                           }`}
                         >
-                          <Icon size={12} aria-hidden /> {opt.label}
+                          <Icon
+                            size={opt.shape === 'rect' ? 11 : 12}
+                            className={opt.shape === 'rect' ? 'aspect-square shrink-0' : undefined}
+                            aria-hidden
+                          />
+                          {opt.label}
                         </button>
                       )
                     })}
@@ -605,34 +609,31 @@ export default function SelectionToolbar({
                       {selectedTableChairs.length} kursi · {tableSeatUnits} dudukan
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-1">
-                    <button
-                      type="button"
-                      disabled={selectionLocked}
-                      onClick={() => void handleAddChair('single')}
-                      title="Tambah 1 kursi biasa — langsung tersusun di meja"
-                      className="flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-primary-solid/40 bg-primary-bg/60 px-2 text-[11px] font-bold text-primary-text hover:bg-primary-bg disabled:opacity-40"
-                    >
-                      <Plus size={12} aria-hidden /> Kursi
-                    </button>
+                  <button
+                    type="button"
+                    disabled={selectionLocked}
+                    onClick={() => void handleAddChair('single')}
+                    title="Tambah 1 kursi biasa — langsung tersusun di meja"
+                    className="flex min-h-[34px] w-full items-center justify-center gap-1 rounded-lg border border-primary-solid/40 bg-primary-bg/60 px-2 text-[11px] font-bold text-primary-text hover:bg-primary-bg disabled:opacity-40"
+                  >
+                    <Plus size={12} aria-hidden /> Kursi
+                  </button>
+                  <div className="flex items-center gap-1">
                     <button
                       type="button"
                       disabled={selectionLocked}
                       onClick={() => void handleAddChair('sofa')}
                       title={`Tambah 1 kursi panjang ${sofaSeats} dudukan — langsung tersusun di meja`}
-                      className="flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-primary-solid/40 bg-primary-bg/60 px-2 text-[11px] font-bold text-primary-text hover:bg-primary-bg disabled:opacity-40"
+                      className="flex min-h-[34px] min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border border-primary-solid/40 bg-primary-bg/60 px-2 text-[11px] font-bold text-primary-text hover:bg-primary-bg disabled:opacity-40"
                     >
                       <Armchair size={12} aria-hidden /> Panjang
                     </button>
-                  </div>
-                  <div className="flex items-center justify-between gap-1 rounded-lg bg-subtle/70 px-1.5 py-1">
-                    <span className="text-[10px] font-bold text-ink">dudukan kursi panjang</span>
-                    <div className="inline-flex items-center gap-1 font-bold tabular-nums">
+                    <div className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-line bg-surface px-1 py-0.5 font-bold tabular-nums">
                       <button
                         type="button"
                         aria-label="Kurangi dudukan kursi panjang"
                         onClick={() => setSofaSeats((v) => Math.max(2, v - 1))}
-                        className="flex h-6 w-6 items-center justify-center rounded-md border border-line bg-surface text-ink"
+                        className="flex h-6 w-6 items-center justify-center rounded-md text-ink hover:bg-subtle"
                       >
                         <Minus size={11} aria-hidden />
                       </button>
@@ -641,7 +642,7 @@ export default function SelectionToolbar({
                         type="button"
                         aria-label="Tambah dudukan kursi panjang"
                         onClick={() => setSofaSeats((v) => Math.min(10, v + 1))}
-                        className="flex h-6 w-6 items-center justify-center rounded-md border border-line bg-surface text-ink"
+                        className="flex h-6 w-6 items-center justify-center rounded-md text-ink hover:bg-subtle"
                       >
                         <Plus size={11} aria-hidden />
                       </button>
@@ -651,32 +652,34 @@ export default function SelectionToolbar({
 
                 {/* AUTO-LAYOUT PRESET — satu baris ikon, tanpa duplikasi. */}
                 {selectedTableChairs.length > 0 && (
-                  <div className="flex items-center gap-0.5 rounded-xl bg-subtle p-0.5" role="group" aria-label="Susun kursi otomatis">
-                    <span className="pl-1 pr-0.5 text-mute" aria-hidden>
-                      <Wand2 size={12} />
+                  <div className="space-y-1" role="group" aria-label="Susun kursi otomatis">
+                    <span className="flex items-center gap-1 px-0.5 text-[10px] font-bold uppercase tracking-wide text-mute">
+                      <Wand2 size={11} aria-hidden /> Susun otomatis
                     </span>
-                    {(
-                      [
-                        { id: 'around', label: 'Keliling' },
-                        { id: 'two_sides', label: '2 Sisi' },
-                        { id: 'one_side', label: '1 Sisi' },
-                      ] as { id: AutoLayoutPreset; label: string }[]
-                    ).map((pr) => (
-                      <button
-                        key={pr.id}
-                        type="button"
-                        disabled={selectionLocked}
-                        title={`Susun kursi: ${pr.label}`}
-                        onClick={async () => {
-                          await onPushUndo()
-                          await autoLayoutTableChairs(selectedTable.id, pr.id)
-                          flashNotice(`Kursi & ukuran ${selectedTable.name} disesuaikan (${pr.label})`)
-                        }}
-                        className="min-h-[28px] flex-1 rounded-md px-1 text-[10px] font-bold text-ink hover:bg-surface disabled:opacity-40"
-                      >
-                        {pr.label}
-                      </button>
-                    ))}
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { id: 'around', label: 'Keliling' },
+                          { id: 'two_sides', label: '2 Sisi' },
+                          { id: 'one_side', label: '1 Sisi' },
+                        ] as { id: AutoLayoutPreset; label: string }[]
+                      ).map((pr) => (
+                        <button
+                          key={pr.id}
+                          type="button"
+                          disabled={selectionLocked}
+                          title={`Susun kursi: ${pr.label}`}
+                          onClick={async () => {
+                            await onPushUndo()
+                            await autoLayoutTableChairs(selectedTable.id, pr.id)
+                            flashNotice(`Kursi & ukuran ${selectedTable.name} disesuaikan (${pr.label})`)
+                          }}
+                          className="min-h-[30px] flex-1 rounded-full border border-line bg-canvas px-2 text-[10px] font-bold text-ink shadow-soft transition-colors hover:border-primary-solid/45 hover:bg-primary-bg/40 active:scale-[0.98] disabled:opacity-40"
+                        >
+                          {pr.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
 
