@@ -4,6 +4,7 @@ import { useEventSnapshot, useStaff, useStaffCounts } from '../data/hooks'
 import { usePairedDevice } from '../data/device'
 import { useSession, useAuth, signOut, roleLabel } from '../lib/session'
 import { loginStaffWithPin } from '../lib/staffAuth'
+import { isAdminPinSet } from '../lib/adminPin'
 import { takePairNotice } from '../lib/pairing'
 import { useConnection } from '../lib/connection'
 import AdminScreen from '../screens/AdminScreen'
@@ -115,6 +116,22 @@ function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: str
   const [busy, setBusy] = useState(false)
   const [lockSeconds, setLockSeconds] = useState(0)
   const [adminGateOpen, setAdminGateOpen] = useState(false)
+  // PIN Admin opsional: tanpa PIN, gerbang admin langsung memakai email.
+  const [adminPinAvailable, setAdminPinAvailable] = useState<boolean | null>(null)
+
+  useEffect(() => {
+    if (!adminGateOpen) return
+    let cancelled = false
+    void isAdminPinSet().then((set) => {
+      if (cancelled) return
+      setAdminPinAvailable(set)
+      // Belum ada PIN → langsung ke jalur email, jangan tinggalkan numpad mati.
+      if (!set) location.hash = '/admin'
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [adminGateOpen])
 
   const offline = connection.network === 'offline'
   const resolvedName = snapshot?.event.name ?? eventName
@@ -313,9 +330,10 @@ function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: str
       </div>
 
       {/* Numpad PIN Admin: tablet tidak pernah menampilkan kolom email/kata sandi
-          admin, jadi peramban tidak punya kredensial untuk disimpan atau diisikan. */}
+          admin, jadi peramban tidak punya kredensial untuk disimpan atau diisikan.
+          Bila instansi belum membuat PIN (opsional), yang muncul langsung email. */}
       <AdminPinModal
-        open={adminGateOpen}
+        open={adminGateOpen && adminPinAvailable !== false}
         mode="masuk"
         onClose={() => setAdminGateOpen(false)}
         onVerified={() => {
@@ -331,7 +349,7 @@ function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: str
             }}
             className="text-xs font-semibold text-mute underline underline-offset-2 hover:text-ink"
           >
-            Lupa PIN? Masuk dengan Email
+            {adminPinAvailable ? 'Lupa PIN? Masuk dengan Email' : 'Masuk dengan Email'}
           </button>
         }
       />

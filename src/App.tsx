@@ -17,7 +17,7 @@ import { useEvent, useEventSnapshot, useRundownItems, useStaff, useStaffCounts }
 import { useSession, useRole, signOut, roleLabel, type Role } from './lib/session'
 import { canDo } from './lib/permissions'
 import { loginStaffWithPin } from './lib/staffAuth'
-import { resolveTenantId } from './lib/adminPin'
+import { isAdminPinSet, resolveTenantId } from './lib/adminPin'
 import { getSupabase } from './lib/supabase'
 import { useConnection } from './lib/connection'
 import { formatDateShort } from './lib/format'
@@ -451,15 +451,26 @@ function AppShell() {
 function AdminGateSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [tenantId, setTenantId] = useState<string | null>(null)
   const [byEmail, setByEmail] = useState(false)
+  const [pinAvailable, setPinAvailable] = useState<boolean | null>(null)
 
   useEffect(() => {
     if (!open) return
     setTenantId(null)
     setByEmail(false)
-    void resolveTenantId().then((id) => setTenantId(id))
+    setPinAvailable(null)
+    void resolveTenantId().then((id) => {
+      setTenantId(id)
+      // PIN Admin opsional: bila instansi ini belum pernah membuatnya, numpad
+      // akan selalu ditolak. Tawarkan email + kata sandi langsung saja.
+      if (!id) {
+        setPinAvailable(false)
+        return
+      }
+      void isAdminPinSet().then(setPinAvailable)
+    })
   }, [open])
 
-  if (byEmail) {
+  if (byEmail || pinAvailable === false) {
     return <AdminEmailFallback open={open} onClose={onClose} onBack={() => setByEmail(false)} />
   }
 
@@ -480,7 +491,7 @@ function AdminGateSheet({ open, onClose }: { open: boolean; onClose: () => void 
           onClick={() => setByEmail(true)}
           className="text-xs font-semibold text-mute underline underline-offset-2 hover:text-ink"
         >
-          Lupa PIN? Masuk dengan Email
+          {pinAvailable ? 'Lupa PIN? Masuk dengan Email' : 'Masuk dengan Email'}
         </button>
       }
     />
