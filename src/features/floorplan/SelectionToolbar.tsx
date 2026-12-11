@@ -210,6 +210,7 @@ export default function SelectionToolbar({
   onDeleteMulti: () => void
   onClose: () => void
 }) {
+  const tapGuard = useTapGuard()
   const [assignSearch, setAssignSearch] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [inlineNotice, setInlineNotice] = useState<string | null>(null)
@@ -301,8 +302,6 @@ export default function SelectionToolbar({
     setInlineNotice(msg)
     setTimeout(() => setInlineNotice((cur) => (cur === msg ? null : cur)), 2500)
   }
-
-  const tapGuard = useTapGuard()
 
   /**
    * Angkat segmen status duduk pada kursi. Key mencakup dudukan sehingga
