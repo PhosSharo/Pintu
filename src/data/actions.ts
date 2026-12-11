@@ -21,7 +21,7 @@ import {
   type ActionResult,
   type SeatEntry,
 } from './mutations'
-import { planLooseSeating, planTableSeating, slotsOfGuest } from './seating'
+import { dominantSeatedStateForGuest, planLooseSeating, planTableSeating, slotsOfGuest } from './seating'
 import {
   optimisticAttendance,
   optimisticCheckIn,
@@ -82,10 +82,11 @@ export async function seatGuestAtTable(
     return { ok: false, message: 'Tidak ada kursi kosong di meja ini. Tambah kursi di Denah terlebih dahulu.' }
   }
 
+  const seatedState = dominantSeatedStateForGuest(data.chairs, guestId, plan.seatedState)
   const entries: SeatEntry[] = plan.choices.map((c) => ({
     chairId: c.chairId,
     slotIndex: c.slotIndex,
-    seatedState: plan.seatedState,
+    seatedState,
   }))
 
   const optimistic = optimisticSeat({ guestId, tableId, entries })
@@ -287,12 +288,17 @@ export async function moveGuestSeat(
   // Dudukan kosong tersedia: pindahkan satu orang ke sana.
   if (emptyIdx >= 0) {
     const remainingMine = fromSlots.filter((s) => s.guestId === guestId).length - 1
+    const movedState = fromSlots[resolvedFrom].seatedState ?? 'untracked'
     const entries: SeatEntry[] = toSlots
-      .map((s, i) =>
-        s.guestId === guestId || i === emptyIdx
-          ? ({ chairId: toChair.id, slotIndex: i, seatedState: 'duduk' } as SeatEntry)
-          : null,
-      )
+      .map((s, i) => {
+        if (s.guestId === guestId) {
+          return { chairId: toChair.id, slotIndex: i, seatedState: s.seatedState ?? 'untracked' } as SeatEntry
+        }
+        if (i === emptyIdx) {
+          return { chairId: toChair.id, slotIndex: i, seatedState: movedState } as SeatEntry
+        }
+        return null
+      })
       .filter((e): e is SeatEntry => e !== null)
     // Sertakan dudukan lain milik tamu agar tidak tercabut.
     const otherSlots = slotsOfGuest(data.chairs, guestId).filter(

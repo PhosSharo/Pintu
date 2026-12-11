@@ -7,7 +7,7 @@
  * ulang dengan potret yang lebih baru.
  */
 import { countGuestSlotsOnChair, getChairFreeSlotCount, getChairSlots } from './geometry'
-import type { Chair, Guest, SeatSlot } from './types'
+import type { Chair, Guest, SeatSlot, SeatedState } from './types'
 
 export interface SlotChoice {
   chairId: string
@@ -164,6 +164,19 @@ export function planLooseSeating(
     left -= picks.length
   }
   return { choices, seatedState: 'duduk' }
+}
+
+/** Status duduk yang dipakai ulang saat tamu dipindah ke meja/kursi lain (bukan penempatan pertama). */
+export function dominantSeatedStateForGuest(
+  chairs: Chair[],
+  guestId: string,
+  fallback: SeatedState = 'untracked',
+): SeatedState {
+  const slots = slotsOfGuest(chairs, guestId)
+  if (slots.length === 0) return fallback
+  if (slots.some((s) => s.slot.seatedState === 'duduk')) return 'duduk'
+  if (slots.some((s) => s.slot.seatedState === 'sedang_pergi')) return 'sedang_pergi'
+  return slots[0].slot.seatedState ?? fallback
 }
 
 /**
