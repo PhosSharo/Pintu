@@ -263,22 +263,22 @@
 @keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
 .animate-fade { animation: fade-in 140ms var(--ease-out); }
 
-/* Transisi ringan khusus tampilan HP (< 640px): hanya opacity & transform. */
-@keyframes mobile-detail-in {
+/* Transisi ringan khusus tampilan tablet potret: hanya opacity & transform. */
+@keyframes portrait-detail-in {
   from { opacity: 0; transform: translateX(10px); }
   to { opacity: 1; transform: none; }
 }
-.mobile-detail-in { animation: mobile-detail-in var(--dur-ui) var(--ease-out); }
-@keyframes mobile-notice-in {
+.portrait-detail-in { animation: portrait-detail-in var(--dur-ui) var(--ease-out); }
+@keyframes portrait-notice-in {
   from { opacity: 0; transform: translateY(-8px) scale(0.97); }
   to { opacity: 1; transform: none; }
 }
-.mobile-notice-in { animation: mobile-notice-in var(--dur-ui) var(--ease-out); }
-@keyframes mobile-notice-out {
+.portrait-notice-in { animation: portrait-notice-in var(--dur-ui) var(--ease-out); }
+@keyframes portrait-notice-out {
   from { opacity: 1; transform: none; }
   to { opacity: 0; transform: translateY(-6px) scale(0.98); }
 }
-.mobile-notice-out { animation: mobile-notice-out 150ms var(--ease-out) forwards; }
+.portrait-notice-out { animation: portrait-notice-out 150ms var(--ease-out) forwards; }
 
 /* Kerangka muat: denyut halus pada tint panel. Hanya opacity yang beranimasi
    supaya tetap murah di tablet, dan tidak pernah berkedip putus-putus. */
@@ -352,9 +352,9 @@
 
 /* Gerak dikurangi: tetap ada kejelasan lewat pudar, tanpa pergeseran atau skala */
 @media (prefers-reduced-motion: reduce) {
-  .animate-pop, .dock-in, .drawer-panel, .sheet-panel, .mobile-detail-in, .mobile-notice-in { animation-name: fade-in; }
+  .animate-pop, .dock-in, .drawer-panel, .sheet-panel, .portrait-detail-in, .portrait-notice-in { animation-name: fade-in; }
   .greet-panel { animation-name: fade-in; }
-  .greet-panel--leaving, .mobile-notice-out { animation-name: fade-out; }
+  .greet-panel--leaving, .portrait-notice-out { animation-name: fade-out; }
   .screen-in { animation-name: fade-in; }
   .skeleton { animation: none; }
   .toast { transform: none; }
