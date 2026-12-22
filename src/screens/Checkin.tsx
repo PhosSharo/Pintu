@@ -122,11 +122,13 @@ export default function Checkin({
   /**
    * Sapaan "Selamat datang" yang tampil setelah tamu dicatat hadir. Hilang pada
    * sentuhan/ketukan berikutnya sehingga tidak pernah menghalangi tombol yang
-   * ingin ditekan staf.
+   * ingin ditekan staf (untuk scan QR, juga otomatis menutup setelah ~3,2 detik).
    */
-  const [greeting, setGreeting] = useState<{ guestId: string; arrivedNow: number } | null>(null)
+  const [greeting, setGreeting] = useState<{ guestId: string; arrivedNow: number; seq: number } | null>(null)
   const [greetingLeaving, setGreetingLeaving] = useState(false)
+  const greetingSeqRef = useRef(0)
   const greetingTimer = useRef<number | null>(null)
+  const greetingAutoTimer = useRef<number | null>(null)
   const greetingRef = useRef(greeting)
   greetingRef.current = greeting
 
@@ -134,6 +136,10 @@ export default function Checkin({
     if (greetingTimer.current !== null) {
       window.clearTimeout(greetingTimer.current)
       greetingTimer.current = null
+    }
+    if (greetingAutoTimer.current !== null) {
+      window.clearTimeout(greetingAutoTimer.current)
+      greetingAutoTimer.current = null
     }
   }, [])
 
@@ -158,7 +164,6 @@ export default function Checkin({
   )
 
   type ScanBannerInput =
-    | Omit<Extract<ScanBanner, { kind: 'checked_in' }>, 'id'>
     | Omit<Extract<ScanBanner, { kind: 'partial' }>, 'id'>
     | Omit<Extract<ScanBanner, { kind: 'complete' }>, 'id'>
     | Omit<Extract<ScanBanner, { kind: 'absent' }>, 'id'>
@@ -174,9 +179,7 @@ export default function Checkin({
     (next: ScanBannerInput) => {
       scanSeqRef.current += 1
       setScanBanner({ ...next, id: scanSeqRef.current })
-      if (next.kind === 'checked_in') {
-        triggerDockFeedback('success', `${next.guestName} · Hadir`)
-      } else if (next.kind === 'partial') {
+      if (next.kind === 'partial') {
         triggerDockFeedback('warn', `Hadir sebagian · ${next.guestName} (${next.arrived}/${next.invited})`)
       } else if (next.kind === 'complete') {
         triggerDockFeedback('neutral', `Sudah hadir · ${next.guestName} (${next.arrived}/${next.invited})`)
@@ -383,25 +386,15 @@ export default function Checkin({
   }, [clearCount])
 
   /**
-   * Tampilkan sapaan untuk tamu ini. Sapaan muncul **setelah** tamu dicatat hadir —
-   * bukan sebelumnya — supaya teks "selamat datang" tidak pernah menghalangi panel
-   * yang staf butuhkan saat mencari dan mengetuk jumlah orang.
-   */
-  const showGreeting = useCallback(
-    (guestId: string, arrivedNow: number) => {
-      clearGreetingTimer()
-      setGreetingLeaving(false)
-      setGreeting({ guestId, arrivedNow })
-    },
-    [clearGreetingTimer],
-  )
-
-  /**
    * Tutup sapaan dengan animasi keluar singkat, lalu lepaskan dari DOM.
    * Dipanggil pada sentuhan/ketukan pertama di mana pun, sehingga panel sapaan
    * tidak pernah menelan ketukan untuk tombol berikutnya.
    */
   const dismissGreeting = useCallback(() => {
+    if (greetingAutoTimer.current !== null) {
+      window.clearTimeout(greetingAutoTimer.current)
+      greetingAutoTimer.current = null
+    }
     if (!greetingRef.current || greetingTimer.current !== null) return
     setGreetingLeaving(true)
     greetingTimer.current = window.setTimeout(() => {
@@ -410,6 +403,27 @@ export default function Checkin({
       greetingTimer.current = null
     }, 150)
   }, [])
+
+  /**
+   * Tampilkan sapaan untuk tamu ini. Sapaan muncul **setelah** tamu dicatat hadir —
+   * bukan sebelumnya — supaya teks "selamat datang" tidak pernah menghalangi panel
+   * yang staf butuhkan saat mencari dan mengetuk jumlah orang.
+   */
+  const showGreeting = useCallback(
+    (guestId: string, arrivedNow: number, opts?: { autoDismissMs?: number }) => {
+      clearGreetingTimer()
+      setGreetingLeaving(false)
+      greetingSeqRef.current += 1
+      setGreeting({ guestId, arrivedNow, seq: greetingSeqRef.current })
+      if (opts?.autoDismissMs && opts.autoDismissMs > 0) {
+        greetingAutoTimer.current = window.setTimeout(() => {
+          greetingAutoTimer.current = null
+          dismissGreeting()
+        }, opts.autoDismissMs)
+      }
+    },
+    [clearGreetingTimer, dismissGreeting],
+  )
 
   useEffect(() => clearGreetingTimer, [clearGreetingTimer])
 
@@ -499,22 +513,6 @@ export default function Checkin({
     [focusScannedGuest],
   )
 
-  const undoScannedArrival = useCallback(
-    async (arrivalId: string, guestName: string) => {
-      await tapGuard.once(`undo:${arrivalId}`, async () => {
-        setScanActionBusy(true)
-        const res = await undoCheckIn(arrivalId)
-        setScanActionBusy(false)
-        lastScanRef.current = null
-        setScanBanner(null)
-        setDockPill(null)
-        dropGreeting()
-        flashInline(res.ok ? `Check-in ${guestName} dibatalkan` : res.message)
-      })
-    },
-    [dropGreeting, flashInline, tapGuard],
-  )
-
   const checkInRemainingFromScan = useCallback(
     async (guestId: string, remaining: number) => {
       if (remaining < 1) return
@@ -537,22 +535,10 @@ export default function Checkin({
           flashInline(res.message)
           return
         }
-        const tb =
-          (g.tableId ? tableName.get(g.tableId) : undefined) ??
-          (guestLooseChairLabels(g, chairById).join(', ') || undefined)
         const label = fullName(g)
         const arrivalId = res.arrivalId
-        focusScannedGuest(g.id)
-        pushScanBanner({
-          kind: 'checked_in',
-          guestId: g.id,
-          guestName: label,
-          tierName: g.tier,
-          isVip: Boolean(g.isVip || g.tierIsPriority),
-          tableName: tb,
-          pax: remaining,
-          arrivalId,
-        })
+        setScanBanner(null)
+        triggerDockFeedback('success', `${label} · Hadir`)
         flashInline(
           `${label} hadir (+${remaining} orang)`,
           arrivalId
@@ -563,19 +549,22 @@ export default function Checkin({
               }
             : undefined,
         )
+        setWalkIn(null)
+        readyForNext()
+        showGreeting(g.id, remaining, { autoDismissMs: 3200 })
       })
     },
     [
       arrivals,
-      chairById,
       flashInline,
-      focusScannedGuest,
       guestById,
       guests,
       isStale,
       pushScanBanner,
-      tableName,
+      readyForNext,
+      showGreeting,
       tapGuard,
+      triggerDockFeedback,
     ],
   )
 
@@ -601,9 +590,9 @@ export default function Checkin({
       }
 
       const label = fullName(g)
-      focusScannedGuest(g.id)
 
       if (g.attendanceStatus === 'tidak_hadir') {
+        focusScannedGuest(g.id)
         pushScanBanner({ kind: 'absent', guestId: g.id, guestName: label })
         flashInline(`${label} berstatus tidak hadir.`)
         return
@@ -614,6 +603,7 @@ export default function Checkin({
       const remaining = Math.max(0, invited - arrived)
 
       if (arrived > 0 && remaining > 0) {
+        focusScannedGuest(g.id)
         pushScanBanner({
           kind: 'partial',
           guestId: g.id,
@@ -627,6 +617,7 @@ export default function Checkin({
       }
 
       if (arrived >= invited) {
+        focusScannedGuest(g.id)
         pushScanBanner({
           kind: 'complete',
           guestId: g.id,
@@ -651,6 +642,7 @@ export default function Checkin({
           return
         }
         if (res.conflict) {
+          focusScannedGuest(g.id)
           pushScanBanner({
             kind: 'complete',
             guestId: g.id,
@@ -663,20 +655,9 @@ export default function Checkin({
           )
           return
         }
-        const tb =
-          (g.tableId ? tableName.get(g.tableId) : undefined) ??
-          (guestLooseChairLabels(g, chairById).join(', ') || undefined)
         const arrivalId = res.arrivalId
-        pushScanBanner({
-          kind: 'checked_in',
-          guestId: g.id,
-          guestName: label,
-          tierName: g.tier,
-          isVip: Boolean(g.isVip || g.tierIsPriority),
-          tableName: tb,
-          pax,
-          arrivalId,
-        })
+        setScanBanner(null)
+        triggerDockFeedback('success', `${label} · Hadir`)
         flashInline(
           `${label} hadir (${pax} orang)`,
           arrivalId
@@ -687,20 +668,24 @@ export default function Checkin({
               }
             : undefined,
         )
+        setWalkIn(null)
+        readyForNext()
+        showGreeting(g.id, pax, { autoDismissMs: 3200 })
       })
     },
     [
       arrivals,
       canCheckIn,
-      chairById,
       flashInline,
       focusScannedGuest,
       guests,
       isStale,
       pushScanBanner,
+      readyForNext,
+      showGreeting,
       stats.arrivedByGuest,
-      tableName,
       tapGuard,
+      triggerDockFeedback,
     ],
   )
 
@@ -869,7 +854,6 @@ export default function Checkin({
           busy={scanActionBusy}
           onDismiss={() => setScanBanner(null)}
           onEditGuest={openGuestFromScan}
-          onUndoArrival={undoScannedArrival}
           onCheckInRemaining={checkInRemainingFromScan}
         />
       )}
@@ -1264,7 +1248,7 @@ export default function Checkin({
                   />
                 ) : greetGuest ? (
                   <WelcomeGreeting
-                    key={greetGuest.id}
+                    key={`${greetGuest.id}-${greeting?.seq ?? 0}`}
                     guest={greetGuest}
                     arrivedNow={greeting?.arrivedNow ?? 0}
                     tableName={greetGuest.tableId ? tableName.get(greetGuest.tableId) : undefined}
@@ -1344,22 +1328,18 @@ function ScanBannerStrip({
   busy,
   onDismiss,
   onEditGuest,
-  onUndoArrival,
   onCheckInRemaining,
 }: {
   banner: ScanBanner
   busy: boolean
   onDismiss: () => void
   onEditGuest: (guestId: string) => void
-  onUndoArrival: (arrivalId: string, guestName: string) => Promise<void>
   onCheckInRemaining: (guestId: string, remaining: number) => Promise<void>
 }) {
   const tone =
-    banner.kind === 'checked_in'
-      ? 'border-primary-solid/45 bg-primary-bg text-primary-text'
-      : banner.kind === 'complete'
-        ? 'border-line bg-surface text-ink'
-        : 'border-warn-text/35 bg-warn-bg text-warn-text'
+    banner.kind === 'complete'
+      ? 'border-line bg-surface text-ink'
+      : 'border-warn-text/35 bg-warn-bg text-warn-text'
 
   return (
     <div
@@ -1372,26 +1352,8 @@ function ScanBannerStrip({
       className={`animate-pop flex shrink-0 cursor-pointer flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 shadow-soft ${tone}`}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
-        {banner.kind === 'checked_in' ? (
-          <CheckCircle2 size={20} className="shrink-0 text-primary-solid" aria-hidden />
-        ) : (
-          <AlertTriangle size={20} className="shrink-0 text-warn-text" aria-hidden />
-        )}
+        <AlertTriangle size={20} className="shrink-0 text-warn-text" aria-hidden />
         <div className="min-w-0 flex-1">
-          {banner.kind === 'checked_in' && (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className="truncate text-sm font-bold text-ink">{banner.guestName}</span>
-              {banner.isVip && (
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-vip-bg px-2 py-0.5 text-[10px] font-bold text-vip-text">
-                  <Crown size={10} aria-hidden /> {banner.tierName || 'VIP'}
-                </span>
-              )}
-              <span className="text-xs font-bold text-primary-text">
-                Hadir · {banner.pax} org
-                {banner.tableName ? ` · Meja ${banner.tableName}` : ''}
-              </span>
-            </div>
-          )}
           {banner.kind === 'partial' && (
             <p className="text-sm font-bold">
               Sudah hadir sebagian: {banner.guestName} ({banner.arrived}/{banner.invited} org)
@@ -1427,16 +1389,6 @@ function ScanBannerStrip({
             onClick={() => onEditGuest(banner.guestId)}
           >
             Lihat tamu
-          </button>
-        )}
-        {banner.kind === 'checked_in' && banner.arrivalId && (
-          <button
-            type="button"
-            disabled={busy}
-            className="btn-danger !min-h-[38px] !px-3 text-xs"
-            onClick={() => void onUndoArrival(banner.arrivalId!, banner.guestName)}
-          >
-            <Undo2 size={14} aria-hidden /> Batalkan
           </button>
         )}
         <button

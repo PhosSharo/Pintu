@@ -6,17 +6,6 @@ export type CameraStatus = 'idle' | 'starting' | 'active' | 'error'
 export type ScanBanner =
   | {
       id: number
-      kind: 'checked_in'
-      guestId: string
-      guestName: string
-      tierName?: string
-      isVip: boolean
-      tableName?: string
-      pax: number
-      arrivalId?: string
-    }
-  | {
-      id: number
       kind: 'partial'
       guestId: string
       guestName: string
