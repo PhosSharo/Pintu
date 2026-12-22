@@ -3,13 +3,14 @@ import {
   Armchair,
   ArrowUpRight,
   Check,
+  Download,
   FileUp,
   Link2,
-  MessageCircle,
   ListFilter,
   MapPin,
   Pencil,
   Plus,
+  Printer,
   RotateCcw,
   Trash2,
   Undo2,
@@ -43,7 +44,15 @@ import { useEventSnapshot } from '../data/hooks'
 import { updateEvent } from '../data/mutations'
 import { computeSeatedStats, computeStats, fullName, matchesQuery } from '../lib/guests'
 import { normalizeWaPhone, publicInvitationUrl } from '../lib/inviteToken'
-import { relativeTime } from '../lib/format'
+import { formatDate, relativeTime } from '../lib/format'
+import {
+  getQrPrintPreset,
+  printQrCard,
+  QR_PRINT_PRESETS,
+  setQrPrintPreset,
+  subscribeQrPrintPreset,
+  type QrPrintPreset,
+} from '../lib/qrPrint'
 import { AttendanceBadge, CategoryBadge, MetaText, PaxCountBadge, TierBadge } from '../components/badges'
 import { SeatIcon } from '../icons'
 import {
@@ -103,12 +112,53 @@ export default function Guests({
   const [importing, setImporting] = useState(false)
   const [confirmAction, setConfirmAction] = useState<{ guestId: string; type: GuestConfirmKind } | null>(null)
   const [copiedGuestId, setCopiedGuestId] = useState<string | null>(null)
+  const [printPreset, setPrintPresetState] = useState<QrPrintPreset>(() => getQrPrintPreset())
   const copyTimerRef = useRef<number | null>(null)
   const toast = useToast()
+
+  useEffect(() => subscribeQrPrintPreset(setPrintPresetState), [])
 
   const invitationActive = Boolean(snapshot?.event.moduleFlags?.invitation)
   const invitationTitle =
     snapshot?.event.invitationConfig?.coupleNames?.trim() || snapshot?.event.name?.trim() || 'acara kami'
+  const invitationDate =
+    snapshot?.event.invitationConfig?.eventDate?.trim() ||
+    (snapshot?.event.date ? formatDate(snapshot.event.date) : '')
+  const invitationVenue = snapshot?.event.invitationConfig?.venueName?.trim() || undefined
+
+  const guestEffectivePax = (g: Guest) =>
+    g.rsvpStatus === 'attending' && g.rsvpPax != null && g.rsvpPax > 0
+      ? Math.min(g.peopleInvited, g.rsvpPax)
+      : g.peopleInvited
+
+  const downloadGuestQr = async (g: Guest, tableName?: string) => {
+    const { downloadQrPassCard } = await import('../lib/qrPassCard')
+    downloadQrPassCard({
+      inviteToken: g.inviteToken,
+      guestTitle: g.title,
+      guestName: g.name,
+      pax: guestEffectivePax(g),
+      tableName: tableName ?? null,
+      coupleNames: invitationTitle,
+      eventDate: invitationDate || undefined,
+      venueName: invitationVenue,
+    })
+    flashNotice(`Kartu QR ${fullName(g)} diunduh`)
+  }
+
+  const quickPrintGuestQr = async (g: Guest, tableName?: string) => {
+    await printQrCard({
+      inviteToken: g.inviteToken,
+      guestTitle: g.title,
+      guestName: g.name,
+      pax: guestEffectivePax(g),
+      tableName: tableName ?? null,
+      coupleNames: invitationTitle,
+      eventDate: invitationDate || undefined,
+      venueName: invitationVenue,
+      preset: printPreset,
+    })
+  }
 
   useEffect(() => {
     return () => {
@@ -149,11 +199,11 @@ export default function Guests({
     if (copied) {
       setCopiedGuestId(g.id)
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
-      copyTimerRef.current = window.setTimeout(() => setCopiedGuestId(null), 2000)
+      copyTimerRef.current = window.setTimeout(() => setCopiedGuestId(null), 1500)
       flashNotice(
         invitationActive
-          ? `Tautan undangan ${fullName(g)} disalin`
-          : `Tautan disalin — aktifkan Undangan Digital di Pengaturan agar bisa dibuka tamu`,
+          ? `Tautan Kartu QR ${fullName(g)} disalin`
+          : `Tautan disalin — aktifkan Kartu Akses QR di Pengaturan agar bisa dibuka tamu`,
       )
     } else {
       flashNotice(url)
@@ -347,6 +397,10 @@ export default function Guests({
       ] satisfies { value: SeatFilter; label: string }[],
     [seatedTrackingEnabled],
   )
+  const printPresetOptions = useMemo(
+    () => QR_PRINT_PRESETS.map((p) => ({ value: p.id, label: `Cetak: ${p.shortLabel}`, badge: p.label })),
+    [],
+  )
   const activeFilterCount = useMemo(() => {
     let n = 0
     if (categoryTab !== ALL) n++
@@ -371,6 +425,21 @@ export default function Guests({
         </div>
 
         <div className="flex shrink-0 flex-nowrap items-center gap-1.5 sm:gap-2">
+          {canEditGuests && (
+            <div className="hidden w-[9.25rem] sm:block" title="Ukuran kertas cetak cepat Kartu QR di perangkat ini">
+              <SelectDropdown<QrPrintPreset>
+                compact
+                fitTrigger
+                ariaLabel="Ukuran cetak QR"
+                value={printPreset}
+                options={printPresetOptions}
+                onChange={(next) => {
+                  setPrintPresetState(next)
+                  setQrPrintPreset(next)
+                }}
+              />
+            </div>
+          )}
           {canSeatedTracking && eventId && (
             <>
               <button
@@ -749,7 +818,7 @@ export default function Guests({
                             </button>
                           )}
                         </div>
-                        <div className="ml-auto flex shrink-0 items-center gap-2">
+                        <div className="ml-auto flex shrink-0 items-center gap-1.5">
                           {canTrackSeat && (
                             <SeatedToggle
                               state={seatedState}
@@ -760,20 +829,17 @@ export default function Guests({
                           {canEditGuests && g.inviteToken && (
                             <button
                               type="button"
-                              className={`!min-h-[44px] !px-2.5 text-xs ${
+                              className={`h-10 w-10 !min-h-[40px] !min-w-[40px] !px-0 ${
                                 copiedGuestId === g.id ? 'btn-tint' : 'btn-soft'
                               }`}
-                              title="Salin tautan undangan"
+                              aria-label="Salin link kartu QR"
+                              title={copiedGuestId === g.id ? 'Link tersalin' : 'Salin link kartu QR'}
                               onClick={() => void copyInviteLink(g)}
                             >
                               {copiedGuestId === g.id ? (
-                                <>
-                                  <Check size={15} aria-hidden /> Tersalin
-                                </>
+                                <Check size={17} className="text-primary-text" aria-hidden />
                               ) : (
-                                <>
-                                  <Link2 size={15} aria-hidden /> Salin Link
-                                </>
+                                <Link2 size={17} aria-hidden />
                               )}
                             </button>
                           )}
@@ -782,22 +848,59 @@ export default function Guests({
                             return (
                               <button
                                 type="button"
-                                className={`btn-soft !min-h-[44px] !px-2.5 text-xs ${
-                                  hasValidWa ? '' : 'text-mute opacity-75'
+                                className={`btn relative h-10 w-10 !min-h-[40px] !min-w-[40px] !px-0 border transition-colors ${
+                                  hasValidWa
+                                    ? 'border-[#25D366]/45 bg-[#25D366]/10 text-[#1DA851] hover:bg-[#25D366]/20'
+                                    : 'border-line bg-surface text-mute opacity-75 hover:bg-subtle hover:text-ink'
                                 }`}
+                                aria-label={
+                                  hasValidWa
+                                    ? g.waSentAt
+                                      ? 'Kirim via WhatsApp (sudah dikirim)'
+                                      : 'Kirim via WhatsApp'
+                                    : 'Tambahkan No. WA untuk kirim WhatsApp'
+                                }
                                 title={
                                   hasValidWa
                                     ? g.waSentAt
-                                      ? `WhatsApp sudah dikirim (${relativeTime(g.waSentAt)}) — ketuk untuk kirim lagi`
-                                      : 'Kirim undangan lewat WhatsApp'
+                                      ? 'Kirim via WhatsApp (sudah dikirim)'
+                                      : 'Kirim via WhatsApp'
                                     : 'No. WA belum diisi — ketuk untuk menambahkan'
                                 }
                                 onClick={() => sendWhatsAppInvite(g)}
                               >
-                                <MessageCircle size={15} aria-hidden /> Kirim WA
+                                <WhatsAppIcon size={18} />
+                                {g.waSentAt && (
+                                  <span
+                                    aria-hidden
+                                    className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-[#25D366]"
+                                  />
+                                )}
                               </button>
                             )
                           })()}
+                          {canEditGuests && g.inviteToken && (
+                            <button
+                              type="button"
+                              className="btn-soft h-10 w-10 !min-h-[40px] !min-w-[40px] !px-0"
+                              aria-label="Cetak kartu QR"
+                              title="Cetak kartu QR"
+                              onClick={() => void quickPrintGuestQr(g, primaryTableName)}
+                            >
+                              <Printer size={17} aria-hidden />
+                            </button>
+                          )}
+                          {canEditGuests && g.inviteToken && (
+                            <button
+                              type="button"
+                              className="btn-soft h-10 w-10 !min-h-[40px] !min-w-[40px] !px-0"
+                              aria-label="Unduh kartu QR"
+                              title="Unduh kartu QR (PNG)"
+                              onClick={() => void downloadGuestQr(g, primaryTableName)}
+                            >
+                              <Download size={17} aria-hidden />
+                            </button>
+                          )}
                           {canEditGuests && (
                             <button
                               type="button"
@@ -805,7 +908,7 @@ export default function Guests({
                                 setImporting(false)
                                 setEditing(g)
                               }}
-                              className="btn-soft !min-h-[44px] !min-w-[44px] !px-0"
+                              className="btn-soft h-10 w-10 !min-h-[40px] !min-w-[40px] !px-0"
                               aria-label="Ubah tamu"
                               title="Ubah"
                             >
@@ -816,7 +919,7 @@ export default function Guests({
                             <button
                               type="button"
                               onClick={() => setConfirmAction({ guestId: g.id, type: 'hapus' })}
-                              className="btn-danger !min-h-[44px] !min-w-[44px] !px-0"
+                              className="btn-danger h-10 w-10 !min-h-[40px] !min-w-[40px] !px-0"
                               aria-label="Hapus tamu"
                               title="Hapus"
                             >
@@ -970,3 +1073,11 @@ function TamuGuestStatusColumn({
 }
 
 export type { AttendanceStatus }
+
+function WhatsAppIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12.03 2C6.51 2 2.04 6.47 2.04 12c0 1.77.46 3.5 1.34 5.02L2 22l5.12-1.34A9.96 9.96 0 0 0 12.03 22C17.55 22 22 17.53 22 12S17.55 2 12.03 2Zm0 18.23c-1.5 0-2.97-.4-4.26-1.17l-.31-.18-3.04.8.81-2.96-.2-.31a8.18 8.18 0 0 1-1.26-4.41c0-4.53 3.69-8.22 8.26-8.22 2.2 0 4.27.86 5.83 2.42a8.18 8.18 0 0 1 2.41 5.8c0 4.54-3.68 8.23-8.24 8.23Zm4.52-6.16c-.25-.12-1.47-.72-1.69-.81-.23-.08-.39-.12-.56.13-.17.25-.64.8-.79.97-.14.17-.29.19-.54.06-.25-.12-1.05-.39-2-1.24-.74-.66-1.24-1.47-1.38-1.72-.14-.25-.02-.38.11-.5.11-.11.25-.29.37-.43.12-.15.17-.25.25-.41.08-.17.04-.31-.02-.44-.06-.12-.56-1.34-.77-1.84-.2-.48-.41-.42-.56-.43h-.48c-.17 0-.44.06-.67.31-.23.25-.87.85-.87 2.07s.89 2.4 1.02 2.57c.12.17 1.76 2.68 4.26 3.76.6.26 1.06.41 1.42.53.6.19 1.14.16 1.57.1.48-.07 1.47-.6 1.67-1.18.21-.58.21-1.08.15-1.18-.06-.1-.23-.16-.48-.29Z" />
+    </svg>
+  )
+}

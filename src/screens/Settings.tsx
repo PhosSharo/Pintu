@@ -3,6 +3,7 @@ import {
   Check,
   ChevronsUp,
   ChevronDown,
+  ChevronUp,
   Download,
   ExternalLink,
   Eye,
@@ -32,6 +33,7 @@ import {
   useEventId,
   useEventSnapshot,
   useGuests,
+  useTables,
   useTiers,
   CATEGORY_PALETTE,
   EVENT_TYPE_PRESETS,
@@ -46,6 +48,14 @@ import { unpairDevice } from '../lib/pairing'
 import { signOut, fetchTenantInfo } from '../lib/session'
 import { formatDate } from '../lib/guests'
 import { publicInvitationUrl } from '../lib/inviteToken'
+import {
+  getQrPrintPreset,
+  printQrCard,
+  QR_PRINT_PRESETS,
+  setQrPrintPreset,
+  subscribeQrPrintPreset,
+  type QrPrintPreset,
+} from '../lib/qrPrint'
 import { ConfirmDialog, Modal, SelectDropdown, useToast } from '../components/ui'
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
@@ -173,76 +183,59 @@ function DatePickerId({
   )
 }
 
-const INVITATION_FIELDS: readonly {
+const INVITATION_ALL_KEYS: readonly (keyof InvitationConfig)[] = [
+  'coupleNames',
+  'eventDate',
+  'eventTime',
+  'venueName',
+  'venueAddress',
+  'mapsUrl',
+  'dressCode',
+  'giftBankInfo',
+  'welcomeNote',
+]
+
+const EXTRA_INVITATION_FIELDS: readonly {
   key: keyof InvitationConfig
   label: string
-  optional?: boolean
   placeholder: string
   multiline?: boolean
   inputType?: 'text' | 'url'
-  hint?: string
 }[] = [
   {
-    key: 'coupleNames',
-    label: 'Nama Mempelai / Acara',
-    placeholder: 'Contoh: Shefa & Adel',
-    hint: 'Jika dikosongkan, otomatis memakai nama acara.',
-  },
-  {
-    key: 'eventDate',
-    label: 'Tanggal Acara',
-    placeholder: 'Contoh: Sabtu, 24 Mei 2026',
-    hint: 'Jika dikosongkan, otomatis memakai tanggal dari Identitas Acara.',
-  },
-  {
-    key: 'eventTime',
-    label: 'Waktu Acara',
-    placeholder: 'Contoh: 09.00 – 13.00 WIB',
-  },
-  {
-    key: 'venueName',
-    label: 'Nama Lokasi / Venue',
-    placeholder: 'Contoh: Grand Ballroom Hotel Mulia',
-  },
-  {
     key: 'venueAddress',
-    label: 'Alamat Lokasi',
-    optional: true,
+    label: 'Alamat Venue',
     multiline: true,
     placeholder: 'Contoh: Jl. Asia Afrika No. 8, Senayan, Jakarta Pusat',
   },
   {
     key: 'mapsUrl',
-    label: 'Tautan Google Maps',
-    optional: true,
+    label: 'Link Google Maps',
     inputType: 'url',
     placeholder: 'https://maps.app.goo.gl/...',
   },
   {
     key: 'dressCode',
-    label: 'Dress Code',
-    optional: true,
+    label: 'Dress code',
     placeholder: 'Contoh: Batik / Formal Earth Tone',
   },
   {
-    key: 'welcomeNote',
-    label: 'Kalimat Sambutan',
-    optional: true,
-    multiline: true,
-    placeholder: 'Merupakan suatu kehormatan dan kebahagiaan bagi kami apabila Bapak/Ibu/Saudara/i berkenan hadir…',
-  },
-  {
     key: 'giftBankInfo',
-    label: 'Amplop Digital / Rekening',
-    optional: true,
+    label: 'Amplop Digital',
     multiline: true,
     placeholder: 'Contoh: Bank BCA · 1234567890 a.n. Shefa & Adel',
+  },
+  {
+    key: 'welcomeNote',
+    label: 'Pesan Sambutan',
+    multiline: true,
+    placeholder: 'Merupakan suatu kehormatan apabila Bapak/Ibu/Saudara/i berkenan hadir…',
   },
 ]
 
 function normalizeInvitationDraft(draft: InvitationConfig): InvitationConfig {
   const out: InvitationConfig = {}
-  for (const { key } of INVITATION_FIELDS) {
+  for (const key of INVITATION_ALL_KEYS) {
     const val = draft[key]?.trim()
     if (val) out[key] = val
   }
@@ -272,6 +265,7 @@ export default function Settings() {
   const event = useEvent()
   const eventId = useEventId()
   const guests = useGuests()
+  const tables = useTables()
   const paired = usePairedDevice()
   const toast = useToast()
   const canManageEvent = useCan('manage_event')
@@ -284,12 +278,20 @@ export default function Settings() {
   const [inv, setInv] = useState<InvitationConfig>({})
   const [invBusy, setInvBusy] = useState(false)
   const [invSaved, setInvSaved] = useState(false)
+  const [invExtraOpen, setInvExtraOpen] = useState(false)
   const [flagBusy, setFlagBusy] = useState(false)
+  const [printPreset, setPrintPresetState] = useState<QrPrintPreset>(() => getQrPrintPreset())
 
   const [unpairOpen, setUnpairOpen] = useState(false)
   const [signOutOpen, setSignOutOpen] = useState(false)
 
   const sampleGuest = useMemo(() => guests.find((g) => Boolean(g.inviteToken)), [guests])
+  const printPresetOptions = useMemo(
+    () => QR_PRINT_PRESETS.map((p) => ({ value: p.id, label: p.label })),
+    [],
+  )
+
+  useEffect(() => subscribeQrPrintPreset(setPrintPresetState), [])
 
   useEffect(() => {
     if (!event) return
@@ -298,6 +300,7 @@ export default function Settings() {
     setType(event.type)
     setInv(buildInvitationFormState(event.invitationConfig, event.name, event.date))
     setInvSaved(false)
+    setInvExtraOpen(false)
   }, [event?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const invBaseline = useMemo(() => {
@@ -306,6 +309,10 @@ export default function Settings() {
   }, [event])
 
   const invNormalized = useMemo(() => normalizeInvitationDraft(inv), [inv])
+  const extraFilledCount = useMemo(
+    () => EXTRA_INVITATION_FIELDS.filter((f) => Boolean(inv[f.key]?.trim())).length,
+    [inv],
+  )
 
   if (!event) return null
   const invitationActive = Boolean(event.moduleFlags?.invitation)
@@ -340,8 +347,8 @@ export default function Settings() {
     toast(
       res.ok
         ? nextActive
-          ? 'Undangan Digital & Layar Sapa diaktifkan'
-          : 'Undangan Digital & Layar Sapa dinonaktifkan'
+          ? 'Kartu Akses QR & Layar Sapa diaktifkan'
+          : 'Kartu Akses QR & Layar Sapa dinonaktifkan'
         : res.message,
     )
   }
@@ -355,7 +362,7 @@ export default function Settings() {
     if (res.ok) {
       setInv(buildInvitationFormState(payload, event.name, event.date))
       setInvSaved(true)
-      toast('Pengaturan undangan disimpan dan langsung aktif')
+      toast('Pengaturan Kartu QR & Layar Sapa disimpan')
     } else {
       toast(res.message)
     }
@@ -364,6 +371,28 @@ export default function Settings() {
   const setInvField = (key: keyof InvitationConfig, value: string) => {
     setInvSaved(false)
     setInv((prev) => ({ ...prev, [key]: value }))
+  }
+
+  const testPrintQr = async () => {
+    if (!sampleGuest) return
+    const sampleTable = sampleGuest.tableId ? tables.find((t) => t.id === sampleGuest.tableId)?.name : null
+    const couple = inv.coupleNames?.trim() || event.name
+    const evDate = inv.eventDate?.trim() || (event.date ? formatDate(event.date) : undefined)
+    const venue = inv.venueName?.trim() || undefined
+    await printQrCard({
+      inviteToken: sampleGuest.inviteToken,
+      guestTitle: sampleGuest.title,
+      guestName: sampleGuest.name,
+      pax:
+        sampleGuest.rsvpStatus === 'attending' && sampleGuest.rsvpPax
+          ? Math.min(sampleGuest.peopleInvited, sampleGuest.rsvpPax)
+          : sampleGuest.peopleInvited,
+      tableName: sampleTable,
+      coupleNames: couple,
+      eventDate: evDate,
+      venueName: venue,
+      preset: printPreset,
+    })
   }
 
   return (
@@ -461,139 +490,211 @@ export default function Settings() {
           )}
         </Section>
 
-        <Section
-          title="Undangan Digital"
-          hint="Kelola halaman undangan publik, konfirmasi kehadiran (RSVP), Kartu QR tamu, dan Layar Sapa."
-        >
-          {/* Saklar aktivasi Undangan Digital & Layar Sapa */}
-          <div
-            className={`mb-4 rounded-2xl border p-3.5 transition-colors ${
-              invitationActive ? 'border-primary-solid/40 bg-primary-bg/45' : 'border-line bg-subtle/60'
-            }`}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-bold text-ink">Aktifkan Undangan Digital &amp; Layar Sapa</span>
-                  <span
-                    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                      invitationActive ? 'bg-primary-solid text-white' : 'bg-surface text-mute ring-1 ring-line'
-                    }`}
-                  >
-                    {invitationActive ? 'Aktif' : 'Nonaktif'}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs leading-relaxed text-mute">
-                  {invitationActive
-                    ? 'Tamu sudah dapat membuka tautan undangan, mengisi RSVP, mengunduh Kartu QR, dan Layar Sapa siap ditampilkan.'
-                    : 'Aktifkan agar tautan undangan tamu dan Layar Sapa dapat diakses.'}
-                </p>
-              </div>
-              {canManageEvent && (
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={invitationActive}
-                  aria-label="Aktifkan Undangan Digital dan Layar Sapa"
-                  disabled={flagBusy}
-                  onClick={() => void toggleInvitationModule()}
-                  className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors disabled:opacity-50 ${
-                    invitationActive ? 'bg-primary-solid' : 'bg-line'
+        <section className="card min-w-0 p-4 sm:p-6">
+          {/* Header ringkas: judul, status aktif/nonaktif, saklar, dan tombol pratinjau cepat */}
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-2xl font-semibold">Kartu Akses QR &amp; Layar Sapa</h2>
+                <span
+                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                    invitationActive ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-mute'
                   }`}
                 >
-                  <span
-                    className={`h-6 w-6 rounded-full bg-surface shadow-soft transition-transform ${
-                      invitationActive ? 'translate-x-6' : 'translate-x-0'
-                    }`}
-                  />
-                </button>
-              )}
-            </div>
-
-            {invitationActive && (
-              <div className="mt-3 border-t border-primary-solid/20 pt-3">
-                <div className="flex flex-wrap gap-2">
-                  {sampleGuest ? (
-                    <a
-                      href={publicInvitationUrl(sampleGuest.inviteToken)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn-soft !min-h-[42px] !px-3.5 text-xs font-bold"
-                    >
-                      <Eye size={15} aria-hidden /> Buka Pratinjau Undangan
-                      <ExternalLink size={13} className="text-mute" aria-hidden />
-                    </a>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled
-                      className="btn-soft !min-h-[42px] !px-3.5 text-xs font-bold"
-                      title="Tambahkan minimal 1 tamu terlebih dahulu untuk membuka pratinjau"
-                    >
-                      <Eye size={15} aria-hidden /> Buka Pratinjau Undangan
-                    </button>
-                  )}
-                  <a
-                    href={sapaUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-tint !min-h-[42px] !px-3.5 text-xs font-bold"
-                  >
-                    <Monitor size={15} aria-hidden /> Buka Layar Sapa
-                    <ExternalLink size={13} aria-hidden />
-                  </a>
-                </div>
-                {!sampleGuest && (
-                  <p className="mt-2 text-xs text-mute">
-                    Tambahkan minimal 1 tamu di tab <strong className="text-ink">Tamu</strong> untuk membuka pratinjau
-                    undangan.
-                  </p>
-                )}
+                  {invitationActive ? 'Aktif' : 'Nonaktif'}
+                </span>
               </div>
+              <p className="mt-1 text-sm text-mute">
+                Tampil pada Kartu QR yang diunduh, tautan akses tamu, dan Layar Sapa. Website undangan terpisah tetap
+                terhubung memakai tautan tamu yang sama.
+              </p>
+            </div>
+            {canManageEvent && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={invitationActive}
+                aria-label="Aktifkan Kartu Akses QR dan Layar Sapa"
+                disabled={flagBusy}
+                onClick={() => void toggleInvitationModule()}
+                className={`relative mt-1 inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors disabled:opacity-50 ${
+                  invitationActive ? 'bg-primary-solid' : 'bg-line'
+                }`}
+              >
+                <span
+                  className={`h-6 w-6 rounded-full bg-surface shadow-soft transition-transform ${
+                    invitationActive ? 'translate-x-6' : 'translate-x-0'
+                  }`}
+                />
+              </button>
             )}
           </div>
 
+          {invitationActive && (
+            <div className="mt-3.5 border-y border-line/80 py-3">
+              <div className="flex flex-wrap gap-2">
+                {sampleGuest ? (
+                  <a
+                    href={publicInvitationUrl(sampleGuest.inviteToken)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-soft !min-h-[40px] !px-3 text-xs font-bold"
+                  >
+                    <Eye size={15} aria-hidden /> Buka Pratinjau Kartu QR
+                    <ExternalLink size={13} className="text-mute" aria-hidden />
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    className="btn-soft !min-h-[40px] !px-3 text-xs font-bold"
+                    title="Tambahkan minimal 1 tamu terlebih dahulu untuk membuka pratinjau"
+                  >
+                    <Eye size={15} aria-hidden /> Buka Pratinjau Kartu QR
+                  </button>
+                )}
+                <a
+                  href={sapaUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-tint !min-h-[40px] !px-3 text-xs font-bold"
+                >
+                  <Monitor size={15} aria-hidden /> Buka Layar Sapa
+                  <ExternalLink size={13} aria-hidden />
+                </a>
+              </div>
+              {!sampleGuest && (
+                <p className="mt-2 text-xs text-mute">
+                  Tambahkan minimal 1 tamu di tab <strong className="text-ink">Tamu</strong> untuk melihat pratinjau
+                  Kartu QR.
+                </p>
+              )}
+            </div>
+          )}
+
           <form
-            className="space-y-3.5"
+            className="mt-4 space-y-3.5"
             onSubmit={(e) => {
               e.preventDefault()
               void saveInvitation()
             }}
           >
-            {INVITATION_FIELDS.map((field) => (
-              <div key={field.key}>
-                <label className="label" htmlFor={`inv-${field.key}`}>
-                  {field.label}{' '}
-                  {field.optional && <span className="font-normal text-mute">(opsional)</span>}
+            <div>
+              <label className="label" htmlFor="inv-coupleNames">
+                Nama Acara / Mempelai
+              </label>
+              <input
+                id="inv-coupleNames"
+                className="field"
+                value={inv.coupleNames ?? ''}
+                placeholder="Contoh: Shefa & Adel"
+                onChange={(e) => setInvField('coupleNames', e.target.value)}
+                disabled={!canManageEvent}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="label" htmlFor="inv-eventDate">
+                  Tanggal Acara
                 </label>
-                {field.multiline ? (
-                  <textarea
-                    id={`inv-${field.key}`}
-                    className="field min-h-[76px] resize-y py-2.5"
-                    value={inv[field.key] ?? ''}
-                    placeholder={field.placeholder}
-                    onChange={(e) => setInvField(field.key, e.target.value)}
-                    disabled={!canManageEvent}
-                  />
-                ) : (
-                  <input
-                    id={`inv-${field.key}`}
-                    type={field.inputType ?? 'text'}
-                    className="field"
-                    value={inv[field.key] ?? ''}
-                    placeholder={field.placeholder}
-                    onChange={(e) => setInvField(field.key, e.target.value)}
-                    disabled={!canManageEvent}
-                  />
-                )}
-                {field.hint && <p className="mt-1 text-xs text-mute">{field.hint}</p>}
+                <input
+                  id="inv-eventDate"
+                  className="field"
+                  value={inv.eventDate ?? ''}
+                  placeholder="Contoh: Sabtu, 24 Mei 2026"
+                  onChange={(e) => setInvField('eventDate', e.target.value)}
+                  disabled={!canManageEvent}
+                />
               </div>
-            ))}
+              <div>
+                <label className="label" htmlFor="inv-eventTime">
+                  Waktu Acara
+                </label>
+                <input
+                  id="inv-eventTime"
+                  className="field"
+                  value={inv.eventTime ?? ''}
+                  placeholder="Contoh: 09.00 – 13.00 WIB"
+                  onChange={(e) => setInvField('eventTime', e.target.value)}
+                  disabled={!canManageEvent}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="label" htmlFor="inv-venueName">
+                Lokasi / Venue <span className="font-normal text-mute">(opsional)</span>
+              </label>
+              <input
+                id="inv-venueName"
+                className="field"
+                value={inv.venueName ?? ''}
+                placeholder="Contoh: Grand Ballroom Hotel Mulia"
+                onChange={(e) => setInvField('venueName', e.target.value)}
+                disabled={!canManageEvent}
+              />
+            </div>
+
+            <div className="rounded-xl border border-line/90 bg-subtle/35">
+              <button
+                type="button"
+                aria-expanded={invExtraOpen}
+                onClick={() => setInvExtraOpen((open) => !open)}
+                className="flex min-h-[46px] w-full items-center justify-between gap-2 px-3.5 text-left text-sm font-semibold text-ink transition-colors hover:bg-subtle/60"
+              >
+                <span className="flex items-center gap-2">
+                  <span>Detail tambahan (opsional)</span>
+                  {extraFilledCount > 0 && !invExtraOpen && (
+                    <span className="rounded-full bg-surface px-2 py-0.5 text-[11px] font-bold text-primary-text ring-1 ring-line">
+                      {extraFilledCount} terisi
+                    </span>
+                  )}
+                </span>
+                {invExtraOpen ? (
+                  <ChevronUp size={17} className="shrink-0 text-mute" aria-hidden />
+                ) : (
+                  <ChevronDown size={17} className="shrink-0 text-mute" aria-hidden />
+                )}
+              </button>
+
+              {invExtraOpen && (
+                <div className="space-y-3 border-t border-line/80 px-3.5 py-3.5">
+                  {EXTRA_INVITATION_FIELDS.map((field) => (
+                    <div key={field.key}>
+                      <label className="label" htmlFor={`inv-${field.key}`}>
+                        {field.label} <span className="font-normal text-mute">(opsional)</span>
+                      </label>
+                      {field.multiline ? (
+                        <textarea
+                          id={`inv-${field.key}`}
+                          className="field min-h-[72px] resize-y py-2"
+                          value={inv[field.key] ?? ''}
+                          placeholder={field.placeholder}
+                          onChange={(e) => setInvField(field.key, e.target.value)}
+                          disabled={!canManageEvent}
+                        />
+                      ) : (
+                        <input
+                          id={`inv-${field.key}`}
+                          type={field.inputType ?? 'text'}
+                          className="field"
+                          value={inv[field.key] ?? ''}
+                          placeholder={field.placeholder}
+                          onChange={(e) => setInvField(field.key, e.target.value)}
+                          disabled={!canManageEvent}
+                        />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             {canManageEvent && (
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <button type="submit" className="btn-primary" disabled={!invDirty || invBusy}>
-                  <Check size={20} aria-hidden /> {invBusy ? 'Menyimpan…' : 'Simpan Undangan'}
+                  <Check size={20} aria-hidden /> {invBusy ? 'Menyimpan…' : 'Simpan'}
                 </button>
                 {invDirty ? (
                   <span className="rounded-full bg-warn-bg px-3 py-1 text-xs font-bold text-warn-text">
@@ -601,13 +702,43 @@ export default function Settings() {
                   </span>
                 ) : invSaved ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-primary-bg px-3 py-1 text-xs font-bold text-primary-text">
-                    <Check size={14} aria-hidden /> Tersimpan · langsung tampil di undangan
+                    <Check size={14} aria-hidden /> Tersimpan
                   </span>
                 ) : null}
               </div>
             )}
           </form>
-        </Section>
+
+          {/* Pengaturan ukuran kertas cetak cepat QR khusus perangkat ini */}
+          <div className="mt-4 border-t border-line/80 pt-4">
+            <span className="label">Ukuran Cetak QR (perangkat ini)</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <SelectDropdown<QrPrintPreset>
+                compact
+                ariaLabel="Ukuran cetak QR"
+                value={printPreset}
+                options={printPresetOptions}
+                className="min-w-[12.5rem] flex-1"
+                onChange={(next) => {
+                  setPrintPresetState(next)
+                  setQrPrintPreset(next)
+                }}
+              />
+              {sampleGuest && (
+                <button
+                  type="button"
+                  className="btn-soft !min-h-[42px] shrink-0 !px-3.5 text-xs font-bold"
+                  onClick={() => void testPrintQr()}
+                >
+                  <Printer size={15} aria-hidden /> Tes Cetak
+                </button>
+              )}
+            </div>
+            <p className="mt-1.5 text-xs text-mute">
+              Dipakai saat menekan ikon cetak pada baris tamu di tab <strong className="text-ink">Tamu</strong>.
+            </p>
+          </div>
+        </section>
 
         <CategoryManager />
 

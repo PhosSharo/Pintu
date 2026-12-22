@@ -11,6 +11,7 @@
  */
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   ChevronDown,
@@ -54,8 +55,9 @@ import { getChairFreeSlotCount } from '../data/geometry'
 import { useCan } from '../lib/permissions'
 import { computeStats, computeTableLoads, fullName, greetingAddress, matchesQuery } from '../lib/guests'
 import { formatTime, relativeTime } from '../lib/format'
-import { scanner } from '../services/scanner'
+import { scanner, type ScannerSource } from '../services/scanner'
 import { extractInviteToken } from '../lib/inviteToken'
+import type { ScanBanner } from '../components/CameraQrScanner'
 
 const CameraQrScanner = lazy(() => import('../components/CameraQrScanner'))
 import { CategoryBadge, MetaText, TierBadge, AttendanceBadge, PaxCountBadge } from '../components/badges'
@@ -106,6 +108,9 @@ export default function Checkin({
   const [walkIn, setWalkIn] = useState<string | null>(null)
   const [cameraOpen, setCameraOpen] = useState(false)
   const lastScanRef = useRef<{ key: string; at: number } | null>(null)
+  const scanSeqRef = useRef(0)
+  const [scanBanner, setScanBanner] = useState<ScanBanner | null>(null)
+  const [scanActionBusy, setScanActionBusy] = useState(false)
   const [inlineFeedback, setInlineFeedback] = useState<{ text: string; undo?: () => Promise<void> } | null>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   /** Setelah staf mengetuk kosong / kartu aktif lagi, jangan paksa pilih satu-satunya hasil cari. */
@@ -148,6 +153,26 @@ export default function Checkin({
     (text: string, undo?: () => Promise<void>) => setInlineFeedback({ text, undo }),
     [],
   )
+
+  type ScanBannerInput =
+    | Omit<Extract<ScanBanner, { kind: 'checked_in' }>, 'id'>
+    | Omit<Extract<ScanBanner, { kind: 'partial' }>, 'id'>
+    | Omit<Extract<ScanBanner, { kind: 'complete' }>, 'id'>
+    | Omit<Extract<ScanBanner, { kind: 'absent' }>, 'id'>
+    | Omit<Extract<ScanBanner, { kind: 'warning' }>, 'id'>
+
+  const pushScanBanner = useCallback((next: ScanBannerInput) => {
+    scanSeqRef.current += 1
+    setScanBanner({ ...next, id: scanSeqRef.current })
+  }, [])
+
+  useEffect(() => {
+    if (!scanBanner) return
+    const timer = window.setTimeout(() => {
+      setScanBanner((cur) => (cur?.id === scanBanner.id ? null : cur))
+    }, 6500)
+    return () => window.clearTimeout(timer)
+  }, [scanBanner])
 
   useEffect(() => {
     if (areaFilterRequest) {
@@ -393,70 +418,265 @@ export default function Checkin({
     flashInline(res.message)
   }
 
-  const processTokenGuest = useCallback(
-    (g: Guest, scanKey: string) => {
-      const now = Date.now()
-      const prev = lastScanRef.current
-      if (prev && prev.key === scanKey && now - prev.at < 2500) return
-      lastScanRef.current = { key: scanKey, at: now }
-
+  const openGuestFromScan = useCallback(
+    (guestId: string) => {
+      setCameraOpen(false)
+      setScanBanner(null)
       dropGreeting()
       setCategoryFilter(ALL)
       setTierFilter(ALL)
       setStatusFilter('all')
       setAreaFilter(null)
       setWalkIn(null)
-      setSelectionDismissed(false)
-      setSelectedId(g.id)
-      clearCount()
       setQuery('')
+      setSelectionDismissed(false)
+      setSelectedId(guestId)
+      clearCount()
+    },
+    [clearCount, dropGreeting],
+  )
 
+  const undoScannedArrival = useCallback(
+    async (arrivalId: string, guestName: string) => {
+      await tapGuard.once(`undo:${arrivalId}`, async () => {
+        setScanActionBusy(true)
+        const res = await undoCheckIn(arrivalId)
+        setScanActionBusy(false)
+        lastScanRef.current = null
+        setScanBanner(null)
+        dropGreeting()
+        flashInline(res.ok ? `Check-in ${guestName} dibatalkan` : res.message)
+      })
+    },
+    [dropGreeting, flashInline, tapGuard],
+  )
+
+  const checkInRemainingFromScan = useCallback(
+    async (guestId: string, remaining: number) => {
+      if (remaining < 1) return
+      if (isStale) {
+        pushScanBanner({
+          kind: 'warning',
+          message: 'Tidak ada koneksi — sambungkan tablet sebelum mencatat kehadiran.',
+        })
+        flashInline('Tidak ada koneksi. Sambungkan tablet sebelum mencatat kehadiran.')
+        return
+      }
+      const g = guestById.get(guestId)
+      if (!g) return
+      await tapGuard.once(`checkin-rem:${g.id}`, async () => {
+        setScanActionBusy(true)
+        const res = await checkIn({ guests, arrivals }, g.id, remaining, true)
+        setScanActionBusy(false)
+        if (!res.ok) {
+          pushScanBanner({ kind: 'warning', message: res.message })
+          flashInline(res.message)
+          return
+        }
+        const tb =
+          (g.tableId ? tableName.get(g.tableId) : undefined) ??
+          (guestLooseChairLabels(g, chairById).join(', ') || undefined)
+        const label = fullName(g)
+        const arrivalId = res.arrivalId
+        pushScanBanner({
+          kind: 'checked_in',
+          guestId: g.id,
+          guestName: label,
+          tierName: g.tier,
+          isVip: Boolean(g.isVip || g.tierIsPriority),
+          tableName: tb,
+          pax: remaining,
+          arrivalId,
+        })
+        flashInline(
+          `${label} hadir (+${remaining} orang)`,
+          arrivalId
+            ? async () => {
+                await undoCheckIn(arrivalId)
+                lastScanRef.current = null
+                flashInline('Check-in dibatalkan')
+              }
+            : undefined,
+        )
+        showGreeting(g.id, remaining)
+      })
+    },
+    [
+      arrivals,
+      chairById,
+      flashInline,
+      guestById,
+      guests,
+      isStale,
+      pushScanBanner,
+      showGreeting,
+      tableName,
+      tapGuard,
+    ],
+  )
+
+  const processTokenGuest = useCallback(
+    async (g: Guest, scanKey: string) => {
+      const now = Date.now()
+      const prev = lastScanRef.current
+      if (prev && prev.key === scanKey && now - prev.at < 2500) return
+      lastScanRef.current = { key: scanKey, at: now }
+
+      if (isStale) {
+        pushScanBanner({
+          kind: 'warning',
+          message: 'Tidak ada koneksi — scan belum dapat dicatat. Sambungkan tablet lalu coba lagi.',
+        })
+        flashInline('Tidak ada koneksi. Sambungkan tablet sebelum memindai QR.')
+        return
+      }
+
+      if (!canCheckIn) {
+        openGuestFromScan(g.id)
+        return
+      }
+
+      const label = fullName(g)
       if (g.attendanceStatus === 'tidak_hadir') {
-        flashInline(`${fullName(g)} berstatus tidak hadir. Pulihkan atau tandai hadir di panel kanan.`)
+        pushScanBanner({ kind: 'absent', guestId: g.id, guestName: label })
+        flashInline(`${label} berstatus tidak hadir.`)
         return
       }
 
       const arrived = stats.arrivedByGuest.get(g.id) ?? 0
-      const remaining = Math.max(0, g.peopleInvited - arrived)
-
-      if (arrived > 0 && remaining === 0) {
-        flashInline(`Tamu sudah tercatat hadir (${arrived}/${g.peopleInvited} org) — ${fullName(g)}`)
-        return
-      }
+      const invited = Math.max(1, g.peopleInvited)
+      const remaining = Math.max(0, invited - arrived)
 
       if (arrived > 0 && remaining > 0) {
-        setCountFor(g.id, remaining)
-        flashInline(`${fullName(g)} sudah tercatat hadir (${arrived}/${g.peopleInvited} org) — sisa ${remaining} org`)
+        pushScanBanner({
+          kind: 'partial',
+          guestId: g.id,
+          guestName: label,
+          arrived,
+          invited,
+          remaining,
+        })
+        flashInline(`Sudah hadir sebagian: ${label} (${arrived}/${invited} org)`)
         return
       }
 
-      setCountFor(g.id, Math.max(1, remaining))
-      flashInline(`QR terbaca: ${fullName(g)} — silakan konfirmasi kehadiran`)
+      if (arrived >= invited) {
+        pushScanBanner({
+          kind: 'complete',
+          guestId: g.id,
+          guestName: label,
+          arrived,
+          invited,
+        })
+        flashInline(`Sudah tercatat hadir: ${label} (${arrived}/${invited} org)`)
+        return
+      }
+
+      const pax =
+        g.rsvpStatus === 'attending' && g.rsvpPax != null && g.rsvpPax > 0
+          ? Math.min(invited, Math.max(1, g.rsvpPax))
+          : invited
+
+      await tapGuard.once(`checkin:${g.id}`, async () => {
+        const res = await checkIn({ guests, arrivals }, g.id, pax, false)
+        if (!res.ok) {
+          pushScanBanner({ kind: 'warning', message: res.message })
+          flashInline(res.message)
+          return
+        }
+        if (res.conflict) {
+          pushScanBanner({
+            kind: 'complete',
+            guestId: g.id,
+            guestName: label,
+            arrived: res.conflict.people,
+            invited,
+          })
+          flashInline(
+            `${label} sudah dicatat hadir oleh ${res.conflict.confirmedBy || 'perangkat lain'} pukul ${formatTime(res.conflict.confirmedAt)}.`,
+          )
+          return
+        }
+        const tb =
+          (g.tableId ? tableName.get(g.tableId) : undefined) ??
+          (guestLooseChairLabels(g, chairById).join(', ') || undefined)
+        const arrivalId = res.arrivalId
+        pushScanBanner({
+          kind: 'checked_in',
+          guestId: g.id,
+          guestName: label,
+          tierName: g.tier,
+          isVip: Boolean(g.isVip || g.tierIsPriority),
+          tableName: tb,
+          pax,
+          arrivalId,
+        })
+        flashInline(
+          `${label} hadir (${pax} orang)`,
+          arrivalId
+            ? async () => {
+                await undoCheckIn(arrivalId)
+                lastScanRef.current = null
+                flashInline('Check-in dibatalkan')
+              }
+            : undefined,
+        )
+        showGreeting(g.id, pax)
+        setSelectedId(null)
+        setWalkIn(null)
+        setQuery('')
+        clearCount()
+      })
     },
-    [clearCount, dropGreeting, flashInline, setCountFor, stats.arrivedByGuest],
+    [
+      arrivals,
+      canCheckIn,
+      chairById,
+      clearCount,
+      flashInline,
+      guests,
+      isStale,
+      openGuestFromScan,
+      pushScanBanner,
+      showGreeting,
+      stats.arrivedByGuest,
+      tableName,
+      tapGuard,
+    ],
   )
 
   /** Pemindaian QR (`PNT:` / token) atau kata kunci pencarian (keyboard-wedge). */
   const handleScan = useCallback(
-    (raw: string) => {
+    (raw: string, source: ScannerSource = 'keyboard') => {
       const trimmedRaw = raw.trim()
       const value = scanner.normalizeScanValue(trimmedRaw)
       if (!value) return
 
       const looksLikeInviteQr = /^PNT:/i.test(value) || /\/i\/[^/]+\/?$/i.test(trimmedRaw)
+      if (isStale && (source === 'camera' || looksLikeInviteQr)) {
+        pushScanBanner({
+          kind: 'warning',
+          message: 'Tidak ada koneksi — scan belum dapat dicatat. Sambungkan tablet lalu coba lagi.',
+        })
+        flashInline('Tidak ada koneksi. Sambungkan tablet sebelum memindai QR.')
+        return
+      }
+
       const token = extractInviteToken(value)
       if (token) {
         const hit = guestByToken.get(token)
         if (hit) {
-          processTokenGuest(hit, token)
+          void processTokenGuest(hit, token)
           return
         }
-        if (looksLikeInviteQr) {
-          flashInline('Kode QR tidak ditemukan di daftar tamu acara ini.')
+        if (source === 'camera' || looksLikeInviteQr) {
+          pushScanBanner({ kind: 'warning', message: 'Kode QR tidak dikenali di daftar tamu ini.' })
+          flashInline('Kode QR tidak dikenali di daftar tamu ini.')
           return
         }
-      } else if (looksLikeInviteQr) {
-        flashInline('Kode QR tidak valid untuk acara ini.')
+      } else if (source === 'camera' || looksLikeInviteQr) {
+        pushScanBanner({ kind: 'warning', message: 'Kode QR tidak dikenali di daftar tamu ini.' })
+        flashInline('Kode QR tidak dikenali di daftar tamu ini.')
         return
       }
 
@@ -468,10 +688,10 @@ export default function Checkin({
       setQuery(value)
       const matches = guests.filter((g) => matchesQuery(g, value, g.inviteToken))
       if (matches.length === 1) {
-        processTokenGuest(matches[0], matches[0].inviteToken || matches[0].id)
+        void processTokenGuest(matches[0], matches[0].inviteToken || matches[0].id)
       }
     },
-    [guestByToken, guests, processTokenGuest, flashInline],
+    [guestByToken, guests, isStale, processTokenGuest, pushScanBanner, flashInline],
   )
 
   useEffect(() => {
@@ -583,6 +803,17 @@ export default function Checkin({
           className="card grid shrink-0 grid-cols-2 gap-x-3 gap-y-1 px-3 py-1.5 sm:grid-cols-4 portrait:gap-y-1 portrait:py-1.5"
         />
       </div>
+
+      {scanBanner && !cameraOpen && (
+        <ScanBannerStrip
+          banner={scanBanner}
+          busy={scanActionBusy}
+          onDismiss={() => setScanBanner(null)}
+          onEditGuest={openGuestFromScan}
+          onUndoArrival={undoScannedArrival}
+          onCheckInRemaining={checkInRemainingFromScan}
+        />
+      )}
 
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden max-md:gap-2 md:landscape:grid md:landscape:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] md:landscape:gap-3 md:landscape:overflow-hidden lg:landscape:grid lg:landscape:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:landscape:overflow-hidden">
           {/* Kiri: pencarian, walk-in, dan daftar tamu */}
@@ -997,13 +1228,129 @@ export default function Checkin({
           <CameraQrScanner
             open={cameraOpen}
             onClose={() => setCameraOpen(false)}
-            onScan={(raw) => {
-              setCameraOpen(false)
-              handleScan(raw)
-            }}
+            onScan={(raw) => handleScan(raw, 'camera')}
+            feedback={scanBanner}
+            busy={scanActionBusy}
+            onDismissFeedback={() => setScanBanner(null)}
+            onEditGuest={openGuestFromScan}
+            onUndoArrival={undoScannedArrival}
+            onCheckInRemaining={checkInRemainingFromScan}
           />
         </Suspense>
       )}
+    </div>
+  )
+}
+
+function ScanBannerStrip({
+  banner,
+  busy,
+  onDismiss,
+  onEditGuest,
+  onUndoArrival,
+  onCheckInRemaining,
+}: {
+  banner: ScanBanner
+  busy: boolean
+  onDismiss: () => void
+  onEditGuest: (guestId: string) => void
+  onUndoArrival: (arrivalId: string, guestName: string) => Promise<void>
+  onCheckInRemaining: (guestId: string, remaining: number) => Promise<void>
+}) {
+  const tone =
+    banner.kind === 'checked_in'
+      ? 'border-primary-solid/45 bg-primary-bg text-primary-text'
+      : banner.kind === 'complete'
+        ? 'border-line bg-surface text-ink'
+        : 'border-warn-text/35 bg-warn-bg text-warn-text'
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest('button')) return
+        onDismiss()
+      }}
+      className={`animate-pop flex shrink-0 cursor-pointer flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 shadow-soft ${tone}`}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        {banner.kind === 'checked_in' ? (
+          <CheckCircle2 size={20} className="shrink-0 text-primary-solid" aria-hidden />
+        ) : (
+          <AlertTriangle size={20} className="shrink-0 text-warn-text" aria-hidden />
+        )}
+        <div className="min-w-0 flex-1">
+          {banner.kind === 'checked_in' && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="truncate text-sm font-bold text-ink">{banner.guestName}</span>
+              {banner.isVip && (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-vip-bg px-2 py-0.5 text-[10px] font-bold text-vip-text">
+                  <Crown size={10} aria-hidden /> {banner.tierName || 'VIP'}
+                </span>
+              )}
+              <span className="text-xs font-bold text-primary-text">
+                Hadir · {banner.pax} org
+                {banner.tableName ? ` · Meja ${banner.tableName}` : ''}
+              </span>
+            </div>
+          )}
+          {banner.kind === 'partial' && (
+            <p className="text-sm font-bold">
+              Sudah hadir sebagian: {banner.guestName} ({banner.arrived}/{banner.invited} org)
+            </p>
+          )}
+          {banner.kind === 'complete' && (
+            <p className="text-sm font-bold text-ink">
+              Sudah tercatat hadir: {banner.guestName} ({banner.arrived}/{banner.invited} org)
+            </p>
+          )}
+          {banner.kind === 'absent' && (
+            <p className="text-sm font-bold">{banner.guestName} berstatus tidak hadir.</p>
+          )}
+          {banner.kind === 'warning' && <p className="text-sm font-bold">{banner.message}</p>}
+        </div>
+      </div>
+
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        {banner.kind === 'partial' && (
+          <button
+            type="button"
+            disabled={busy}
+            className="btn-primary !min-h-[38px] !px-3 text-xs"
+            onClick={() => void onCheckInRemaining(banner.guestId, banner.remaining)}
+          >
+            Catat sisa (+{banner.remaining})
+          </button>
+        )}
+        {banner.kind !== 'warning' && (
+          <button
+            type="button"
+            className="btn-soft !min-h-[38px] !px-3 text-xs"
+            onClick={() => onEditGuest(banner.guestId)}
+          >
+            Ubah / Souvenir
+          </button>
+        )}
+        {banner.kind === 'checked_in' && banner.arrivalId && (
+          <button
+            type="button"
+            disabled={busy}
+            className="btn-danger !min-h-[38px] !px-3 text-xs"
+            onClick={() => void onUndoArrival(banner.arrivalId!, banner.guestName)}
+          >
+            <Undo2 size={14} aria-hidden /> Batalkan
+          </button>
+        )}
+        <button
+          type="button"
+          aria-label="Tutup pemberitahuan"
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-mute hover:bg-surface/60 hover:text-ink"
+          onClick={onDismiss}
+        >
+          <X size={16} aria-hidden />
+        </button>
+      </div>
     </div>
   )
 }

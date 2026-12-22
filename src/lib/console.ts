@@ -656,7 +656,7 @@ export function formatConsoleDateTime(iso: string | null | undefined): string {
 
 /** Nama modul acara dalam Bahasa Indonesia. */
 export const MODULE_LABELS: { key: keyof ModuleFlags; label: string; hint: string }[] = [
-  { key: 'invitation', label: 'Undangan', hint: 'Undangan digital tamu' },
+  { key: 'invitation', label: 'Kartu QR & Layar Sapa', hint: 'Kartu Akses QR tamu & Layar Sapa' },
   { key: 'album', label: 'Album', hint: 'Galeri foto acara' },
   { key: 'tips', label: 'Tips', hint: 'Panduan & tips acara' },
 ]

@@ -170,10 +170,20 @@ export async function createEvent(input: {
   name: string
   date?: string | null
   type: EventType
+  invitationEnabled?: boolean
 }): Promise<ActionResult<{ id: string }>> {
   const { data, error } = await getSupabase()
     .from('events')
-    .insert({ name: input.name.trim(), date: input.date || null, type: input.type })
+    .insert({
+      name: input.name.trim(),
+      date: input.date || null,
+      type: input.type,
+      module_flags: {
+        invitation: input.invitationEnabled ?? true,
+        album: false,
+        tips: false,
+      },
+    })
     .select('id')
     .single()
   if (error) return fail(error)

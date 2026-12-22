@@ -345,6 +345,7 @@ export function AdminConsole({
   const [creating, setCreating] = useState(false)
   const [eventName, setEventName] = useState('')
   const [eventType, setEventType] = useState<EventType>('pernikahan')
+  const [invitationEnabled, setInvitationEnabled] = useState(true)
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -393,9 +394,6 @@ export function AdminConsole({
       ) : events.length === 0 ? (
         <div className="card space-y-4 p-6">
           <h2 className="font-display text-xl font-semibold">Buat acara pertama</h2>
-          <p className="text-sm text-mute">
-            Pilih jenis acara agar kategori dan fasilitas awal ikut disiapkan otomatis.
-          </p>
           <form
             className="space-y-4"
             onSubmit={async (e) => {
@@ -403,13 +401,18 @@ export function AdminConsole({
               if (!eventName.trim() || busy) return
               setBusy(true)
               setFormError(null)
-              const res = await createEvent({ name: eventName, type: eventType })
+              const res = await createEvent({
+                name: eventName,
+                type: eventType,
+                invitationEnabled,
+              })
               setBusy(false)
               if (!res.ok) {
                 setFormError(res.message)
                 return
               }
               setEventName('')
+              setInvitationEnabled(true)
               setCreating(false)
               await load()
             }}
@@ -436,7 +439,7 @@ export function AdminConsole({
                     type="button"
                     aria-pressed={eventType === t}
                     onClick={() => setEventType(t)}
-                    className={`min-h-[48px] rounded-xl border px-3 text-sm font-bold ${
+                    className={`min-h-[44px] rounded-xl border px-3 text-sm font-bold ${
                       eventType === t ? 'border-primary-solid bg-primary-solid text-white' : 'border-line bg-surface text-ink'
                     }`}
                   >
@@ -444,8 +447,16 @@ export function AdminConsole({
                   </button>
                 ))}
               </div>
-              <p className="mt-1.5 text-xs text-mute">{EVENT_TYPE_PRESETS[eventType].hint}</p>
             </div>
+            <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-line bg-subtle/50 px-3.5 py-2.5 text-sm font-semibold text-ink">
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-primary-solid"
+                checked={invitationEnabled}
+                onChange={(e) => setInvitationEnabled(e.target.checked)}
+              />
+              <span>Aktifkan Kartu QR &amp; Layar Sapa</span>
+            </label>
             {!canCreate && (
               <p className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text">
                 Kuota atau masa aktif tidak memungkinkan membuat acara baru. Hubungi penyedia layanan.
@@ -459,39 +470,74 @@ export function AdminConsole({
       ) : (
         <div className="space-y-3">
           {creating && (
-            <div className="card space-y-3 p-5">
+            <form
+              className="card space-y-3 p-5"
+              onSubmit={async (e) => {
+                e.preventDefault()
+                if (!eventName.trim() || busy || !canCreate) return
+                setBusy(true)
+                setFormError(null)
+                const res = await createEvent({
+                  name: eventName,
+                  type: eventType,
+                  invitationEnabled,
+                })
+                setBusy(false)
+                if (!res.ok) {
+                  setFormError(res.message)
+                  return
+                }
+                setCreating(false)
+                setEventName('')
+                setInvitationEnabled(true)
+                await load()
+              }}
+            >
               <h2 className="font-display text-lg font-semibold">Buat acara baru</h2>
               <input
                 className="field"
                 value={eventName}
                 onChange={(e) => setEventName(e.target.value)}
-                placeholder="Nama acara"
+                placeholder="Nama acara, contoh: Resepsi Shefa & Adel"
+                required
               />
+              <div className="grid grid-cols-2 gap-2">
+                {(Object.keys(EVENT_TYPE_PRESETS) as EventType[]).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    aria-pressed={eventType === t}
+                    onClick={() => setEventType(t)}
+                    className={`min-h-[42px] rounded-xl border px-3 text-xs font-bold ${
+                      eventType === t ? 'border-primary-solid bg-primary-solid text-white' : 'border-line bg-surface text-ink'
+                    }`}
+                  >
+                    {EVENT_TYPE_PRESETS[t].label}
+                  </button>
+                ))}
+              </div>
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-line bg-subtle/50 px-3.5 py-2.5 text-sm font-semibold text-ink">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-primary-solid"
+                  checked={invitationEnabled}
+                  onChange={(e) => setInvitationEnabled(e.target.checked)}
+                />
+                <span>Aktifkan Kartu QR &amp; Layar Sapa</span>
+              </label>
               <div className="flex gap-2">
                 <button type="button" className="btn-soft" onClick={() => setCreating(false)}>
                   Batal
                 </button>
                 <button
-                  type="button"
+                  type="submit"
                   className="btn-primary"
                   disabled={!eventName.trim() || busy || !canCreate}
-                  onClick={async () => {
-                    setBusy(true)
-                    const res = await createEvent({ name: eventName, type: eventType })
-                    setBusy(false)
-                    if (!res.ok) {
-                      setFormError(res.message)
-                      return
-                    }
-                    setCreating(false)
-                    setEventName('')
-                    await load()
-                  }}
                 >
-                  Simpan Acara
+                  {busy ? 'Menyimpan…' : 'Simpan Acara'}
                 </button>
               </div>
-            </div>
+            </form>
           )}
 
           {events.map((ev) => {
