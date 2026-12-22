@@ -3,22 +3,15 @@ import { createPortal } from 'react-dom'
 import {
   Armchair,
   Building2,
-  Camera,
   Circle,
-  ClipboardCheck,
-  Crown,
-  DoorOpen,
   Hand,
   MapPin,
   Minus,
   MousePointer2,
   Plus,
-  RectangleHorizontal,
   Redo2,
   RotateCw,
-  Sparkles,
   Undo2,
-  Utensils,
 } from 'lucide-react'
 import type {
   BulkFloorAddSpec,
@@ -29,20 +22,20 @@ import type {
 } from '../../data/repository'
 
 /**
- * Panel melayang yang menempel pada tombol pemicu di dok kiri-atas.
- *
- * Dirender lewat portal ke `document.body` dengan posisi `fixed` yang dijepit
- * ke dalam area kanvas, sehingga tidak pernah terpotong oleh `overflow-hidden`
- * kanvas dan tidak menutupi bilah navigasi aplikasi.
+ * Popover melayang solid (Excalidraw/FigJam) yang menempel pada tombol pemicu.
+ * Dirender lewat portal ke `document.body` agar tidak terpotong `overflow-hidden`
+ * kanvas, dengan animasi composite-only (`transform` + `opacity`) sesuai arah buka.
  */
 export function DockPopover({
   anchor,
   width,
+  preferSide = 'above',
   children,
   className = '',
 }: {
   anchor: HTMLElement | null
   width: number
+  preferSide?: 'above' | 'below'
   children: React.ReactNode
   className?: string
 }) {
@@ -64,11 +57,14 @@ export function DockPopover({
         : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
       const margin = 8
       const w = Math.min(width, Math.max(232, bounds.right - bounds.left - margin * 2))
-      const left = Math.max(bounds.left + margin, Math.min(a.left, bounds.right - margin - w))
-      // Dok berada di bawah: panel membuka ke ATAS, jatuh ke bawah hanya bila sempit.
-      const roomAbove = a.top - margin * 2
+      const idealLeft = preferSide === 'above' ? a.left + a.width / 2 - w / 2 : a.left
+      const left = Math.max(bounds.left + margin, Math.min(idealLeft, bounds.right - margin - w))
+      const roomAbove = a.top - bounds.top - margin * 2
       const roomBelow = bounds.bottom - a.bottom - margin * 2
-      const openAbove = roomAbove >= 240 || roomAbove >= roomBelow
+      const openAbove =
+        preferSide === 'below'
+          ? roomBelow < 200 && roomAbove > roomBelow
+          : roomAbove >= 220 || roomAbove >= roomBelow
       const top = openAbove ? a.top - 8 : a.bottom + 8
       setPos({
         left: Math.round(left),
@@ -90,7 +86,7 @@ export function DockPopover({
       window.removeEventListener('resize', place)
       window.removeEventListener('scroll', place, true)
     }
-  }, [anchor, width])
+  }, [anchor, width, preferSide])
 
   if (!anchor) return null
   return createPortal(
@@ -110,12 +106,208 @@ export function DockPopover({
             }
           : { left: -9999, top: -9999, width }
       }
-      className={`no-print animate-pop fixed z-[90] overflow-y-auto rounded-2xl border border-line bg-surface p-2.5 shadow-soft [overscroll-behavior:contain] ${className}`}
+      className={`no-print floor-island fixed z-[90] overflow-y-auto rounded-2xl p-2.5 [overscroll-behavior:contain] ${
+        pos?.above ? 'floor-pop-up' : 'floor-pop-down'
+      } ${className}`}
     >
       {children}
     </div>,
     document.body,
   )
+}
+
+/* --------------------- Siluet Mini SVG Tampak Atas (FigJam-style) --------------------- */
+
+function MiniTableSvg({
+  variant,
+}: {
+  variant: 'round8' | 'round10' | 'rect8' | 'long12' | 'vip_sofa' | 'empty_round' | 'empty_rect' | 'empty_long'
+}) {
+  const stroke = '#766D64'
+  const chairFill = '#EAE2D8'
+  const chairStroke = '#8C8176'
+
+  if (variant === 'round8' || variant === 'round10') {
+    const n = variant === 'round10' ? 10 : 8
+    return (
+      <svg width="46" height="32" viewBox="0 0 46 32" aria-hidden className="shrink-0">
+        {Array.from({ length: n }, (_, i) => {
+          const ang = (Math.PI * 2 * i) / n - Math.PI / 2
+          const cx = 23 + Math.cos(ang) * 12.2
+          const cy = 16 + Math.sin(ang) * 12.2
+          return <circle key={i} cx={cx} cy={cy} r="2.2" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
+        })}
+        <circle cx="23" cy="16" r="8.2" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" />
+      </svg>
+    )
+  }
+
+  if (variant === 'rect8') {
+    return (
+      <svg width="46" height="32" viewBox="0 0 46 32" aria-hidden className="shrink-0">
+        {[15, 23, 31].map((x) => (
+          <rect key={`t${x}`} x={x - 2.3} y="3" width="4.6" height="3.6" rx="1.4" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
+        ))}
+        {[15, 23, 31].map((x) => (
+          <rect key={`b${x}`} x={x - 2.3} y="25.4" width="4.6" height="3.6" rx="1.4" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
+        ))}
+        <rect x="6" y="13.7" width="3.6" height="4.6" rx="1.4" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
+        <rect x="36.4" y="13.7" width="3.6" height="4.6" rx="1.4" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
+        <rect x="11.5" y="8.5" width="23" height="15" rx="3.5" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" />
+      </svg>
+    )
+  }
+
+  if (variant === 'long12') {
+    return (
+      <svg width="46" height="32" viewBox="0 0 46 32" aria-hidden className="shrink-0">
+        {[11, 17, 23, 29, 35].map((x) => (
+          <rect key={`t${x}`} x={x - 2} y="4" width="4" height="3.4" rx="1.2" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
+        ))}
+        {[11, 17, 23, 29, 35].map((x) => (
+          <rect key={`b${x}`} x={x - 2} y="24.6" width="4" height="3.4" rx="1.2" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
+        ))}
+        <rect x="3" y="14" width="3.2" height="4" rx="1.2" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
+        <rect x="39.8" y="14" width="3.2" height="4" rx="1.2" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
+        <rect x="8" y="9.5" width="30" height="13" rx="3" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" />
+      </svg>
+    )
+  }
+
+  if (variant === 'vip_sofa') {
+    return (
+      <svg width="46" height="32" viewBox="0 0 46 32" aria-hidden className="shrink-0">
+        <rect x="11" y="3" width="24" height="4.5" rx="2" fill="#DCECE3" stroke="#4E8A6E" strokeWidth="1" />
+        <rect x="11" y="24.5" width="24" height="4.5" rx="2" fill="#DCECE3" stroke="#4E8A6E" strokeWidth="1" />
+        <rect x="10" y="9.5" width="26" height="13" rx="3.5" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" />
+      </svg>
+    )
+  }
+
+  if (variant === 'empty_long') {
+    return (
+      <svg width="46" height="32" viewBox="0 0 46 32" aria-hidden className="shrink-0">
+        <rect x="7" y="9.5" width="32" height="13" rx="3.5" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" strokeDasharray="3 2" />
+      </svg>
+    )
+  }
+
+  if (variant === 'empty_rect') {
+    return (
+      <svg width="46" height="32" viewBox="0 0 46 32" aria-hidden className="shrink-0">
+        <rect x="11" y="8" width="24" height="16" rx="3.5" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" strokeDasharray="3 2" />
+      </svg>
+    )
+  }
+
+  return (
+    <svg width="46" height="32" viewBox="0 0 46 32" aria-hidden className="shrink-0">
+      <circle cx="23" cy="16" r="9.5" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" strokeDasharray="3 2" />
+    </svg>
+  )
+}
+
+function MiniChairSvg({ variant }: { variant: 'single' | 'row6' | 'sofa2' | 'sofa3' }) {
+  const stroke = '#766D64'
+  const back = '#EAE2D8'
+
+  if (variant === 'single') {
+    return (
+      <svg width="44" height="28" viewBox="0 0 44 28" aria-hidden className="shrink-0">
+        <rect x="16" y="19" width="12" height="3.5" rx="1.6" fill={back} stroke={stroke} strokeWidth="1.1" />
+        <rect x="15" y="6" width="14" height="12.5" rx="4" fill="#FFFFFF" stroke={stroke} strokeWidth="1.3" />
+      </svg>
+    )
+  }
+
+  if (variant === 'row6') {
+    return (
+      <svg width="44" height="28" viewBox="0 0 44 28" aria-hidden className="shrink-0">
+        {[5, 11.5, 18, 24.5, 31, 37.5].map((x) => (
+          <g key={x}>
+            <rect x={x - 2} y="17.5" width="4" height="2.2" rx="1" fill={back} stroke={stroke} strokeWidth="0.8" />
+            <rect x={x - 2.3} y="10" width="4.6" height="7" rx="1.6" fill="#FFFFFF" stroke={stroke} strokeWidth="1" />
+          </g>
+        ))}
+      </svg>
+    )
+  }
+
+  const slots = variant === 'sofa3' ? 3 : 2
+  const w = variant === 'sofa3' ? 34 : 26
+  const x0 = (44 - w) / 2
+  return (
+    <svg width="44" height="28" viewBox="0 0 44 28" aria-hidden className="shrink-0">
+      <rect x={x0 + 1} y="18.5" width={w - 2} height="3.5" rx="1.6" fill={back} stroke={stroke} strokeWidth="1.1" />
+      <rect x={x0} y="7" width={w} height="11" rx="3.5" fill="#FFFFFF" stroke={stroke} strokeWidth="1.3" />
+      {Array.from({ length: slots - 1 }, (_, i) => {
+        const lx = x0 + ((i + 1) * w) / slots
+        return <line key={i} x1={lx} y1="9" x2={lx} y2="16" stroke={stroke} strokeOpacity="0.45" strokeWidth="1" />
+      })}
+    </svg>
+  )
+}
+
+function MiniFacilitySvg({ kind }: { kind: 'pelaminan' | 'prasmanan' | 'pintu' | 'musik' | 'registrasi' | 'photobooth' }) {
+  const stroke = '#766D64'
+  const fill = '#F6F2EC'
+  const accent = '#4E8A6E'
+
+  switch (kind) {
+    case 'pelaminan':
+      return (
+        <svg width="38" height="26" viewBox="0 0 38 26" aria-hidden className="shrink-0">
+          <rect x="3" y="4" width="32" height="18" rx="4" fill={fill} stroke={stroke} strokeWidth="1.3" />
+          <path d="M12 10 Q19 5 26 10" fill="none" stroke={accent} strokeWidth="1.4" strokeLinecap="round" />
+          <rect x="13" y="13" width="12" height="5" rx="2" fill="#FFFFFF" stroke={stroke} strokeWidth="1" />
+        </svg>
+      )
+    case 'prasmanan':
+      return (
+        <svg width="38" height="26" viewBox="0 0 38 26" aria-hidden className="shrink-0">
+          <rect x="4" y="6" width="30" height="14" rx="3.5" fill={fill} stroke={stroke} strokeWidth="1.3" />
+          {[11, 19, 27].map((cx) => (
+            <circle key={cx} cx={cx} cy="13" r="2.7" fill="#FFFFFF" stroke={accent} strokeWidth="1.1" />
+          ))}
+        </svg>
+      )
+    case 'pintu':
+      return (
+        <svg width="38" height="26" viewBox="0 0 38 26" aria-hidden className="shrink-0">
+          <line x1="4" y1="20" x2="11" y2="20" stroke={stroke} strokeWidth="1.8" strokeLinecap="round" />
+          <line x1="27" y1="20" x2="34" y2="20" stroke={stroke} strokeWidth="1.8" strokeLinecap="round" />
+          <line x1="11" y1="20" x2="11" y2="11" stroke={accent} strokeWidth="1.4" strokeLinecap="round" />
+          <line x1="27" y1="20" x2="27" y2="11" stroke={accent} strokeWidth="1.4" strokeLinecap="round" />
+          <path d="M11 11 A9 9 0 0 1 19 19" fill="none" stroke={stroke} strokeWidth="1.1" strokeDasharray="2 1.8" />
+          <path d="M27 11 A9 9 0 0 0 19 19" fill="none" stroke={stroke} strokeWidth="1.1" strokeDasharray="2 1.8" />
+        </svg>
+      )
+    case 'musik':
+      return (
+        <svg width="38" height="26" viewBox="0 0 38 26" aria-hidden className="shrink-0">
+          <rect x="4" y="5" width="30" height="16" rx="4" fill={fill} stroke={stroke} strokeWidth="1.3" />
+          <circle cx="11" cy="13" r="3" fill="#FFFFFF" stroke={stroke} strokeWidth="1.1" />
+          <circle cx="27" cy="13" r="3" fill="#FFFFFF" stroke={stroke} strokeWidth="1.1" />
+          <rect x="16.5" y="10" width="5" height="6" rx="1.5" fill="#DCECE3" stroke={accent} strokeWidth="1" />
+        </svg>
+      )
+    case 'registrasi':
+      return (
+        <svg width="38" height="26" viewBox="0 0 38 26" aria-hidden className="shrink-0">
+          <rect x="6" y="11" width="26" height="8" rx="2.5" fill={fill} stroke={stroke} strokeWidth="1.3" />
+          <circle cx="14" cy="7" r="2.2" fill="#DCECE3" stroke={accent} strokeWidth="1" />
+          <circle cx="24" cy="7" r="2.2" fill="#DCECE3" stroke={accent} strokeWidth="1" />
+        </svg>
+      )
+    default:
+      return (
+        <svg width="38" height="26" viewBox="0 0 38 26" aria-hidden className="shrink-0">
+          <rect x="5" y="4" width="28" height="5" rx="2" fill="#DCECE3" stroke={accent} strokeWidth="1.1" />
+          <rect x="14" y="14" width="10" height="7" rx="2" fill={fill} stroke={stroke} strokeWidth="1.2" />
+          <circle cx="19" cy="17.5" r="1.8" fill="#FFFFFF" stroke={stroke} strokeWidth="1" />
+        </svg>
+      )
+  }
 }
 
 type DockMenu = 'meja' | 'kursi' | 'fasilitas' | null
@@ -125,19 +317,19 @@ const FACILITY_ITEMS: {
   kind: FloorBlockKind
   width: number
   height: number
-  Icon: React.ComponentType<{ size?: number; className?: string }>
+  preview: 'pelaminan' | 'prasmanan' | 'pintu' | 'musik' | 'registrasi' | 'photobooth'
 }[] = [
-  { label: 'Pelaminan', kind: 'stage', width: 400, height: 96, Icon: Crown },
-  { label: 'Prasmanan', kind: 'catering', width: 200, height: 320, Icon: Utensils },
-  { label: 'Pintu Masuk', kind: 'entrance', width: 240, height: 64, Icon: DoorOpen },
-  { label: 'Panggung Musik', kind: 'stage', width: 304, height: 88, Icon: Sparkles },
-  { label: 'Meja Registrasi', kind: 'entrance', width: 232, height: 64, Icon: ClipboardCheck },
-  { label: 'Photo Booth', kind: 'custom', width: 216, height: 80, Icon: Camera },
+  { label: 'Pelaminan', kind: 'stage', width: 400, height: 96, preview: 'pelaminan' },
+  { label: 'Prasmanan', kind: 'catering', width: 200, height: 320, preview: 'prasmanan' },
+  { label: 'Pintu Masuk', kind: 'entrance', width: 240, height: 64, preview: 'pintu' },
+  { label: 'Panggung Musik', kind: 'stage', width: 304, height: 88, preview: 'musik' },
+  { label: 'Meja Registrasi', kind: 'entrance', width: 232, height: 64, preview: 'registrasi' },
+  { label: 'Photo Booth', kind: 'custom', width: 216, height: 80, preview: 'photobooth' },
 ]
 
 const AREA_PRESETS = ['Area VIP', 'Keluarga', 'Rekan Kerja', 'Sahabat']
 
-/** Tombol ikon seragam di dok: target sentuh 40px, tooltip lewat `title`. */
+/** Tombol ikon seragam di pulau Denah: target sentuh nyaman, tooltip lewat `title`. */
 export function DockIconButton({
   label,
   active,
@@ -152,7 +344,7 @@ export function DockIconButton({
   disabled?: boolean
   onClick: () => void
   children: React.ReactNode
-  tone?: 'default' | 'primary'
+  tone?: 'default' | 'primary' | 'soft-active'
   triggerRef?: React.Ref<HTMLButtonElement>
 }) {
   return (
@@ -164,9 +356,11 @@ export function DockIconButton({
       aria-pressed={active}
       disabled={disabled}
       onClick={onClick}
-      className={`inline-flex h-10 w-10 items-center justify-center rounded-xl transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+      className={`inline-flex h-9 w-9 items-center justify-center rounded-xl transition-[transform,background-color,color] duration-[120ms] ease-out active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-35 ${
         active
-          ? 'bg-primary-solid text-white shadow-soft'
+          ? tone === 'soft-active'
+            ? 'bg-primary-bg text-primary-text ring-1 ring-primary-solid/35'
+            : 'bg-primary-solid text-white'
           : tone === 'primary'
             ? 'bg-primary-bg text-primary-text hover:brightness-95'
             : 'text-ink hover:bg-subtle'
@@ -178,11 +372,9 @@ export function DockIconButton({
 }
 
 /**
- * Dok kiri-atas tetap untuk Denah (kedua mode).
- *
- * Semua kendali global berkumpul di satu sudut: Lantai, alat pembuatan, Putar
- * Bebas, Urungkan/Ulangi, dan Alat Denah. Tidak ada bilah bawah melayang dan
- * tidak ada gulir di dalam dok.
+ * Dok melayang bawah-tengah bergaya Excalidraw/FigJam:
+ * `[Pilih | Geser]` | `[Meja + | Kursi + | Fasilitas]` | `[↻ | Undo | Redo]`
+ * Semua kontrol ikon tetap ikon-saja dengan tooltip Bahasa Indonesia akurat.
  */
 export default function FloorDock({
   canvasLocked,
@@ -252,7 +444,7 @@ export default function FloorDock({
 
   const toggleMenu = (m: Exclude<DockMenu, null>) => setOpenMenu((cur) => (cur === m ? null : m))
 
-  // Status pembuat meja & kursi
+  // Status pembuat kustom meja & kursi
   const [tShape, setTShape] = useState<TableShape>('round')
   const [tChairKind, setTChairKind] = useState<ChairKind>('single')
   const [tUnitCount, setTUnitCount] = useState(8)
@@ -265,6 +457,12 @@ export default function FloorDock({
   const [customBlockName, setCustomBlockName] = useState('')
 
   const totalTableSeats = tChairKind === 'sofa' ? tUnitCount * tLongSeats : tUnitCount
+  const selectActive = pointerTool === 'select' || canvasLocked
+  const panActive = !canvasLocked && pointerTool === 'pan'
+  const hasInsertOpen = openMenu !== null
+
+  const emptyTableVariant =
+    tShape === 'long' ? 'empty_long' : tShape === 'rect' ? 'empty_rect' : 'empty_round'
 
   return (
     <div
@@ -272,115 +470,154 @@ export default function FloorDock({
       data-floor-overlay
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
-      className="no-print absolute inset-x-3 bottom-3 z-40 flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-line bg-surface/95 p-1 shadow-soft backdrop-blur-sm"
+      className="no-print floor-island absolute bottom-3 left-1/2 z-40 flex w-fit max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-2xl p-1"
       role="toolbar"
       aria-label="Alat denah"
     >
-      {/* ALAT KURSOR */}
-          <div className="inline-flex items-center gap-0.5 rounded-xl bg-subtle p-0.5" role="group" aria-label="Alat kursor">
-            <button
-              type="button"
-              aria-pressed={pointerTool === 'select' || canvasLocked}
-              onClick={() => onSelectTool('select')}
-              title="Pilih & kotak multi-pilih (V)"
-              aria-label="Alat pilih"
-              className={`inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
-                pointerTool === 'select' || canvasLocked ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
-              }`}
-            >
-              <MousePointer2 size={15} aria-hidden />
-            </button>
-            <button
-              type="button"
-              disabled={canvasLocked}
-              aria-pressed={!canvasLocked && pointerTool === 'pan'}
-              onClick={() => onSelectTool('pan')}
-              title="Geser kanvas (H / tahan Spasi)"
-              aria-label="Alat geser kanvas"
-              className={`inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors disabled:opacity-35 ${
-                !canvasLocked && pointerTool === 'pan' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
-              }`}
-            >
-              <Hand size={15} aria-hidden />
-            </button>
-          </div>
+      {/* GRUP 1: ALAT KURSOR (Pilih | Geser) — ikon saja */}
+      <div className="inline-flex items-center gap-0.5" role="group" aria-label="Alat kursor">
+        <button
+          type="button"
+          aria-pressed={selectActive}
+          onClick={() => {
+            closeMenu()
+            onSelectTool('select')
+          }}
+          title="Pilih objek & kotak multi-pilih (V)"
+          aria-label="Pilih objek"
+          className={`inline-flex h-9 w-9 items-center justify-center rounded-xl transition-[transform,background-color,color] duration-[120ms] ease-out active:scale-[0.97] ${
+            selectActive
+              ? hasInsertOpen
+                ? 'bg-primary-bg text-primary-text'
+                : 'bg-primary-solid text-white'
+              : 'text-ink hover:bg-subtle'
+          }`}
+        >
+          <MousePointer2 size={16} strokeWidth={1.9} aria-hidden />
+        </button>
+        <button
+          type="button"
+          disabled={canvasLocked}
+          aria-pressed={panActive}
+          onClick={() => {
+            closeMenu()
+            onSelectTool('pan')
+          }}
+          title="Geser kanvas (H atau tahan Spasi)"
+          aria-label="Geser kanvas"
+          className={`inline-flex h-9 w-9 items-center justify-center rounded-xl transition-[transform,background-color,color] duration-[120ms] ease-out active:scale-[0.97] disabled:opacity-35 ${
+            panActive
+              ? hasInsertOpen
+                ? 'bg-primary-bg text-primary-text'
+                : 'bg-primary-solid text-white'
+              : 'text-ink hover:bg-subtle'
+          }`}
+        >
+          <Hand size={16} strokeWidth={1.9} aria-hidden />
+        </button>
+      </div>
 
+      <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />
 
-          <button
-            ref={triggerRefs.meja}
-            type="button"
-            aria-expanded={openMenu === 'meja'}
-            onClick={() => toggleMenu('meja')}
-            title="Tambah meja"
-            className={`inline-flex h-10 items-center gap-1 rounded-xl px-2.5 text-xs font-bold transition-colors ${
-              openMenu === 'meja' ? 'bg-primary-solid text-white' : 'bg-primary-bg text-primary-text hover:brightness-95'
-            }`}
-          >
-            <Circle size={14} strokeWidth={2.5} aria-hidden /> Meja
-            <Plus size={13} aria-hidden />
-          </button>
+      {/* GRUP 2: TAMBAH ELEMEN (Meja + | Kursi + | Fasilitas) — netral saat tertutup, hijau sage hanya saat terbuka */}
+      <div className="inline-flex items-center gap-0.5" role="group" aria-label="Tambah elemen denah">
+        <button
+          ref={triggerRefs.meja}
+          type="button"
+          aria-expanded={openMenu === 'meja'}
+          onClick={() => toggleMenu('meja')}
+          title="Tambah meja & kursi"
+          className={`inline-flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-bold transition-[transform,background-color,color] duration-[120ms] ease-out active:scale-[0.97] ${
+            openMenu === 'meja' ? 'bg-primary-solid text-white' : 'text-ink hover:bg-subtle'
+          }`}
+        >
+          <Circle size={15} strokeWidth={1.9} aria-hidden />
+          <span>Meja</span>
+          <Plus size={12} strokeWidth={2.2} className={openMenu === 'meja' ? 'text-white/90' : 'text-mute'} aria-hidden />
+        </button>
 
-          <button
-            ref={triggerRefs.kursi}
-            type="button"
-            aria-expanded={openMenu === 'kursi'}
-            onClick={() => toggleMenu('kursi')}
-            title="Tambah kursi mandiri"
-            className={`inline-flex h-10 items-center gap-1 rounded-xl border px-2.5 text-xs font-bold transition-colors ${
-              openMenu === 'kursi'
-                ? 'border-primary-solid bg-primary-solid text-white'
-                : 'border-line bg-canvas text-ink hover:bg-subtle'
-            }`}
-          >
-            <Armchair size={14} className={openMenu === 'kursi' ? 'text-white' : 'text-primary-text'} aria-hidden /> Kursi
-            <Plus size={13} aria-hidden className={openMenu === 'kursi' ? 'text-white/80' : 'text-mute'} />
-          </button>
+        <button
+          ref={triggerRefs.kursi}
+          type="button"
+          aria-expanded={openMenu === 'kursi'}
+          onClick={() => toggleMenu('kursi')}
+          title="Tambah kursi mandiri atau kursi panjang"
+          className={`inline-flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-bold transition-[transform,background-color,color] duration-[120ms] ease-out active:scale-[0.97] ${
+            openMenu === 'kursi' ? 'bg-primary-solid text-white' : 'text-ink hover:bg-subtle'
+          }`}
+        >
+          <Armchair size={15} strokeWidth={1.9} aria-hidden />
+          <span>Kursi</span>
+          <Plus size={12} strokeWidth={2.2} className={openMenu === 'kursi' ? 'text-white/90' : 'text-mute'} aria-hidden />
+        </button>
 
-          <button
-            ref={triggerRefs.fasilitas}
-            type="button"
-            aria-expanded={openMenu === 'fasilitas'}
-            onClick={() => toggleMenu('fasilitas')}
-            title="Tambah fasilitas atau area"
-            className={`inline-flex h-10 items-center gap-1 rounded-xl border px-2.5 text-xs font-bold transition-colors ${
-              openMenu === 'fasilitas'
-                ? 'border-primary-solid bg-primary-solid text-white'
-                : 'border-line bg-canvas text-ink hover:bg-subtle'
-            }`}
-          >
-            <Building2 size={14} className={openMenu === 'fasilitas' ? 'text-white' : 'text-primary-text'} aria-hidden /> Fasilitas
-          </button>
+        <button
+          ref={triggerRefs.fasilitas}
+          type="button"
+          aria-expanded={openMenu === 'fasilitas'}
+          onClick={() => toggleMenu('fasilitas')}
+          title="Tambah fasilitas ruangan atau area duduk"
+          className={`inline-flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-bold transition-[transform,background-color,color] duration-[120ms] ease-out active:scale-[0.97] ${
+            openMenu === 'fasilitas' ? 'bg-primary-solid text-white' : 'text-ink hover:bg-subtle'
+          }`}
+        >
+          <Building2 size={15} strokeWidth={1.9} aria-hidden />
+          <span>Fasilitas</span>
+        </button>
+      </div>
 
+      <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />
 
-          {/* PUTAR BEBAS — memunculkan gagang rotasi pada objek terpilih */}
-          <DockIconButton
-            label={freeRotate ? 'Putar Bebas: aktif — tarik gagang putar pada objek' : 'Putar Bebas: nonaktif'}
-            active={freeRotate}
-            onClick={onToggleFreeRotate}
-          >
-            <RotateCw size={16} aria-hidden />
-          </DockIconButton>
+      {/* GRUP 3: PUTAR BEBAS & RIWAYAT (↻ | Undo | Redo) — ikon saja */}
+      <div className="inline-flex items-center gap-0.5" role="group" aria-label="Putar bebas dan riwayat">
+        <DockIconButton
+          label={
+            freeRotate
+              ? 'Putar bebas aktif — tarik gagang putar di atas objek terpilih (klik untuk matikan)'
+              : 'Aktifkan gagang putar bebas (0°–360°) pada objek terpilih'
+          }
+          active={freeRotate}
+          tone="soft-active"
+          onClick={onToggleFreeRotate}
+        >
+          <RotateCw size={16} strokeWidth={1.9} aria-hidden />
+        </DockIconButton>
 
-          <DockIconButton label="Urungkan (Ctrl+Z)" onClick={() => onUndo?.()} disabled={!canUndo}>
-            <Undo2 size={16} aria-hidden />
-          </DockIconButton>
-          <DockIconButton label="Ulangi (Ctrl+Shift+Z)" onClick={() => onRedo?.()} disabled={!canRedo}>
-            <Redo2 size={16} aria-hidden />
-          </DockIconButton>
+        <DockIconButton label="Urungkan perubahan (Ctrl+Z)" onClick={() => onUndo?.()} disabled={!canUndo}>
+          <Undo2 size={16} strokeWidth={1.9} aria-hidden />
+        </DockIconButton>
+        <DockIconButton label="Ulangi perubahan (Ctrl+Shift+Z)" onClick={() => onRedo?.()} disabled={!canRedo}>
+          <Redo2 size={16} strokeWidth={1.9} aria-hidden />
+        </DockIconButton>
+      </div>
 
+      {/* ---------- POPOVER VISUAL: MEJA ---------- */}
       {openMenu === 'meja' && (
-        <DockPopover anchor={anchorEl} width={320} className="space-y-2">
-          <p className="text-[10px] font-extrabold uppercase tracking-wide text-mute">Tambah cepat</p>
+        <DockPopover anchor={anchorEl} width={336} preferSide="above" className="space-y-2.5">
+          <div className="flex items-center justify-between px-0.5">
+            <p className="text-[11px] font-bold text-mute">Pilih bentuk meja</p>
+            <span className="text-[10px] font-semibold text-mute">1 ketuk langsung terpasang</span>
+          </div>
           <div className="grid grid-cols-3 gap-1.5">
             {(
               [
-                { label: 'Bundar', sub: '8', spec: { tableShape: 'round', chairCount: 8 } },
-                { label: 'Bundar', sub: '10', spec: { tableShape: 'round', chairCount: 10 } },
-                { label: 'Persegi', sub: '8', spec: { tableShape: 'rect', chairCount: 8 } },
-                { label: 'Panjang', sub: '12', spec: { tableShape: 'long', chairCount: 12 } },
-                { label: 'VIP Sofa', sub: '2×3D', spec: { tableShape: 'rect', chairCount: 2, chairKind: 'sofa' as ChairKind, seatCountPerChair: 3, preset: 'two_sides' as const } },
-                { label: 'Meja saja', sub: '0', spec: { tableShape: tShape, chairCount: 0 } },
-              ] as { label: string; sub: string; spec: Omit<BulkFloorAddSpec, 'originX' | 'originY' | 'includeTable'> }[]
+                { label: 'Bundar', sub: '8 kursi', preview: 'round8' as const, spec: { tableShape: 'round', chairCount: 8 } },
+                { label: 'Bundar', sub: '10 kursi', preview: 'round10' as const, spec: { tableShape: 'round', chairCount: 10 } },
+                { label: 'Persegi', sub: '8 kursi', preview: 'rect8' as const, spec: { tableShape: 'rect', chairCount: 8 } },
+                { label: 'Panjang', sub: '12 kursi', preview: 'long12' as const, spec: { tableShape: 'long', chairCount: 12 } },
+                {
+                  label: 'VIP Sofa',
+                  sub: '2×3D',
+                  preview: 'vip_sofa' as const,
+                  spec: { tableShape: 'rect', chairCount: 2, chairKind: 'sofa' as ChairKind, seatCountPerChair: 3, preset: 'two_sides' as const },
+                },
+                { label: 'Meja saja', sub: '0 kursi', preview: emptyTableVariant, spec: { tableShape: tShape, chairCount: 0 } },
+              ] as {
+                label: string
+                sub: string
+                preview: 'round8' | 'round10' | 'rect8' | 'long12' | 'vip_sofa' | 'empty_round' | 'empty_rect' | 'empty_long'
+                spec: Omit<BulkFloorAddSpec, 'originX' | 'originY' | 'includeTable'>
+              }[]
             ).map((preset, i) => (
               <button
                 key={i}
@@ -389,10 +626,11 @@ export default function FloorDock({
                   closeMenu()
                   void onRunBulkAdd({ ...preset.spec, includeTable: true })
                 }}
-                className="flex flex-col items-start rounded-xl border border-line bg-canvas px-2 py-1.5 text-left transition-colors hover:border-primary-solid hover:bg-primary-bg/35"
+                className="flex flex-col items-center gap-1 rounded-xl border border-line bg-canvas px-2 py-2 text-center transition-[transform,border-color,background-color] duration-[120ms] ease-out hover:border-primary-solid hover:bg-primary-bg/35 active:scale-[0.97]"
               >
-                <span className="text-[11px] font-bold text-ink">{preset.label}</span>
-                <span className="text-[10px] font-extrabold tabular-nums text-primary-text">{preset.sub}</span>
+                <MiniTableSvg variant={preset.preview} />
+                <span className="text-[11px] font-bold leading-tight text-ink">{preset.label}</span>
+                <span className="text-[10px] font-bold tabular-nums text-primary-text">{preset.sub}</span>
               </button>
             ))}
           </div>
@@ -413,18 +651,18 @@ export default function FloorDock({
             }}
             className="space-y-1.5 border-t border-line pt-2"
           >
-            <div className="flex items-center justify-between">
-              <p className="text-[10px] font-extrabold uppercase tracking-wide text-mute">Kustom</p>
-              <span className="rounded-full bg-primary-bg px-2 text-[10px] font-bold tabular-nums text-primary-text">
+            <div className="flex items-center justify-between px-0.5">
+              <p className="text-[11px] font-bold text-mute">Ukuran kustom</p>
+              <span className="rounded-full bg-primary-bg px-2 py-0.5 text-[10px] font-bold tabular-nums text-primary-text">
                 {tUnitCount === 0 ? 'tanpa kursi' : `${totalTableSeats} dudukan`}
               </span>
             </div>
             <div className="grid grid-cols-3 gap-1 rounded-xl bg-subtle p-0.5">
               {(
                 [
-                  { id: 'round' as TableShape, label: 'Bundar', Icon: Circle },
-                  { id: 'rect' as TableShape, label: 'Persegi', Icon: RectangleHorizontal },
-                  { id: 'long' as TableShape, label: 'Panjang', Icon: RectangleHorizontal },
+                  { id: 'round' as TableShape, label: 'Bundar' },
+                  { id: 'rect' as TableShape, label: 'Persegi' },
+                  { id: 'long' as TableShape, label: 'Panjang' },
                 ]
               ).map((sh) => (
                 <button
@@ -433,11 +671,20 @@ export default function FloorDock({
                   aria-pressed={tShape === sh.id}
                   title={`Bentuk ${sh.label}`}
                   onClick={() => setTShape(sh.id)}
-                  className={`flex h-8 items-center justify-center gap-1 rounded-lg text-[11px] font-bold ${
+                  className={`flex h-8 items-center justify-center gap-1.5 rounded-lg text-[11px] font-bold transition-[background-color,color] duration-[120ms] ease-out ${
                     tShape === sh.id ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
                   }`}
                 >
-                  <sh.Icon size={11} aria-hidden /> {sh.label}
+                  <svg width="14" height="10" viewBox="0 0 14 10" aria-hidden>
+                    {sh.id === 'round' ? (
+                      <circle cx="7" cy="5" r="4" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                    ) : sh.id === 'rect' ? (
+                      <rect x="2.5" y="1.5" width="9" height="7" rx="1.8" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                    ) : (
+                      <rect x="1" y="2.5" width="12" height="5" rx="1.6" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                    )}
+                  </svg>
+                  {sh.label}
                 </button>
               ))}
             </div>
@@ -449,8 +696,10 @@ export default function FloorDock({
                   setTChairKind('single')
                   if (tUnitCount > 0 && tUnitCount <= 3) setTUnitCount(8)
                 }}
-                className={`h-8 rounded-lg border text-[11px] font-bold ${
-                  tChairKind === 'single' ? 'border-primary-solid bg-primary-bg text-primary-text' : 'border-line bg-surface text-ink hover:bg-subtle'
+                className={`h-8 rounded-lg border text-[11px] font-bold transition-colors ${
+                  tChairKind === 'single'
+                    ? 'border-primary-solid bg-primary-bg text-primary-text'
+                    : 'border-line bg-surface text-ink hover:bg-subtle'
                 }`}
               >
                 Kursi Biasa
@@ -462,35 +711,57 @@ export default function FloorDock({
                   setTChairKind('sofa')
                   if (tUnitCount > 4) setTUnitCount(2)
                 }}
-                className={`h-8 rounded-lg border text-[11px] font-bold ${
-                  tChairKind === 'sofa' ? 'border-primary-solid bg-primary-bg text-primary-text' : 'border-line bg-surface text-ink hover:bg-subtle'
+                className={`h-8 rounded-lg border text-[11px] font-bold transition-colors ${
+                  tChairKind === 'sofa'
+                    ? 'border-primary-solid bg-primary-bg text-primary-text'
+                    : 'border-line bg-surface text-ink hover:bg-subtle'
                 }`}
               >
                 Kursi Panjang
               </button>
             </div>
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2 py-1.5">
-              <span className="text-[11px] font-bold text-ink">{tChairKind === 'sofa' ? 'Unit' : 'Kursi'}</span>
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2.5 py-1.5">
+              <span className="text-[11px] font-bold text-ink">{tChairKind === 'sofa' ? 'Jumlah unit' : 'Jumlah kursi'}</span>
               <div className="inline-flex items-center gap-1 font-bold tabular-nums">
-                <button type="button" aria-label="Kurangi" onClick={() => setTUnitCount((n) => Math.max(0, n - 1))} className="flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface">
-                  <Minus size={12} aria-hidden />
+                <button
+                  type="button"
+                  aria-label="Kurangi"
+                  onClick={() => setTUnitCount((n) => Math.max(0, n - 1))}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface active:scale-[0.95]"
+                >
+                  <Minus size={12} strokeWidth={2} aria-hidden />
                 </button>
                 <span className="min-w-[1.5rem] text-center text-xs">{tUnitCount}</span>
-                <button type="button" aria-label="Tambah" onClick={() => setTUnitCount((n) => Math.min(60, n + 1))} className="flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface">
-                  <Plus size={12} aria-hidden />
+                <button
+                  type="button"
+                  aria-label="Tambah"
+                  onClick={() => setTUnitCount((n) => Math.min(60, n + 1))}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface active:scale-[0.95]"
+                >
+                  <Plus size={12} strokeWidth={2} aria-hidden />
                 </button>
               </div>
             </div>
             {tChairKind === 'sofa' && tUnitCount > 0 && (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2 py-1.5">
-                <span className="text-[11px] font-bold text-ink">Dudukan kursi panjang</span>
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2.5 py-1.5">
+                <span className="text-[11px] font-bold text-ink">Dudukan per unit</span>
                 <div className="inline-flex items-center gap-1 font-bold tabular-nums">
-                  <button type="button" aria-label="Kurangi dudukan" onClick={() => setTLongSeats((s) => Math.max(2, s - 1))} className="flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface">
-                    <Minus size={12} aria-hidden />
+                  <button
+                    type="button"
+                    aria-label="Kurangi dudukan"
+                    onClick={() => setTLongSeats((s) => Math.max(2, s - 1))}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface active:scale-[0.95]"
+                  >
+                    <Minus size={12} strokeWidth={2} aria-hidden />
                   </button>
                   <span className="min-w-[1.5rem] text-center text-xs">{tLongSeats}</span>
-                  <button type="button" aria-label="Tambah dudukan" onClick={() => setTLongSeats((s) => Math.min(10, s + 1))} className="flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface">
-                    <Plus size={12} aria-hidden />
+                  <button
+                    type="button"
+                    aria-label="Tambah dudukan"
+                    onClick={() => setTLongSeats((s) => Math.min(10, s + 1))}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface active:scale-[0.95]"
+                  >
+                    <Plus size={12} strokeWidth={2} aria-hidden />
                   </button>
                 </div>
               </div>
@@ -501,28 +772,36 @@ export default function FloorDock({
                 onChange={(e) => setTName(e.target.value)}
                 placeholder="Nama meja (opsional)…"
                 aria-label="Nama meja baru"
-                className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 text-xs font-semibold text-ink outline-none focus:border-primary-solid"
+                className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-surface px-2.5 text-xs font-semibold text-ink outline-none focus:border-primary-solid"
               />
-              <button type="submit" className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-primary-solid px-3 text-xs font-bold text-white">
-                <Plus size={14} aria-hidden /> Tambah
+              <button
+                type="submit"
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl bg-primary-solid px-3 text-xs font-bold text-white transition-[transform,filter] duration-[120ms] ease-out hover:brightness-95 active:scale-[0.97]"
+              >
+                <Plus size={14} strokeWidth={2.2} aria-hidden /> Tambah
               </button>
             </div>
           </form>
         </DockPopover>
       )}
 
-      {/* ---------- PANEL: KURSI ---------- */}
+      {/* ---------- POPOVER VISUAL: KURSI ---------- */}
       {openMenu === 'kursi' && (
-        <DockPopover anchor={anchorEl} width={300} className="space-y-2">
-          <p className="text-[10px] font-extrabold uppercase tracking-wide text-mute">Tambah cepat</p>
+        <DockPopover anchor={anchorEl} width={304} preferSide="above" className="space-y-2.5">
+          <p className="px-0.5 text-[11px] font-bold text-mute">Pilih jenis kursi mandiri</p>
           <div className="grid grid-cols-2 gap-1.5">
             {(
               [
-                { label: '1 Kursi', sub: '1D', spec: { chairCount: 1, chairKind: 'single' } },
-                { label: 'Baris 6', sub: '6×1D', spec: { chairCount: 6, chairKind: 'single' } },
-                { label: 'Sofa', sub: '2D', spec: { chairCount: 1, chairKind: 'sofa', seatCountPerChair: 2 } },
-                { label: 'Sofa', sub: '3D', spec: { chairCount: 1, chairKind: 'sofa', seatCountPerChair: 3 } },
-              ] as { label: string; sub: string; spec: Omit<BulkFloorAddSpec, 'originX' | 'originY' | 'includeTable'> }[]
+                { label: '1 Kursi', sub: '1 dudukan', preview: 'single' as const, spec: { chairCount: 1, chairKind: 'single' } },
+                { label: 'Baris 6', sub: '6 × 1D', preview: 'row6' as const, spec: { chairCount: 6, chairKind: 'single' } },
+                { label: 'Kursi Panjang', sub: '2 dudukan', preview: 'sofa2' as const, spec: { chairCount: 1, chairKind: 'sofa', seatCountPerChair: 2 } },
+                { label: 'Kursi Panjang', sub: '3 dudukan', preview: 'sofa3' as const, spec: { chairCount: 1, chairKind: 'sofa', seatCountPerChair: 3 } },
+              ] as {
+                label: string
+                sub: string
+                preview: 'single' | 'row6' | 'sofa2' | 'sofa3'
+                spec: Omit<BulkFloorAddSpec, 'originX' | 'originY' | 'includeTable'>
+              }[]
             ).map((preset, i) => (
               <button
                 key={i}
@@ -531,10 +810,11 @@ export default function FloorDock({
                   closeMenu()
                   void onRunBulkAdd({ ...preset.spec, includeTable: false })
                 }}
-                className="flex items-center justify-between rounded-xl border border-line bg-canvas px-2.5 py-2 text-left text-xs font-bold text-ink transition-colors hover:border-primary-solid hover:bg-primary-bg/35"
+                className="flex flex-col items-center gap-1 rounded-xl border border-line bg-canvas px-2 py-2 text-center transition-[transform,border-color,background-color] duration-[120ms] ease-out hover:border-primary-solid hover:bg-primary-bg/35 active:scale-[0.97]"
               >
-                <span>{preset.label}</span>
-                <span className="tabular-nums text-primary-text">{preset.sub}</span>
+                <MiniChairSvg variant={preset.preview} />
+                <span className="text-[11px] font-bold leading-tight text-ink">{preset.label}</span>
+                <span className="text-[10px] font-bold tabular-nums text-primary-text">{preset.sub}</span>
               </button>
             ))}
           </div>
@@ -552,14 +832,16 @@ export default function FloorDock({
             }}
             className="space-y-1.5 border-t border-line pt-2"
           >
-            <p className="text-[10px] font-extrabold uppercase tracking-wide text-mute">Kustom</p>
+            <p className="px-0.5 text-[11px] font-bold text-mute">Jumlah kustom</p>
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
                 aria-pressed={cKind === 'single'}
                 onClick={() => setCKind('single')}
-                className={`h-8 rounded-lg border text-[11px] font-bold ${
-                  cKind === 'single' ? 'border-primary-solid bg-primary-bg text-primary-text' : 'border-line bg-surface text-ink hover:bg-subtle'
+                className={`h-8 rounded-lg border text-[11px] font-bold transition-colors ${
+                  cKind === 'single'
+                    ? 'border-primary-solid bg-primary-bg text-primary-text'
+                    : 'border-line bg-surface text-ink hover:bg-subtle'
                 }`}
               >
                 Kursi Biasa
@@ -568,70 +850,92 @@ export default function FloorDock({
                 type="button"
                 aria-pressed={cKind === 'sofa'}
                 onClick={() => setCKind('sofa')}
-                className={`h-8 rounded-lg border text-[11px] font-bold ${
-                  cKind === 'sofa' ? 'border-primary-solid bg-primary-bg text-primary-text' : 'border-line bg-surface text-ink hover:bg-subtle'
+                className={`h-8 rounded-lg border text-[11px] font-bold transition-colors ${
+                  cKind === 'sofa'
+                    ? 'border-primary-solid bg-primary-bg text-primary-text'
+                    : 'border-line bg-surface text-ink hover:bg-subtle'
                 }`}
               >
                 Kursi Panjang
               </button>
             </div>
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2 py-1.5">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2.5 py-1.5">
               <span className="text-[11px] font-bold text-ink">Jumlah</span>
               <div className="inline-flex items-center gap-1 font-bold tabular-nums">
-                <button type="button" aria-label="Kurangi unit" onClick={() => setCUnitCount((n) => Math.max(1, n - 1))} className="flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface">
-                  <Minus size={12} aria-hidden />
+                <button
+                  type="button"
+                  aria-label="Kurangi unit"
+                  onClick={() => setCUnitCount((n) => Math.max(1, n - 1))}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface active:scale-[0.95]"
+                >
+                  <Minus size={12} strokeWidth={2} aria-hidden />
                 </button>
                 <span className="min-w-[1.5rem] text-center text-xs">{cUnitCount}</span>
-                <button type="button" aria-label="Tambah unit" onClick={() => setCUnitCount((n) => Math.min(30, n + 1))} className="flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface">
-                  <Plus size={12} aria-hidden />
+                <button
+                  type="button"
+                  aria-label="Tambah unit"
+                  onClick={() => setCUnitCount((n) => Math.min(30, n + 1))}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface active:scale-[0.95]"
+                >
+                  <Plus size={12} strokeWidth={2} aria-hidden />
                 </button>
               </div>
             </div>
             {cKind === 'sofa' && (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2 py-1.5">
-                <span className="text-[11px] font-bold text-ink">Dudukan kursi panjang</span>
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2.5 py-1.5">
+                <span className="text-[11px] font-bold text-ink">Dudukan per unit</span>
                 <div className="inline-flex items-center gap-1 font-bold tabular-nums">
-                  <button type="button" aria-label="Kurangi dudukan" onClick={() => setCLongSeats((s) => Math.max(2, s - 1))} className="flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface">
-                    <Minus size={12} aria-hidden />
+                  <button
+                    type="button"
+                    aria-label="Kurangi dudukan"
+                    onClick={() => setCLongSeats((s) => Math.max(2, s - 1))}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface active:scale-[0.95]"
+                  >
+                    <Minus size={12} strokeWidth={2} aria-hidden />
                   </button>
                   <span className="min-w-[1.5rem] text-center text-xs">{cLongSeats}</span>
-                  <button type="button" aria-label="Tambah dudukan" onClick={() => setCLongSeats((s) => Math.min(10, s + 1))} className="flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface">
-                    <Plus size={12} aria-hidden />
+                  <button
+                    type="button"
+                    aria-label="Tambah dudukan"
+                    onClick={() => setCLongSeats((s) => Math.min(10, s + 1))}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface active:scale-[0.95]"
+                  >
+                    <Plus size={12} strokeWidth={2} aria-hidden />
                   </button>
                 </div>
               </div>
             )}
             <button type="submit" className="btn-primary !min-h-[36px] w-full text-xs">
-              <Plus size={14} aria-hidden />
+              <Plus size={14} strokeWidth={2.2} aria-hidden />
               {cKind === 'sofa' ? `Tambah ${cUnitCount} Kursi Panjang (${cLongSeats}D)` : `Tambah ${cUnitCount} Kursi`}
             </button>
           </form>
         </DockPopover>
       )}
 
-      {/* ---------- PANEL: FASILITAS & AREA ---------- */}
+      {/* ---------- POPOVER VISUAL: FASILITAS & AREA ---------- */}
       {openMenu === 'fasilitas' && (
-        <DockPopover anchor={anchorEl} width={320} className="space-y-2">
+        <DockPopover anchor={anchorEl} width={332} preferSide="above" className="space-y-2.5">
           <div className="grid grid-cols-2 gap-0.5 rounded-xl bg-subtle p-0.5">
             <button
               type="button"
               aria-pressed={blockTab === 'fasilitas'}
               onClick={() => setBlockTab('fasilitas')}
-              className={`flex h-8 items-center justify-center gap-1.5 rounded-lg text-[11px] font-bold ${
+              className={`flex h-8 items-center justify-center gap-1.5 rounded-lg text-[11px] font-bold transition-[background-color,color] duration-[120ms] ease-out ${
                 blockTab === 'fasilitas' ? 'bg-surface text-ink shadow-soft' : 'text-mute hover:text-ink'
               }`}
             >
-              <Building2 size={12} aria-hidden /> Fasilitas
+              <Building2 size={13} strokeWidth={1.9} aria-hidden /> Fasilitas
             </button>
             <button
               type="button"
               aria-pressed={blockTab === 'area'}
               onClick={() => setBlockTab('area')}
-              className={`flex h-8 items-center justify-center gap-1.5 rounded-lg text-[11px] font-bold ${
+              className={`flex h-8 items-center justify-center gap-1.5 rounded-lg text-[11px] font-bold transition-[background-color,color] duration-[120ms] ease-out ${
                 blockTab === 'area' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
               }`}
             >
-              <MapPin size={12} aria-hidden /> Area Duduk
+              <MapPin size={13} strokeWidth={1.9} aria-hidden /> Area Duduk
             </button>
           </div>
 
@@ -652,10 +956,10 @@ export default function FloorDock({
                         height: fp.height,
                       })
                     }}
-                    className="flex items-center gap-1.5 rounded-xl border border-line bg-canvas px-2 py-1.5 text-left text-[11px] font-bold text-ink transition-colors hover:border-primary-solid hover:bg-primary-bg/35"
+                    className="flex items-center gap-2 rounded-xl border border-line bg-canvas px-2 py-2 text-left text-[11px] font-bold text-ink transition-[transform,border-color,background-color] duration-[120ms] ease-out hover:border-primary-solid hover:bg-primary-bg/35 active:scale-[0.97]"
                   >
-                    <fp.Icon size={13} className="shrink-0 text-primary-text" aria-hidden />
-                    <span className="truncate">{fp.label}</span>
+                    <MiniFacilitySvg kind={fp.preview} />
+                    <span className="min-w-0 flex-1 truncate">{fp.label}</span>
                   </button>
                 ))}
               </div>
@@ -667,17 +971,21 @@ export default function FloorDock({
                   closeMenu()
                   void onAddBlockElement({ label: lbl, elementType: 'fasilitas', kind: 'custom', width: 224, height: 64 })
                 }}
-                className="flex gap-1.5 border-t border-line pt-1.5"
+                className="flex gap-1.5 border-t border-line pt-2"
               >
                 <input
                   value={customBlockName}
                   onChange={(e) => setCustomBlockName(e.target.value)}
-                  placeholder="Fasilitas lain…"
+                  placeholder="Nama fasilitas lain…"
                   aria-label="Nama fasilitas lain"
-                  className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-canvas px-2 text-xs font-semibold text-ink outline-none focus:border-primary-solid"
+                  className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-canvas px-2.5 text-xs font-semibold text-ink outline-none focus:border-primary-solid"
                 />
-                <button type="submit" aria-label="Tambah fasilitas" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-solid text-white">
-                  <Plus size={14} aria-hidden />
+                <button
+                  type="submit"
+                  aria-label="Tambah fasilitas"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-solid text-white active:scale-[0.97]"
+                >
+                  <Plus size={14} strokeWidth={2.2} aria-hidden />
                 </button>
               </form>
             </>
@@ -692,9 +1000,9 @@ export default function FloorDock({
                       closeMenu()
                       void onAddBlockElement({ label: lbl, elementType: 'area', kind: 'label', width: 240, height: 56 })
                     }}
-                    className="flex items-center gap-1.5 rounded-xl border border-line bg-canvas px-2 py-1.5 text-left text-[11px] font-bold text-primary-text transition-colors hover:border-primary-solid hover:bg-primary-bg/35"
+                    className="flex items-center gap-2 rounded-xl border border-dashed border-primary-solid/55 bg-primary-bg/25 px-2.5 py-2 text-left text-[11px] font-bold text-primary-text transition-[transform,border-color,background-color] duration-[120ms] ease-out hover:border-primary-solid hover:bg-primary-bg/50 active:scale-[0.97]"
                   >
-                    <MapPin size={12} className="shrink-0" aria-hidden />
+                    <MapPin size={13} strokeWidth={1.9} className="shrink-0" aria-hidden />
                     <span className="truncate">{lbl}</span>
                   </button>
                 ))}
@@ -707,24 +1015,27 @@ export default function FloorDock({
                   closeMenu()
                   void onAddBlockElement({ label: lbl, elementType: 'area', kind: 'label', width: 240, height: 56 })
                 }}
-                className="flex gap-1.5 border-t border-line pt-1.5"
+                className="flex gap-1.5 border-t border-line pt-2"
               >
                 <input
                   value={customBlockName}
                   onChange={(e) => setCustomBlockName(e.target.value)}
                   placeholder="Nama area kustom…"
                   aria-label="Nama area kustom"
-                  className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-canvas px-2 text-xs font-semibold text-ink outline-none focus:border-primary-solid"
+                  className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-canvas px-2.5 text-xs font-semibold text-ink outline-none focus:border-primary-solid"
                 />
-                <button type="submit" aria-label="Tambah area" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-solid text-white">
-                  <Plus size={14} aria-hidden />
+                <button
+                  type="submit"
+                  aria-label="Tambah area"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-solid text-white active:scale-[0.97]"
+                >
+                  <Plus size={14} strokeWidth={2.2} aria-hidden />
                 </button>
               </form>
             </>
           )}
         </DockPopover>
       )}
-
     </div>
   )
 }

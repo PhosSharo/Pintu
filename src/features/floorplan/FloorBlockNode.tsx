@@ -4,7 +4,7 @@ import type { FloorBlock, FloorBlockKind } from '../../data/repository'
 
 export type ResizeHandleDir = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se'
 
-const FACILITY_ICONS: Record<FloorBlockKind, React.ComponentType<{ size?: number; className?: string }>> = {
+const FACILITY_ICONS: Record<FloorBlockKind, React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>> = {
   stage: Crown,
   entrance: DoorOpen,
   catering: Utensils,
@@ -80,7 +80,7 @@ function FloorBlockNode({
       }}
       onPointerDown={(e) => onPointerDown(block.id, e)}
       onClick={(e) => onClick(block.id, e)}
-      className={`floor-node print-card absolute flex select-none items-center justify-center rounded-2xl border-2 px-3 py-2 text-center text-ink shadow-soft outline-none ${
+      className={`floor-node print-card absolute flex select-none items-center justify-center rounded-2xl border-[1.5px] px-3 py-2 text-center text-ink outline-none ${
         isArea ? 'border-dashed' : 'border-solid'
       } ${
         interactiveDrag
@@ -88,29 +88,34 @@ function FloorBlockNode({
             ? 'cursor-pointer [touch-action:manipulation]'
             : 'cursor-grab active:cursor-grabbing [touch-action:none]'
           : 'pointer-events-none'
-      } ${selected ? 'z-30 ring-2 ring-primary-solid' : 'z-[5]'}`}
+      } ${selected ? 'z-30 ring-2 ring-primary-solid/80' : 'z-[5]'}`}
     >
       {isLocked && interactiveDrag && (
         <span
           title="Posisi terkunci"
           className="no-print pointer-events-none absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-warn-bg text-warn-text"
         >
-          <Lock size={11} aria-hidden />
+          <Lock size={11} strokeWidth={2} aria-hidden />
         </span>
       )}
 
-      <div className="pointer-events-none flex max-w-full flex-col items-center justify-center gap-0.5">
+      <div
+        data-upright
+        style={{ transform: `rotate(${-rotation}deg)` }}
+        className="pointer-events-none flex max-w-full flex-col items-center justify-center gap-0.5"
+      >
         <div className="flex max-w-full items-center justify-center gap-1.5">
           <Icon
-            size={17}
-            className={`shrink-0 ${isArea ? 'text-primary-text' : 'text-ink'}`}
+            size={16}
+            strokeWidth={1.9}
+            className={`shrink-0 ${isArea ? 'text-primary-text' : 'text-ink/80'}`}
             aria-hidden
           />
-          <span className="whitespace-pre-wrap break-words font-display text-base font-bold leading-snug text-ink">
+          <span className="whitespace-pre-wrap break-words font-display text-sm font-bold leading-snug text-ink sm:text-base">
             {block.label}
           </span>
         </div>
-        <span className="text-[10px] font-bold tracking-wide text-mute">
+        <span className="text-[10px] font-semibold tracking-wide text-mute">
           {isArea ? 'Area Duduk' : 'Fasilitas'}
         </span>
       </div>
@@ -121,9 +126,9 @@ function FloorBlockNode({
             <div
               onPointerDown={(e) => onRotateStart(block.id, e)}
               title="Tarik untuk putar sudut bebas"
-              className="no-print absolute -top-9 left-1/2 flex h-7 w-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border-2 border-primary-solid bg-surface text-primary-text shadow-soft active:cursor-grabbing [touch-action:none]"
+              className="no-print absolute -top-9 left-1/2 flex h-7 w-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border-2 border-primary-solid bg-surface text-primary-text active:cursor-grabbing [touch-action:none]"
             >
-              <RotateCw size={13} aria-hidden />
+              <RotateCw size={13} strokeWidth={2} aria-hidden />
             </div>
           )}
           {HANDLES.map((h) => (
@@ -132,7 +137,7 @@ function FloorBlockNode({
               onPointerDown={(e) => onResizeStart(block.id, h.dir, e)}
               className={`no-print absolute ${h.posClass} ${h.cursor} flex h-6 w-6 items-center justify-center [touch-action:none]`}
             >
-              <span className="h-3 w-3 rounded-sm border-2 border-primary-solid bg-surface shadow-soft" />
+              <span className="h-3 w-3 rounded-sm border-2 border-primary-solid bg-surface" />
             </div>
           ))}
         </>

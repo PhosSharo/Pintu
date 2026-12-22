@@ -17,9 +17,8 @@ import { useCan } from '../../lib/permissions'
 import { DockIconButton, DockPopover } from './ModularCreationDock'
 
 /**
- * Batang kiri-atas TETAP (bukan bagian dari dok bawah): Lantai, Tamu
- * (Pantau Acara), dan Alat kanvas. Semua dropdown-nya memakai `DockPopover`
- * yang sama dengan dok bawah, sehingga gaya menu seragam di seluruh Denah.
+ * Pulau melayang kiri-atas (gaya Excalidraw/FigJam solid): Lantai, Tamu
+ * (Pantau Acara), pengaturan kanvas (ikon saja), dan Cetak.
  */
 export default function FloorTopBar({
   pantauMode,
@@ -110,95 +109,112 @@ export default function FloorTopBar({
       onWheel={(e) => e.stopPropagation()}
       className="no-print absolute left-3 top-3 z-40 flex max-w-[min(100vw-1.5rem,28rem)] flex-col items-start gap-1.5"
     >
-    <div
-      className="flex w-full items-center gap-1 rounded-2xl border border-line bg-surface/95 p-1 shadow-soft backdrop-blur-sm"
-      role="toolbar"
-      aria-label="Lantai, tamu, dan alat kanvas"
-    >
-      {/* LANTAI */}
-      <button
-        ref={lantaiRef}
-        type="button"
-        onClick={() => setOpenMenu((cur) => (cur === 'lantai' ? null : 'lantai'))}
-        aria-expanded={openMenu === 'lantai'}
-        title="Pilih lantai atau ruangan"
-        className={`inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition-colors ${
-          openMenu === 'lantai' ? 'bg-primary-solid text-white' : 'text-ink hover:bg-subtle'
-        }`}
+      <div
+        className="floor-island flex w-fit items-center gap-1 rounded-2xl p-1"
+        role="toolbar"
+        aria-label="Lantai, tamu, dan alat kanvas"
       >
-        <Layers size={15} className={openMenu === 'lantai' ? 'text-white' : 'text-primary-text'} aria-hidden />
-        <span className="max-w-[7.5rem] truncate">{activeRoomName}</span>
-        {rooms.length > 1 && (
-          <span
-            className={`rounded-full px-1.5 text-[10px] font-extrabold tabular-nums ${
-              openMenu === 'lantai' ? 'bg-white/20 text-white' : 'bg-subtle text-mute'
-            }`}
-          >
-            {rooms.findIndex((r) => r.id === activeRoomId) + 1}/{rooms.length}
-          </span>
+        {/* LANTAI */}
+        <button
+          ref={lantaiRef}
+          type="button"
+          onClick={() => setOpenMenu((cur) => (cur === 'lantai' ? null : 'lantai'))}
+          aria-expanded={openMenu === 'lantai'}
+          title="Pilih lantai atau ruangan"
+          className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition-[transform,background-color,color] duration-[120ms] ease-out active:scale-[0.97] ${
+            openMenu === 'lantai' ? 'bg-primary-solid text-white' : 'text-ink hover:bg-subtle'
+          }`}
+        >
+          <Layers
+            size={15}
+            strokeWidth={1.9}
+            className={openMenu === 'lantai' ? 'text-white' : 'text-primary-text'}
+            aria-hidden
+          />
+          <span className="max-w-[7.5rem] truncate">{activeRoomName}</span>
+          {rooms.length > 1 && (
+            <span
+              className={`rounded-full px-1.5 text-[10px] font-extrabold tabular-nums ${
+                openMenu === 'lantai' ? 'bg-white/20 text-white' : 'bg-subtle text-mute'
+              }`}
+            >
+              {rooms.findIndex((r) => r.id === activeRoomId) + 1}/{rooms.length}
+            </span>
+          )}
+          <ChevronDown
+            size={13}
+            strokeWidth={2}
+            aria-hidden
+            className={`transition-transform duration-[160ms] ease-out ${openMenu === 'lantai' ? 'rotate-180 text-white' : 'text-mute'}`}
+          />
+        </button>
+
+        {pantauMode && (
+          <>
+            <span className="h-5 w-px bg-line" aria-hidden />
+            <button
+              type="button"
+              onClick={onToggleGuestPanel}
+              aria-pressed={guestPanelOpen}
+              aria-expanded={guestPanelOpen}
+              title={guestPanelOpen ? 'Tutup daftar tamu' : 'Buka daftar tamu & penempatan kursi'}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition-[transform,background-color,color] duration-[120ms] ease-out active:scale-[0.97] ${
+                guestPanelOpen
+                  ? 'bg-primary-solid text-white'
+                  : arrivedUnseatedCount > 0
+                    ? 'bg-primary-bg text-primary-text hover:brightness-95'
+                    : 'text-ink hover:bg-subtle'
+              }`}
+            >
+              <Users size={15} strokeWidth={1.9} aria-hidden />
+              <span>Tamu</span>
+              {arrivedUnseatedCount > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold leading-none tabular-nums ${
+                    guestPanelOpen
+                      ? 'bg-warn-bg text-warn-text'
+                      : 'bg-warn-bg text-warn-text ring-1 ring-warn-text/30'
+                  }`}
+                >
+                  {arrivedUnseatedCount}
+                </span>
+              )}
+            </button>
+          </>
         )}
-        <ChevronDown
-          size={13}
-          aria-hidden
-          className={openMenu === 'lantai' ? 'rotate-180 text-white transition-transform' : 'transition-transform'}
-        />
-      </button>
 
-      {pantauMode && (
-        <>
-          <span className="h-6 w-px bg-line" aria-hidden />
-          <button
-            type="button"
-            onClick={onToggleGuestPanel}
-            aria-pressed={guestPanelOpen}
-            title="Daftar tamu & kursi"
-            className={`inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition-colors ${
-              guestPanelOpen ? 'bg-primary-solid text-white' : 'bg-primary-bg text-primary-text hover:brightness-95'
-            }`}
-          >
-            <Users size={15} aria-hidden /> Tamu
-            {arrivedUnseatedCount > 0 && (
-              <span className="rounded-full bg-warn-bg px-1.5 py-0.5 text-[10px] font-extrabold leading-none tabular-nums text-warn-text">
-                {arrivedUnseatedCount}
-              </span>
-            )}
-          </button>
-        </>
-      )}
+        <span className="h-5 w-px bg-line" aria-hidden />
 
-      <span className="h-6 w-px bg-line" aria-hidden />
+        <DockIconButton
+          label="Pengaturan kanvas: kunci, pelacakan duduk, rapikan"
+          active={openMenu === 'alat'}
+          triggerRef={alatRef}
+          onClick={() => setOpenMenu((cur) => (cur === 'alat' ? null : 'alat'))}
+        >
+          <SlidersHorizontal size={16} strokeWidth={1.9} aria-hidden />
+        </DockIconButton>
 
-      <DockIconButton
-        label="Alat kanvas: kunci, pelacakan duduk, cetak"
-        active={openMenu === 'alat'}
-        triggerRef={alatRef}
-        onClick={() => setOpenMenu((cur) => (cur === 'alat' ? null : 'alat'))}
-      >
-        <SlidersHorizontal size={16} aria-hidden />
-      </DockIconButton>
-
-      {canPrint && (
-        <>
-          <span className="h-6 w-px bg-line" aria-hidden />
-          <button
-            type="button"
-            onClick={handlePrint}
-            title="Cetak denah ruangan"
-            aria-label="Cetak denah ruangan"
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold text-ink transition-colors hover:bg-subtle"
-          >
-            <Printer size={15} className="text-primary-text" aria-hidden />
-            <span className="hidden sm:inline">Cetak</span>
-          </button>
-        </>
-      )}
-
-    </div>
+        {canPrint && (
+          <>
+            <span className="h-5 w-px bg-line" aria-hidden />
+            <button
+              type="button"
+              onClick={handlePrint}
+              title="Cetak denah ruangan"
+              aria-label="Cetak denah ruangan"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold text-ink transition-[transform,background-color] duration-[120ms] ease-out hover:bg-subtle active:scale-[0.97]"
+            >
+              <Printer size={15} strokeWidth={1.9} className="text-primary-text" aria-hidden />
+              <span className="hidden sm:inline">Cetak</span>
+            </button>
+          </>
+        )}
+      </div>
 
       {/* ---------- DROPDOWN: LANTAI ---------- */}
       {openMenu === 'lantai' && (
-        <DockPopover anchor={anchorEl} width={296} className="space-y-1.5">
-          <p className="px-1 text-[10px] font-extrabold uppercase tracking-wide text-mute">Lantai & ruangan</p>
+        <DockPopover anchor={anchorEl} width={296} preferSide="below" className="space-y-1.5">
+          <p className="px-1 text-[11px] font-bold text-mute">Lantai & ruangan</p>
           {rooms.map((rm) => {
             const isCurrent = rm.id === activeRoomId
             if (renamingRoomId === rm.id) {
@@ -220,14 +236,14 @@ export default function FloorTopBar({
                       if (e.key === 'Escape') setRenamingRoomId(null)
                     }}
                     aria-label="Nama lantai atau ruangan"
-                    className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 text-sm font-bold text-ink outline-none focus:border-primary-solid"
+                    className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-surface px-2.5 text-sm font-bold text-ink outline-none focus:border-primary-solid"
                   />
                   <button
                     type="submit"
                     aria-label="Simpan nama"
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-solid text-white"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-solid text-white transition-transform duration-[120ms] ease-out active:scale-[0.97]"
                   >
-                    <Check size={15} aria-hidden />
+                    <Check size={15} strokeWidth={2} aria-hidden />
                   </button>
                 </form>
               )
@@ -236,7 +252,7 @@ export default function FloorTopBar({
               return (
                 <div
                   key={rm.id}
-                  className="flex items-center gap-1 rounded-lg bg-warn-bg px-2 py-1.5 text-xs font-bold text-warn-text"
+                  className="flex items-center gap-1 rounded-xl bg-warn-bg px-2.5 py-1.5 text-xs font-bold text-warn-text"
                 >
                   <span className="min-w-0 flex-1 truncate">Hapus {rm.name}?</span>
                   <button
@@ -245,14 +261,14 @@ export default function FloorTopBar({
                       setConfirmDeleteRoomId(null)
                       await onDeleteRoom(rm.id)
                     }}
-                    className="h-8 rounded-md bg-warn-text px-2 text-[11px] font-bold text-white"
+                    className="h-8 rounded-lg bg-warn-text px-2.5 text-[11px] font-bold text-white active:scale-[0.97]"
                   >
                     Hapus
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteRoomId(null)}
-                    className="h-8 rounded-md bg-surface px-2 text-[11px] font-bold text-ink"
+                    className="h-8 rounded-lg bg-surface px-2.5 text-[11px] font-bold text-ink active:scale-[0.97]"
                   >
                     Batal
                   </button>
@@ -262,7 +278,7 @@ export default function FloorTopBar({
             return (
               <div
                 key={rm.id}
-                className={`flex items-center gap-1 rounded-lg px-1 ${
+                className={`flex items-center gap-1 rounded-xl px-1 ${
                   isCurrent ? 'bg-primary-bg text-primary-text' : 'hover:bg-subtle'
                 }`}
               >
@@ -272,7 +288,7 @@ export default function FloorTopBar({
                     onSelectRoom(rm.id)
                     closeMenu()
                   }}
-                  className="h-9 min-w-0 flex-1 truncate rounded-md px-1.5 text-left text-sm font-bold"
+                  className="h-9 min-w-0 flex-1 truncate rounded-lg px-2 text-left text-sm font-bold"
                 >
                   {rm.name}
                 </button>
@@ -286,9 +302,9 @@ export default function FloorTopBar({
                         setRoomNameDraft(rm.name)
                         setRenamingRoomId(rm.id)
                       }}
-                      className="flex h-8 w-8 items-center justify-center rounded-md text-mute hover:bg-surface hover:text-ink"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-mute transition-colors hover:bg-surface hover:text-ink"
                     >
-                      <Pencil size={14} aria-hidden />
+                      <Pencil size={14} strokeWidth={1.9} aria-hidden />
                     </button>
                     {rooms.length > 1 && (
                       <button
@@ -296,9 +312,9 @@ export default function FloorTopBar({
                         title="Hapus lantai"
                         aria-label={`Hapus ${rm.name}`}
                         onClick={() => setConfirmDeleteRoomId(rm.id)}
-                        className="flex h-8 w-8 items-center justify-center rounded-md text-mute hover:bg-warn-bg hover:text-warn-text"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-mute transition-colors hover:bg-warn-bg hover:text-warn-text"
                       >
-                        <Trash2 size={14} aria-hidden />
+                        <Trash2 size={14} strokeWidth={1.9} aria-hidden />
                       </button>
                     )}
                   </>
@@ -320,16 +336,16 @@ export default function FloorTopBar({
               <input
                 value={newRoomName}
                 onChange={(e) => setNewRoomName(e.target.value)}
-                placeholder="Lantai baru…"
+                placeholder="Tambah lantai baru…"
                 aria-label="Nama lantai baru"
-                className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-canvas px-2 text-sm font-semibold text-ink outline-none focus:border-primary-solid"
+                className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-canvas px-2.5 text-sm font-semibold text-ink outline-none focus:border-primary-solid"
               />
               <button
                 type="submit"
                 aria-label="Tambah lantai"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-solid text-white"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-solid text-white transition-transform duration-[120ms] ease-out active:scale-[0.97]"
               >
-                <Plus size={15} aria-hidden />
+                <Plus size={15} strokeWidth={2} aria-hidden />
               </button>
             </form>
           )}
@@ -338,36 +354,40 @@ export default function FloorTopBar({
 
       {/* ---------- DROPDOWN: ALAT KANVAS ---------- */}
       {openMenu === 'alat' && (
-        <DockPopover anchor={anchorEl} width={300} className="space-y-1.5">
+        <DockPopover anchor={anchorEl} width={288} preferSide="below" className="space-y-1.5">
           <button
             type="button"
             onClick={onToggleCanvasLock}
             aria-pressed={canvasLocked}
-            className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs font-bold ${
+            className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold transition-[transform,background-color] duration-[120ms] ease-out active:scale-[0.98] ${
               canvasLocked
                 ? 'border-warn-text/45 bg-warn-bg text-warn-text'
                 : 'border-line bg-canvas text-ink hover:bg-subtle'
             }`}
           >
-            <span className="inline-flex items-center gap-1.5">
-              {canvasLocked ? <Lock size={14} aria-hidden /> : <SlidersHorizontal size={14} aria-hidden />}
+            <span className="inline-flex items-center gap-2">
+              {canvasLocked ? (
+                <Lock size={14} strokeWidth={1.9} aria-hidden />
+              ) : (
+                <SlidersHorizontal size={14} strokeWidth={1.9} className="text-mute" aria-hidden />
+              )}
               Kunci kanvas
             </span>
-            <span className="text-[10px] font-extrabold">{canvasLocked ? 'AKTIF' : 'MATI'}</span>
+            <span className="text-[10px] font-extrabold">{canvasLocked ? 'Aktif' : 'Mati'}</span>
           </button>
 
           <button
             type="button"
             onClick={onToggleSeatedTracking}
             aria-pressed={seatedTrackingEnabled}
-            className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs font-bold ${
+            className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold transition-[transform,background-color] duration-[120ms] ease-out active:scale-[0.98] ${
               seatedTrackingEnabled
-                ? 'border-primary-solid bg-primary-bg text-primary-text'
+                ? 'border-primary-solid/45 bg-primary-bg text-primary-text'
                 : 'border-line bg-canvas text-ink hover:bg-subtle'
             }`}
           >
             <span>Pelacakan duduk</span>
-            <span className="text-[10px] font-extrabold">{seatedTrackingEnabled ? 'AKTIF' : 'MATI'}</span>
+            <span className="text-[10px] font-extrabold">{seatedTrackingEnabled ? 'Aktif' : 'Mati'}</span>
           </button>
 
           {onAutoArrange && (
@@ -377,9 +397,9 @@ export default function FloorTopBar({
                 closeMenu()
                 await onAutoArrange()
               }}
-              className="flex w-full items-center gap-1.5 rounded-xl border border-line bg-canvas px-2.5 py-2 text-left text-xs font-bold text-ink hover:bg-subtle"
+              className="flex w-full items-center gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-left text-xs font-bold text-ink transition-[transform,background-color] duration-[120ms] ease-out hover:bg-subtle active:scale-[0.98]"
             >
-              <Wand2 size={14} className="text-primary-text" aria-hidden /> Rapikan meja ke grid
+              <Wand2 size={14} strokeWidth={1.9} className="text-primary-text" aria-hidden /> Rapikan meja ke grid
             </button>
           )}
 
@@ -390,9 +410,9 @@ export default function FloorTopBar({
                 closeMenu()
                 await onMarkAllSeated()
               }}
-              className="flex w-full items-center gap-1.5 rounded-xl border border-line bg-canvas px-2.5 py-2 text-left text-xs font-bold text-ink hover:bg-subtle"
+              className="flex w-full items-center gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-left text-xs font-bold text-ink transition-[transform,background-color] duration-[120ms] ease-out hover:bg-subtle active:scale-[0.98]"
             >
-              <Check size={14} className="text-primary-text" aria-hidden /> Semua tamu hadir → duduk
+              <Check size={14} strokeWidth={2} className="text-primary-text" aria-hidden /> Semua tamu hadir → duduk
             </button>
           )}
 
@@ -400,14 +420,13 @@ export default function FloorTopBar({
             <button
               type="button"
               onClick={handlePrint}
-              className="flex w-full items-center gap-1.5 rounded-xl border border-line bg-canvas px-2.5 py-2 text-left text-xs font-bold text-ink hover:bg-subtle"
+              className="flex w-full items-center gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-left text-xs font-bold text-ink transition-[transform,background-color] duration-[120ms] ease-out hover:bg-subtle active:scale-[0.98]"
             >
-              <Printer size={14} className="text-primary-text" aria-hidden /> Cetak denah
+              <Printer size={14} strokeWidth={1.9} className="text-primary-text" aria-hidden /> Cetak denah
             </button>
           )}
         </DockPopover>
       )}
-
     </div>
   )
 }

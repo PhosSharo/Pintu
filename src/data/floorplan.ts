@@ -76,9 +76,66 @@ export function getFloorplanSnapshot(): EventSnapshot | null {
 }
 
 function requireSnapshot(): EventSnapshot {
-  const snap = store.snapshot ?? readSnapshot() ?? null
+  const snap = readSnapshot() ?? store.snapshot ?? null
   if (!snap) throw new Error('Data acara belum siap.')
   return snap
+}
+
+/** Nama meja yang sedang dibuat (in-flight) agar ketukan ganda tidak melahirkan nomor ganda. */
+const pendingTableNames = new Set<string>()
+
+/** Normalisasi kunci nama meja (case-insensitive, spasi rapat) tanpa mengubah data tersimpan. */
+export function normalizeTableNameKey(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+/**
+ * Pilih label `Meja N` berikutnya yang belum dipakai meja mana pun di acara
+ * (termasuk permintaan yang sedang in-flight), tanpa mengubah data lama.
+ */
+export function nextAvailableTableName(
+  existingTables: Pick<SeatTable, 'name'>[],
+  reserved?: ReadonlySet<string>,
+): string {
+  const used = new Set<string>()
+  for (const t of existingTables) {
+    const key = normalizeTableNameKey(t.name)
+    if (key) used.add(key)
+  }
+  if (reserved) {
+    for (const r of reserved) used.add(normalizeTableNameKey(r))
+  }
+  let n = 1
+  while (used.has(`meja ${n}`)) n++
+  return `Meja ${n}`
+}
+
+/**
+ * Pilih nama unik saat menduplikasi meja:
+ * - Untuk meja bernomor standar (`Meja 4`), lanjutkan ke nomor bebas berikutnya (`Meja 5`).
+ * - Untuk nama khusus (`VIP Keluarga`), tambahkan akhiran unik `(2)`, `(3)`, dst.
+ */
+export function nextDuplicateTableName(
+  sourceName: string,
+  existingTables: Pick<SeatTable, 'name'>[],
+  reserved?: ReadonlySet<string>,
+): string {
+  const trimmed = sourceName.trim()
+  if (/^meja\s+\d+$/i.test(trimmed)) {
+    return nextAvailableTableName(existingTables, reserved)
+  }
+  const used = new Set<string>()
+  for (const t of existingTables) {
+    const key = normalizeTableNameKey(t.name)
+    if (key) used.add(key)
+  }
+  if (reserved) {
+    for (const r of reserved) used.add(normalizeTableNameKey(r))
+  }
+  const base = trimmed.replace(/\s*\(\d+\)$/, '') || 'Meja'
+  let copy = 2
+  while (used.has(normalizeTableNameKey(`${base} (${copy})`))) copy++
+  return `${base} (${copy})`
 }
 
 /* ---------------------------------- Ruangan ---------------------------------- */
@@ -565,72 +622,95 @@ export async function bulkAddSeatingElements(spec: BulkFloorAddSpec): Promise<Bu
   const rotation = normalizeAngle(spec.rotation ?? 0)
 
   if (spec.includeTable) {
-    const roomTables = snap.tables.filter((t) => t.roomId === roomId)
-    let nextNumber = roomTables.length + 1
-    const names = new Set(roomTables.map((t) => t.name.toLowerCase()))
-    while (names.has(`meja ${nextNumber}`)) nextNumber++
-    const name = spec.tableName?.trim() || `Meja ${nextNumber}`
-    const shape: TableShape = spec.tableShape ?? 'round'
-    const dims = defaultTableDimensions(shape)
-    const originX = snapToGrid(spec.originX - dims.width / 2)
-    const originY = snapToGrid(spec.originY - dims.height / 2)
-    const chairSize = chairKind === 'sofa' ? sofaDimensionsForSeats(seatCount) : DEFAULT_CHAIR_SIZE
-    const layout = computeSmartTableLayout({
-      tableX: originX,
-      tableY: originY,
-      tableWidth: dims.width,
-      tableHeight: dims.height,
-      tableRotation: rotation,
-      shape,
-      chairSizes: Array.from({ length: chairCount }, () => ({ width: chairSize.width, height: chairSize.height })),
-      preset: spec.preset ?? 'around',
-      allowShrinkToDefault: true,
-    })
+    const name = spec.tableName?.trim() || nextAvailableTableName(snap.tables, pendingTableNames)
+    const reservedKey = normalizeTableNameKey(name)
+    pendingTableNames.add(reservedKey)
+    try {
+      const shape: TableShape = spec.tableShape ?? 'round'
+      const dims = defaultTableDimensions(shape)
+      const originX = snapToGrid(spec.originX - dims.width / 2)
+      const originY = snapToGrid(spec.originY - dims.height / 2)
+      const chairSize = chairKind === 'sofa' ? sofaDimensionsForSeats(seatCount) : DEFAULT_CHAIR_SIZE
+      const layout = computeSmartTableLayout({
+        tableX: originX,
+        tableY: originY,
+        tableWidth: dims.width,
+        tableHeight: dims.height,
+        tableRotation: rotation,
+        shape,
+        chairSizes: Array.from({ length: chairCount }, () => ({ width: chairSize.width, height: chairSize.height })),
+        preset: spec.preset ?? 'around',
+        allowShrinkToDefault: true,
+      })
 
-    const tableRes = await createTable({
-      eventId,
-      roomId,
-      name,
-      capacity: chairCount * seatCount,
-      shape,
-      x: layout.tableX,
-      y: layout.tableY,
-      width: layout.tableWidth,
-      height: layout.tableHeight,
-      rotation,
-    })
-    if (!tableRes.ok) return { tableId: null, chairIds: [] }
+      const tableRes = await createTable({
+        eventId,
+        roomId,
+        name,
+        capacity: chairCount * seatCount,
+        shape,
+        x: layout.tableX,
+        y: layout.tableY,
+        width: layout.tableWidth,
+        height: layout.tableHeight,
+        rotation,
+      })
+      if (!tableRes.ok) return { tableId: null, chairIds: [] }
 
-    // Tampilkan meja + kursinya seketika (lengkap dengan tata letak otomatis),
-    // sebelum kursi selesai ditulis ke server. Usher melihat hasilnya di frame
-    // yang sama, bukan setelah dua perjalanan jaringan.
-    if (chairCount > 0) {
+      // Tampilkan meja (+ kursinya bila ada) seketika pada cache optimistis,
+      // termasuk meja 0 kursi agar ketukan beruntun tidak pernah melahirkan nomor ganda.
       const now = new Date().toISOString()
       optimisticPatch((snapshot) => ({
         ...snapshot,
-        tables: [
-          ...snapshot.tables,
-          {
-            id: tableRes.data.id,
-            eventId,
-            roomId,
-            name,
-            capacity: chairCount * seatCount,
-            shape,
-            x: layout.tableX,
-            y: layout.tableY,
-            width: layout.tableWidth,
-            height: layout.tableHeight,
-            rotation,
-            locked: false,
-            createdAt: now,
-            updatedAt: now,
-          },
-        ],
-        chairs: [
-          ...snapshot.chairs,
-          ...layout.placements.map((pl, idx) => ({
-            id: `optimis-chair-${tableRes.data.id}-${idx}`,
+        tables: snapshot.tables.some((t) => t.id === tableRes.data.id)
+          ? snapshot.tables
+          : [
+              ...snapshot.tables,
+              {
+                id: tableRes.data.id,
+                eventId,
+                roomId,
+                name,
+                capacity: chairCount * seatCount,
+                shape,
+                x: layout.tableX,
+                y: layout.tableY,
+                width: layout.tableWidth,
+                height: layout.tableHeight,
+                rotation,
+                locked: false,
+                createdAt: now,
+                updatedAt: now,
+              },
+            ],
+        chairs:
+          chairCount > 0
+            ? [
+                ...snapshot.chairs,
+                ...layout.placements.map((pl, idx) => ({
+                  id: `optimis-chair-${tableRes.data.id}-${idx}`,
+                  eventId,
+                  roomId,
+                  tableId: tableRes.data.id,
+                  label: `${name}-${idx + 1}`,
+                  kind: chairKind,
+                  seatCount,
+                  ...pl,
+                  locked: false,
+                  createdAt: now,
+                  updatedAt: now,
+                  slots: Array.from({ length: seatCount }, () => ({ guestId: null, seatedState: 'untracked' as const })),
+                  guestId: null,
+                  seatedState: 'untracked' as const,
+                })),
+              ]
+            : snapshot.chairs,
+      }))
+
+      let chairIds: string[] = []
+      if (chairCount > 0) {
+        const chairsRes = await createChairs(
+          layout.placements.map((pl, idx) => ({
             eventId,
             roomId,
             tableId: tableRes.data.id,
@@ -638,33 +718,14 @@ export async function bulkAddSeatingElements(spec: BulkFloorAddSpec): Promise<Bu
             kind: chairKind,
             seatCount,
             ...pl,
-            locked: false,
-            createdAt: now,
-            updatedAt: now,
-            slots: Array.from({ length: seatCount }, () => ({ guestId: null, seatedState: 'untracked' as const })),
-            guestId: null,
-            seatedState: 'untracked' as const,
           })),
-        ],
-      }))
+        )
+        if (chairsRes.ok) chairIds = chairsRes.data.ids
+      }
+      return { tableId: tableRes.data.id, chairIds }
+    } finally {
+      pendingTableNames.delete(reservedKey)
     }
-
-    let chairIds: string[] = []
-    if (chairCount > 0) {
-      const chairsRes = await createChairs(
-        layout.placements.map((pl, idx) => ({
-          eventId,
-          roomId,
-          tableId: tableRes.data.id,
-          label: `${name}-${idx + 1}`,
-          kind: chairKind,
-          seatCount,
-          ...pl,
-        })),
-      )
-      if (chairsRes.ok) chairIds = chairsRes.data.ids
-    }
-    return { tableId: tableRes.data.id, chairIds }
   }
 
   if (chairCount <= 0) return { tableId: null, chairIds: [] }

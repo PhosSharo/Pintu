@@ -33,14 +33,16 @@
   --text-primary: #1F1D1B;
   --text-secondary: #5B544F;
 
-  /* Kanvas Denah Kontras Tinggi (WCAG >= 3:1 untuk garis objek, >= 4.5:1 untuk teks) */
-  --floor-viewport-bg: #D6CEC4;
-  --floor-stage-bg: #EAE4DC;
-  --floor-outline-strong: #6A6158;
-  --floor-facility-bg: #EFECE6;
-  --floor-facility-border: #59524B;
-  --floor-area-bg: #EBF4EE;
-  --floor-area-border: #2F6E53;
+  /* Kanvas Denah Arsitektural (tenang, presisi, kontras baca WCAG >= 3:1 untuk objek & >= 4.5:1 untuk teks) */
+  --floor-viewport-bg: #EFEBE4;
+  --floor-stage-bg: #FFFDF9;
+  --floor-stage-border: #D2C8BC;
+  --floor-outline-strong: #766D64;
+  --floor-outline-soft: #B5AAA0;
+  --floor-facility-bg: #F6F2EC;
+  --floor-facility-border: #8B8075;
+  --floor-area-bg: #EFF7F2;
+  --floor-area-border: #4E8A6E;
 
   /* --- Gerak: satu keluarga kurva & durasi untuk seluruh aplikasi --- */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);          /* responsif, untuk umpan balik & masuk */
@@ -336,23 +338,45 @@
 }
 .toast[data-open='true'] { transform: none; opacity: 1; }
 
-/* Kanvas denah: bingkai dalam (vignette) supaya kursi & meja terbaca dari jarak lengan
-   di tenda terang maupun ballroom redup, tanpa menambah garis dekoratif. */
-.floor-viewport::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  border-radius: inherit;
+/* Pulau melayang Denah (gaya Excalidraw/FigJam: solid, tanpa backdrop-blur agar 60fps di tablet). */
+.floor-island {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-soft);
   box-shadow:
-    inset 0 0 0 1px rgb(28 22 18 / 0.22),
-    inset 0 22px 38px -26px rgb(28 22 18 / 0.45),
-    inset 0 -22px 38px -26px rgb(28 22 18 / 0.30);
+    0 1px 2px rgb(31 29 27 / 0.06),
+    0 6px 18px -4px rgb(31 29 27 / 0.10);
+}
+
+/* Masuk popover & laci Denah: hanya transform + opacity (composite-only, origin-aware). */
+@keyframes floor-pop-up {
+  from { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.96); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes floor-pop-down {
+  from { opacity: 0; transform: translate3d(0, -6px, 0) scale(0.96); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+.floor-pop-up {
+  transform-origin: bottom center;
+  animation: floor-pop-up var(--dur-ui) var(--ease-out);
+}
+.floor-pop-down {
+  transform-origin: top left;
+  animation: floor-pop-down var(--dur-ui) var(--ease-out);
+}
+
+/* Hover kursi ringan lewat CSS saja (nol node DOM ekstra, hanya perangkat kursor halus). */
+@media (hover: hover) and (pointer: fine) {
+  .floor-chair-node:hover {
+    outline: 2px solid color-mix(in srgb, var(--accent-primary-solid) 78%, transparent);
+    outline-offset: 2px;
+    border-radius: 10px;
+  }
 }
 
 /* Gerak dikurangi: tetap ada kejelasan lewat pudar, tanpa pergeseran atau skala */
 @media (prefers-reduced-motion: reduce) {
-  .animate-pop, .dock-in, .drawer-panel, .sheet-panel, .portrait-detail-in, .portrait-notice-in { animation-name: fade-in; }
+  .animate-pop, .dock-in, .drawer-panel, .sheet-panel, .portrait-detail-in, .portrait-notice-in, .floor-pop-up, .floor-pop-down { animation-name: fade-in; }
   .greet-panel { animation-name: fade-in; }
   .greet-panel--leaving, .portrait-notice-out { animation-name: fade-out; }
   .screen-in { animation-name: fade-in; }

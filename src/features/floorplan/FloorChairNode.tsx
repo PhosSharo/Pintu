@@ -17,11 +17,11 @@ export type ChairDropHighlight = 'valid' | 'swap' | 'blocked' | null
 /** Palet penanda grup rombongan (tidak ada warna merah agar tidak pernah bentrok dengan kursi Tidak Hadir!). */
 const GROUP_SWATCHES = [
   '#23533E', // Hijau cemara
-  '#1D4ED8', // Biru safir
-  '#6D28D9', // Ungu plum
+  '#5B2E8A', // Ungu plum
   '#0F766E', // Toska gelap
-  '#B45309', // Amber tua
-  '#4338CA', // Indigo
+  '#8F4F10', // Amber hangat
+  '#4338CA', // Indigo lembut
+  '#854D0E', // Oker tua
 ]
 
 export function partyGroupColor(guestId: string): string {
@@ -46,74 +46,91 @@ export interface ChairSlotVisual {
   partySeatTotal?: number
 }
 
-function getVisualStyle(visualState: ChairVisualState, guest?: Guest) {
-  if (visualState === 'absent_red') {
-    return {
-      fill: 'var(--accent-absent-solid)',
-      stroke: 'var(--accent-absent-text)',
-      strokeWidth: 2.3,
-      isAway: false,
-      isArrivedUnseated: false,
-      isDarkFill: true,
-    }
-  }
-  if (visualState === 'seated_duduk') {
-    return {
-      fill: 'var(--accent-primary-text)',
-      stroke: 'var(--accent-primary-text)',
-      strokeWidth: 2.2,
-      isAway: false,
-      isArrivedUnseated: false,
-      isDarkFill: true,
-    }
-  }
-  if (visualState === 'seated_pergi') {
-    return {
-      fill: 'var(--bg-surface)',
-      stroke: 'var(--accent-primary-text)',
-      strokeWidth: 2.4,
-      isAway: true,
-      isArrivedUnseated: false,
-      isDarkFill: false,
-    }
-  }
-  if (visualState === 'arrived_unseated') {
-    return {
-      fill: 'var(--accent-primary-bg)',
-      stroke: 'var(--accent-primary-text)',
-      strokeWidth: 2.2,
-      isAway: false,
-      isArrivedUnseated: true,
-      isDarkFill: false,
-    }
-  }
-  if (visualState === 'assigned') {
-    if (guest?.isVip) {
+interface ChairPalette {
+  fill: string
+  stroke: string
+  backFill: string
+  strokeWidth: number
+  dashed: boolean
+  isDarkFill: boolean
+}
+
+function getVisualStyle(visualState: ChairVisualState, guest?: Guest): ChairPalette {
+  switch (visualState) {
+    case 'absent_red':
       return {
-        fill: 'var(--accent-vip-bg)',
-        stroke: 'var(--accent-vip-text)',
-        strokeWidth: 2.1,
-        isAway: false,
-        isArrivedUnseated: false,
+        fill: 'var(--accent-absent-solid)',
+        stroke: 'var(--accent-absent-text)',
+        backFill: 'var(--accent-absent-text)',
+        strokeWidth: 1.9,
+        dashed: false,
+        isDarkFill: true,
+      }
+    case 'seated_duduk':
+      return {
+        fill: 'var(--accent-primary-solid)',
+        stroke: 'var(--accent-primary-text)',
+        backFill: 'var(--accent-primary-text)',
+        strokeWidth: 1.9,
+        dashed: false,
+        isDarkFill: true,
+      }
+    case 'seated_pergi':
+      return {
+        fill: 'var(--accent-primary-bg)',
+        stroke: 'var(--accent-primary-text)',
+        backFill: '#B6D5C4',
+        strokeWidth: 1.9,
+        dashed: true,
         isDarkFill: false,
       }
-    }
-    return {
-      fill: '#DDD4C8',
-      stroke: 'var(--floor-outline-strong)',
-      strokeWidth: 2,
-      isAway: false,
-      isArrivedUnseated: false,
-      isDarkFill: false,
-    }
-  }
-  return {
-    fill: 'var(--bg-surface)',
-    stroke: 'var(--floor-outline-strong)',
-    strokeWidth: 1.9,
-    isAway: false,
-    isArrivedUnseated: false,
-    isDarkFill: false,
+    case 'arrived_unseated':
+      return {
+        fill: 'var(--accent-warning-bg)',
+        stroke: 'var(--accent-warning-text)',
+        backFill: '#F0CFA0',
+        strokeWidth: 2.1,
+        dashed: false,
+        isDarkFill: false,
+      }
+    case 'assigned':
+      if (guest?.isVip) {
+        return {
+          fill: 'var(--accent-vip-bg)',
+          stroke: 'var(--accent-vip-text)',
+          backFill: '#DFCCF1',
+          strokeWidth: 1.8,
+          dashed: false,
+          isDarkFill: false,
+        }
+      }
+      return {
+        fill: '#E7DDD1',
+        stroke: 'var(--floor-outline-strong)',
+        backFill: '#CFC2B3',
+        strokeWidth: 1.7,
+        dashed: false,
+        isDarkFill: false,
+      }
+    case 'empty':
+      return {
+        fill: 'var(--bg-surface)',
+        stroke: 'var(--floor-outline-soft)',
+        backFill: '#ECE5DC',
+        strokeWidth: 1.5,
+        dashed: false,
+        isDarkFill: false,
+      }
+    default:
+      // blueprint (Atur Denah)
+      return {
+        fill: 'var(--bg-surface)',
+        stroke: 'var(--floor-outline-strong)',
+        backFill: '#EAE2D8',
+        strokeWidth: 1.6,
+        dashed: false,
+        isDarkFill: false,
+      }
   }
 }
 
@@ -246,17 +263,11 @@ function FloorChairNode({
   const hasPerSlotRender = isSofa && seats >= 2 && Boolean(slotVisuals && slotVisuals.length > 0)
 
   const baseStyle = getVisualStyle(visualState, guest)
-  const isAway = baseStyle.isAway
-  const isArrivedUnseated = baseStyle.isArrivedUnseated
-  const isDarkFill = baseStyle.isDarkFill
-  const fill = baseStyle.fill
-  const stroke = baseStyle.stroke
-  const strokeWidth = baseStyle.strokeWidth
-
-  const rx = isSofa ? 9 : Math.min(width, height) * 0.34
-  const pad = 2
-  const innerW = Math.max(10, width - pad * 2 - (isPortrait ? 4 : 0))
-  const innerH = Math.max(10, height - pad * 2 - (isPortrait ? 0 : 4))
+  const pad = 1.5
+  const backThick = isSofa ? 5.5 : 4.5
+  const seatW = Math.max(10, width - pad * 2 - (isPortrait ? backThick - 1 : 0))
+  const seatH = Math.max(10, height - pad * 2 - (isPortrait ? 0 : backThick - 1))
+  const seatRx = isSofa ? 7 : Math.min(seatW, seatH) * 0.34
 
   const sofaOccupants = summarizeSlotVisuals(slotVisuals, guest)
 
@@ -293,6 +304,7 @@ function FloorChairNode({
                   : 'Kosong'
 
   const anySlotOccupied = hasPerSlotRender ? sofaOccupants.occupiedCount > 0 : Boolean(guest)
+  const counterRot = -rotation
 
   return (
     <div
@@ -312,13 +324,7 @@ function FloorChairNode({
         top: 0,
         width,
         height,
-        transform: `translate3d(${x}px, ${y}px, 0) rotate(${rotation}deg)${
-          individuallySelected || dropHighlight
-            ? ' scale(1.1)'
-            : partyGroupHighlighted
-              ? ' scale(1.05)'
-              : ''
-        }`,
+        transform: `translate3d(${x}px, ${y}px, 0) rotate(${rotation}deg)`,
         transformOrigin: '50% 50%',
       }}
       onPointerEnter={() => {
@@ -398,7 +404,7 @@ function FloorChairNode({
           else onSelectIndividual(chair.id)
         }
       }}
-      className={`floor-node group absolute select-none outline-none transition-opacity duration-150 ${
+      className={`floor-node floor-chair-node absolute select-none outline-none transition-opacity duration-150 ${
         liveMode
           ? anySlotOccupied
             ? 'cursor-grab active:cursor-grabbing [touch-action:none]'
@@ -416,80 +422,114 @@ function FloorChairNode({
               : 'z-25'
       }`}
     >
-      {/* Area klik/sentuh diperluas agar memilih kursi di sekeliling meja sangat mudah */}
-      <span className="absolute -inset-2.5 rounded-xl" aria-hidden />
+      {/* Area sentuh diperluas untuk ketukan mudah di tablet */}
+      <span className="absolute -inset-2 rounded-xl" aria-hidden />
 
-      {/* Cincin hover ala Figma */}
-      {!individuallySelected && !dropHighlight && !partyGroupHighlighted && (
-        <span className="no-print pointer-events-none absolute -inset-1 rounded-xl ring-0 transition-shadow group-hover:ring-2 group-hover:ring-primary-solid/80" />
-      )}
-
-      {/* Halo grup rombongan: hanya tampil bila sakelar Relasi Rombongan dinyalakan */}
+      {/* Halo grup rombongan (hanya saat aktif) */}
       {showPartyRelations && partyGroupHighlighted && !individuallySelected && !dropHighlight && (
         <span
           style={{ borderColor: groupSwatch ?? 'var(--accent-primary-solid)' }}
-          className="no-print pointer-events-none absolute -inset-1.5 rounded-xl border-2 bg-primary-bg/25 shadow-soft"
+          className="no-print pointer-events-none absolute -inset-1 rounded-xl border-2 bg-primary-bg/25"
         />
       )}
 
-      {/* Indikator drop yang jujur */}
+      {/* Indikator target drop */}
       {dropHighlight === 'valid' && (
-        <span className="no-print pointer-events-none absolute -inset-1.5 rounded-xl bg-primary-bg/45 ring-4 ring-primary-solid" />
+        <span className="no-print pointer-events-none absolute -inset-1.5 rounded-xl bg-primary-bg/45 ring-2 ring-primary-solid" />
       )}
       {dropHighlight === 'swap' && (
-        <span className="no-print pointer-events-none absolute -inset-1.5 rounded-xl bg-vip-bg/55 ring-4 ring-vip-text" />
+        <span className="no-print pointer-events-none absolute -inset-1.5 rounded-xl bg-vip-bg/55 ring-2 ring-vip-text" />
       )}
       {dropHighlight === 'blocked' && (
-        <span className="no-print pointer-events-none absolute -inset-1.5 rounded-xl bg-warn-bg/55 ring-4 ring-warn-text" />
+        <span className="no-print pointer-events-none absolute -inset-1.5 rounded-xl bg-warn-bg/55 ring-2 ring-warn-text" />
       )}
 
       {individuallySelected && (
-        <span className="no-print pointer-events-none absolute -inset-1.5 rounded-xl border-2 border-primary-solid bg-primary-bg/20 shadow-soft" />
+        <span className="no-print pointer-events-none absolute -inset-1.5 rounded-xl border-2 border-primary-solid bg-primary-bg/20" />
       )}
 
       {highlighted && !individuallySelected && (
-        <span className="no-print pointer-events-none absolute -inset-1.5 rounded-xl ring-4 ring-primary-solid/70" />
+        <span className="no-print pointer-events-none absolute -inset-1.5 rounded-xl ring-2 ring-primary-solid" />
       )}
 
-      {/* Lencana isi kursi panjang: "2/3" selalu terbaca bahkan saat zoom kecil. */}
+      {/* Lencana isi kursi panjang ("2/3"): selalu tegak meski sofa diputar 180° */}
       {liveMode && hasPerSlotRender && sofaOccupants.occupiedCount > 0 && (
-        <span
-          className={`no-print pointer-events-none absolute -right-1 -top-2 rounded-full px-1.5 py-px text-[9px] font-extrabold tabular-nums ring-1 ring-white ${
-            sofaOccupants.occupiedCount === seats ? 'bg-primary-text text-white' : 'bg-surface text-primary-text ring-primary-text/40'
-          }`}
-        >
-          {sofaOccupants.occupiedCount}/{seats}
+        <span className="no-print pointer-events-none absolute -right-1.5 -top-2.5 z-10">
+          <span
+            data-upright
+            style={{ transform: `rotate(${counterRot}deg)` }}
+            className={`inline-block rounded-full px-1.5 py-px text-[9px] font-extrabold leading-tight tabular-nums ring-1 ring-surface ${
+              sofaOccupants.occupiedCount === seats
+                ? 'bg-primary-text text-white'
+                : 'bg-surface text-primary-text ring-primary-text/35'
+            }`}
+          >
+            {sofaOccupants.occupiedCount}/{seats}
+          </span>
         </span>
       )}
 
-      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="pointer-events-none block overflow-visible" aria-hidden>
+      {/* Siluet kursi arsitektural ramping (minimal node SVG, tanpa bayangan/filter per kursi) */}
+      <svg
+        width={width}
+        height={height}
+        viewBox={`0 0 ${width} ${height}`}
+        className="pointer-events-none block overflow-visible"
+        aria-hidden
+      >
+        {/* Sandaran kursi arsitektural tunggal yang bersih */}
+        {isPortrait ? (
+          <rect
+            x={width - backThick - 0.5}
+            y={pad + 1.5}
+            width={backThick}
+            height={Math.max(8, height - pad * 2 - 3)}
+            rx={2.5}
+            fill={hasPerSlotRender ? '#DDD4C8' : baseStyle.backFill}
+            stroke={hasPerSlotRender ? 'var(--floor-outline-strong)' : baseStyle.stroke}
+            strokeWidth={1.3}
+          />
+        ) : (
+          <rect
+            x={pad + 1.5}
+            y={height - backThick - 0.5}
+            width={Math.max(8, width - pad * 2 - 3)}
+            height={backThick}
+            rx={2.5}
+            fill={hasPerSlotRender ? '#DDD4C8' : baseStyle.backFill}
+            stroke={hasPerSlotRender ? 'var(--floor-outline-strong)' : baseStyle.stroke}
+            strokeWidth={1.3}
+          />
+        )}
+
         {hasPerSlotRender && slotVisuals ? (
           <>
-            {/* Rangka luar Kursi Panjang */}
+            {/* Rangka dudukan Kursi Panjang */}
             <rect
               x={pad}
               y={pad}
-              width={innerW}
-              height={innerH}
-              rx={rx}
+              width={seatW}
+              height={seatH}
+              rx={seatRx}
               fill="var(--bg-canvas)"
               stroke="var(--floor-outline-strong)"
-              strokeWidth={1.7}
+              strokeWidth={1.5}
             />
-            {/* Tiap bantalan / dudukan menyala bertahap sesuai tamu yang duduk di slot tersebut */}
             {Array.from({ length: seats }, (_, idx) => {
               const sv = slotVisuals[idx] ?? { slotIndex: idx, visualState: 'empty' as const }
               const slotSt = getVisualStyle(sv.visualState, sv.guest)
               const gap = 2
-              const inset = 2.5
+              const inset = 2
               const segW = isPortrait
-                ? Math.max(4, innerW - inset * 2)
-                : Math.max(4, (innerW - inset * 2 - gap * (seats - 1)) / seats)
+                ? Math.max(4, seatW - inset * 2)
+                : Math.max(4, (seatW - inset * 2 - gap * (seats - 1)) / seats)
               const segH = isPortrait
-                ? Math.max(4, (innerH - inset * 2 - gap * (seats - 1)) / seats)
-                : Math.max(4, innerH - inset * 2)
+                ? Math.max(4, (seatH - inset * 2 - gap * (seats - 1)) / seats)
+                : Math.max(4, seatH - inset * 2)
               const sx = isPortrait ? pad + inset : pad + inset + idx * (segW + gap)
               const sy = isPortrait ? pad + inset + idx * (segH + gap) : pad + inset
+              const cx = sx + segW / 2
+              const cy = sy + segH / 2
               const isEmptySlot = sv.visualState === 'empty' || sv.visualState === 'blueprint'
               const isFocusedSlot = liveMode && individuallySelected && activeSlotIndex === idx
               const initial = sv.guest?.name?.trim()?.[0]?.toUpperCase() ?? ''
@@ -501,45 +541,41 @@ function FloorChairNode({
                     y={sy}
                     width={segW}
                     height={segH}
-                    rx={4.5}
-                    fill={isEmptySlot ? 'var(--bg-surface)' : slotSt.fill}
-                    stroke={isFocusedSlot ? 'var(--accent-primary-solid)' : isEmptySlot ? 'var(--border-line)' : slotSt.stroke}
-                    strokeWidth={isFocusedSlot ? 2.4 : isEmptySlot ? 1.1 : 1.7}
-                    strokeDasharray={slotSt.isAway ? '3.5 2' : isEmptySlot ? '2.5 2' : undefined}
+                    rx={4}
+                    fill={slotSt.fill}
+                    stroke={isFocusedSlot ? 'var(--accent-primary-solid)' : slotSt.stroke}
+                    strokeWidth={isFocusedSlot ? 2.2 : isEmptySlot ? 1.1 : slotSt.strokeWidth}
+                    strokeDasharray={slotSt.dashed ? '3.5 2' : isEmptySlot ? '2.5 2' : undefined}
                   />
-                  {liveMode && sv.guest && segW >= 14 && segH >= 14 && (
+                  {liveMode && sv.guest && segW >= 13 && segH >= 13 && (
                     <text
-                      x={sx + segW / 2}
-                      y={sy + segH / 2 + 3}
+                      x={cx}
+                      y={cy}
+                      data-upright-svg={`${cx},${cy}`}
+                      transform={counterRot !== 0 ? `rotate(${counterRot} ${cx} ${cy})` : undefined}
                       textAnchor="middle"
-                      fontSize={Math.min(11, Math.max(8, Math.min(segW, segH) * 0.62))}
+                      dominantBaseline="central"
+                      fontSize={Math.min(10.5, Math.max(8, Math.min(segW, segH) * 0.56))}
                       fontWeight={800}
-                      fill={slotSt.isDarkFill ? '#FFFFFF' : 'var(--text-primary)'}
-                      style={{ pointerEvents: 'none' }}
+                      fill={slotSt.isDarkFill ? '#FFFFFF' : sv.visualState === 'arrived_unseated' ? 'var(--accent-warning-text)' : 'var(--text-primary)'}
                     >
                       {initial}
                     </text>
                   )}
-                  {/* Nomor dudukan pada kursi panjang kosong: usher langsung tahu
-                      dudukan mana yang masih bebas tanpa membuka inspektor. */}
                   {liveMode && !sv.guest && seats >= 2 && segW >= 12 && segH >= 12 && (
                     <text
-                      x={sx + segW / 2}
-                      y={sy + segH / 2 + 3}
+                      x={cx}
+                      y={cy}
+                      data-upright-svg={`${cx},${cy}`}
+                      transform={counterRot !== 0 ? `rotate(${counterRot} ${cx} ${cy})` : undefined}
                       textAnchor="middle"
+                      dominantBaseline="central"
                       fontSize={8}
                       fontWeight={700}
                       fill="var(--text-secondary)"
-                      style={{ pointerEvents: 'none' }}
                     >
                       {idx + 1}
                     </text>
-                  )}
-                  {liveMode && showPartyRelations && sv.guest && sv.groupSwatch && sv.visualState !== 'absent_red' && (
-                    <circle cx={sx + 4.5} cy={sy + 4.5} r={2.8} fill={sv.groupSwatch} stroke="#FFFFFF" strokeWidth={1} />
-                  )}
-                  {slotSt.isArrivedUnseated && (
-                    <circle cx={sx + segW - 3.5} cy={sy + 3.5} r={3.6} fill="#D97706" stroke="#FFFFFF" strokeWidth={1.2} />
                   )}
                 </g>
               )
@@ -547,180 +583,125 @@ function FloorChairNode({
           </>
         ) : (
           <>
+            {/* Bantalan kursi tunggal / kursi panjang (mode Atur Denah) */}
             <rect
               x={pad}
               y={pad}
-              width={innerW}
-              height={innerH}
-              rx={rx}
-              fill={fill}
-              stroke={stroke}
-              strokeWidth={strokeWidth}
-              strokeDasharray={isAway ? '4 2.5' : undefined}
+              width={seatW}
+              height={seatH}
+              rx={seatRx}
+              fill={baseStyle.fill}
+              stroke={baseStyle.stroke}
+              strokeWidth={baseStyle.strokeWidth}
+              strokeDasharray={baseStyle.dashed ? '3.5 2' : undefined}
             />
-
             {isSofa &&
               seats >= 2 &&
               Array.from({ length: seats - 1 }, (_, idx) => {
                 const frac = (idx + 1) / seats
-                const divStroke = isDarkFill ? '#FFFFFF' : stroke
+                const divStroke = baseStyle.isDarkFill ? '#FFFFFF' : baseStyle.stroke
                 return isPortrait ? (
                   <line
                     key={idx}
                     x1={pad + 3}
-                    y1={pad + innerH * frac}
-                    x2={pad + innerW - 3}
-                    y2={pad + innerH * frac}
+                    y1={pad + seatH * frac}
+                    x2={pad + seatW - 3}
+                    y2={pad + seatH * frac}
                     stroke={divStroke}
-                    strokeOpacity={0.5}
-                    strokeWidth={1.4}
+                    strokeOpacity={0.4}
+                    strokeWidth={1.2}
                   />
                 ) : (
                   <line
                     key={idx}
-                    x1={pad + innerW * frac}
+                    x1={pad + seatW * frac}
                     y1={pad + 3}
-                    x2={pad + innerW * frac}
-                    y2={pad + innerH - 3}
+                    x2={pad + seatW * frac}
+                    y2={pad + seatH - 3}
                     stroke={divStroke}
-                    strokeOpacity={0.5}
-                    strokeWidth={1.4}
+                    strokeOpacity={0.4}
+                    strokeWidth={1.2}
                   />
                 )
               })}
           </>
         )}
-
-        {isPortrait ? (
-          <>
-            <path
-              d={`M ${width - 3.5} ${pad + 2} Q ${width + 1.8} ${height / 2} ${width - 3.5} ${height - pad - 2}`}
-              fill="none"
-              stroke={!hasPerSlotRender && visualState === 'absent_red' ? 'var(--accent-absent-text)' : stroke}
-              strokeWidth={isSofa ? 3 : 2.3}
-              strokeLinecap="round"
-            />
-            {isSofa && (
-              <line
-                x1={width - 7}
-                y1={pad + 4}
-                x2={width - 7}
-                y2={height - pad - 4}
-                stroke={!hasPerSlotRender && isDarkFill ? '#FFFFFF' : 'var(--floor-outline-strong)'}
-                strokeOpacity={0.65}
-                strokeWidth={1.5}
-                strokeLinecap="round"
-              />
-            )}
-          </>
-        ) : (
-          <>
-            <path
-              d={`M ${pad + 2} ${height - 3.5} Q ${width / 2} ${height + 1.8} ${width - pad - 2} ${height - 3.5}`}
-              fill="none"
-              stroke={!hasPerSlotRender && visualState === 'absent_red' ? 'var(--accent-absent-text)' : stroke}
-              strokeWidth={isSofa ? 3 : 2.3}
-              strokeLinecap="round"
-            />
-            {isSofa && (
-              <line
-                x1={pad + 4}
-                y1={height - 7}
-                x2={width - pad - 4}
-                y2={height - 7}
-                stroke={!hasPerSlotRender && isDarkFill ? '#FFFFFF' : 'var(--floor-outline-strong)'}
-                strokeOpacity={0.65}
-                strokeWidth={1.5}
-                strokeLinecap="round"
-              />
-            )}
-          </>
-        )}
-
-        {/* Titik penanda grup rombongan (warna konsisten per keluarga) di kiri-atas kursi tunggal */}
-        {!hasPerSlotRender && liveMode && groupSwatch && (
-          <circle
-            cx={5}
-            cy={5}
-            r={3.5}
-            fill={groupSwatch}
-            stroke="#FFFFFF"
-            strokeWidth={1.3}
-          />
-        )}
-
-        {/* Titik amber untuk tamu yang SUDAH HADIR di pintu tetapi BELUM DUDUK di kursi tunggal */}
-        {!hasPerSlotRender && isArrivedUnseated && (
-          <circle
-            cx={width - 4}
-            cy={4}
-            r={4.5}
-            fill="#D97706"
-            stroke="#FFFFFF"
-            strokeWidth={1.5}
-          />
-        )}
       </svg>
 
-      {/* Indikator jumlah dudukan pada Kursi Panjang saat mode Atur Denah */}
+      {/* Indikator jumlah dudukan Kursi Panjang saat Atur Denah (selalu tegak) */}
       {!liveMode && isSofa && seats >= 2 && (
-        <span
-          style={{ transform: `rotate(${-rotation}deg)` }}
-          className="no-print pointer-events-none absolute inset-0 flex items-center justify-center text-[9px] font-extrabold leading-none tabular-nums text-mute"
-        >
-          {seats}D
+        <span className="no-print pointer-events-none absolute inset-0 flex items-center justify-center pb-1">
+          <span
+            data-upright
+            style={{ transform: `rotate(${counterRot}deg)` }}
+            className="text-[9px] font-extrabold leading-none tabular-nums text-mute"
+          >
+            {seats}D
+          </span>
         </span>
       )}
 
-      {/* Angka urutan rombongan (1, 2, 3, 4) hanya untuk kursi tunggal bila Relasi Rombongan dinyalakan */}
+      {/* Angka urutan rombongan (1, 2, 3, 4) untuk kursi tunggal saat Relasi Rombongan aktif */}
       {!hasPerSlotRender && showPartyRelations && liveMode && guest && (
-        <span
-          style={{ transform: `rotate(${-rotation}deg)` }}
-          className={`pointer-events-none absolute inset-0 flex items-center justify-center text-[10px] font-extrabold leading-none tabular-nums ${
-            isDarkFill ? 'text-white' : 'text-ink'
-          }`}
-        >
-          {isMultiSeatBundle ? partySeatIndex : shortName.slice(0, 2)}
+        <span className="pointer-events-none absolute inset-0 flex items-center justify-center pb-0.5">
+          <span
+            data-upright
+            style={{ transform: `rotate(${counterRot}deg)` }}
+            className={`text-[10px] font-extrabold leading-none tabular-nums ${
+              baseStyle.isDarkFill
+                ? 'text-white'
+                : visualState === 'arrived_unseated'
+                  ? 'text-warn-text'
+                  : 'text-ink'
+            }`}
+          >
+            {isMultiSeatBundle ? partySeatIndex : shortName.slice(0, 2)}
+          </span>
         </span>
       )}
 
-      {/* Lencana Nama Rombongan ("Hendri 1/4" .. "Hendri 4/4"): HANYA tampil bila tampilan Relasi Rombongan dinyalakan */}
+      {/* Lencana Nama Rombongan (hanya saat Relasi Rombongan aktif, selalu tegak) */}
       {showPartyRelations &&
         liveMode &&
         bundleTag &&
         (partyGroupHighlighted || individuallySelected || (isMultiSeatBundle && partySeatIndex === 1)) && (
-        <span
-          style={{
-            transform: `translate(-50%, 0) rotate(${-rotation}deg)`,
-            borderColor: groupSwatch ?? 'var(--floor-outline-strong)',
-          }}
-          className={`no-print pointer-events-none absolute -top-5 left-1/2 z-40 whitespace-nowrap rounded-md border px-1.5 py-0.2 text-[9px] font-extrabold leading-tight shadow-soft ${
-            partyGroupHighlighted || individuallySelected
-              ? 'bg-ink text-canvas'
-              : 'bg-surface/95 text-ink'
-          }`}
-        >
-          {partyGroupHighlighted || individuallySelected
-            ? bundleTag
-            : `${shortName} (${partySeatTotal})`}
-        </span>
-      )}
+          <span className="no-print pointer-events-none absolute -top-5 left-1/2 z-40 -translate-x-1/2">
+            <span
+              data-upright
+              style={{
+                transform: `rotate(${counterRot}deg)`,
+                borderColor: groupSwatch ?? 'var(--floor-outline-strong)',
+              }}
+              className={`inline-block whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[9px] font-extrabold leading-none ${
+                partyGroupHighlighted || individuallySelected ? 'bg-ink text-canvas' : 'bg-surface text-ink'
+              }`}
+            >
+              {partyGroupHighlighted || individuallySelected ? bundleTag : `${shortName} (${partySeatTotal})`}
+            </span>
+          </span>
+        )}
 
       {!liveMode && isLocked && individuallySelected && (
-        <span
-          style={{ transform: `translate(-50%, 0) rotate(${-rotation}deg)` }}
-          className="no-print pointer-events-none absolute -top-5 left-1/2 flex items-center gap-0.5 whitespace-nowrap rounded bg-warn-bg px-1.5 py-0.5 text-[9px] font-bold text-warn-text"
-        >
-          <Lock size={9} aria-hidden /> Terkunci
+        <span className="no-print pointer-events-none absolute -top-5 left-1/2 -translate-x-1/2">
+          <span
+            data-upright
+            style={{ transform: `rotate(${counterRot}deg)` }}
+            className="inline-flex items-center gap-0.5 whitespace-nowrap rounded bg-warn-bg px-1.5 py-0.5 text-[9px] font-bold text-warn-text"
+          >
+            <Lock size={9} strokeWidth={2} aria-hidden /> Terkunci
+          </span>
         </span>
       )}
 
       {liveMode && chair.seatedUpdatedAt && individuallySelected && chair.seatedState !== 'untracked' && (
-        <span
-          style={{ transform: `translate(-50%, 0) rotate(${-rotation}deg)` }}
-          className="no-print pointer-events-none absolute -bottom-5 left-1/2 whitespace-nowrap rounded bg-ink/85 px-1.5 py-0.5 text-[9px] font-bold tabular-nums text-canvas"
-        >
-          {chair.seatedState === 'duduk' ? 'Duduk' : 'Pergi'} · {formatTime(chair.seatedUpdatedAt)}
+        <span className="no-print pointer-events-none absolute -bottom-5 left-1/2 -translate-x-1/2">
+          <span
+            data-upright
+            style={{ transform: `rotate(${counterRot}deg)` }}
+            className="inline-block whitespace-nowrap rounded bg-ink px-1.5 py-0.5 text-[9px] font-bold tabular-nums text-canvas"
+          >
+            {chair.seatedState === 'duduk' ? 'Duduk' : 'Pergi'} · {formatTime(chair.seatedUpdatedAt)}
+          </span>
         </span>
       )}
 
@@ -730,9 +711,9 @@ function FloorChairNode({
             <div
               onPointerDown={(e) => onRotateStart(chair.id, e)}
               title="Tarik untuk memutar sudut bebas"
-              className="no-print absolute -top-8 left-1/2 flex h-7 w-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border-2 border-primary-solid bg-surface text-primary-text shadow-soft active:cursor-grabbing [touch-action:none]"
+              className="no-print absolute -top-8 left-1/2 flex h-7 w-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border-2 border-primary-solid bg-surface text-primary-text active:cursor-grabbing [touch-action:none]"
             >
-              <RotateCw size={12} aria-hidden />
+              <RotateCw size={12} strokeWidth={2} aria-hidden />
             </div>
           )}
           {isSofa && (
@@ -742,21 +723,21 @@ function FloorChairNode({
                 title="Lebarkan kursi panjang ke kiri"
                 className="no-print absolute -left-3 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-ew-resize items-center justify-center [touch-action:none]"
               >
-                <span className="h-3.5 w-2 rounded-sm border-2 border-primary-solid bg-surface shadow-soft" />
+                <span className="h-3.5 w-2 rounded-sm border-2 border-primary-solid bg-surface" />
               </div>
               <div
                 onPointerDown={(e) => onResizeStart(chair.id, 'e', e)}
                 title="Lebarkan kursi panjang ke kanan"
                 className="no-print absolute -right-3 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-ew-resize items-center justify-center [touch-action:none]"
               >
-                <span className="h-3.5 w-2 rounded-sm border-2 border-primary-solid bg-surface shadow-soft" />
+                <span className="h-3.5 w-2 rounded-sm border-2 border-primary-solid bg-surface" />
               </div>
               <div
                 onPointerDown={(e) => onResizeStart(chair.id, 'se', e)}
                 title="Tarik ukuran kursi panjang"
                 className="no-print absolute -bottom-2.5 -right-2.5 flex h-6 w-6 cursor-nwse-resize items-center justify-center [touch-action:none]"
               >
-                <span className="h-3 w-3 rounded-sm border-2 border-primary-solid bg-surface shadow-soft" />
+                <span className="h-3 w-3 rounded-sm border-2 border-primary-solid bg-surface" />
               </div>
             </>
           )}

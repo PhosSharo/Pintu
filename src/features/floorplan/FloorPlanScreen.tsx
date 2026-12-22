@@ -9,6 +9,7 @@ import {
   Minimize2,
   PencilRuler,
   Radio,
+  Scan,
   Search,
   Users,
   X,
@@ -50,6 +51,7 @@ import {
   deleteTable,
   moveOrSwapGuestChair,
   moveSingleGuestSeat,
+  nextDuplicateTableName,
   renameFloorRoom,
   restoreCanvasSnapshot,
   saveTable,
@@ -129,15 +131,34 @@ interface LiveGeom {
   rotation: number
 }
 
-/** Lebar popover kontekstual: cukup untuk dua kolom tombol, tidak menutupi peta. */
-const POP_W = 344
-const POP_GAP = 12
-
+/** Lebar maksimum popover kontekstual (tidak lagi dipakai sebagai sidebar kanan). */
 const MIN_ZOOM = 0.35
 const MAX_ZOOM = 2.0
 const MAX_HISTORY = 25
 const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(z * 100) / 100))
 const snap8 = (v: number) => Math.round(v / 8) * 8
+
+function dropTargetKey(target: DraggingGuestState['target']): string {
+  if (!target) return ''
+  if ('chairId' in target && target.chairId) return `${target.kind}:c:${target.chairId}:${target.label}`
+  if ('tableId' in target && target.tableId) return `${target.kind}:t:${target.tableId}:${target.label}`
+  return `${target.kind}:${target.label}`
+}
+
+function applyUprightRotationDom(nodeEl: HTMLElement, deg: number): void {
+  const counter = -deg
+  nodeEl.querySelectorAll<HTMLElement>('[data-upright]').forEach((el) => {
+    el.style.transform = `rotate(${counter}deg)`
+  })
+  nodeEl.querySelectorAll<SVGElement>('[data-upright-svg]').forEach((el) => {
+    const raw = el.getAttribute('data-upright-svg')
+    if (!raw) return
+    const [cx, cy] = raw.split(',')
+    if (cx && cy) {
+      el.setAttribute('transform', counter !== 0 ? `rotate(${counter} ${cx} ${cy})` : '')
+    }
+  })
+}
 
 function localTodayYmd(): string {
   const d = new Date()
@@ -296,12 +317,11 @@ export default function FloorPlanScreen({
   const [canvasLocked, setCanvasLocked] = useState(false)
   const [pointerTool, setPointerTool] = useState<'select' | 'pan'>('select')
   const [selectedKeys, setSelectedKeys] = useState<Set<SelectionKey>>(() => new Set())
-  const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
 
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
-  /** Panel Tamu (Pantau Acara) kini menempel non-blokir di sudut kiri atas. */
-  const [guestPanelOpen, setGuestPanelOpen] = useState(true)
+  /** Panel Tamu (Pantau Acara) default TERTUTUP agar kanvas lega; dibuka saat perlu. */
+  const [guestPanelOpen, setGuestPanelOpen] = useState(false)
   const [seatLegendOpen, setSeatLegendOpen] = useState(false)
   /** Putar Bebas: memunculkan gagang rotasi sudut bebas pada objek terpilih. */
   const [freeRotateEnabled, setFreeRotateEnabled] = useState(false)
@@ -318,7 +338,6 @@ export default function FloorPlanScreen({
   const [hoveredPartyGuestId, setHoveredPartyGuestId] = useState<string | null>(null)
   const [attachHoverTableId, setAttachHoverTableId] = useState<string | null>(null)
   const [canvasFeedback, setCanvasFeedback] = useState<string | null>(null)
-  const [guides, setGuides] = useState<SnapGuide[]>([])
 
   const flashCanvasFeedback = useCallback((msg: string) => {
     setCanvasFeedback(msg)
@@ -401,6 +420,18 @@ export default function FloorPlanScreen({
   }, [flashCanvasFeedback])
 
   const canvasRef = useRef<HTMLDivElement>(null)
+  const cameraRef = useRef<HTMLDivElement>(null)
+  const zoomReadoutRef = useRef<HTMLButtonElement>(null)
+  const marqueeRef = useRef<HTMLDivElement>(null)
+  const guideXRef = useRef<SVGLineElement>(null)
+  const guideYRef = useRef<SVGLineElement>(null)
+  const ghostRef = useRef<HTMLDivElement>(null)
+  const cameraLiveRef = useRef({ x: pan.x, y: pan.y, zoom, active: false })
+  const wheelCommitTimerRef = useRef<number | null>(null)
+  const wheelRafRef = useRef<number>(0)
+  const pendingWheelRef = useRef<{ x: number; y: number; zoom: number } | null>(null)
+  const pinchRafRef = useRef<number>(0)
+  const pendingPinchRef = useRef<{ x: number; y: number; zoom: number } | null>(null)
   const didInitialFit = useRef(false)
   const suppressClickRef = useRef(false)
   const [cameraAnim, setCameraAnim] = useState(false)
@@ -408,6 +439,81 @@ export default function FloorPlanScreen({
   const [focusFilter, setFocusFilter] = useState<'none' | 'empty' | 'arrived' | 'pergi'>('none')
   /** Penutup gestur Atur Denah: menahan gema Realtime sampai pointer terangkat. */
   const endGestureRef = useRef<(() => void) | null>(null)
+
+  // Sinkronkan ref kamera dengan state React saat sedang diam (tidak sedang pan/pinch).
+  if (!cameraLiveRef.current.active) {
+    cameraLiveRef.current.x = pan.x
+    cameraLiveRef.current.y = pan.y
+    cameraLiveRef.current.zoom = zoom
+  }
+
+  const applyCameraDom = useCallback((x: number, y: number, z: number) => {
+    cameraLiveRef.current.x = x
+    cameraLiveRef.current.y = y
+    cameraLiveRef.current.zoom = z
+    const camEl = cameraRef.current
+    if (camEl) {
+      camEl.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${z})`
+    }
+    if (zoomReadoutRef.current) {
+      zoomReadoutRef.current.textContent = `${Math.round(z * 100)}%`
+    }
+  }, [])
+
+  const setCameraInteracting = useCallback((interacting: boolean) => {
+    cameraLiveRef.current.active = interacting
+    const camEl = cameraRef.current
+    if (camEl) {
+      camEl.style.willChange = interacting ? 'transform' : ''
+    }
+  }, [])
+
+  const setGuideLinesDom = useCallback((nextGuides: SnapGuide[], currentZoom: number) => {
+    const xLine = guideXRef.current
+    const yLine = guideYRef.current
+    const gx = nextGuides.find((g) => g.axis === 'x')
+    const gy = nextGuides.find((g) => g.axis === 'y')
+    const sw = String(1.5 / currentZoom)
+    const dash = `${5 / currentZoom} ${4 / currentZoom}`
+    if (xLine) {
+      if (gx) {
+        xLine.setAttribute('x1', String(gx.pos))
+        xLine.setAttribute('y1', String(gx.from))
+        xLine.setAttribute('x2', String(gx.pos))
+        xLine.setAttribute('y2', String(gx.to))
+        xLine.setAttribute('stroke-width', sw)
+        xLine.setAttribute('stroke-dasharray', dash)
+        xLine.style.display = ''
+      } else {
+        xLine.style.display = 'none'
+      }
+    }
+    if (yLine) {
+      if (gy) {
+        yLine.setAttribute('x1', String(gy.from))
+        yLine.setAttribute('y1', String(gy.pos))
+        yLine.setAttribute('x2', String(gy.to))
+        yLine.setAttribute('y2', String(gy.pos))
+        yLine.setAttribute('stroke-width', sw)
+        yLine.setAttribute('stroke-dasharray', dash)
+        yLine.style.display = ''
+      } else {
+        yLine.style.display = 'none'
+      }
+    }
+  }, [])
+
+  const hideMarqueeDom = useCallback(() => {
+    if (marqueeRef.current) marqueeRef.current.style.display = 'none'
+  }, [])
+
+  const queryNodeElement = useCallback((key: SelectionKey): HTMLElement | null => {
+    const cam = cameraRef.current
+    if (!cam) return null
+    const [kind, id] = key.split(':')
+    const attr = kind === 'table' ? 'data-table-id' : kind === 'chair' ? 'data-chair-id' : 'data-block-id'
+    return cam.querySelector<HTMLElement>(`[${attr}="${CSS.escape(id)}"]`)
+  }, [])
 
   const interactionRef = useRef<
     | {
@@ -419,6 +525,8 @@ export default function FloorPlanScreen({
         leadOrig: LiveGeom
         items: Map<SelectionKey, LiveGeom>
         latest: Map<SelectionKey, LiveGeom>
+        domNodes: Map<SelectionKey, HTMLElement>
+        outlineEls: HTMLElement[]
         others: BoxRect[]
         moved: boolean
         /** true bila pointerdown ini menambah/menghapus dari pilihan (Shift). */
@@ -433,6 +541,7 @@ export default function FloorPlanScreen({
         startPointerAngle: number
         origGeom: LiveGeom
         childChairs: { id: string; orig: LiveGeom }[]
+        domNodes: Map<SelectionKey, HTMLElement>
         latest: Map<SelectionKey, LiveGeom>
         moved: boolean
         /** true = gagang Putar Bebas: putar 0°–360° mulus, bukan kelipatan 90°. */
@@ -473,12 +582,14 @@ export default function FloorPlanScreen({
 
   const moveRafRef = useRef<number>(0)
   const pendingMoveRef = useRef<{ pointerId: number; clientX: number; clientY: number; shiftKey: boolean } | null>(null)
-  const guidesCountRef = useRef(0)
   const attachHoverRef = useRef<string | null>(null)
 
   useEffect(() => {
     return () => {
       if (moveRafRef.current) cancelAnimationFrame(moveRafRef.current)
+      if (wheelRafRef.current) cancelAnimationFrame(wheelRafRef.current)
+      if (pinchRafRef.current) cancelAnimationFrame(pinchRafRef.current)
+      if (wheelCommitTimerRef.current) window.clearTimeout(wheelCommitTimerRef.current)
     }
   }, [])
 
@@ -635,14 +746,14 @@ export default function FloorPlanScreen({
       setUserModeOverride(isBlockTarget ? 'atur' : 'pantau')
       setSelectedKeys(new Set<SelectionKey>([keyToSelect]))
       if (targetX !== null && targetY !== null) {
-        focusWorldPoint(targetX, targetY, Math.max(zoom, 1.05), { rightReserve: POP_W + POP_GAP * 2 })
+        focusWorldPoint(targetX, targetY, Math.max(cameraLiveRef.current.zoom, 1.05))
       }
     } else if (seatFocusRequest.guestId) {
       setUserModeOverride('pantau')
       setGuestPanelOpen(true)
     }
     onSeatFocusHandled?.()
-  }, [seatFocusRequest, allBlocks, allChairs, allTables, activeRoomId, zoom, onSeatFocusHandled])
+  }, [seatFocusRequest, allBlocks, allChairs, allTables, activeRoomId, onSeatFocusHandled])
 
   const boardMode = pantauMode ? 'kehadiran' : 'rencana'
 
@@ -898,30 +1009,31 @@ export default function FloorPlanScreen({
     return { minX: rx, minY: ry, maxX: rx + rw, maxY: ry + rh, width: rw, height: rh }
   }, [isEmptyDenah, tables, chairs, blocks])
 
-  const hasRightPanel = selectedKeys.size > 0
-
   const fitToScreen = useCallback(() => {
     const el = canvasRef.current
     if (!el) return
-    const leftOffset = 0
-    // Sisakan jalur bebas untuk dok kiri-atas dan inspektur kanan-atas.
-    const rightOffset = hasRightPanel ? POP_W + POP_GAP * 2 : 0
-    const vw = el.clientWidth - leftOffset - rightOffset
+    if (wheelCommitTimerRef.current) {
+      window.clearTimeout(wheelCommitTimerRef.current)
+      wheelCommitTimerRef.current = null
+    }
+    setCameraInteracting(false)
+    const vw = el.clientWidth
     const vh = el.clientHeight
-    const topReserve = 96
-    const bottomReserve = 80
+    const topReserve = 76
+    const bottomReserve = 84
     const availW = Math.max(320, vw - 64)
     const availH = Math.max(240, vh - topReserve - bottomReserve)
     const nextZoom = clampZoom(Math.min(1.1, availW / roomBounds.width, availH / roomBounds.height))
-    const nextPanX = Math.round(leftOffset + (vw - roomBounds.width * nextZoom) / 2 - roomBounds.minX * nextZoom)
+    const nextPanX = Math.round((vw - roomBounds.width * nextZoom) / 2 - roomBounds.minX * nextZoom)
     const nextPanY = Math.round(
       topReserve + (vh - topReserve - bottomReserve - roomBounds.height * nextZoom) / 2 - roomBounds.minY * nextZoom,
     )
     setCameraAnim(true)
     window.setTimeout(() => setCameraAnim(false), 280)
+    cameraLiveRef.current = { x: nextPanX, y: nextPanY, zoom: nextZoom, active: false }
     setZoom(nextZoom)
     setPan({ x: nextPanX, y: nextPanY })
-  }, [roomBounds, hasRightPanel])
+  }, [roomBounds, setCameraInteracting])
 
   useEffect(() => {
     if (didInitialFit.current) return
@@ -931,15 +1043,35 @@ export default function FloorPlanScreen({
     }
   }, [isEmptyDenah, fitToScreen])
 
-  // Pintasan papan ketik
+  // Pintasan papan ketik: dipasang sekali via ref agar tidak membongkar-pasang listener tiap render.
+  const keyStateRef = useRef<{
+    pantauMode: boolean
+    canEditLayout: boolean
+    selectedCount: number
+    selectionLocked: boolean
+    canvasLocked: boolean
+    movingGuest: MoveGuestScope | null
+    searchOpen: boolean
+    focusFilter: 'none' | 'empty' | 'arrived' | 'pergi'
+    handleRedo: () => Promise<void>
+    handleUndo: () => Promise<void>
+    handleToggleLockSelected: () => Promise<void>
+    handleFlipSelected: (axis: 'horizontal' | 'vertical') => Promise<void>
+    handleToggleOrientation90: () => Promise<void>
+    handleDeleteSelected: () => Promise<void>
+    fitToScreen: () => void
+  } | null>(null)
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const ks = keyStateRef.current
+      if (!ks) return
       const target = e.target as HTMLElement | null
       const tag = target?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return
 
       // Spasi = tahan untuk menggeser peta (seperti Figma). Lepas di keyup.
-      if (e.code === 'Space' && !e.repeat && !pantauMode && canEditLayout) {
+      if (e.code === 'Space' && !e.repeat && !ks.pantauMode && ks.canEditLayout) {
         e.preventDefault()
         setSpaceDown(true)
         return
@@ -954,55 +1086,54 @@ export default function FloorPlanScreen({
 
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault()
-        if (!canEditLayout || pantauMode) return
-        if (e.shiftKey) void handleRedo()
-        else void handleUndo()
+        if (!ks.canEditLayout || ks.pantauMode) return
+        if (e.shiftKey) void ks.handleRedo()
+        else void ks.handleUndo()
         return
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) {
         e.preventDefault()
-        if (canEditLayout && !pantauMode) void handleRedo()
+        if (ks.canEditLayout && !ks.pantauMode) void ks.handleRedo()
         return
       }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'l' || e.key === 'L')) {
         e.preventDefault()
-        if (!pantauMode && selectedKeys.size > 0) void handleToggleLockSelected()
+        if (!ks.pantauMode && ks.selectedCount > 0) void ks.handleToggleLockSelected()
         return
       }
-      if (!e.ctrlKey && !e.metaKey && !pantauMode) {
+      if (!e.ctrlKey && !e.metaKey && !ks.pantauMode) {
         if (e.shiftKey && (e.key === 'h' || e.key === 'H')) {
-          if (selectedKeys.size > 0) {
+          if (ks.selectedCount > 0) {
             e.preventDefault()
-            void handleFlipSelected('horizontal')
+            void ks.handleFlipSelected('horizontal')
           }
           return
         }
         if (e.shiftKey && (e.key === 'v' || e.key === 'V')) {
-          if (selectedKeys.size > 0) {
+          if (ks.selectedCount > 0) {
             e.preventDefault()
-            void handleFlipSelected('vertical')
+            void ks.handleFlipSelected('vertical')
           }
           return
         }
-        if ((e.key === 'r' || e.key === 'R') && selectedKeys.size > 0 && !selectionLocked) {
+        if ((e.key === 'r' || e.key === 'R') && ks.selectedCount > 0 && !ks.selectionLocked) {
           e.preventDefault()
-          void handleToggleOrientation90()
+          void ks.handleToggleOrientation90()
           return
         }
         if (!e.shiftKey && (e.key === 'v' || e.key === 'V')) setPointerTool('select')
         else if (!e.shiftKey && (e.key === 'h' || e.key === 'H')) setPointerTool('pan')
       }
       if (e.key === 'Escape') {
-        // Esc bertingkat: batalkan mode pindah, tutup pencarian, lalu bersihkan pilihan.
-        if (movingGuest) setMovingGuest(null)
-        else if (searchOpen) setSearchOpen(false)
-        else if (focusFilter !== 'none') setFocusFilter('none')
+        if (ks.movingGuest) setMovingGuest(null)
+        else if (ks.searchOpen) setSearchOpen(false)
+        else if (ks.focusFilter !== 'none') setFocusFilter('none')
         else setSelectedKeys(new Set())
-      } else if (e.key === '0' && !canvasLocked) {
-        fitToScreen()
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedKeys.size > 0 && !pantauMode && canEditLayout) {
+      } else if (e.key === '0' && !ks.canvasLocked) {
+        ks.fitToScreen()
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && ks.selectedCount > 0 && !ks.pantauMode && ks.canEditLayout) {
         e.preventDefault()
-        void handleDeleteSelected()
+        void ks.handleDeleteSelected()
       }
     }
     const onKeyUp = (e: KeyboardEvent) => {
@@ -1014,7 +1145,7 @@ export default function FloorPlanScreen({
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('keyup', onKeyUp)
     }
-  })
+  }, [])
 
   const { matchingTableIds, matchingChairIds } = useMemo(() => {
     const q = searchQuery.trim()
@@ -1137,43 +1268,74 @@ export default function FloorPlanScreen({
     if (hit.roomId && hit.roomId !== activeRoomId) setSelectedRoomId(hit.roomId)
     if (hit.select) setSelectedKeys(new Set<SelectionKey>([hit.select]))
     setSearchOpen(false)
-    // Tunggu satu frame agar ruangan baru terpasang sebelum kamera bergerak.
     window.setTimeout(() => {
-      focusWorldPoint(hit.world.x, hit.world.y, Math.max(zoom, 1.4), { rightReserve: POP_W + POP_GAP * 2 })
+      focusWorldPoint(hit.world.x, hit.world.y, Math.max(cameraLiveRef.current.zoom, 1.4))
     }, 40)
   }
 
   const clientToWorld = (clientX: number, clientY: number) => {
     const rect = canvasRef.current?.getBoundingClientRect()
+    const cam = cameraLiveRef.current
     return {
-      x: (clientX - (rect?.left ?? 0) - pan.x) / zoom,
-      y: (clientY - (rect?.top ?? 0) - pan.y) / zoom,
+      x: (clientX - (rect?.left ?? 0) - cam.x) / cam.zoom,
+      y: (clientY - (rect?.top ?? 0) - cam.y) / cam.zoom,
     }
   }
 
-  const zoomAroundPoint = (nextZoomRaw: number, clientX: number, clientY: number) => {
+  const commitWheelCamera = () => {
+    if (wheelCommitTimerRef.current) window.clearTimeout(wheelCommitTimerRef.current)
+    wheelCommitTimerRef.current = window.setTimeout(() => {
+      wheelCommitTimerRef.current = null
+      setCameraInteracting(false)
+      setZoom(cameraLiveRef.current.zoom)
+      setPan({ x: cameraLiveRef.current.x, y: cameraLiveRef.current.y })
+    }, 140)
+  }
+
+  const zoomAroundPoint = (nextZoomRaw: number, clientX: number, clientY: number, commitImmediately = true) => {
     const el = canvasRef.current
     if (!el) return
     const rect = el.getBoundingClientRect()
     const px = clientX - rect.left
     const py = clientY - rect.top
-    setZoom((prevZoom) => {
-      const nextZoom = clampZoom(nextZoomRaw)
-      const worldX = (px - pan.x) / prevZoom
-      const worldY = (py - pan.y) / prevZoom
-      setPan({
-        x: Math.round(px - worldX * nextZoom),
-        y: Math.round(py - worldY * nextZoom),
-      })
-      return nextZoom
-    })
+    const cam = cameraLiveRef.current
+    const nextZoom = clampZoom(nextZoomRaw)
+    const worldX = (px - cam.x) / cam.zoom
+    const worldY = (py - cam.y) / cam.zoom
+    const nextX = Math.round(px - worldX * nextZoom)
+    const nextY = Math.round(py - worldY * nextZoom)
+    if (commitImmediately) {
+      if (wheelCommitTimerRef.current) {
+        window.clearTimeout(wheelCommitTimerRef.current)
+        wheelCommitTimerRef.current = null
+      }
+      setCameraInteracting(false)
+      cameraLiveRef.current = { x: nextX, y: nextY, zoom: nextZoom, active: false }
+      setZoom(nextZoom)
+      setPan({ x: nextX, y: nextY })
+    } else {
+      setCameraInteracting(true)
+      pendingWheelRef.current = { x: nextX, y: nextY, zoom: nextZoom }
+      cameraLiveRef.current.x = nextX
+      cameraLiveRef.current.y = nextY
+      cameraLiveRef.current.zoom = nextZoom
+      if (!wheelRafRef.current) {
+        wheelRafRef.current = requestAnimationFrame(() => {
+          wheelRafRef.current = 0
+          const p = pendingWheelRef.current
+          pendingWheelRef.current = null
+          if (p) applyCameraDom(p.x, p.y, p.zoom)
+        })
+      }
+      commitWheelCamera()
+    }
   }
 
   const stepZoom = (delta: number) => {
     const el = canvasRef.current
     if (!el) return
     const rect = el.getBoundingClientRect()
-    zoomAroundPoint(zoom + delta, rect.left + rect.width / 2, rect.top + rect.height / 2)
+    zoomAroundPoint(cameraLiveRef.current.zoom + delta, rect.left + rect.width / 2, rect.top + rect.height / 2, true)
   }
 
   /** Animasi kamera (Fit ke layar, fokus tamu) memakai transisi transform singkat. */
@@ -1189,22 +1351,24 @@ export default function FloorPlanScreen({
 
   /** Pusatkan kanvas ke satu titik dunia pada zoom tertentu, dengan animasi tenang. */
   const focusWorldPoint = useCallback(
-    (wx: number, wy: number, nextZoom?: number, options?: { rightReserve?: number }) => {
+    (wx: number, wy: number, nextZoom?: number) => {
       const el = canvasRef.current
       if (!el) return
-      const z = clampZoom(nextZoom ?? Math.max(zoom, 1.1))
-      const rightReserve = options?.rightReserve ?? 0
-      const availW = Math.max(240, el.clientWidth - rightReserve)
+      if (wheelCommitTimerRef.current) {
+        window.clearTimeout(wheelCommitTimerRef.current)
+        wheelCommitTimerRef.current = null
+      }
+      setCameraInteracting(false)
+      const z = clampZoom(nextZoom ?? Math.max(cameraLiveRef.current.zoom, 1.1))
+      const nx = Math.round(el.clientWidth / 2 - wx * z)
+      const ny = Math.round(el.clientHeight / 2 - wy * z)
       animateCamera(() => {
+        cameraLiveRef.current = { x: nx, y: ny, zoom: z, active: false }
         setZoom(z)
-        setPan({
-          x: Math.round(availW / 2 - wx * z),
-          y: Math.round(el.clientHeight / 2 - wy * z),
-        })
+        setPan({ x: nx, y: ny })
       })
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [zoom],
+    [setCameraInteracting],
   )
 
   const wheelFnRef = useRef<(e: WheelEvent) => void>(() => {})
@@ -1212,16 +1376,26 @@ export default function FloorPlanScreen({
     const target = e.target as Element | null
     if (target?.closest('aside, [data-floor-overlay]')) return
     e.preventDefault()
-    // Shift+roda = geser horizontal, seperti aplikasi desain lain.
     if (e.shiftKey) {
-      setPan((p) => ({ x: p.x - (e.deltaY || e.deltaX), y: p.y }))
+      const cam = cameraLiveRef.current
+      const nx = Math.round(cam.x - (e.deltaY || e.deltaX))
+      const ny = cam.y
+      setCameraInteracting(true)
+      pendingWheelRef.current = { x: nx, y: ny, zoom: cam.zoom }
+      cameraLiveRef.current.x = nx
+      if (!wheelRafRef.current) {
+        wheelRafRef.current = requestAnimationFrame(() => {
+          wheelRafRef.current = 0
+          const p = pendingWheelRef.current
+          pendingWheelRef.current = null
+          if (p) applyCameraDom(p.x, p.y, p.zoom)
+        })
+      }
+      commitWheelCamera()
       return
     }
-    // Ctrl/Cmd (pinch trackpad) dan roda biasa sama-sama memperbesar di titik kursor.
-    // Denah adalah peta, bukan dokumen: roda memperbesar lebih sering dipakai
-    // daripada menggulir, dan staf memegang tablet tanpa tombol tengah.
     const step = e.ctrlKey || e.metaKey ? 1.09 : 1.06
-    zoomAroundPoint(zoom * (e.deltaY < 0 ? step : 1 / step), e.clientX, e.clientY)
+    zoomAroundPoint(cameraLiveRef.current.zoom * (e.deltaY < 0 ? step : 1 / step), e.clientX, e.clientY, false)
   }
 
   useEffect(() => {
@@ -1379,6 +1553,22 @@ export default function FloorPlanScreen({
     const leadOrig = items.get(leadKey)
     if (!leadOrig) return
 
+    const domNodes = new Map<SelectionKey, HTMLElement>()
+    for (const k of items.keys()) {
+      const el = queryNodeElement(k)
+      if (el) domNodes.set(k, el)
+    }
+    const outlineEls: HTMLElement[] = []
+    if (cameraRef.current) {
+      for (const k of nextSelected) {
+        if (k.startsWith('table:')) {
+          const tid = k.slice(6)
+          const oEl = cameraRef.current.querySelector<HTMLElement>(`[data-unit-outline="${CSS.escape(tid)}"]`)
+          if (oEl) outlineEls.push(oEl)
+        }
+      }
+    }
+
     endGestureRef.current?.()
     endGestureRef.current = beginLayoutGesture()
     canvasRef.current?.setPointerCapture(e.pointerId)
@@ -1392,6 +1582,8 @@ export default function FloorPlanScreen({
       leadOrig,
       items,
       latest: new Map(items),
+      domNodes,
+      outlineEls,
       others: collectOtherRects(new Set(items.keys())),
       moved: false,
       additive: e.shiftKey,
@@ -1413,6 +1605,10 @@ export default function FloorPlanScreen({
     const pt = clientToWorld(e.clientX, e.clientY)
     const startAngle = (Math.atan2(pt.y - cy, pt.x - cx) * 180) / Math.PI
 
+    const domNodes = new Map<SelectionKey, HTMLElement>()
+    const mainEl = queryNodeElement(targetKey)
+    if (mainEl) domNodes.set(targetKey, mainEl)
+
     const childChairs: { id: string; orig: LiveGeom }[] = []
     if (targetKey.startsWith('table:')) {
       const tid = targetKey.slice(6)
@@ -1422,6 +1618,9 @@ export default function FloorPlanScreen({
             id: rc.chair.id,
             orig: { x: rc.x, y: rc.y, width: rc.w, height: rc.h, rotation: rc.rot },
           })
+          const ck: SelectionKey = `chair:${rc.chair.id}`
+          const cEl = queryNodeElement(ck)
+          if (cEl) domNodes.set(ck, cEl)
         }
       }
     }
@@ -1435,6 +1634,7 @@ export default function FloorPlanScreen({
       startPointerAngle: startAngle,
       origGeom: orig,
       childChairs,
+      domNodes,
       latest: new Map([[targetKey, orig]]),
       moved: false,
       free: freeRotateEnabled,
@@ -1494,14 +1694,34 @@ export default function FloorPlanScreen({
       if (touchPointsRef.current.size === 2) {
         endGestureRef.current?.()
         endGestureRef.current = null
+        // Bersihkan gestur tunggal sebelumnya jika sedang berjalan sebelum pinch 2 jari dimulai.
+        const prevSess = interactionRef.current
+        if (prevSess && (prevSess.kind === 'move' || prevSess.kind === 'rotate')) {
+          for (const [k, el] of prevSess.domNodes.entries()) {
+            el.style.willChange = ''
+            const o = prevSess.kind === 'move' ? prevSess.items.get(k) : k === prevSess.targetKey ? prevSess.origGeom : prevSess.childChairs.find((c) => `chair:${c.id}` === k)?.orig
+            if (o) {
+              el.style.transform = `translate3d(${o.x}px, ${o.y}px, 0) rotate(${o.rotation}deg)`
+              if (prevSess.kind === 'rotate') applyUprightRotationDom(el, o.rotation)
+            }
+          }
+          if (prevSess.kind === 'move') {
+            for (const oEl of prevSess.outlineEls) {
+              oEl.style.willChange = ''
+              oEl.style.transform = ''
+            }
+          }
+        }
         interactionRef.current = null
-        setMarquee(null)
-        setGuides([])
+        hideMarqueeDom()
+        setGuideLinesDom([], cameraLiveRef.current.zoom)
         const pts = [...touchPointsRef.current.values()]
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
         const midX = (pts[0].x + pts[1].x) / 2
         const midY = (pts[0].y + pts[1].y) / 2
-        pinchRef.current = { dist: Math.max(20, dist), midX, midY, zoom, panX: pan.x, panY: pan.y }
+        const cam = cameraLiveRef.current
+        setCameraInteracting(true)
+        pinchRef.current = { dist: Math.max(20, dist), midX, midY, zoom: cam.zoom, panX: cam.x, panY: cam.y }
         e.currentTarget.setPointerCapture(e.pointerId)
         return
       }
@@ -1512,10 +1732,14 @@ export default function FloorPlanScreen({
 
     e.currentTarget.setPointerCapture(e.pointerId)
 
-    // Di Atur Denah: bila kanvas dikunci, alat kursor = 'select', atau Shift
-    // ditekan -> tarik persegi multi-select. Di Pantau Acara tidak pernah.
+    // Di Atur Denah: bila kanvas dikunci, alat kursor = 'select' (dan tidak sedang tahan Spasi),
+    // atau Shift ditekan -> tarik persegi multi-select. Di Pantau Acara tidak pernah.
     const shouldMarquee =
-      canEditLayout && !pantauMode && e.button === 0 && (canvasLocked || pointerTool === 'select' || e.shiftKey)
+      canEditLayout &&
+      !pantauMode &&
+      !spaceDown &&
+      e.button === 0 &&
+      (canvasLocked || pointerTool === 'select' || e.shiftKey)
 
     if (shouldMarquee) {
       const w = clientToWorld(e.clientX, e.clientY)
@@ -1526,7 +1750,6 @@ export default function FloorPlanScreen({
         startWorldY: w.y,
         additive: e.shiftKey,
       }
-      setMarquee({ x1: w.x, y1: w.y, x2: w.x, y2: w.y })
       return
     }
 
@@ -1540,8 +1763,8 @@ export default function FloorPlanScreen({
       pointerId: e.pointerId,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      origPanX: pan.x,
-      origPanY: pan.y,
+      origPanX: cameraLiveRef.current.x,
+      origPanY: cameraLiveRef.current.y,
       moved: false,
     }
   }
@@ -1549,28 +1772,46 @@ export default function FloorPlanScreen({
   const applyPointerMove = (e: { pointerId: number; clientX: number; clientY: number; shiftKey: boolean }) => {
     const sess = interactionRef.current
     if (!sess || e.pointerId !== sess.pointerId) return
+    const curZoom = cameraLiveRef.current.zoom
 
     if (sess.kind === 'pan') {
       const dx = e.clientX - sess.startClientX
       const dy = e.clientY - sess.startClientY
       if (!sess.moved && Math.hypot(dx, dy) < 4) return
-      sess.moved = true
-      setPan({ x: Math.round(sess.origPanX + dx), y: Math.round(sess.origPanY + dy) })
+      if (!sess.moved) {
+        sess.moved = true
+        setCameraInteracting(true)
+      }
+      applyCameraDom(Math.round(sess.origPanX + dx), Math.round(sess.origPanY + dy), curZoom)
       return
     }
 
     if (sess.kind === 'marquee') {
       const w = clientToWorld(e.clientX, e.clientY)
-      setMarquee({ x1: sess.startWorldX, y1: sess.startWorldY, x2: w.x, y2: w.y })
+      const mEl = marqueeRef.current
+      if (mEl) {
+        const minX = Math.min(sess.startWorldX, w.x)
+        const minY = Math.min(sess.startWorldY, w.y)
+        const bw = Math.abs(w.x - sess.startWorldX)
+        const bh = Math.abs(w.y - sess.startWorldY)
+        mEl.style.display = bw >= 2 || bh >= 2 ? 'block' : 'none'
+        mEl.style.transform = `translate3d(${minX}px, ${minY}px, 0)`
+        mEl.style.width = `${bw}px`
+        mEl.style.height = `${bh}px`
+      }
       return
     }
 
     if (sess.kind === 'move') {
       if (!sess.moved && Math.hypot(e.clientX - sess.startClientX, e.clientY - sess.startClientY) < 5) return
-      sess.moved = true
+      if (!sess.moved) {
+        sess.moved = true
+        for (const el of sess.domNodes.values()) el.style.willChange = 'transform'
+        for (const oEl of sess.outlineEls) oEl.style.willChange = 'transform'
+      }
 
-      const rawDx = (e.clientX - sess.startClientX) / zoom
-      const rawDy = (e.clientY - sess.startClientY) / zoom
+      const rawDx = (e.clientX - sess.startClientX) / curZoom
+      const rawDy = (e.clientY - sess.startClientY) / curZoom
       const snappedLead = computeSmartSnap(
         sess.leadOrig.x + rawDx,
         sess.leadOrig.y + rawDy,
@@ -1580,23 +1821,19 @@ export default function FloorPlanScreen({
       )
       const appliedDx = snappedLead.x - sess.leadOrig.x
       const appliedDy = snappedLead.y - sess.leadOrig.y
-      if (snappedLead.guides.length > 0 || guidesCountRef.current > 0) {
-        guidesCountRef.current = snappedLead.guides.length
-        setGuides(snappedLead.guides)
-      }
+      setGuideLinesDom(snappedLead.guides, curZoom)
 
-      const patchObj: Record<string, LiveGeom> = {}
       sess.latest.clear()
       for (const [k, orig] of sess.items.entries()) {
-        const next: LiveGeom = {
-          ...orig,
-          x: Math.round((orig.x + appliedDx) * 10) / 10,
-          y: Math.round((orig.y + appliedDy) * 10) / 10,
-        }
-        sess.latest.set(k, next)
-        patchObj[k] = next
+        const nx = Math.round((orig.x + appliedDx) * 10) / 10
+        const ny = Math.round((orig.y + appliedDy) * 10) / 10
+        sess.latest.set(k, { ...orig, x: nx, y: ny })
+        const el = sess.domNodes.get(k)
+        if (el) el.style.transform = `translate3d(${nx}px, ${ny}px, 0) rotate(${orig.rotation}deg)`
       }
-      setLiveOverrides((prev) => ({ ...prev, ...patchObj }))
+      for (const oEl of sess.outlineEls) {
+        oEl.style.transform = `translate3d(${appliedDx}px, ${appliedDy}px, 0)`
+      }
 
       // Deteksi bila menyeret kursi mandiri ke atas sebuah meja di Atur Denah -> tawarkan tempel otomatis!
       let hoverAttachTid: string | null = null
@@ -1623,20 +1860,24 @@ export default function FloorPlanScreen({
     }
 
     if (sess.kind === 'rotate') {
-      sess.moved = true
+      if (!sess.moved) {
+        sess.moved = true
+        for (const el of sess.domNodes.values()) el.style.willChange = 'transform'
+      }
       const pt = clientToWorld(e.clientX, e.clientY)
       const curAngle = (Math.atan2(pt.y - sess.centerY, pt.x - sess.centerX) * 180) / Math.PI
       const rawTarget = sess.origGeom.rotation + (curAngle - sess.startPointerAngle)
-      // Putar Bebas: sudut mengikuti jari/kursor apa adanya (0°–360°), hanya
-      // Shift yang memaksa kelipatan 90°. Selain mode ini, tetap menempel ke 90°.
       const snappedDeg = snapAngleWith90(rawTarget, e.shiftKey || !sess.free)
       const deltaDeg = snappedDeg - sess.origGeom.rotation
 
-      const patchObj: Record<string, LiveGeom> = {}
       sess.latest.clear()
       const nextMain: LiveGeom = { ...sess.origGeom, rotation: snappedDeg }
       sess.latest.set(sess.targetKey, nextMain)
-      patchObj[sess.targetKey] = nextMain
+      const mainEl = sess.domNodes.get(sess.targetKey)
+      if (mainEl) {
+        mainEl.style.transform = `translate3d(${nextMain.x}px, ${nextMain.y}px, 0) rotate(${nextMain.rotation}deg)`
+        applyUprightRotationDom(mainEl, nextMain.rotation)
+      }
 
       for (const child of sess.childChairs) {
         const rotChild = rotateChildChairWithTable(child.orig, sess.centerX, sess.centerY, deltaDeg)
@@ -1648,16 +1889,19 @@ export default function FloorPlanScreen({
         }
         const ck: SelectionKey = `chair:${child.id}`
         sess.latest.set(ck, cGeom)
-        patchObj[ck] = cGeom
+        const cEl = sess.domNodes.get(ck)
+        if (cEl) {
+          cEl.style.transform = `translate3d(${cGeom.x}px, ${cGeom.y}px, 0) rotate(${cGeom.rotation}deg)`
+          applyUprightRotationDom(cEl, cGeom.rotation)
+        }
       }
-      setLiveOverrides((prev) => ({ ...prev, ...patchObj }))
       return
     }
 
     if (sess.kind === 'resize') {
       sess.moved = true
-      const dx = (e.clientX - sess.startClientX) / zoom
-      const dy = (e.clientY - sess.startClientY) / zoom
+      const dx = (e.clientX - sess.startClientX) / curZoom
+      const dy = (e.clientY - sess.startClientY) / curZoom
       const minW = sess.targetKey.startsWith('chair:') ? 40 : 88
       const minH = sess.targetKey.startsWith('chair:') ? 26 : 48
 
@@ -1732,11 +1976,19 @@ export default function FloorPlanScreen({
         const rect = canvasRef.current.getBoundingClientRect()
         const worldX = (p.midX - rect.left - p.panX) / p.zoom
         const worldY = (p.midY - rect.top - p.panY) / p.zoom
-        setZoom(nextZoom)
-        setPan({
+        pendingPinchRef.current = {
           x: Math.round(midX - rect.left - worldX * nextZoom),
           y: Math.round(midY - rect.top - worldY * nextZoom),
-        })
+          zoom: nextZoom,
+        }
+        if (!pinchRafRef.current) {
+          pinchRafRef.current = requestAnimationFrame(() => {
+            pinchRafRef.current = 0
+            const pp = pendingPinchRef.current
+            pendingPinchRef.current = null
+            if (pp) applyCameraDom(pp.x, pp.y, pp.zoom)
+          })
+        }
         return
       }
     }
@@ -1796,7 +2048,21 @@ export default function FloorPlanScreen({
     }
     if (e.pointerType === 'touch') {
       touchPointsRef.current.delete(e.pointerId)
-      if (touchPointsRef.current.size < 2) pinchRef.current = null
+      if (touchPointsRef.current.size < 2 && pinchRef.current) {
+        if (pinchRafRef.current) {
+          cancelAnimationFrame(pinchRafRef.current)
+          pinchRafRef.current = 0
+        }
+        if (pendingPinchRef.current) {
+          const pp = pendingPinchRef.current
+          pendingPinchRef.current = null
+          applyCameraDom(pp.x, pp.y, pp.zoom)
+        }
+        pinchRef.current = null
+        setCameraInteracting(false)
+        setZoom(cameraLiveRef.current.zoom)
+        setPan({ x: cameraLiveRef.current.x, y: cameraLiveRef.current.y })
+      }
     }
 
     const sess = interactionRef.current
@@ -1810,10 +2076,7 @@ export default function FloorPlanScreen({
       applyPointerMove({ pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey })
     }
     interactionRef.current = null
-    if (guidesCountRef.current > 0) {
-      guidesCountRef.current = 0
-      setGuides([])
-    }
+    setGuideLinesDom([], cameraLiveRef.current.zoom)
 
     try {
       if (canvasRef.current?.hasPointerCapture(e.pointerId)) {
@@ -1825,24 +2088,31 @@ export default function FloorPlanScreen({
 
     if (sess.kind === 'pan') {
       releaseGesture?.()
-      if (!sess.moved) {
-        // Ketukan di Pantau Acara: pilih objek di bawah jari (inspektur terbuka).
-        // Ketukan di area kosong membersihkan pilihan.
+      if (sess.moved) {
+        setCameraInteracting(false)
+        setPan({ x: cameraLiveRef.current.x, y: cameraLiveRef.current.y })
+      } else {
         const tapped = pantauMode ? resolveTapTarget(e.clientX, e.clientY) : null
         setSelectedKeys(tapped ? new Set<SelectionKey>(tapped) : new Set())
       }
       return
     }
 
-    // Ketukan pada meja/kursi/blok: pemindahan dimulai di pointerdown, tetapi
-    // bila jari tidak bergeser, ini sebenarnya ketukan untuk memilih. Event
-    // `click` tidak dapat diandalkan karena kanvas memanggil setPointerCapture.
+    // Bersihkan will-change sementara untuk move/rotate.
+    if (sess.kind === 'move' || sess.kind === 'rotate') {
+      for (const el of sess.domNodes.values()) el.style.willChange = ''
+      if (sess.kind === 'move') {
+        for (const oEl of sess.outlineEls) {
+          oEl.style.willChange = ''
+          oEl.style.transform = ''
+        }
+      }
+    }
+
     if (sess.kind === 'move' && !sess.moved) {
       releaseGesture?.()
       const tapped = resolveTapTarget(e.clientX, e.clientY)
       if (tapped) {
-        // Ketukan memilih objek di bawah jari. Kursi milik meja dipetakan ke
-        // unit meja (sama seperti alur klik lama) agar inspektor per meja terbuka.
         if (!sess.additive) setSelectedKeys(new Set<SelectionKey>(tapped))
         return
       }
@@ -1850,12 +2120,12 @@ export default function FloorPlanScreen({
 
     if (sess.kind === 'marquee') {
       releaseGesture?.()
+      hideMarqueeDom()
       const w = clientToWorld(e.clientX, e.clientY)
       const minX = Math.min(sess.startWorldX, w.x)
       const maxX = Math.max(sess.startWorldX, w.x)
       const minY = Math.min(sess.startWorldY, w.y)
       const maxY = Math.max(sess.startWorldY, w.y)
-      setMarquee(null)
 
       if (maxX - minX < 6 && maxY - minY < 6) {
         if (!sess.additive) setSelectedKeys(new Set())
@@ -1885,7 +2155,6 @@ export default function FloorPlanScreen({
         suppressClickRef.current = false
       }, 60)
 
-      // Bila kursi mandiri dilepas tepat di atas sebuah meja -> otomatis pasang ke meja tersebut & auto-layout!
       if (attachTid) {
         const draggedLooseIds: string[] = []
         for (const k of sess.items.keys()) {
@@ -1905,6 +2174,10 @@ export default function FloorPlanScreen({
               setSelectedKeys(new Set<SelectionKey>([`table:${attachTid}`]))
               flashCanvasFeedback(`${draggedLooseIds.length} kursi dipasang ke ${tb?.name ?? 'meja'}`)
             } catch (err) {
+              for (const [k, orig] of sess.items.entries()) {
+                const el = sess.domNodes.get(k)
+                if (el) el.style.transform = `translate3d(${orig.x}px, ${orig.y}px, 0) rotate(${orig.rotation}deg)`
+              }
               flashCanvasFeedback(err instanceof Error ? err.message : 'Gagal memasang kursi ke meja')
             } finally {
               releaseGesture?.()
@@ -1949,9 +2222,10 @@ export default function FloorPlanScreen({
   const getViewportWorldCenter = () => {
     const el = canvasRef.current
     if (!el) return { x: 400, y: 280 }
+    const cam = cameraLiveRef.current
     return {
-      x: snapToGrid((el.clientWidth / 2 - pan.x) / zoom),
-      y: snapToGrid((el.clientHeight / 2 - pan.y) / zoom),
+      x: snapToGrid((el.clientWidth / 2 - cam.x) / cam.zoom),
+      y: snapToGrid((el.clientHeight / 2 - cam.y) / cam.zoom),
     }
   }
 
@@ -2300,7 +2574,7 @@ export default function FloorPlanScreen({
     await pushUndoSnapshot()
     const res = await bulkAddSeatingElements({
       includeTable: true,
-      tableName: `${t.name} (2)`,
+      tableName: nextDuplicateTableName(t.name, allTables),
       tableShape: t.shape,
       chairCount: t.capacity,
       roomId: activeRoomId,
@@ -2481,24 +2755,52 @@ export default function FloorPlanScreen({
     [resolveGuestDropTarget],
   )
 
+  const draggingGuestActive = Boolean(draggingGuest)
+  const draggingGuestRef = useRef(draggingGuest)
+  draggingGuestRef.current = draggingGuest
+
   useEffect(() => {
-    if (!draggingGuest) return
-    const activeGuest = draggingGuest.guest
-    const activeFromChair = draggingGuest.fromChairId
-    const activeFromSlot = draggingGuest.fromSlotIndex
+    if (!draggingGuestActive) return
+    const cur = draggingGuestRef.current
+    if (!cur) return
+    const activeGuest = cur.guest
+    const activeFromChair = cur.fromChairId
+    const activeFromSlot = cur.fromSlotIndex
+    let lastTargetKey = dropTargetKey(cur.target)
+    let rafId = 0
+    let latestPos = { x: cur.clientX, y: cur.clientY }
+
+    const applyGhostPos = () => {
+      rafId = 0
+      const gEl = ghostRef.current
+      if (gEl) {
+        gEl.style.transform = `translate3d(${latestPos.x + 14}px, ${latestPos.y - 22}px, 0)`
+      }
+      const nextTarget = resolveGuestDropTarget(latestPos.x, latestPos.y, activeGuest, activeFromChair)
+      const nextKey = dropTargetKey(nextTarget)
+      if (nextKey !== lastTargetKey) {
+        lastTargetKey = nextKey
+        setDraggingGuest({
+          guest: activeGuest,
+          fromChairId: activeFromChair,
+          fromSlotIndex: activeFromSlot,
+          clientX: latestPos.x,
+          clientY: latestPos.y,
+          target: nextTarget,
+        })
+      }
+    }
 
     const onMove = (ev: PointerEvent) => {
-      setDraggingGuest({
-        guest: activeGuest,
-        fromChairId: activeFromChair,
-        fromSlotIndex: activeFromSlot,
-        clientX: ev.clientX,
-        clientY: ev.clientY,
-        target: resolveGuestDropTarget(ev.clientX, ev.clientY, activeGuest, activeFromChair),
-      })
+      latestPos = { x: ev.clientX, y: ev.clientY }
+      if (!rafId) rafId = requestAnimationFrame(applyGhostPos)
     }
 
     const onUp = (ev: PointerEvent) => {
+      if (rafId) {
+        cancelAnimationFrame(rafId)
+        rafId = 0
+      }
       const target = resolveGuestDropTarget(ev.clientX, ev.clientY, activeGuest, activeFromChair)
       setDraggingGuest(null)
       if (!target || target.kind === 'blocked') {
@@ -2512,17 +2814,21 @@ export default function FloorPlanScreen({
       }
     }
 
-    const onCancel = () => setDraggingGuest(null)
+    const onCancel = () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      setDraggingGuest(null)
+    }
 
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', onCancel)
     return () => {
+      if (rafId) cancelAnimationFrame(rafId)
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onCancel)
     }
-  }, [draggingGuest, resolveGuestDropTarget, handleDropGuestOnTable, handleDropGuestOnChair, flashCanvasFeedback])
+  }, [draggingGuestActive, resolveGuestDropTarget, handleDropGuestOnTable, handleDropGuestOnChair, flashCanvasFeedback])
 
   /**
    * Ubah titik layar menjadi kunci pilihan objek teratas. Urutan mengikuti
@@ -2603,9 +2909,9 @@ export default function FloorPlanScreen({
       const ty = ch ? ch.y + ch.height / 2 : tb ? tb.y + tb.height / 2 : null
       if (ch) setSelectedKeys(new Set<SelectionKey>([`chair:${ch.id}`]))
       else if (tb) setSelectedKeys(new Set<SelectionKey>([`table:${tb.id}`]))
-      if (tx !== null && ty !== null) focusWorldPoint(tx, ty, Math.max(zoom, 1.05), { rightReserve: POP_W + POP_GAP * 2 })
+      if (tx !== null && ty !== null) focusWorldPoint(tx, ty, Math.max(cameraLiveRef.current.zoom, 1.05))
     },
-    [allChairs, allTables, activeRoomId, zoom, firstRoomId, focusWorldPoint],
+    [allChairs, allTables, activeRoomId, firstRoomId, focusWorldPoint],
   )
 
   /**
@@ -2801,6 +3107,56 @@ export default function FloorPlanScreen({
     setSelectedKeys(new Set<SelectionKey>([`chair:${id}`]))
   }, [])
 
+  // Pra-hitung slotVisuals kursi panjang dalam useMemo agar referensi array stabil untuk React.memo(FloorChairNode).
+  const slotVisualsByChairId = useMemo(() => {
+    const map = new Map<string, ChairSlotVisual[]>()
+    if (!pantauMode) return map
+    for (const chair of chairs) {
+      const isSofaChair = chair.kind === 'sofa' || (chair.seatCount ?? 1) >= 2
+      if (!isSofaChair) continue
+      const owner = chair.guestId ? guestById.get(chair.guestId) : undefined
+      const rawSlots = getChairSlots(chair, owner?.peopleInvited)
+      map.set(
+        chair.id,
+        rawSlots.map((sl, idx) => {
+          const sg = sl.guestId ? guestById.get(sl.guestId) : undefined
+          const vs: ChairVisualState = sg ? (slotStateMap.get(`${chair.id}:${idx}`) ?? 'assigned') : 'empty'
+          const sgMeta = sg ? sg.chairIds.filter((cid) => allChairsById.has(cid)) : []
+          return {
+            slotIndex: idx,
+            visualState: vs,
+            guest: sg,
+            groupSwatch:
+              showPartyRelations && sg && sgMeta.length > 1 && vs !== 'absent_red'
+                ? partyGroupColor(sg.id)
+                : null,
+            partySeatIndex: sgMeta.length > 1 ? sgMeta.indexOf(chair.id) + 1 : undefined,
+            partySeatTotal: sgMeta.length > 1 ? sgMeta.length : undefined,
+          }
+        }),
+      )
+    }
+    return map
+  }, [pantauMode, chairs, guestById, slotStateMap, showPartyRelations, allChairsById])
+
+  keyStateRef.current = {
+    pantauMode,
+    canEditLayout,
+    selectedCount: selectedKeys.size,
+    selectionLocked,
+    canvasLocked,
+    movingGuest,
+    searchOpen,
+    focusFilter,
+    handleRedo,
+    handleUndo,
+    handleToggleLockSelected,
+    handleFlipSelected,
+    handleToggleOrientation90,
+    handleDeleteSelected,
+    fitToScreen,
+  }
+
   const printScale = Math.min(1, 960 / Math.max(1, roomBounds.width), 620 / Math.max(1, roomBounds.height))
   const printVars = {
     '--print-tx': `${-roomBounds.minX * printScale}px`,
@@ -2947,27 +3303,14 @@ export default function FloorPlanScreen({
                   : 'border-line bg-surface text-ink hover:bg-subtle'
               }`}
             >
-              <Users size={15} aria-hidden />
+              <Users size={15} strokeWidth={1.9} aria-hidden />
               <span className="hidden sm:inline">Rombongan</span>
             </button>
           </div>
         )}
-
-        {isFullScreen && (
-          <button
-            type="button"
-            onClick={toggleFullScreen}
-            aria-pressed
-            aria-label="Keluar Layar Penuh"
-            title="Keluar Layar Penuh"
-            className="ml-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface/80 text-ink shadow-soft backdrop-blur-sm transition-colors hover:bg-surface active:scale-95"
-          >
-            <Minimize2 size={18} aria-hidden />
-          </button>
-        )}
       </div>
 
-      {/* KANVAS DENAH KONTRAS TINGGI */}
+      {/* KANVAS DENAH ARSITEKTURAL */}
       <div
         ref={canvasRef}
         onPointerDown={handleCanvasPointerDown}
@@ -2975,7 +3318,7 @@ export default function FloorPlanScreen({
         onPointerUp={handleCanvasPointerUp}
         onPointerCancel={handleCanvasPointerUp}
         style={{ ...printVars, backgroundColor: 'var(--floor-viewport-bg)' }}
-        className={`floor-viewport relative min-h-0 flex-1 select-none overflow-hidden rounded-2xl border border-ink/20 shadow-inner [overscroll-behavior:contain] [touch-action:none] ${
+        className={`floor-viewport relative min-h-0 flex-1 select-none overflow-hidden rounded-2xl border border-line [overscroll-behavior:contain] [touch-action:none] ${
           spaceDown || pantauMode || pointerTool === 'pan'
             ? 'cursor-grab active:cursor-grabbing'
             : canvasLocked
@@ -3090,45 +3433,35 @@ export default function FloorPlanScreen({
           </div>
         )}
 
-        {/* Panel Tamu (khusus Pantau Acara): melayang NON-BLOKIR di sudut kiri
-            atas, tepat di bawah dok. Kanvas tetap terlihat & dapat disentuh,
-            sehingga usher dapat membaca daftar sambil menempatkan tamu. */}
-        {pantauMode && guestPanelOpen && !isEmptyDenah && (
-          <div
-            onPointerDown={(e) => e.stopPropagation()}
-            onWheel={(e) => e.stopPropagation()}
-            style={{ height: 'min(28rem, calc(100% - 5.75rem))' }}
-            className="no-print absolute left-3 top-20 z-30 w-[19rem] overflow-hidden rounded-2xl border border-line bg-surface/96 shadow-soft backdrop-blur-sm"
-          >
-            <UnassignedGuestDrawer
-              open
-              embedded
-              allGuests={guests}
-              chairs={allChairs}
-              tables={allTables}
-              rooms={rooms}
-              activeRoomId={activeRoomId}
-              onSelectRoom={(rid) => {
-                setSelectedRoomId(rid)
-                setSelectedKeys(new Set())
-              }}
-              arrivedByGuest={stats.arrivedByGuest}
-              seatedTrackingEnabled={seatedTrackingEnabled}
-              onClose={() => setGuestPanelOpen(false)}
-              onStartGuestDrag={startGuestDrag}
-              onStartTapPlaceGuest={(g) => {
-                setMovingGuest((cur) => (cur?.guest.id === g.id ? null : { scope: 'bundle', guest: g }))
-              }}
-              activePlacingGuestId={movingGuest?.guest.id ?? null}
-              onFocusGuestSeat={(g) => {
-                focusGuestOnCanvas(g)
-                setGuestPanelOpen(false)
-              }}
-              onEnableSeatedTracking={async () => {
-                if (eventId) await setSeatedTracking({ eventId, tenantId: '' }, true)
-              }}
-            />
-          </div>
+        {/* Laci Tamu (khusus Pantau Acara): default TERTUTUP, melayang solid & mengikuti isi. */}
+        {pantauMode && !isEmptyDenah && (
+          <UnassignedGuestDrawer
+            open={guestPanelOpen}
+            allGuests={guests}
+            chairs={allChairs}
+            tables={allTables}
+            rooms={rooms}
+            activeRoomId={activeRoomId}
+            onSelectRoom={(rid) => {
+              setSelectedRoomId(rid)
+              setSelectedKeys(new Set())
+            }}
+            arrivedByGuest={stats.arrivedByGuest}
+            seatedTrackingEnabled={seatedTrackingEnabled}
+            onClose={() => setGuestPanelOpen(false)}
+            onStartGuestDrag={startGuestDrag}
+            onStartTapPlaceGuest={(g) => {
+              setMovingGuest((cur) => (cur?.guest.id === g.id ? null : { scope: 'bundle', guest: g }))
+            }}
+            activePlacingGuestId={movingGuest?.guest.id ?? null}
+            onFocusGuestSeat={(g) => {
+              focusGuestOnCanvas(g)
+              setGuestPanelOpen(false)
+            }}
+            onEnableSeatedTracking={async () => {
+              if (eventId) await setSeatedTracking({ eventId, tenantId: '' }, true)
+            }}
+          />
         )}
 
         {/* BATANG KIRI-ATAS: Lantai, Tamu (Pantau), dan Alat kanvas. */}
@@ -3201,39 +3534,37 @@ export default function FloorPlanScreen({
           canRedo={historyCounts.redo > 0}
         />
 
-        {/* Legenda warna kursi — bilah mengambang kiri bawah (di atas dok pembuat). */}
+        {/* Legenda warna kursi — pulau kiri bawah (solid, tanpa backdrop-blur). */}
         {!isEmptyDenah && (
           <div
             data-floor-overlay
             onPointerDown={(e) => e.stopPropagation()}
             onWheel={(e) => e.stopPropagation()}
-            className="no-print pointer-events-none absolute bottom-[4.25rem] left-3 z-30 flex max-w-[min(100vw-1.5rem,20rem)] flex-col items-start gap-1.5"
+            className="no-print pointer-events-none absolute bottom-[4.25rem] left-3 z-30 flex max-w-[min(100vw-1.5rem,18rem)] flex-col items-start gap-1.5 md:bottom-3"
           >
             {seatLegendOpen && (
-              <div className="pointer-events-auto animate-pop flex w-full flex-col gap-1 rounded-2xl border border-line bg-surface/95 p-2.5 text-[11px] font-semibold text-ink shadow-soft backdrop-blur-sm">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-3 w-3 shrink-0 rounded-sm border border-[#6A6158] bg-surface" /> Kosong
+              <div className="floor-island floor-pop-up pointer-events-auto flex w-full flex-col gap-1.5 rounded-2xl p-3 text-[11px] font-semibold text-ink">
+                <span className="inline-flex items-center gap-2">
+                  <span className="h-3.5 w-3.5 shrink-0 rounded border-[1.5px] border-[#B5AAA0] bg-surface" /> Kosong
                 </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-3 w-3 shrink-0 rounded-sm border border-[#6A6158] bg-[#DDD4C8]" /> Terisi, belum hadir
+                <span className="inline-flex items-center gap-2">
+                  <span className="h-3.5 w-3.5 shrink-0 rounded border-[1.5px] border-[#766D64] bg-[#E7DDD1]" /> Terisi, belum hadir
                 </span>
-                <span className="inline-flex items-center gap-1.5 font-bold text-warn-text">
-                  <span className="relative h-3 w-3 shrink-0 rounded-sm border-2 border-primary-text bg-primary-bg">
-                    <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-[#D97706]" />
-                  </span>
+                <span className="inline-flex items-center gap-2 font-bold text-warn-text">
+                  <span className="h-3.5 w-3.5 shrink-0 rounded border-2 border-warn-text bg-warn-bg" />
                   Hadir, belum duduk
                 </span>
-                <span className="inline-flex items-center gap-1.5 font-bold text-primary-text">
-                  <span className="h-3 w-3 shrink-0 rounded-sm bg-primary-text" /> Sudah duduk
+                <span className="inline-flex items-center gap-2 font-bold text-primary-text">
+                  <span className="h-3.5 w-3.5 shrink-0 rounded border border-primary-text bg-primary-solid" /> Sudah duduk
                 </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-3 w-3 shrink-0 rounded-sm border-2 border-dashed border-primary-text bg-surface" /> Sedang pergi
+                <span className="inline-flex items-center gap-2">
+                  <span className="h-3.5 w-3.5 shrink-0 rounded border-2 border-dashed border-primary-text bg-primary-bg" /> Sedang pergi
                 </span>
-                <span className="inline-flex items-center gap-1.5 font-bold text-absent-text">
-                  <span className="h-3 w-3 shrink-0 rounded-sm bg-absent-solid" /> Tidak hadir
+                <span className="inline-flex items-center gap-2 font-bold text-absent-text">
+                  <span className="h-3.5 w-3.5 shrink-0 rounded border border-absent-text bg-absent-solid" /> Tidak hadir
                 </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-3 w-3 shrink-0 rounded-sm border border-vip-text bg-vip-bg" /> VIP
+                <span className="inline-flex items-center gap-2">
+                  <span className="h-3.5 w-3.5 shrink-0 rounded border border-vip-text bg-vip-bg" /> VIP
                 </span>
               </div>
             )}
@@ -3243,17 +3574,17 @@ export default function FloorPlanScreen({
               aria-pressed={seatLegendOpen}
               onClick={() => setSeatLegendOpen((v) => !v)}
               title="Legenda warna kursi"
-              className={`pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-xl border border-line bg-surface/95 px-2.5 text-[11px] font-bold text-ink shadow-soft backdrop-blur-sm transition-colors ${
-                seatLegendOpen ? 'text-primary-text' : 'hover:bg-subtle'
+              className={`floor-island pointer-events-auto inline-flex h-10 items-center gap-1.5 rounded-2xl px-3 text-xs font-bold transition-[transform,background-color,color] duration-[120ms] ease-out active:scale-[0.97] ${
+                seatLegendOpen ? '!bg-primary-bg !text-primary-text' : 'text-ink hover:bg-subtle'
               }`}
             >
-              <Info size={14} className="text-primary-text" aria-hidden />
-              Legenda
+              <Info size={15} strokeWidth={1.9} className="text-primary-text" aria-hidden />
+              <span>Legenda</span>
             </button>
           </div>
         )}
 
-        {/* KLASTER ZOOM — sudut kanan atas. */}
+        {/* PULAU KANAN ATAS: Zoom + Paskan Layar + Layar Penuh (ikon saja, solid). */}
         {!isEmptyDenah && (
           <div
             data-zoom-cluster
@@ -3261,24 +3592,30 @@ export default function FloorPlanScreen({
             onWheel={(e) => e.stopPropagation()}
             className="no-print absolute right-3 top-3 z-20"
           >
-            <div className="flex items-center gap-0.5 rounded-xl border border-line bg-surface/95 p-0.5 shadow-soft backdrop-blur-sm">
+            <div className="floor-island flex items-center gap-0.5 rounded-2xl p-1">
               <button
                 type="button"
                 onClick={() => stepZoom(-0.15)}
                 disabled={canvasLocked || zoom <= MIN_ZOOM}
                 aria-label="Perkecil denah"
                 title="Perkecil"
-                className="flex h-9 w-9 items-center justify-center rounded-lg text-ink transition-colors hover:bg-subtle disabled:opacity-35"
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-ink transition-[transform,background-color] duration-[120ms] ease-out hover:bg-subtle active:scale-[0.97] disabled:opacity-35"
               >
-                <ZoomOut size={17} aria-hidden />
+                <ZoomOut size={16} strokeWidth={1.9} aria-hidden />
               </button>
               <button
+                ref={zoomReadoutRef}
                 type="button"
                 disabled={canvasLocked}
-                onClick={() => setZoom(1)}
-                title="Kembalikan ke 100%"
+                onClick={() => {
+                  const el = canvasRef.current
+                  if (!el) return
+                  const rect = el.getBoundingClientRect()
+                  zoomAroundPoint(1, rect.left + rect.width / 2, rect.top + rect.height / 2, true)
+                }}
+                title="Kembalikan pembesaran ke 100%"
                 aria-label="Kembalikan ke 100 persen"
-                className="h-9 rounded-lg px-1.5 text-[11px] font-extrabold tabular-nums text-ink transition-colors hover:bg-subtle disabled:opacity-35"
+                className="h-9 min-w-[2.75rem] rounded-xl px-1.5 text-[11px] font-extrabold tabular-nums text-ink transition-[transform,background-color] duration-[120ms] ease-out hover:bg-subtle active:scale-[0.97] disabled:opacity-35"
               >
                 {Math.round(zoom * 100)}%
               </button>
@@ -3288,20 +3625,37 @@ export default function FloorPlanScreen({
                 disabled={canvasLocked || zoom >= MAX_ZOOM}
                 aria-label="Perbesar denah"
                 title="Perbesar"
-                className="flex h-9 w-9 items-center justify-center rounded-lg text-ink transition-colors hover:bg-subtle disabled:opacity-35"
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-ink transition-[transform,background-color] duration-[120ms] ease-out hover:bg-subtle active:scale-[0.97] disabled:opacity-35"
               >
-                <ZoomIn size={17} aria-hidden />
+                <ZoomIn size={16} strokeWidth={1.9} aria-hidden />
               </button>
-              <span className="mx-0.5 h-6 w-px bg-line" aria-hidden />
+              <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />
               <button
                 type="button"
                 disabled={canvasLocked}
                 onClick={() => fitToScreen()}
-                title="Paskan seluruh ruangan ke layar"
+                title="Paskan seluruh ruangan ke layar (0)"
                 aria-label="Paskan seluruh ruangan ke layar"
-                className="flex h-9 w-9 items-center justify-center rounded-lg text-primary-text transition-colors hover:bg-primary-bg/60 disabled:opacity-35"
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-ink transition-[transform,background-color,color] duration-[120ms] ease-out hover:bg-subtle hover:text-primary-text active:scale-[0.97] disabled:opacity-35"
               >
-                <Maximize2 size={16} aria-hidden />
+                <Scan size={16} strokeWidth={1.9} aria-hidden />
+              </button>
+              <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />
+              <button
+                type="button"
+                onClick={toggleFullScreen}
+                aria-pressed={isFullScreen}
+                title={isFullScreen ? 'Keluar layar penuh' : 'Layar penuh'}
+                aria-label={isFullScreen ? 'Keluar layar penuh' : 'Layar penuh'}
+                className={`flex h-9 w-9 items-center justify-center rounded-xl transition-[transform,background-color,color] duration-[120ms] ease-out active:scale-[0.97] ${
+                  isFullScreen ? 'bg-primary-bg text-primary-text' : 'text-ink hover:bg-subtle'
+                }`}
+              >
+                {isFullScreen ? (
+                  <Minimize2 size={16} strokeWidth={1.9} aria-hidden />
+                ) : (
+                  <Maximize2 size={16} strokeWidth={1.9} aria-hidden />
+                )}
               </button>
             </div>
           </div>
@@ -3414,14 +3768,15 @@ export default function FloorPlanScreen({
           onClose={() => setSelectedKeys(new Set())}
         />
 
-        {/* KAMERA & ARTBOARD RUANGAN */}
+        {/* KAMERA & ARTBOARD RUANGAN (direct GPU transform saat pan/pinch/wheel) */}
         <div
+          ref={cameraRef}
           style={{
             transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
             transformOrigin: '0 0',
             transition: cameraAnim ? 'transform 260ms var(--ease-out)' : undefined,
           }}
-          className="floor-camera absolute left-0 top-0 will-change-transform"
+          className="floor-camera absolute left-0 top-0"
         >
           {!isEmptyDenah && (
             <div
@@ -3431,71 +3786,48 @@ export default function FloorPlanScreen({
                 width: roomBounds.width,
                 height: roomBounds.height,
                 backgroundColor: 'var(--floor-stage-bg)',
-                borderColor: 'var(--floor-outline-strong)',
-                backgroundImage: !pantauMode
-                  ? 'radial-gradient(circle, rgb(90 82 74 / 0.35) 1.25px, transparent 1.25px)'
-                  : undefined,
-                backgroundSize: !pantauMode ? '16px 16px' : undefined,
+                borderColor: 'var(--floor-stage-border)',
+                backgroundImage: pantauMode
+                  ? 'radial-gradient(circle, rgb(120 108 96 / 0.14) 1px, transparent 1px)'
+                  : 'radial-gradient(circle, rgb(120 108 96 / 0.24) 1.05px, transparent 1.05px)',
+                backgroundSize: '20px 20px',
+                boxShadow: '0 2px 12px rgb(60 45 35 / 0.06)',
               }}
-              className="floor-stage pointer-events-none absolute rounded-3xl border-2 shadow-soft"
-            />
+              className="floor-stage pointer-events-none absolute rounded-3xl border-[1.5px]"
+            >
+              <span className="no-print absolute left-5 top-4 text-[11px] font-bold tracking-wide text-mute/65">
+                {activeRoom?.name ?? 'Lantai 1'}
+              </span>
+            </div>
           )}
 
           {/* SATU Garis Seleksi Gabungan untuk setiap Unit Meja + Kursi */}
           {selectedTableUnitBounds.map((ub) => (
             <div
               key={`unit-outline-${ub.tableId}`}
+              data-unit-outline={ub.tableId}
               style={{ left: ub.x, top: ub.y, width: ub.width, height: ub.height }}
-              className="no-print pointer-events-none absolute z-[28] rounded-3xl border-2 border-primary-solid bg-primary-bg/10"
+              className="no-print pointer-events-none absolute z-[28] rounded-3xl border-2 border-primary-solid/80 bg-primary-bg/10"
             />
           ))}
 
-          {guides.length > 0 && (
-            <svg
-              className="no-print pointer-events-none absolute left-0 top-0 z-50 overflow-visible"
-              width={1}
-              height={1}
-              aria-hidden
-            >
-              {guides.map((g, i) =>
-                g.axis === 'x' ? (
-                  <line
-                    key={i}
-                    x1={g.pos}
-                    y1={g.from}
-                    x2={g.pos}
-                    y2={g.to}
-                    stroke="var(--accent-primary-solid)"
-                    strokeWidth={1.6 / zoom}
-                    strokeDasharray={`${5 / zoom} ${4 / zoom}`}
-                  />
-                ) : (
-                  <line
-                    key={i}
-                    x1={g.from}
-                    y1={g.pos}
-                    x2={g.to}
-                    y2={g.pos}
-                    stroke="var(--accent-primary-solid)"
-                    strokeWidth={1.6 / zoom}
-                    strokeDasharray={`${5 / zoom} ${4 / zoom}`}
-                  />
-                ),
-              )}
-            </svg>
-          )}
+          {/* Garis bantu snap (digerakkan langsung lewat DOM ref saat drag agar nol re-render React) */}
+          <svg
+            className="no-print pointer-events-none absolute left-0 top-0 z-50 overflow-visible"
+            width={1}
+            height={1}
+            aria-hidden
+          >
+            <line ref={guideXRef} style={{ display: 'none' }} stroke="var(--accent-primary-solid)" />
+            <line ref={guideYRef} style={{ display: 'none' }} stroke="var(--accent-primary-solid)" />
+          </svg>
 
-          {marquee && (
-            <div
-              style={{
-                left: Math.min(marquee.x1, marquee.x2),
-                top: Math.min(marquee.y1, marquee.y2),
-                width: Math.abs(marquee.x2 - marquee.x1),
-                height: Math.abs(marquee.y2 - marquee.y1),
-              }}
-              className="no-print pointer-events-none absolute z-50 rounded-lg border-2 border-primary-solid bg-primary-bg/30"
-            />
-          )}
+          {/* Kotak multi-pilih (marquee) — digerakkan langsung lewat DOM ref saat drag */}
+          <div
+            ref={marqueeRef}
+            style={{ display: 'none', left: 0, top: 0 }}
+            className="no-print pointer-events-none absolute z-50 rounded-lg border-2 border-primary-solid bg-primary-bg/25"
+          />
 
           {/* Garis Penghubung Grup Rombongan Tamu (mis. menghubungkan kursi Bpk. Hendri 1 -> 2 -> 3 -> 4 saat di-hover/dipilih) */}
           {activePartyConnectorPoints.length >= 2 && activePartyGuestId && (
@@ -3595,32 +3927,7 @@ export default function FloorPlanScreen({
             const key: SelectionKey = `chair:${chair.id}`
             const owner = chair.guestId ? guestById.get(chair.guestId) : undefined
             const seatMeta = partySeatMetaByChair.get(chair.id)
-            const isSofaChair = chair.kind === 'sofa' || (chair.seatCount ?? 1) >= 2
-            const rawSlots = getChairSlots(chair, owner?.peopleInvited)
-
-            let slotVisuals: ChairSlotVisual[] | undefined
-            if (isSofaChair && pantauMode) {
-              slotVisuals = rawSlots.map((sl, idx) => {
-                const sg = sl.guestId ? guestById.get(sl.guestId) : undefined
-                const vs: ChairVisualState = !pantauMode
-                  ? 'blueprint'
-                  : sg
-                    ? (slotStateMap.get(`${chair.id}:${idx}`) ?? 'assigned')
-                    : 'empty'
-                const sgMeta = sg ? sg.chairIds.filter((cid) => allChairsById.has(cid)) : []
-                return {
-                  slotIndex: idx,
-                  visualState: vs,
-                  guest: sg,
-                  groupSwatch:
-                    showPartyRelations && sg && sgMeta.length > 1 && vs !== 'absent_red'
-                      ? partyGroupColor(sg.id)
-                      : null,
-                  partySeatIndex: sgMeta.length > 1 ? sgMeta.indexOf(chair.id) + 1 : undefined,
-                  partySeatTotal: sgMeta.length > 1 ? sgMeta.length : undefined,
-                }
-              })
-            }
+            const slotVisuals = slotVisualsByChairId.get(chair.id)
 
             const visualState: ChairVisualState = !pantauMode
               ? 'blueprint'
@@ -3636,7 +3943,8 @@ export default function FloorPlanScreen({
             const partyGroupHighlighted = Boolean(
               pantauMode &&
                 activePartyGuestId &&
-                rawSlots.some((s) => s.guestId === activePartyGuestId) &&
+                (chair.guestId === activePartyGuestId ||
+                  chair.slots.some((s) => s.guestId === activePartyGuestId)) &&
                 ((guestById.get(activePartyGuestId)?.chairIds.length ?? 0) > 1 ||
                   (seatMeta?.total ?? 0) > 1),
             )
@@ -3689,7 +3997,7 @@ export default function FloorPlanScreen({
         {/* Denah kosong: satu arahan tenang, bukan kartu ramai. */}
         {isEmptyDenah && (
           <div className="no-print pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-            <div className="max-w-sm rounded-2xl border border-ink/20 bg-surface/95 px-5 py-4 text-center shadow-soft">
+            <div className="floor-island max-w-sm rounded-2xl px-5 py-4 text-center">
               <p className="text-base font-semibold text-ink">
                 {pantauMode ? 'Denah belum diisi untuk ruangan ini' : 'Mulai dengan menambah meja atau kursi'}
               </p>
@@ -3698,27 +4006,27 @@ export default function FloorPlanScreen({
                   ? canEditLayout
                     ? 'Pindah ke Atur Denah untuk menyiapkan tata letak, atau tambah meja dari layar Meja.'
                     : 'Tata letak disiapkan Usher Utama. Anda dapat menempatkan tamu begitu meja tersedia — tambah undangan di layar Tamu.'
-                  : 'Gunakan dok di kiri atas: Meja, Kursi, atau Fasilitas.'}
+                  : 'Gunakan dok di bawah untuk menambah Meja, Kursi, atau Fasilitas.'}
               </p>
             </div>
           </div>
         )}
-
-
       </div>
 
       {/* Kartu Layang dengan Indikator Jujur saat menyeret tamu ke kursi / meja */}
       {draggingGuest && (
         <div
+          ref={ghostRef}
           style={{
             transform: `translate3d(${draggingGuest.clientX + 14}px, ${draggingGuest.clientY - 22}px, 0)`,
+            willChange: 'transform',
           }}
-          className={`no-print pointer-events-none fixed left-0 top-0 z-[80] flex items-center gap-2 rounded-2xl border-2 bg-surface px-3.5 py-2 shadow-soft ${
+          className={`no-print floor-island pointer-events-none fixed left-0 top-0 z-[80] flex items-center gap-2 rounded-2xl border-2 px-3.5 py-2 ${
             draggingGuest.target?.kind === 'blocked'
-              ? 'border-warn-text'
+              ? '!border-warn-text'
               : draggingGuest.target?.kind === 'chair_swap'
-                ? 'border-vip-text'
-                : 'border-primary-solid'
+                ? '!border-vip-text'
+                : '!border-primary-solid'
           }`}
         >
           <span className="text-sm font-bold text-ink">

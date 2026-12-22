@@ -23,10 +23,9 @@ export interface DraggingGuestState {
 type DrawerTab = 'hadir_blm_duduk' | 'belum_kursi' | 'sudah_kursi'
 
 /**
- * Panel Tamu Kiri ala Figma (KHUSUS mode Pantau Acara):
- * - Tab 1 ("Hadir · Blm Duduk"): semua tamu yang SUDAH HADIR di pintu tetapi belum punya kursi ATAU punya kursi namun belum duduk.
- * - Tab 2 ("Belum Kursi"): seluruh tamu undangan yang belum ditempatkan ke kursi/meja.
- * - Tab 3 ("Sudah Kursi"): tamu yang sudah punya kursi (ketuk untuk sorot kursi di kanvas, atau seret untuk memindahkan kursinya).
+ * Laci Tamu mengambang (KHUSUS mode Pantau Acara):
+ * - Default TERTUTUP saat masuk Denah; dibuka hanya saat usher mengetuk pil Tamu.
+ * - Ukuran menyesuaikan isi (content-fitted dengan batas max-h), bukan kotak tinggi kosong.
  */
 export default function UnassignedGuestDrawer({
   open,
@@ -39,7 +38,7 @@ export default function UnassignedGuestDrawer({
   onSelectRoom: _onSelectRoom,
   arrivedByGuest,
   seatedTrackingEnabled,
-  onClose: _onClose,
+  onClose,
   onStartGuestDrag,
   onStartTapPlaceGuest,
   activePlacingGuestId,
@@ -47,7 +46,6 @@ export default function UnassignedGuestDrawer({
   onEnableSeatedTracking,
 }: {
   open: boolean
-  /** true bila dirender di dalam lembar bawah: tanpa kartu & tanpa posisi absolut. */
   embedded?: boolean
   allGuests: Guest[]
   chairs: Chair[]
@@ -59,7 +57,6 @@ export default function UnassignedGuestDrawer({
   seatedTrackingEnabled: boolean
   onClose: () => void
   onStartGuestDrag: (guest: Guest, clientX: number, clientY: number) => void
-  /** Aktifkan mode pilih: usher mengetuk meja/kursi di denah. */
   onStartTapPlaceGuest: (guest: Guest) => void
   activePlacingGuestId?: string | null
   onFocusGuestSeat: (guest: Guest) => void
@@ -112,7 +109,7 @@ export default function UnassignedGuestDrawer({
       }
       return null
     },
-    [chairsByGuest, tableById],
+    [chairsByGuest, tableById, firstRoomId],
   )
 
   const { arrivedNeedSeat, arrivedEnRoute, unassignedAll, assignedAll } = useMemo(() => {
@@ -125,8 +122,6 @@ export default function UnassignedGuestDrawer({
       const isAbsent = g.attendanceStatus === 'tidak_hadir'
       const arrived = isAbsent ? 0 : (safeArrivedMap.get(g.id) ?? 0)
       const myChairs = chairsByGuest.get(g.id) ?? []
-      // Rombongan boleh terbagi antar meja: sisa orang yang belum berkursi
-      // tetap harus muncul di daftar agar bagian yang tertinggal bisa ditempatkan.
       const seatedCount = myChairs.reduce(
         (n, c) => n + getChairSlots(c).filter((s) => s.guestId === g.id).length,
         0,
@@ -146,7 +141,6 @@ export default function UnassignedGuestDrawer({
             (g.tableId ? (tableById.get(g.tableId)?.roomId ?? firstRoomId) === effectiveRoomFilter : false)
           if (!matchesRoom) continue
         }
-        // Masih ada orang tanpa kursi: tetap tawarkan, sekaligus catat yang sudah duduk.
         if (stillNeedsSeat && !isAbsent) {
           unass.push(g)
           if (arrived > 0) needSeat.push(g)
@@ -158,7 +152,6 @@ export default function UnassignedGuestDrawer({
       }
     }
 
-    // Urutkan tamu yang sudah hadir di bagian paling atas pada tab Belum Kursi
     unass.sort((a, b) => {
       const aArr = (safeArrivedMap.get(a.id) ?? 0) > 0 ? 0 : 1
       const bArr = (safeArrivedMap.get(b.id) ?? 0) > 0 ? 0 : 1
@@ -171,7 +164,7 @@ export default function UnassignedGuestDrawer({
       unassignedAll: unass,
       assignedAll: ass,
     }
-  }, [allGuests, safeArrivedMap, chairsByGuest, effectiveRoomFilter, tableById])
+  }, [allGuests, safeArrivedMap, chairsByGuest, effectiveRoomFilter, tableById, firstRoomId])
 
   const arrivedUnseatedTotal = arrivedNeedSeat.length + arrivedEnRoute.length
 
@@ -207,7 +200,6 @@ export default function UnassignedGuestDrawer({
     if (!p || p.pointerId !== e.pointerId || p.fired) return
     const dx = e.clientX - p.startX
     const dy = e.clientY - p.startY
-    // Pada layar sentuh, izinkan gulir vertikal bila gerakan dominan tegak lurus sebelum drag dimulai
     if (e.pointerType !== 'mouse' && Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx) * 1.3) {
       pendingDragRef.current = null
       return
@@ -251,7 +243,7 @@ export default function UnassignedGuestDrawer({
     const tierChip =
       g.isVip || g.tierIsPriority ? (
         <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-vip-bg px-1.5 text-[9px] font-bold text-vip-text">
-          <Crown size={9} aria-hidden /> {g.tier?.trim() || 'VIP'}
+          <Crown size={9} strokeWidth={2} aria-hidden /> {g.tier?.trim() || 'VIP'}
         </span>
       ) : g.tier ? (
         <span
@@ -262,10 +254,6 @@ export default function UnassignedGuestDrawer({
         </span>
       ) : null
 
-    const handleTempatkan = () => {
-      onStartTapPlaceGuest(g)
-    }
-
     return (
       <div
         key={g.id}
@@ -273,21 +261,21 @@ export default function UnassignedGuestDrawer({
         onPointerMove={handleCardPointerMove}
         onPointerUp={clearPendingDrag}
         onPointerCancel={clearPendingDrag}
-        className={`group flex cursor-grab select-none items-stretch gap-2 rounded-xl border px-2.5 py-2 transition-colors active:cursor-grabbing [touch-action:pan-y] ${
+        className={`group flex cursor-grab select-none items-stretch gap-2 rounded-xl border px-2 py-2 transition-colors active:cursor-grabbing [touch-action:pan-y] ${
           isAbsent
-            ? 'border-absent-text/40 bg-absent-bg/30'
+            ? 'border-absent-text/40 bg-absent-bg/35'
             : arrived > 0 && !isDuduk
-              ? 'border-warn-text/45 bg-warn-bg/35 hover:border-primary-solid'
-              : 'border-line bg-surface hover:border-primary-solid/65 hover:bg-subtle/50'
+              ? 'border-warn-text/40 bg-warn-bg/55 hover:border-primary-solid'
+              : 'border-line bg-canvas hover:border-primary-solid/60 hover:bg-subtle/60'
         }`}
       >
         <span
           onPointerDown={handleCardPointerDown(g, true)}
           title="Seret ke meja atau kursi di kanvas"
-          className="flex h-8 w-5 shrink-0 cursor-grab items-center justify-center self-center rounded text-mute group-hover:text-ink [touch-action:none]"
+          className="flex h-8 w-4 shrink-0 cursor-grab items-center justify-center self-center rounded text-mute group-hover:text-ink [touch-action:none]"
           aria-hidden
         >
-          <GripVertical size={15} />
+          <GripVertical size={14} strokeWidth={1.9} />
         </span>
 
         <button
@@ -297,7 +285,7 @@ export default function UnassignedGuestDrawer({
           }}
           className="min-w-0 flex-1 text-left"
         >
-          <p className="text-xs font-extrabold leading-snug text-ink [overflow-wrap:anywhere]">{fullName(g)}</p>
+          <p className="text-xs font-bold leading-snug text-ink [overflow-wrap:anywhere]">{fullName(g)}</p>
           <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] font-semibold">
             {tierChip}
             <span className="tabular-nums text-mute">{g.peopleInvited} org</span>
@@ -311,7 +299,7 @@ export default function UnassignedGuestDrawer({
             )}
             {seatLabel && (
               <span className="inline-flex max-w-full items-center gap-0.5 text-ink [overflow-wrap:anywhere]">
-                <MapPin size={10} className="shrink-0 text-primary-text" aria-hidden />
+                <MapPin size={10} strokeWidth={2} className="shrink-0 text-primary-text" aria-hidden />
                 {seatLabel}
               </span>
             )}
@@ -335,9 +323,9 @@ export default function UnassignedGuestDrawer({
               }
             }}
             title="Tandai sudah duduk di kursinya"
-            className="inline-flex h-8 shrink-0 items-center gap-1 self-center rounded-lg bg-primary-text px-2.5 text-[11px] font-bold text-white shadow-soft hover:brightness-95"
+            className="inline-flex h-8 shrink-0 items-center gap-1 self-center rounded-lg bg-primary-solid px-2.5 text-[11px] font-bold text-white transition-[transform,filter] duration-[120ms] ease-out hover:brightness-95 active:scale-[0.97]"
           >
-            <Check size={12} aria-hidden /> Duduk
+            <Check size={12} strokeWidth={2.2} aria-hidden /> Duduk
           </button>
         ) : mode === 'need_seat' ? (
           <button
@@ -345,13 +333,13 @@ export default function UnassignedGuestDrawer({
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
-              handleTempatkan()
+              onStartTapPlaceGuest(g)
             }}
             title="Ketuk lalu pilih meja atau kursi di denah"
-            className={`inline-flex h-8 shrink-0 items-center self-center rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
+            className={`inline-flex h-8 shrink-0 items-center self-center rounded-lg px-2.5 text-[11px] font-bold transition-[transform,background-color,color] duration-[120ms] ease-out active:scale-[0.97] ${
               activePlacingGuestId === g.id
                 ? 'bg-primary-solid text-white'
-                : 'border border-primary-solid/40 bg-primary-bg text-primary-text hover:bg-primary-solid hover:text-white'
+                : 'bg-primary-bg text-primary-text hover:bg-primary-solid hover:text-white'
             }`}
           >
             {activePlacingGuestId === g.id ? 'Pilih…' : 'Tempatkan'}
@@ -365,10 +353,10 @@ export default function UnassignedGuestDrawer({
               onStartTapPlaceGuest(g)
             }}
             title="Pindahkan ke meja atau kursi lain"
-            className={`inline-flex h-8 shrink-0 items-center self-center rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
+            className={`inline-flex h-8 shrink-0 items-center self-center rounded-lg px-2.5 text-[11px] font-bold transition-[transform,background-color,color] duration-[120ms] ease-out active:scale-[0.97] ${
               activePlacingGuestId === g.id
                 ? 'bg-primary-solid text-white'
-                : 'border border-line bg-canvas text-ink hover:border-primary-solid/50 hover:bg-primary-bg/40'
+                : 'border border-line bg-surface text-ink hover:border-primary-solid/50 hover:bg-primary-bg/40'
             }`}
           >
             {activePlacingGuestId === g.id ? 'Pilih…' : 'Pindah'}
@@ -390,72 +378,111 @@ export default function UnassignedGuestDrawer({
       aria-label="Panel penempatan dan pemantauan tamu"
       className={
         embedded
-          ? 'flex h-full min-h-0 flex-col overflow-hidden'
-          : 'no-print animate-pop absolute bottom-3 left-3 top-3 z-30 flex min-h-0 w-[304px] shrink-0 origin-left flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-soft'
+          ? 'flex max-h-full min-h-0 flex-col overflow-hidden'
+          : 'no-print floor-island floor-pop-down absolute left-3 top-[4.25rem] z-30 flex max-h-[min(28rem,calc(100%-5.75rem))] w-[19.5rem] shrink-0 flex-col overflow-hidden rounded-2xl'
       }
     >
-      {/* 3 Tab Filter Jelas */}
-      <div className="grid shrink-0 grid-cols-3 gap-1 border-b border-line bg-subtle/60 p-1.5" role="tablist">
+      {/* Tajuk ringkas + tombol tutup */}
+      <div className="flex shrink-0 items-center justify-between gap-2 px-3 pb-1.5 pt-2.5">
+        <span className="text-xs font-extrabold tracking-tight text-ink">Daftar Tamu</span>
         <button
           type="button"
-          role="tab"
-          aria-selected={tab === 'hadir_blm_duduk'}
-          onClick={() => setTab('hadir_blm_duduk')}
-          className={`flex flex-col items-center rounded-lg px-1.5 py-1.5 text-[11px] font-bold leading-tight transition-colors ${
-            tab === 'hadir_blm_duduk' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
-          }`}
+          onClick={onClose}
+          title="Tutup daftar tamu"
+          aria-label="Tutup daftar tamu"
+          className="flex h-7 w-7 items-center justify-center rounded-lg text-mute transition-[transform,background-color,color] duration-[120ms] ease-out hover:bg-subtle hover:text-ink active:scale-[0.97]"
         >
-          <span>Perlu Kursi</span>
-          <span
-            className={`mt-0.5 rounded-full px-1.5 text-[10px] font-extrabold tabular-nums ${
-              arrivedUnseatedTotal > 0 ? 'bg-warn-bg text-warn-text' : 'bg-subtle text-mute'
-            }`}
-          >
-            {arrivedUnseatedTotal}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'belum_kursi'}
-          onClick={() => setTab('belum_kursi')}
-          className={`flex flex-col items-center rounded-lg px-1.5 py-1.5 text-[11px] font-bold leading-tight transition-colors ${
-            tab === 'belum_kursi' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
-          }`}
-        >
-          <span>Belum Kursi</span>
-          <span className="mt-0.5 rounded-full bg-subtle px-1.5 text-[10px] font-extrabold tabular-nums text-ink">
-            {unassignedAll.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'sudah_kursi'}
-          onClick={() => setTab('sudah_kursi')}
-          className={`flex flex-col items-center rounded-lg px-1.5 py-1.5 text-[11px] font-bold leading-tight transition-colors ${
-            tab === 'sudah_kursi' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
-          }`}
-        >
-          <span>Sudah Kursi</span>
-          <span className="mt-0.5 rounded-full bg-subtle px-1.5 text-[10px] font-extrabold tabular-nums text-ink">
-            {assignedAll.length}
-          </span>
+          <X size={14} strokeWidth={2} aria-hidden />
         </button>
       </div>
 
-      {/* Kotak Cari + Filter Ruangan (bila >1 ruangan) + Petunjuk Seret */}
-      <div className="shrink-0 space-y-1.5 border-b border-line/70 px-3 py-2">
+      {/* 3 Tab Segmented Kontras Tinggi */}
+      <div className="shrink-0 px-2.5 pb-2">
+        <div className="grid grid-cols-3 gap-1 rounded-xl bg-subtle p-1" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'hadir_blm_duduk'}
+            onClick={() => setTab('hadir_blm_duduk')}
+            className={`flex flex-col items-center rounded-lg px-1.5 py-1.5 text-[11px] font-bold leading-tight transition-[background-color,color] duration-[140ms] ease-out ${
+              tab === 'hadir_blm_duduk'
+                ? 'bg-surface text-ink shadow-[0_1px_2px_rgb(31_29_27/0.08)] ring-1 ring-line'
+                : 'text-mute hover:text-ink'
+            }`}
+          >
+            <span>Perlu Kursi</span>
+            <span
+              className={`mt-0.5 rounded-full px-1.5 text-[10px] font-extrabold tabular-nums ${
+                arrivedUnseatedTotal > 0
+                  ? 'bg-warn-bg text-warn-text'
+                  : tab === 'hadir_blm_duduk'
+                    ? 'bg-primary-bg text-primary-text'
+                    : 'bg-surface/70 text-mute'
+              }`}
+            >
+              {arrivedUnseatedTotal}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'belum_kursi'}
+            onClick={() => setTab('belum_kursi')}
+            className={`flex flex-col items-center rounded-lg px-1.5 py-1.5 text-[11px] font-bold leading-tight transition-[background-color,color] duration-[140ms] ease-out ${
+              tab === 'belum_kursi'
+                ? 'bg-surface text-ink shadow-[0_1px_2px_rgb(31_29_27/0.08)] ring-1 ring-line'
+                : 'text-mute hover:text-ink'
+            }`}
+          >
+            <span>Belum Kursi</span>
+            <span
+              className={`mt-0.5 rounded-full px-1.5 text-[10px] font-extrabold tabular-nums ${
+                tab === 'belum_kursi' ? 'bg-primary-bg text-primary-text' : 'bg-surface/70 text-mute'
+              }`}
+            >
+              {unassignedAll.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'sudah_kursi'}
+            onClick={() => setTab('sudah_kursi')}
+            className={`flex flex-col items-center rounded-lg px-1.5 py-1.5 text-[11px] font-bold leading-tight transition-[background-color,color] duration-[140ms] ease-out ${
+              tab === 'sudah_kursi'
+                ? 'bg-surface text-ink shadow-[0_1px_2px_rgb(31_29_27/0.08)] ring-1 ring-line'
+                : 'text-mute hover:text-ink'
+            }`}
+          >
+            <span>Sudah Kursi</span>
+            <span
+              className={`mt-0.5 rounded-full px-1.5 text-[10px] font-extrabold tabular-nums ${
+                tab === 'sudah_kursi' ? 'bg-primary-bg text-primary-text' : 'bg-surface/70 text-mute'
+              }`}
+            >
+              {assignedAll.length}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Pencarian tamu */}
+      <div className="shrink-0 border-b border-line px-2.5 pb-2">
         <div className="relative">
-          <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-mute" aria-hidden />
+          <Search
+            size={13}
+            strokeWidth={1.9}
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-mute"
+            aria-hidden
+          />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Cari tamu atau meja…"
-            className="h-8 w-full rounded-lg border border-line bg-canvas pl-8 pr-7 text-xs font-medium text-ink placeholder:text-mute/75 [&::-webkit-search-cancel-button]:hidden"
+            className="h-8 w-full rounded-lg border border-line bg-canvas pl-8 pr-7 text-xs font-medium text-ink outline-none placeholder:text-mute/75 focus:border-primary-solid [&::-webkit-search-cancel-button]:hidden"
           />
           {query && (
             <button
@@ -464,20 +491,20 @@ export default function UnassignedGuestDrawer({
               aria-label="Hapus pencarian"
               className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-mute hover:text-ink"
             >
-              <X size={13} aria-hidden />
+              <X size={13} strokeWidth={2} aria-hidden />
             </button>
           )}
         </div>
       </div>
 
-      {/* Daftar Tamu Menggulir Mandiri */}
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2.5 [overscroll-behavior:contain]">
+      {/* Daftar tamu menyesuaikan isi, menggulir hanya saat panjang */}
+      <div className="min-h-0 flex-1 overflow-y-auto p-2.5 [overscroll-behavior:contain]">
         {tab === 'hadir_blm_duduk' && (
           <>
             {filteredNeedSeat.length === 0 && filteredEnRoute.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-line bg-subtle/40 px-3 py-6 text-center text-xs text-mute">
-                Semua tamu yang sudah hadir di pintu sudah mendapat kursi dan duduk.
-              </div>
+              <p className="rounded-xl border border-dashed border-line bg-subtle/50 px-3 py-4 text-center text-xs font-medium text-mute">
+                Semua tamu yang hadir sudah mendapat kursi dan duduk.
+              </p>
             ) : (
               <div className="space-y-1.5">
                 {filteredNeedSeat.map((g) => renderGuestRow(g, 'need_seat'))}
@@ -490,9 +517,9 @@ export default function UnassignedGuestDrawer({
         {tab === 'belum_kursi' && (
           <div className="space-y-1.5">
             {filteredUnassigned.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-line bg-subtle/40 px-3 py-6 text-center text-xs text-mute">
+              <p className="rounded-xl border border-dashed border-line bg-subtle/50 px-3 py-4 text-center text-xs font-medium text-mute">
                 Semua tamu undangan sudah memiliki kursi.
-              </div>
+              </p>
             ) : (
               filteredUnassigned.map((g) => renderGuestRow(g, 'need_seat'))
             )}
@@ -502,9 +529,9 @@ export default function UnassignedGuestDrawer({
         {tab === 'sudah_kursi' && (
           <div className="space-y-1.5">
             {filteredAssigned.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-line bg-subtle/40 px-3 py-6 text-center text-xs text-mute">
+              <p className="rounded-xl border border-dashed border-line bg-subtle/50 px-3 py-4 text-center text-xs font-medium text-mute">
                 Belum ada tamu yang ditempatkan di kursi.
-              </div>
+              </p>
             ) : (
               filteredAssigned.map((g) => renderGuestRow(g, 'assigned'))
             )}

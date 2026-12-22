@@ -14,6 +14,7 @@ import {
   summarizeChairSlots,
 } from './geometry'
 import { planLooseSeating, planTableSeating } from './seating'
+import { nextAvailableTableName, nextDuplicateTableName } from './floorplan'
 import { mapError } from './mutations'
 
 const makeChair = (over: Partial<Parameters<typeof getChairSlots>[0]> & { id?: string }) => ({
@@ -153,6 +154,25 @@ describe('Perencanaan penempatan kursi', () => {
     const plan = planLooseSeating(chairs, 'g1', 2)
     expect(plan.choices).toHaveLength(2)
     expect(new Set(plan.choices.map((c) => c.chairId)).size).toBe(2)
+  })
+})
+
+describe('Penomoran meja otomatis', () => {
+  it('memilih nomor bebas tanpa duplikat meski ada celah, spasi ganda, atau permintaan bersamaan', () => {
+    const existing = [
+      { name: 'Meja 1' },
+      { name: 'meja   2 ' },
+      { name: 'Meja 4' },
+      { name: 'Meja 4' },
+    ]
+    expect(nextAvailableTableName(existing)).toBe('Meja 3')
+    expect(nextAvailableTableName(existing, new Set(['meja 3']))).toBe('Meja 5')
+  })
+
+  it('menghindari label ganda saat menduplikasi meja bernomor maupun meja bernama khusus', () => {
+    const existing = [{ name: 'Meja 1' }, { name: 'Meja 2' }, { name: 'VIP Keluarga' }, { name: 'VIP Keluarga (2)' }]
+    expect(nextDuplicateTableName('Meja 2', existing)).toBe('Meja 3')
+    expect(nextDuplicateTableName('VIP Keluarga', existing)).toBe('VIP Keluarga (3)')
   })
 })
 

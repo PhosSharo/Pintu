@@ -79,6 +79,8 @@ function FloorTableNode({
               ? 'var(--accent-warning-text)'
               : 'var(--floor-outline-strong)'
 
+  const tableFill = selected ? '#FAFCFB' : 'var(--bg-surface)'
+
   return (
     <div
       data-table-id={table.id}
@@ -94,9 +96,6 @@ function FloorTableNode({
         transformOrigin: '50% 50%',
       }}
       onPointerDown={(e) => {
-        // Mode Pantau: ketukan di meja harus sampai ke `click` untuk menempatkan
-        // tamu. Tanpa ini pointerdown menggelembung ke kanvas, kanvas mengambil
-        // pointer capture, dan `click` meja tidak pernah terpicu.
         if (!interactiveDrag) e.stopPropagation()
         if (interactiveDrag) onPointerDown(table.id, e)
       }}
@@ -114,72 +113,86 @@ function FloorTableNode({
       } ${dimmed ? 'opacity-25' : 'opacity-100'} ${selected || dropHighlight ? 'z-20' : highlighted ? 'z-18' : 'z-15'}`}
     >
       {dropHighlight === 'valid' && (
-        <div className="no-print pointer-events-none absolute -inset-2.5 rounded-3xl bg-primary-bg/45 ring-4 ring-primary-solid" />
+        <div className="no-print pointer-events-none absolute -inset-2 rounded-3xl bg-primary-bg/40 ring-2 ring-primary-solid" />
       )}
       {dropHighlight === 'attach_chair' && (
-        <div className="no-print pointer-events-none absolute -inset-3 flex items-start justify-center rounded-3xl border-2 border-dashed border-primary-solid bg-primary-bg/40 pt-1">
+        <div className="no-print pointer-events-none absolute -inset-3 flex items-start justify-center rounded-3xl border-2 border-dashed border-primary-solid bg-primary-bg/35 pt-1">
           <span
+            data-upright
             style={{ transform: `rotate(${-rotation}deg)` }}
-            className="-mt-7 inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-primary-solid px-2.5 py-0.5 text-[10px] font-extrabold text-white shadow-soft"
+            className="-mt-7 inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-primary-solid px-2.5 py-0.5 text-[10px] font-extrabold text-white"
           >
-            <Link2 size={11} aria-hidden /> Pasang Kursi ke {table.name}
+            <Link2 size={11} strokeWidth={2} aria-hidden /> Pasang Kursi ke {table.name}
           </span>
         </div>
       )}
       {dropHighlight === 'full' && (
-        <div className="no-print pointer-events-none absolute -inset-2.5 rounded-3xl bg-warn-bg/45 ring-4 ring-warn-text" />
+        <div className="no-print pointer-events-none absolute -inset-2 rounded-3xl bg-warn-bg/45 ring-2 ring-warn-text" />
       )}
 
       {highlighted && !selected && (
-        <div className="no-print pointer-events-none absolute -inset-2 rounded-3xl ring-4 ring-primary-solid/65" />
+        <div className="no-print pointer-events-none absolute -inset-2 rounded-3xl ring-2 ring-primary-solid/75" />
       )}
 
-      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="pointer-events-none block overflow-visible" aria-hidden>
+      <svg
+        width={width}
+        height={height}
+        viewBox={`0 0 ${width} ${height}`}
+        className="pointer-events-none block overflow-visible"
+        aria-hidden
+      >
         {shape === 'round' ? (
           <>
-            <ellipse cx={width / 2} cy={height / 2 + 2.5} rx={width / 2 - 2} ry={height / 2 - 2} fill="rgb(31 29 27 / 0.12)" />
+            <ellipse
+              cx={width / 2}
+              cy={height / 2 + 2}
+              rx={width / 2 - 2}
+              ry={height / 2 - 2}
+              fill="rgb(60 45 35 / 0.06)"
+            />
             <ellipse
               cx={width / 2}
               cy={height / 2}
               rx={width / 2 - 2}
               ry={height / 2 - 2}
-              fill="var(--bg-surface)"
+              fill={tableFill}
               stroke={borderStroke}
-              strokeWidth={selected || dropHighlight ? 2.6 : 2.1}
+              strokeWidth={selected || dropHighlight ? 2.2 : 1.75}
             />
           </>
         ) : (
           <>
             <rect
               x={2}
-              y={4.5}
+              y={4}
               width={Math.max(20, width - 4)}
               height={Math.max(20, height - 4)}
-              rx={shape === 'long' ? 14 : 18}
-              fill="rgb(31 29 27 / 0.12)"
+              rx={shape === 'long' ? 12 : 16}
+              fill="rgb(60 45 35 / 0.06)"
             />
             <rect
               x={2}
               y={2}
               width={Math.max(20, width - 4)}
               height={Math.max(20, height - 4)}
-              rx={shape === 'long' ? 14 : 18}
-              fill="var(--bg-surface)"
+              rx={shape === 'long' ? 12 : 16}
+              fill={tableFill}
               stroke={borderStroke}
-              strokeWidth={selected || dropHighlight ? 2.6 : 2.1}
+              strokeWidth={selected || dropHighlight ? 2.2 : 1.75}
             />
           </>
         )}
       </svg>
 
-      {/* Label tengah meja kontras tinggi */}
+      {/* Label tengah meja selalu tegak meski meja diputar */}
       <div
+        data-upright
         style={{ transform: `rotate(${-rotation}deg)` }}
         className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-2.5 text-center"
       >
         <div className="flex max-w-full items-center justify-center gap-1">
-          {isLocked && blueprintMode && <Lock size={10} className="shrink-0 text-warn-text" aria-hidden />}
-          {!blueprintMode && hasVip && <Crown size={11} className="shrink-0 text-vip-text" aria-hidden />}
+          {isLocked && blueprintMode && <Lock size={10} strokeWidth={2} className="shrink-0 text-warn-text" aria-hidden />}
+          {!blueprintMode && hasVip && <Crown size={11} strokeWidth={2} className="shrink-0 text-vip-text" aria-hidden />}
           <span className="line-clamp-2 text-xs font-extrabold leading-tight tracking-tight text-ink">
             {table.name}
           </span>
@@ -188,31 +201,33 @@ function FloorTableNode({
         {blueprintMode ? (
           <span
             className={`pill mt-1 border !px-2 !py-0 !text-[10px] font-bold tabular-nums ${
-              cap === 0 ? 'border-dashed border-warn-text/45 bg-warn-bg/60 text-warn-text' : 'border-ink/25 bg-subtle text-ink'
+              cap === 0
+                ? 'border-dashed border-warn-text/45 bg-warn-bg/60 text-warn-text'
+                : 'border-line bg-subtle text-mute'
             }`}
           >
-            {cap === 0 ? 'Meja Saja (0 kursi)' : `${cap} kursi`}
+            {cap === 0 ? 'Meja saja' : `${cap} kursi`}
           </span>
         ) : (
           <div className="mt-1 flex items-center gap-1">
             <span
               className={`pill border !px-2 !py-0 !text-[10px] font-bold tabular-nums ${
                 absentSeats > 0
-                  ? 'border-absent-text/50 bg-absent-bg text-absent-text'
+                  ? 'border-absent-text/45 bg-absent-bg text-absent-text'
                   : over > 0
                     ? 'border-warn-text/45 bg-warn-bg text-warn-text'
                     : occupiedSeats === cap && cap > 0
-                      ? 'border-primary-text/35 bg-primary-bg text-primary-text'
-                      : 'border-ink/25 bg-subtle text-ink'
+                      ? 'border-primary-text/30 bg-primary-bg text-primary-text'
+                      : 'border-line bg-subtle text-ink'
               }`}
             >
-              {over > 0 && <AlertTriangle size={10} aria-hidden />}
+              {over > 0 && <AlertTriangle size={10} strokeWidth={2} aria-hidden />}
               {occupiedSeats}/{cap}
             </span>
             {Boolean(arrivedUnseatedCount && arrivedUnseatedCount > 0) && (
               <span
                 title={`${arrivedUnseatedCount} tamu hadir belum duduk`}
-                className="rounded-full bg-warn-bg px-1.5 py-0.2 text-[9px] font-extrabold tabular-nums text-warn-text ring-1 ring-warn-text/40"
+                className="rounded-full border border-warn-text/35 bg-warn-bg px-1.5 py-px text-[9px] font-extrabold tabular-nums text-warn-text"
               >
                 {arrivedUnseatedCount} hadir
               </span>
@@ -228,9 +243,9 @@ function FloorTableNode({
             <div
               onPointerDown={(e) => onRotateStart(table.id, e)}
               title="Tarik untuk memutar meja beserta kursinya"
-              className="no-print absolute -top-11 left-1/2 flex h-7 w-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border-2 border-primary-solid bg-surface text-primary-text shadow-soft active:cursor-grabbing [touch-action:none]"
+              className="no-print absolute -top-11 left-1/2 flex h-7 w-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border-2 border-primary-solid bg-surface text-primary-text active:cursor-grabbing [touch-action:none]"
             >
-              <RotateCw size={13} aria-hidden />
+              <RotateCw size={13} strokeWidth={2} aria-hidden />
             </div>
           )}
           {HANDLES.map((h) => (
@@ -239,7 +254,7 @@ function FloorTableNode({
               onPointerDown={(e) => onResizeStart(table.id, h.dir, e)}
               className={`no-print absolute ${h.posClass} ${h.cursor} flex h-6 w-6 items-center justify-center [touch-action:none]`}
             >
-              <span className="h-3 w-3 rounded-sm border-2 border-primary-solid bg-surface shadow-soft" />
+              <span className="h-3 w-3 rounded-sm border-2 border-primary-solid bg-surface" />
             </div>
           ))}
         </>
