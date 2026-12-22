@@ -642,6 +642,7 @@ export default function Guests({
               (isTidakHadir && canMarkTidakHadir) ||
               (!isTidakHadir && canCheckIn) ||
               (canMarkTidakHadir && !isTidakHadir) ||
+              canTrackSeat ||
               canEditGuests
 
             return (
@@ -817,8 +818,6 @@ export default function Guests({
                               <UserX size={15} aria-hidden /> Tidak Hadir
                             </button>
                           )}
-                        </div>
-                        <div className="ml-auto flex shrink-0 items-center gap-1.5">
                           {canTrackSeat && (
                             <SeatedToggle
                               state={seatedState}
@@ -826,6 +825,8 @@ export default function Guests({
                               onChange={(next) => void setAllGuestChairsSeated(g, next)}
                             />
                           )}
+                        </div>
+                        <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
                           {canEditGuests && g.inviteToken && (
                             <button
                               type="button"
