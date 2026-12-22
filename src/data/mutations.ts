@@ -20,6 +20,7 @@ import type {
   ChairKind,
   EventStatus,
   EventType,
+  InvitationConfig,
   FloorBlock,
   FloorBlockKind,
   FloorElementType,
@@ -37,6 +38,45 @@ import type {
 export type ActionResult<T = undefined> =
   | { ok: true; data: T }
   | { ok: false; code: string; message: string }
+
+const guestInviteFields = (
+  patch: Partial<
+    Pick<
+      Guest,
+      | 'inviteToken'
+      | 'phoneWa'
+      | 'waSentAt'
+      | 'rsvpStatus'
+      | 'rsvpPax'
+      | 'rsvpNote'
+      | 'rsvpAt'
+      | 'souvenirClaimed'
+      | 'giftNote'
+    >
+  > = {},
+): Pick<
+  Guest,
+  | 'inviteToken'
+  | 'phoneWa'
+  | 'waSentAt'
+  | 'rsvpStatus'
+  | 'rsvpPax'
+  | 'rsvpNote'
+  | 'rsvpAt'
+  | 'souvenirClaimed'
+  | 'giftNote'
+> => ({
+  inviteToken: '',
+  phoneWa: null,
+  waSentAt: null,
+  rsvpStatus: 'pending',
+  rsvpPax: null,
+  rsvpNote: null,
+  rsvpAt: null,
+  souvenirClaimed: false,
+  giftNote: null,
+  ...patch,
+})
 
 export const SEAT_TAKEN_MESSAGE = 'Kursi sudah terisi oleh tamu lain. Silakan pilih kursi lain.'
 
@@ -86,7 +126,14 @@ function done<T>(data: T): ActionResult<T> {
 
 export async function updateEvent(
   eventId: string,
-  patch: Partial<{ name: string; date: string | null; type: EventType; status: EventStatus; seatedTrackingEnabled: boolean }>,
+  patch: Partial<{
+    name: string
+    date: string | null
+    type: EventType
+    status: EventStatus
+    seatedTrackingEnabled: boolean
+    invitationConfig: InvitationConfig
+  }>,
 ): Promise<ActionResult> {
   const body: Record<string, unknown> = {}
   if (patch.name !== undefined) body.name = patch.name.trim()
@@ -94,9 +141,17 @@ export async function updateEvent(
   if (patch.type !== undefined) body.type = patch.type
   if (patch.status !== undefined) body.status = patch.status
   if (patch.seatedTrackingEnabled !== undefined) body.seated_tracking_enabled = patch.seatedTrackingEnabled
+  if (patch.invitationConfig !== undefined) body.invitation_config = patch.invitationConfig
   if (Object.keys(body).length === 0) return { ok: true, data: undefined }
   const { error } = await getSupabase().from('events').update(body).eq('id', eventId)
-  return error ? fail(error) : done(undefined)
+  if (error) return fail(error)
+  if (patch.invitationConfig !== undefined) {
+    optimisticPatch((snapshot) => ({
+      ...snapshot,
+      event: { ...snapshot.event, invitationConfig: patch.invitationConfig! },
+    }))
+  }
+  return done(undefined)
 }
 
 export async function createEvent(input: {
@@ -238,8 +293,14 @@ export async function saveGuest(
   const tableId = input.tableId ?? null
   const areaId = input.areaId ?? null
   const trimmedNote = input.note.trim()
+  const phoneWa =
+    input.phoneWa === undefined
+      ? undefined
+      : typeof input.phoneWa === 'string' && input.phoneWa.trim()
+        ? input.phoneWa.trim()
+        : null
 
-  const body = {
+  const body: Record<string, unknown> = {
     event_id: eventId,
     title: trimmedTitle,
     name: trimmedName,
@@ -250,6 +311,7 @@ export async function saveGuest(
     area_id: areaId,
     note: trimmedNote,
   }
+  if (phoneWa !== undefined) body.phone_wa = phoneWa
   const supabase = getSupabase()
   let guestId = id
   const now = new Date().toISOString()
@@ -293,6 +355,7 @@ export async function saveGuest(
                 areaId,
                 isVip: Boolean(cat?.isVip) || Boolean(tier?.isPriority),
                 note: trimmedNote,
+                ...(phoneWa !== undefined ? { phoneWa } : {}),
                 updatedAt: now,
               }
             : g,
@@ -318,6 +381,7 @@ export async function saveGuest(
       attendanceStatus: 'belum_hadir',
       note: trimmedNote,
       isWalkIn: false,
+      ...guestInviteFields(phoneWa !== undefined ? { phoneWa } : {}),
       createdAt: now,
       updatedAt: now,
       chairIds: [],
@@ -391,6 +455,50 @@ export async function saveGuest(
   }
 
   return done({ id: guestId })
+}
+
+export async function markWaSent(guestId: string): Promise<ActionResult> {
+  const now = new Date().toISOString()
+  const { error } = await getSupabase().from('guests').update({ wa_sent_at: now }).eq('id', guestId)
+  if (error) return fail(error)
+  optimisticPatch((snapshot) => ({
+    ...snapshot,
+    guests: snapshot.guests.map((g) => (g.id === guestId ? { ...g, waSentAt: now, updatedAt: now } : g)),
+  }))
+  return done(undefined)
+}
+
+export async function updateGuestGift(
+  guestId: string,
+  patch: { souvenirClaimed?: boolean; giftNote?: string | null },
+): Promise<ActionResult> {
+  const body: Record<string, unknown> = {}
+  if (patch.souvenirClaimed !== undefined) body.souvenir_claimed = patch.souvenirClaimed
+  if (patch.giftNote !== undefined) {
+    body.gift_note =
+      typeof patch.giftNote === 'string' && patch.giftNote.trim() ? patch.giftNote.trim() : null
+  }
+  if (Object.keys(body).length === 0) return { ok: true, data: undefined }
+  const { error } = await getSupabase().from('guests').update(body).eq('id', guestId)
+  if (error) return fail(error)
+  optimisticPatch((snapshot) => ({
+    ...snapshot,
+    guests: snapshot.guests.map((g) =>
+      g.id === guestId
+        ? {
+            ...g,
+            souvenirClaimed: patch.souvenirClaimed ?? g.souvenirClaimed,
+            giftNote:
+              patch.giftNote === undefined
+                ? g.giftNote
+                : patch.giftNote?.trim()
+                  ? patch.giftNote.trim()
+                  : null,
+          }
+        : g,
+    ),
+  }))
+  return done(undefined)
 }
 
 export async function deleteGuest(guestId: string): Promise<ActionResult> {
@@ -562,6 +670,7 @@ export async function addWalkIn(input: {
             attendanceStatus: 'hadir' as const,
             note: 'Tamu walk-in',
             isWalkIn: true,
+            ...guestInviteFields(),
             createdAt: now,
             updatedAt: now,
             chairIds: [],

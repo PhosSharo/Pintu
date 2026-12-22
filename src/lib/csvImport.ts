@@ -8,7 +8,7 @@ export function parseCount(raw: unknown, fallback = 2): number {
   return Number.isFinite(n) && n >= 1 ? Math.min(n, 999) : fallback
 }
 
-type Field = 'name' | 'title' | 'people' | 'category' | 'tier' | 'note' | 'table'
+type Field = 'name' | 'title' | 'people' | 'category' | 'tier' | 'note' | 'table' | 'phone'
 
 const ALIASES: Record<Field, string[]> = {
   name: ['nama', 'nama tamu', 'name', 'guest', 'tamu', 'nama lengkap'],
@@ -18,6 +18,7 @@ const ALIASES: Record<Field, string[]> = {
   tier: ['tipe', 'tipe tamu', 'tier', 'jenis', 'jenis tamu', 'kelas'],
   note: ['catatan', 'note', 'notes', 'keterangan', 'ket'],
   table: ['meja', 'table', 'no meja', 'nomor meja'],
+  phone: ['no wa', 'no. wa', 'wa', 'whatsapp', 'telepon', 'hp', 'phone'],
 }
 
 const norm = (s: string) => s.replace(/^﻿/, '').trim().toLowerCase().replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ')
@@ -50,6 +51,7 @@ export const FIELD_LABEL: Record<Field, string> = {
   tier: 'Tipe',
   note: 'Catatan',
   table: 'Meja',
+  phone: 'No. WA',
 }
 
 export function parseGuestCsv(text: string): ParsedCsv {
@@ -122,6 +124,7 @@ function buildParsed(
       category: get(r, 'category') || undefined,
       tier: get(r, 'tier') || undefined,
       note: get(r, 'note'),
+      phoneWa: get(r, 'phone') || null,
       tableName: get(r, 'table') || undefined,
       tableId: null,
     })

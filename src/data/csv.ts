@@ -71,6 +71,7 @@ export async function importGuests(
       tierId,
       tableId: null,
       note: row.note ?? '',
+      phoneWa: row.phoneWa ?? null,
     })
     if (saved.ok) result.added++
     else result.errors.push(`${row.name}: ${saved.message}`)

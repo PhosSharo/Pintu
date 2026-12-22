@@ -33,6 +33,7 @@ import {
   CATEGORY_PALETTE,
   EVENT_TYPE_PRESETS,
   type EventType,
+  type InvitationConfig,
   type GuestCategory,
   type GuestTier,
 } from '../data/repository'
@@ -184,6 +185,8 @@ export default function Settings() {
   const [date, setDate] = useState('')
   const [type, setType] = useState<EventType>('pernikahan')
   const [busy, setBusy] = useState(false)
+  const [inv, setInv] = useState<InvitationConfig>({})
+  const [invBusy, setInvBusy] = useState(false)
 
   const [unpairOpen, setUnpairOpen] = useState(false)
   const [signOutOpen, setSignOutOpen] = useState(false)
@@ -193,9 +196,11 @@ export default function Settings() {
     setName(event.name)
     setDate(event.date ?? '')
     setType(event.type)
+    setInv({ ...event.invitationConfig })
   }, [event?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!event) return null
+  const invDirty = JSON.stringify(inv) !== JSON.stringify(event.invitationConfig ?? {})
   const dirty = name.trim() !== event.name || (date || null) !== (event.date ?? null) || type !== event.type
 
   const save = async () => {
@@ -204,6 +209,22 @@ export default function Settings() {
     const res = await updateEvent(eventId, { name: name.trim() || event.name, date: date || null, type })
     setBusy(false)
     toast(res.ok ? 'Pengaturan acara disimpan' : res.message)
+  }
+
+  const saveInvitation = async () => {
+    if (!eventId || invBusy) return
+    setInvBusy(true)
+    const res = await updateEvent(eventId, { invitationConfig: inv })
+    setInvBusy(false)
+    toast(res.ok ? 'Konfigurasi undangan disimpan' : res.message)
+  }
+
+  const setInvField = (key: keyof InvitationConfig, value: string) => {
+    setInv((prev) => {
+      const next = { ...prev, [key]: value.trim() || undefined }
+      if (!value.trim()) delete next[key]
+      return next
+    })
   }
 
   return (
@@ -299,6 +320,58 @@ export default function Settings() {
               </div>
             </dl>
           )}
+        </Section>
+
+        <Section title="Undangan Digital" hint="Tampil di halaman publik /i/… untuk tamu.">
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void saveInvitation()
+            }}
+          >
+            {(
+              [
+                ['coupleNames', 'Nama Mempelai'],
+                ['eventDate', 'Tanggal (teks)'],
+                ['eventTime', 'Waktu (teks)'],
+                ['venueName', 'Nama Venue'],
+                ['venueAddress', 'Alamat Venue'],
+                ['mapsUrl', 'URL Google Maps'],
+                ['dressCode', 'Dress code'],
+                ['welcomeNote', 'Sambutan'],
+                ['giftBankInfo', 'Amplop digital / rekening'],
+              ] as const
+            ).map(([key, label]) => (
+              <div key={key}>
+                <label className="label" htmlFor={`inv-${key}`}>
+                  {label}
+                </label>
+                {key === 'welcomeNote' || key === 'giftBankInfo' || key === 'venueAddress' ? (
+                  <textarea
+                    id={`inv-${key}`}
+                    className="field min-h-[72px] resize-y py-2"
+                    value={inv[key] ?? ''}
+                    onChange={(e) => setInvField(key, e.target.value)}
+                    disabled={!canManageEvent}
+                  />
+                ) : (
+                  <input
+                    id={`inv-${key}`}
+                    className="field"
+                    value={inv[key] ?? ''}
+                    onChange={(e) => setInvField(key, e.target.value)}
+                    disabled={!canManageEvent}
+                  />
+                )}
+              </div>
+            ))}
+            {canManageEvent && (
+              <button type="submit" className="btn-primary" disabled={!invDirty || invBusy}>
+                <Check size={20} /> {invBusy ? 'Menyimpan…' : 'Simpan undangan'}
+              </button>
+            )}
+          </form>
         </Section>
 
         <CategoryManager />

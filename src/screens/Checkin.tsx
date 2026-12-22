@@ -9,7 +9,7 @@
  * 2. Panel check-in — konfirmasi jumlah, catat hadir, batalkan.
  * Pemindai kode batang (keyboard-wedge) diperlakukan sebagai kata kunci pencarian.
  */
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRight,
   CheckCircle2,
@@ -19,6 +19,7 @@ import {
   Crown,
   History,
   MapPin,
+  QrCode,
   RotateCcw,
   Undo2,
   UserPlus,
@@ -32,6 +33,7 @@ import {
   deleteGuest,
   setGuestAttendance,
   undoCheckIn,
+  updateGuestGift,
   useArrivals,
   useCategories,
   useChairs,
@@ -53,6 +55,9 @@ import { useCan } from '../lib/permissions'
 import { computeStats, computeTableLoads, fullName, greetingAddress, matchesQuery } from '../lib/guests'
 import { formatTime, relativeTime } from '../lib/format'
 import { scanner } from '../services/scanner'
+import { extractInviteToken } from '../lib/inviteToken'
+
+const CameraQrScanner = lazy(() => import('../components/CameraQrScanner'))
 import { CategoryBadge, MetaText, TierBadge, AttendanceBadge, PaxCountBadge } from '../components/badges'
 import {
   EmptyState,
@@ -99,6 +104,9 @@ export default function Checkin({
   const [areaFilter, setAreaFilter] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [walkIn, setWalkIn] = useState<string | null>(null)
+  const [cameraOpen, setCameraOpen] = useState(false)
+  const [scanLangsung, setScanLangsung] = useState(false)
+  const lastScanRef = useRef<{ key: string; at: number } | null>(null)
   const [inlineFeedback, setInlineFeedback] = useState<{ text: string; undo?: () => Promise<void> } | null>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   /** Setelah staf mengetuk kosong / kartu aktif lagi, jangan paksa pilih satu-satunya hasil cari. */
@@ -186,6 +194,13 @@ export default function Checkin({
     [blocks],
   )
   const guestById = useMemo(() => new Map(guests.map((g) => [g.id, g])), [guests])
+  const guestByToken = useMemo(() => {
+    const m = new Map<string, Guest>()
+    for (const g of guests) {
+      if (g.inviteToken) m.set(g.inviteToken, g)
+    }
+    return m
+  }, [guests])
 
   const lastArrivedAt = useMemo(() => {
     const m = new Map<string, string>()
@@ -376,20 +391,69 @@ export default function Checkin({
     flashInline(res.message)
   }
 
-  /** Pemindaian kode: anggap sebagai kata kunci pencarian, bukan rahasia. */
+  const processTokenGuest = useCallback(
+    (g: Guest, scanKey: string) => {
+      const now = Date.now()
+      const prev = lastScanRef.current
+      if (prev && prev.key === scanKey && now - prev.at < 2500) return
+      lastScanRef.current = { key: scanKey, at: now }
+
+      if (g.attendanceStatus === 'tidak_hadir') {
+        flashInline(`${fullName(g)} berstatus tidak hadir. Pulihkan dulu di panel kanan.`)
+        return
+      }
+
+      setCategoryFilter(ALL)
+      setTierFilter(ALL)
+      setStatusFilter('all')
+      setAreaFilter(null)
+      setWalkIn(null)
+      setSelectionDismissed(false)
+      setSelectedId(g.id)
+      clearCount()
+      setQuery('')
+
+      const arrived = stats.arrivedByGuest.get(g.id) ?? 0
+      const remaining = Math.max(0, g.peopleInvited - arrived)
+
+      if (scanLangsung && canCheckIn && remaining > 0) {
+        void doCheckIn(g, Math.max(1, remaining), false)
+        return
+      }
+
+      if (remaining > 0) setCountFor(g.id, Math.max(1, remaining))
+    },
+    [canCheckIn, clearCount, doCheckIn, flashInline, scanLangsung, setCountFor, stats.arrivedByGuest],
+  )
+
+  /** Pemindaian QR (`PNT:` / token) atau kata kunci pencarian (keyboard-wedge). */
   const handleScan = useCallback(
     (raw: string) => {
       const value = scanner.normalizeScanValue(raw)
       if (!value) return
+
+      const token = extractInviteToken(value)
+      if (token) {
+        const hit = guestByToken.get(token)
+        if (hit) {
+          processTokenGuest(hit, token)
+          return
+        }
+      }
+
       setCategoryFilter(ALL)
       setTierFilter(ALL)
       setStatusFilter('all')
       setAreaFilter(null)
       setSelectedId(null)
       setQuery(value)
-      const matches = guests.filter((g) => matchesQuery(g, value))
+      const matches = guests.filter((g) => matchesQuery(g, value, g.inviteToken))
       if (matches.length === 1) {
         const g = matches[0]
+        if (g.inviteToken && token === g.inviteToken) {
+          processTokenGuest(g, g.inviteToken)
+          return
+        }
         if (g.attendanceStatus === 'tidak_hadir') {
           flashInline(`${fullName(g)} berstatus tidak hadir. Pulihkan dulu di panel kanan.`)
           return
@@ -399,7 +463,7 @@ export default function Checkin({
         void doCheckIn(g, remaining)
       }
     },
-    [guests, stats.arrivedByGuest, doCheckIn],
+    [guestByToken, guests, processTokenGuest, stats.arrivedByGuest, doCheckIn, flashInline],
   )
 
   useEffect(() => {
@@ -551,15 +615,35 @@ export default function Checkin({
                   Filter
                 </button>
                 {canCheckIn && (
-                  <button
-                    type="button"
-                    className="btn-tint !min-h-[38px] shrink-0 !px-2 text-sm max-md:!text-xs md:landscape:!min-h-[46px] md:landscape:!px-3 md:landscape:!text-sm"
-                    onClick={() => setWalkIn(query.trim())}
-                    title="Tamu walk-in"
-                  >
-                    <UserPlus size={18} aria-hidden />
-                    <span className="hidden sm:inline">Walk-in</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="btn-tint !min-h-[38px] shrink-0 !px-2 text-sm max-md:!text-xs md:landscape:!min-h-[46px] md:landscape:!px-3 md:landscape:!text-sm"
+                      onClick={() => setCameraOpen(true)}
+                      title="Buka kamera untuk scan QR tamu"
+                    >
+                      <QrCode size={18} aria-hidden />
+                      <span className="hidden sm:inline">Scan QR</span>
+                    </button>
+                    <label className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-surface px-2 py-1 text-[11px] font-semibold text-mute">
+                      <input
+                        type="checkbox"
+                        className="h-3.5 w-3.5 accent-primary-solid"
+                        checked={scanLangsung}
+                        onChange={(e) => setScanLangsung(e.target.checked)}
+                      />
+                      Langsung hadir
+                    </label>
+                    <button
+                      type="button"
+                      className="btn-tint !min-h-[38px] shrink-0 !px-2 text-sm max-md:!text-xs md:landscape:!min-h-[46px] md:landscape:!px-3 md:landscape:!text-sm"
+                      onClick={() => setWalkIn(query.trim())}
+                      title="Tamu walk-in"
+                    >
+                      <UserPlus size={18} aria-hidden />
+                      <span className="hidden sm:inline">Walk-in</span>
+                    </button>
+                  </>
                 )}
               </div>
 
@@ -824,6 +908,8 @@ export default function Checkin({
                       const res = await undoCheckIn(id)
                       flashInline(res.message)
                     }}
+                    onSouvenirChange={(v) => void updateGuestGift(selected.id, { souvenirClaimed: v })}
+                    onGiftNoteChange={(note) => void updateGuestGift(selected.id, { giftNote: note })}
                   />
                 ) : greetGuest ? (
                   <WelcomeGreeting
@@ -898,6 +984,18 @@ export default function Checkin({
             </section>
           </div>
         </div>
+      {canCheckIn && (
+        <Suspense fallback={null}>
+          <CameraQrScanner
+            open={cameraOpen}
+            onClose={() => setCameraOpen(false)}
+            onScan={(raw) => {
+              setCameraOpen(false)
+              handleScan(raw)
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }
@@ -1162,6 +1260,8 @@ function GuestPanel({
   onMarkTidakHadir,
   onRestoreTidakHadir,
   onUndo,
+  onSouvenirChange,
+  onGiftNoteChange,
 }: {
   guest: Guest
   tableName?: string
@@ -1189,7 +1289,14 @@ function GuestPanel({
   onMarkTidakHadir: () => void
   onRestoreTidakHadir: () => void
   onUndo: (id: string) => void
+  onSouvenirChange: (claimed: boolean) => void
+  onGiftNoteChange: (note: string) => void
 }) {
+  const [giftDraft, setGiftDraft] = useState(guest.giftNote ?? '')
+  useEffect(() => {
+    setGiftDraft(guest.giftNote ?? '')
+  }, [guest.id, guest.giftNote])
+
   const isAbsent = guest.attendanceStatus === 'tidak_hadir'
   const remaining = guest.peopleInvited - arrived
   const complete = !isAbsent && arrived > 0 && remaining <= 0
@@ -1409,6 +1516,33 @@ function GuestPanel({
             </>
           )}
         </>
+      )}
+
+      {!isAbsent && (
+        <div className="flex flex-wrap items-start gap-3 rounded-xl border border-line/80 bg-subtle/40 px-3 py-2.5">
+          <label className="flex min-h-[40px] cursor-pointer items-center gap-2 text-sm font-semibold text-ink">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-primary-solid"
+              checked={guest.souvenirClaimed}
+              onChange={(e) => onSouvenirChange(e.target.checked)}
+              disabled={disabled}
+            />
+            Souvenir
+          </label>
+          <input
+            type="text"
+            className="field min-h-[40px] min-w-[min(100%,12rem)] flex-1 py-2 text-sm"
+            placeholder="Catatan amplop / kado (opsional)"
+            value={giftDraft}
+            onChange={(e) => setGiftDraft(e.target.value)}
+            onBlur={() => {
+              const trimmed = giftDraft.trim()
+              if (trimmed !== (guest.giftNote ?? '').trim()) onGiftNoteChange(trimmed || '')
+            }}
+            disabled={disabled}
+          />
+        </div>
       )}
 
       {history.length > 0 && (

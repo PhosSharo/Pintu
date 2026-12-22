@@ -4,6 +4,8 @@ import {
   ArrowUpRight,
   Check,
   FileUp,
+  Link2,
+  MessageCircle,
   ListFilter,
   MapPin,
   Pencil,
@@ -19,6 +21,7 @@ import {
   deleteGuest,
   setGuestAttendance,
   undoCheckIn,
+  markWaSent,
   useArrivals,
   useCategories,
   useChairs,
@@ -39,6 +42,7 @@ import { useCan } from '../lib/permissions'
 import { useEventSnapshot } from '../data/hooks'
 import { updateEvent } from '../data/mutations'
 import { computeSeatedStats, computeStats, fullName, matchesQuery } from '../lib/guests'
+import { normalizeWaPhone, publicInvitationUrl } from '../lib/inviteToken'
 import { relativeTime } from '../lib/format'
 import { AttendanceBadge, CategoryBadge, MetaText, PaxCountBadge, TierBadge } from '../components/badges'
 import { SeatIcon } from '../icons'
@@ -675,6 +679,43 @@ export default function Guests({
                               onChange={(next) => void setAllGuestChairsSeated(g, next)}
                             />
                           )}
+                          {canEditGuests && g.inviteToken && (
+                            <button
+                              type="button"
+                              className="btn-soft !min-h-[44px] !px-2.5 text-xs"
+                              title="Salin tautan undangan"
+                              onClick={async () => {
+                                const url = publicInvitationUrl(g.inviteToken)
+                                try {
+                                  await navigator.clipboard.writeText(url)
+                                  flashNotice('Tautan undangan disalin')
+                                } catch {
+                                  flashNotice(url)
+                                }
+                              }}
+                            >
+                              <Link2 size={15} aria-hidden /> Salin Link
+                            </button>
+                          )}
+                          {canEditGuests && g.inviteToken && g.phoneWa && normalizeWaPhone(g.phoneWa) && (
+                            <button
+                              type="button"
+                              className="btn-soft !min-h-[44px] !px-2.5 text-xs"
+                              title="Kirim undangan lewat WhatsApp"
+                              onClick={() => {
+                                const wa = normalizeWaPhone(g.phoneWa!)
+                                if (!wa) return
+                                const url = publicInvitationUrl(g.inviteToken)
+                                const text = encodeURIComponent(
+                                  `Kepada Yth. ${fullName(g)},\n\nDengan hormat, kami mengundang Anda. Silakan buka undangan digital:\n${url}\n\nTerima kasih.`,
+                                )
+                                window.open(`https://wa.me/${wa}?text=${text}`, '_blank', 'noopener,noreferrer')
+                                void markWaSent(g.id)
+                              }}
+                            >
+                              <MessageCircle size={15} aria-hidden /> Kirim WA
+                            </button>
+                          )}
                           {canEditGuests && (
                             <button
                               type="button"
@@ -815,6 +856,16 @@ function TamuGuestStatusColumn({
       <div className="flex items-center gap-2">
         {status === 'hadir' && arrivedAt && (
           <span className="text-[10px] font-normal tabular-nums text-mute/75">{relativeTime(arrivedAt)}</span>
+        )}
+        {g.rsvpStatus === 'attending' && (
+          <span className="rounded-full bg-primary-bg px-2 py-0.5 text-[10px] font-bold text-primary-text">
+            RSVP Hadir{g.rsvpPax != null ? ` (${g.rsvpPax})` : ''}
+          </span>
+        )}
+        {g.rsvpStatus === 'declined' && (
+          <span className="rounded-full bg-absent-bg px-2 py-0.5 text-[10px] font-bold text-absent-text">
+            Berhalangan
+          </span>
         )}
         <AttendanceBadge status={status} arrived={arrived} invited={g.peopleInvited} compact />
       </div>

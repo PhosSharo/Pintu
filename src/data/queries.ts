@@ -13,8 +13,10 @@ import type {
   Guest,
   GuestCategory,
   GuestTier,
+  InvitationConfig,
   Room,
   RundownItem,
+  RsvpStatus,
   SeatTable,
   SeatedState,
   StaffMember,
@@ -27,11 +29,35 @@ const num = (v: unknown, fallback = 0): number =>
 
 const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback)
 
+export const mapInvitationConfig = (raw: unknown): InvitationConfig => {
+  if (!raw || typeof raw !== 'object') return {}
+  const r = raw as Record<string, unknown>
+  const opt = (key: keyof InvitationConfig) => {
+    const v = r[key]
+    return typeof v === 'string' && v.trim() ? v.trim() : undefined
+  }
+  return {
+    coupleNames: opt('coupleNames'),
+    eventDate: opt('eventDate'),
+    eventTime: opt('eventTime'),
+    venueName: opt('venueName'),
+    venueAddress: opt('venueAddress'),
+    mapsUrl: opt('mapsUrl'),
+    dressCode: opt('dressCode'),
+    welcomeNote: opt('welcomeNote'),
+    giftBankInfo: opt('giftBankInfo'),
+  }
+}
+
+const mapRsvpStatus = (v: unknown): RsvpStatus =>
+  v === 'attending' || v === 'declined' ? v : 'pending'
+
 export const mapEvent = (r: Raw): EventRecord => ({
   id: String(r.id),
   tenantId: String(r.tenant_id),
   name: str(r.name),
   date: (r.date as string | null) ?? null,
+  slug: typeof r.slug === 'string' && r.slug.trim() ? r.slug.trim() : null,
   type: r.type === 'acara_umum' ? 'acara_umum' : 'pernikahan',
   status: r.status === 'arsip' ? 'arsip' : 'aktif',
   moduleFlags: {
@@ -39,6 +65,7 @@ export const mapEvent = (r: Raw): EventRecord => ({
     album: Boolean((r.module_flags as Raw | null)?.album),
     tips: Boolean((r.module_flags as Raw | null)?.tips),
   },
+  invitationConfig: mapInvitationConfig(r.invitation_config),
   seatedTrackingEnabled: Boolean(r.seated_tracking_enabled),
   createdAt: String(r.created_at),
   updatedAt: String(r.updated_at),
@@ -271,6 +298,15 @@ export const buildGuests = (
           : ('belum_hadir' as const),
       note: str(r.note),
       isWalkIn: Boolean(r.is_walk_in),
+      inviteToken: str(r.invite_token, ''),
+      phoneWa: typeof r.phone_wa === 'string' && r.phone_wa.trim() ? r.phone_wa.trim() : null,
+      waSentAt: (r.wa_sent_at as string | null) ?? null,
+      rsvpStatus: mapRsvpStatus(r.rsvp_status),
+      rsvpPax: r.rsvp_pax == null ? null : Math.max(1, num(r.rsvp_pax, 1)),
+      rsvpNote: typeof r.rsvp_note === 'string' && r.rsvp_note.trim() ? r.rsvp_note.trim() : null,
+      rsvpAt: (r.rsvp_at as string | null) ?? null,
+      souvenirClaimed: Boolean(r.souvenir_claimed),
+      giftNote: typeof r.gift_note === 'string' && r.gift_note.trim() ? r.gift_note.trim() : null,
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
       chairIds,

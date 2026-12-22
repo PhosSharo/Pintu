@@ -38,14 +38,31 @@ export interface ModuleFlags {
   tips: boolean
 }
 
+/** Isi undangan digital yang bisa diedit admin per acara. */
+export interface InvitationConfig {
+  coupleNames?: string
+  eventDate?: string
+  eventTime?: string
+  venueName?: string
+  venueAddress?: string
+  mapsUrl?: string
+  dressCode?: string
+  welcomeNote?: string
+  giftBankInfo?: string
+}
+
+export type RsvpStatus = 'pending' | 'attending' | 'declined'
+
 export interface EventRecord {
   id: string
   tenantId: string
   name: string
   date: string | null
+  slug: string | null
   type: EventType
   status: EventStatus
   moduleFlags: ModuleFlags
+  invitationConfig: InvitationConfig
   seatedTrackingEnabled: boolean
   createdAt: string
   updatedAt: string
@@ -157,6 +174,15 @@ export interface Guest {
   attendanceStatus: AttendanceStatus
   note: string
   isWalkIn: boolean
+  inviteToken: string
+  phoneWa: string | null
+  waSentAt: string | null
+  rsvpStatus: RsvpStatus
+  rsvpPax: number | null
+  rsvpNote: string | null
+  rsvpAt: string | null
+  souvenirClaimed: boolean
+  giftNote: string | null
   createdAt: string
   updatedAt: string
   /** Diturunkan dari chair_occupancy, bukan kolom database. */
@@ -234,6 +260,7 @@ export interface GuestInput {
   tableId: string | null
   areaId?: string | null
   note: string
+  phoneWa?: string | null
 }
 
 export interface RundownInput {

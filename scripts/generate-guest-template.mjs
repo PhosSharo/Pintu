@@ -16,9 +16,9 @@ const OUT = path.join(ROOT, 'public', 'template-tamu.xlsx')
 
 const DATA_ROWS = 500 // baris yang diberi validasi & gaya
 const FONT = 'Segoe UI'
-const HEADERS = ['Nama', 'Gelar', 'Jumlah Orang', 'Kategori', 'Tipe', 'Catatan']
+const HEADERS = ['Nama', 'Gelar', 'Jumlah Orang', 'Kategori', 'Tipe', 'Catatan', 'No. WA']
 // Kolom C dilebarkan agar panah auto-filter tidak menutupi teks header.
-const WIDTHS = [30, 11, 18, 22, 14, 46]
+const WIDTHS = [30, 11, 18, 22, 14, 40, 16]
 const TIERS = ['VIP', 'Reguler', 'Umum']
 const CATEGORIES = ['Pihak Pria', 'Pihak Wanita']
 
@@ -58,9 +58,10 @@ const PAGE_MARGINS = {
   footer: 0.3,
 }
 
-const SAMPLES = [  ['Bambang Wijaya', 'Bapak', 2, 'Pihak Pria', 'VIP', 'Orang tua mempelai pria'],
-  ['Siti Rahmawati', 'Ibu', 4, 'Pihak Wanita', 'Reguler', 'Keluarga besar dari Bandung'],
-  ['Andi Pratama', 'Sdr.', 1, 'Pihak Pria', 'Umum', 'Teman kantor'],
+const SAMPLES = [
+  ['Bambang Wijaya', 'Bapak', 2, 'Pihak Pria', 'VIP', 'Orang tua mempelai pria', '6281234567890'],
+  ['Siti Rahmawati', 'Ibu', 4, 'Pihak Wanita', 'Reguler', 'Keluarga besar dari Bandung', '6281987654321'],
+  ['Andi Pratama', 'Sdr.', 1, 'Pihak Pria', 'Umum', 'Teman kantor', ''],
 ]
 
 const wb = new ExcelJS.Workbook()

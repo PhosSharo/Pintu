@@ -51,6 +51,7 @@ export default function GuestForm({
   const [tierId, setTierId] = useState(guest?.tierId ?? defaultTierId ?? '')
   const [tableId, setTableId] = useState(guest?.tableId ?? '')
   const [areaId, setAreaId] = useState(guest?.areaId ?? '')
+  const [phoneWa, setPhoneWa] = useState(guest?.phoneWa ?? '')
   const [note, setNote] = useState(guest?.note ?? '')
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -85,6 +86,7 @@ export default function GuestForm({
         tableId: canManageSeating ? tableId || null : (guest?.tableId ?? null),
         areaId: areaId || null,
         note,
+        phoneWa: phoneWa.trim() || null,
       },
       guest?.id,
     )
@@ -316,6 +318,22 @@ export default function GuestForm({
               )}
             </div>
           )}
+        </div>
+
+        <div>
+          <label className="mb-1.5 block text-xs font-bold text-ink" htmlFor="g-wa">
+            No. WA (opsional)
+          </label>
+          <input
+            id="g-wa"
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            className="field"
+            value={phoneWa}
+            onChange={(e) => setPhoneWa(e.target.value)}
+            placeholder="08xx atau 62xx"
+          />
         </div>
 
         {/* Baris 5: Catatan Khusus */}

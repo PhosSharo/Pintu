@@ -7,6 +7,7 @@ import '@fontsource-variable/plus-jakarta-sans'
 import './index.css'
 import App from './App'
 import LoginGate from './components/LoginGate'
+import PublicShell from './components/PublicShell'
 import { ToastProvider, FullScreenProvider } from './components/ui'
 import { hydratePairedDevice } from './data/device'
 import { registerSnapshotBridge } from './data/cache'
@@ -99,9 +100,11 @@ async function bootstrap() {
           <ToastProvider>
             <FullScreenProvider>
               {isSupabaseConfigured ? (
-                <LoginGate>
-                  <App />
-                </LoginGate>
+                <PublicShell>
+                  <LoginGate>
+                    <App />
+                  </LoginGate>
+                </PublicShell>
               ) : (
                 <SetupNotice />
               )}

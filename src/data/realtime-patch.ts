@@ -10,10 +10,25 @@
  * Modul ini murni: menerima potret dan payload, mengembalikan potret baru
  * (atau `null` bila siaran tidak mengubah apa pun). Ia tidak menyentuh React.
  */
-import { mapArrival, mapBlock, mapCategory, mapChair, mapEvent, mapOccupancy, mapRoom, mapRundown, mapStaff, mapTier, type EventSnapshot } from './queries'
+import {
+  mapArrival,
+  mapBlock,
+  mapCategory,
+  mapChair,
+  mapEvent,
+  mapOccupancy,
+  mapRoom,
+  mapRundown,
+  mapStaff,
+  mapTier,
+  type EventSnapshot,
+} from './queries'
 import { sortRundownItems } from './hooks'
 import { isOptimisticId } from './optimistic'
-import type { Guest, GuestCategory, GuestTier, SeatTable } from './types'
+import type { Guest, GuestCategory, GuestTier, RsvpStatus, SeatTable } from './types'
+
+const mapRsvpStatus = (v: unknown): RsvpStatus =>
+  v === 'attending' || v === 'declined' ? v : 'pending'
 
 type Row = Record<string, unknown>
 
@@ -132,6 +147,15 @@ function mapGuestRow(row: Row, categories: GuestCategory[], tiers: GuestTier[] =
         : 'belum_hadir',
     note: typeof row.note === 'string' ? row.note : '',
     isWalkIn: Boolean(row.is_walk_in),
+    inviteToken: String(row.invite_token ?? ''),
+    phoneWa: typeof row.phone_wa === 'string' && row.phone_wa.trim() ? row.phone_wa.trim() : null,
+    waSentAt: (row.wa_sent_at as string | null) ?? null,
+    rsvpStatus: mapRsvpStatus(row.rsvp_status),
+    rsvpPax: row.rsvp_pax == null ? null : Math.max(1, Number(row.rsvp_pax ?? 1) || 1),
+    rsvpNote: typeof row.rsvp_note === 'string' && row.rsvp_note.trim() ? row.rsvp_note.trim() : null,
+    rsvpAt: (row.rsvp_at as string | null) ?? null,
+    souvenirClaimed: Boolean(row.souvenir_claimed),
+    giftNote: typeof row.gift_note === 'string' && row.gift_note.trim() ? row.gift_note.trim() : null,
     createdAt: String(row.created_at ?? ''),
     updatedAt: String(row.updated_at ?? ''),
     chairIds: [],
