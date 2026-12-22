@@ -12,6 +12,7 @@
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   ChevronDown,
@@ -73,6 +74,43 @@ import type { Tab } from '../components/AppChrome'
 
 type StatusFilter = 'all' | 'pending' | 'arrived' | 'absent'
 const ALL = 'all'
+const MOBILE_MEDIA_QUERY = '(max-width: 639px)'
+
+interface MobileCheckinNotice {
+  id: number
+  guestId: string
+  guestName: string
+  pax: number
+  seatLabel: string | null
+  arrivalId?: string
+}
+
+function useIsMobile(): boolean {
+  const [isMobile, setIsMobile] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+    return window.matchMedia(MOBILE_MEDIA_QUERY).matches
+  })
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mql = window.matchMedia(MOBILE_MEDIA_QUERY)
+    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches)
+    setIsMobile(mql.matches)
+    mql.addEventListener('change', onChange)
+    return () => mql.removeEventListener('change', onChange)
+  }, [])
+
+  return isMobile
+}
+
+function formatNoticeSeatLabel(tableLabel?: string, looseLabels: string[] = []): string | null {
+  if (tableLabel?.trim()) {
+    const clean = tableLabel.trim()
+    return /^meja\b/i.test(clean) ? clean : `Meja ${clean}`
+  }
+  if (looseLabels.length > 0) return looseLabels.join(', ')
+  return null
+}
 
 export default function Checkin({
   onNavigate,
@@ -96,6 +134,10 @@ export default function Checkin({
   const canManageSeating = useCan('manage_seating')
   const canMarkTidakHadir = useCan('mark_tidak_hadir')
   const canCheckIn = useCan('checkin_guest')
+
+  const isMobile = useIsMobile()
+  const isMobileRef = useRef(isMobile)
+  isMobileRef.current = isMobile
 
   const searchRef = useRef<HTMLInputElement>(null)
 
@@ -131,6 +173,48 @@ export default function Checkin({
   const greetingAutoTimer = useRef<number | null>(null)
   const greetingRef = useRef(greeting)
   greetingRef.current = greeting
+
+  const [mobileNotice, setMobileNotice] = useState<MobileCheckinNotice | null>(null)
+  const [mobileNoticeLeaving, setMobileNoticeLeaving] = useState(false)
+  const [mobileUndoBusy, setMobileUndoBusy] = useState(false)
+  const mobileNoticeSeqRef = useRef(0)
+  const mobileNoticeTimerRef = useRef<number | null>(null)
+  const mobileNoticeExitRef = useRef<number | null>(null)
+
+  const clearMobileNoticeTimers = useCallback(() => {
+    if (mobileNoticeTimerRef.current !== null) {
+      window.clearTimeout(mobileNoticeTimerRef.current)
+      mobileNoticeTimerRef.current = null
+    }
+    if (mobileNoticeExitRef.current !== null) {
+      window.clearTimeout(mobileNoticeExitRef.current)
+      mobileNoticeExitRef.current = null
+    }
+  }, [])
+
+  const dismissMobileNotice = useCallback(() => {
+    if (mobileNoticeTimerRef.current !== null) {
+      window.clearTimeout(mobileNoticeTimerRef.current)
+      mobileNoticeTimerRef.current = null
+    }
+    if (mobileNoticeExitRef.current !== null) return
+    setMobileNoticeLeaving(true)
+    mobileNoticeExitRef.current = window.setTimeout(() => {
+      setMobileNotice(null)
+      setMobileNoticeLeaving(false)
+      mobileNoticeExitRef.current = null
+    }, 150)
+  }, [])
+
+  useEffect(() => clearMobileNoticeTimers, [clearMobileNoticeTimers])
+
+  useEffect(() => {
+    if (!isMobile) {
+      clearMobileNoticeTimers()
+      setMobileNotice(null)
+      setMobileNoticeLeaving(false)
+    }
+  }, [isMobile, clearMobileNoticeTimers])
 
   const clearGreetingTimer = useCallback(() => {
     if (greetingTimer.current !== null) {
@@ -337,7 +421,7 @@ export default function Checkin({
   }, [guests, deferredQuery, categoryFilter, tierFilter, statusFilter, areaFilter, stats, lastArrivedAt, tierRank])
 
   const soleMatch =
-    !selectionDismissed && query.trim() && deferredQuery === query && list.length === 1 ? list[0] : null
+    !isMobile && !selectionDismissed && query.trim() && deferredQuery === query && list.length === 1 ? list[0] : null
 
   /**
    * Jumlah orang yang sedang dipilih (`null` = pakai angka bawaan).
@@ -429,6 +513,48 @@ export default function Checkin({
 
   const tapGuard = useTapGuard()
 
+  const showMobileNotice = useCallback(
+    (guest: Guest, pax: number, arrivalId?: string) => {
+      clearMobileNoticeTimers()
+      setMobileNoticeLeaving(false)
+      mobileNoticeSeqRef.current += 1
+      const seatLabel = formatNoticeSeatLabel(
+        guest.tableId ? tableName.get(guest.tableId) : undefined,
+        guestLooseChairLabels(guest, chairById),
+      )
+      setMobileNotice({
+        id: mobileNoticeSeqRef.current,
+        guestId: guest.id,
+        guestName: fullName(guest),
+        pax,
+        seatLabel,
+        arrivalId,
+      })
+      mobileNoticeTimerRef.current = window.setTimeout(() => {
+        mobileNoticeTimerRef.current = null
+        dismissMobileNotice()
+      }, 3800)
+    },
+    [chairById, clearMobileNoticeTimers, dismissMobileNotice, tableName],
+  )
+
+  const undoMobileNotice = useCallback(
+    async (notice: MobileCheckinNotice) => {
+      if (!notice.arrivalId) return
+      await tapGuard.once(`undo:${notice.arrivalId}`, async () => {
+        setMobileUndoBusy(true)
+        const res = await undoCheckIn(notice.arrivalId!)
+        setMobileUndoBusy(false)
+        lastScanRef.current = null
+        clearMobileNoticeTimers()
+        setMobileNotice(null)
+        setMobileNoticeLeaving(false)
+        flashInline(res.ok ? `Check-in ${notice.guestName} dibatalkan` : res.message)
+      })
+    },
+    [clearMobileNoticeTimers, flashInline, tapGuard],
+  )
+
   /** Tulis kedatangan ke server dan tampilkan hasilnya. Tanpa penjaga ketukan. */
   const commitCheckIn = useCallback(
     async (guest: Guest, people: number, add: boolean) => {
@@ -457,14 +583,18 @@ export default function Checkin({
             }
           : undefined,
       )
-      // Tunjukkan sapaan "Selamat datang" untuk tamu yang baru masuk, lalu bersihkan
-      // pencarian supaya baris berikutnya bisa langsung diketik. Sapaan menghilang
-      // pada sentuhan atau ketukan tombol berikutnya (lihat `dismissGreeting`).
-      showGreeting(guest.id, Number(arrivedPeople))
+      if (isMobileRef.current) {
+        showMobileNotice(guest, Number(arrivedPeople), arrivalId)
+      } else {
+        // Tunjukkan sapaan "Selamat datang" untuk tamu yang baru masuk, lalu bersihkan
+        // pencarian supaya baris berikutnya bisa langsung diketik. Sapaan menghilang
+        // pada sentuhan atau ketukan tombol berikutnya (lihat `dismissGreeting`).
+        showGreeting(guest.id, Number(arrivedPeople))
+      }
       readyForNext()
       return { ok: true as const }
     },
-    [arrivals, guests, flashInline, readyForNext, showGreeting],
+    [arrivals, guests, flashInline, readyForNext, showGreeting, showMobileNotice],
   )
 
   const doCheckIn = useCallback(
@@ -551,7 +681,11 @@ export default function Checkin({
         )
         setWalkIn(null)
         readyForNext()
-        showGreeting(g.id, remaining, { autoDismissMs: 3200 })
+        if (isMobileRef.current) {
+          showMobileNotice(g, remaining, arrivalId)
+        } else {
+          showGreeting(g.id, remaining, { autoDismissMs: 3200 })
+        }
       })
     },
     [
@@ -563,6 +697,7 @@ export default function Checkin({
       pushScanBanner,
       readyForNext,
       showGreeting,
+      showMobileNotice,
       tapGuard,
       triggerDockFeedback,
     ],
@@ -592,7 +727,7 @@ export default function Checkin({
       const label = fullName(g)
 
       if (g.attendanceStatus === 'tidak_hadir') {
-        focusScannedGuest(g.id)
+        if (!isMobileRef.current) focusScannedGuest(g.id)
         pushScanBanner({ kind: 'absent', guestId: g.id, guestName: label })
         flashInline(`${label} berstatus tidak hadir.`)
         return
@@ -603,7 +738,7 @@ export default function Checkin({
       const remaining = Math.max(0, invited - arrived)
 
       if (arrived > 0 && remaining > 0) {
-        focusScannedGuest(g.id)
+        if (!isMobileRef.current) focusScannedGuest(g.id)
         pushScanBanner({
           kind: 'partial',
           guestId: g.id,
@@ -617,7 +752,7 @@ export default function Checkin({
       }
 
       if (arrived >= invited) {
-        focusScannedGuest(g.id)
+        if (!isMobileRef.current) focusScannedGuest(g.id)
         pushScanBanner({
           kind: 'complete',
           guestId: g.id,
@@ -642,7 +777,7 @@ export default function Checkin({
           return
         }
         if (res.conflict) {
-          focusScannedGuest(g.id)
+          if (!isMobileRef.current) focusScannedGuest(g.id)
           pushScanBanner({
             kind: 'complete',
             guestId: g.id,
@@ -670,7 +805,11 @@ export default function Checkin({
         )
         setWalkIn(null)
         readyForNext()
-        showGreeting(g.id, pax, { autoDismissMs: 3200 })
+        if (isMobileRef.current) {
+          showMobileNotice(g, pax, arrivalId)
+        } else {
+          showGreeting(g.id, pax, { autoDismissMs: 3200 })
+        }
       })
     },
     [
@@ -683,6 +822,7 @@ export default function Checkin({
       pushScanBanner,
       readyForNext,
       showGreeting,
+      showMobileNotice,
       stats.arrivedByGuest,
       tapGuard,
       triggerDockFeedback,
@@ -826,6 +966,433 @@ export default function Checkin({
               flashInline(`Walk-in ${name} hadir (${people} orang)`, undo)
             }}
           />
+        )}
+      </div>
+    )
+  }
+
+  if (isMobile) {
+    const inDetail = walkIn !== null || selected !== null
+    return (
+      <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
+        {mobileNotice && (
+          <MobileCheckinToast
+            key={mobileNotice.id}
+            notice={mobileNotice}
+            leaving={mobileNoticeLeaving}
+            undoBusy={mobileUndoBusy}
+            onDismiss={dismissMobileNotice}
+            onUndo={undoMobileNotice}
+          />
+        )}
+
+        {inDetail ? (
+          <section
+            key={walkIn !== null ? 'walk-in' : selected?.id}
+            aria-label="Detail tamu"
+            className="mobile-detail-in card flex min-h-0 flex-1 flex-col overflow-hidden"
+          >
+            {walkIn !== null && eventId ? (
+              <div className="min-h-0 flex-1 overflow-y-auto p-3 [overscroll-behavior:contain]">
+                <div className="mb-3">
+                  <button
+                    type="button"
+                    className="btn-soft !min-h-[40px] !px-3 text-xs"
+                    onClick={() => setWalkIn(null)}
+                  >
+                    <ArrowLeft size={16} aria-hidden /> Kembali
+                  </button>
+                </div>
+                <WalkInForm
+                  key={walkIn}
+                  initialName={walkIn}
+                  eventId={eventId}
+                  canManageSeating={canManageSeating}
+                  onCancel={() => setWalkIn(null)}
+                  onDone={(name, people, undo) => {
+                    setWalkIn(null)
+                    setQuery('')
+                    flashInline(`Walk-in ${name} hadir (${people} orang)`, undo)
+                  }}
+                />
+              </div>
+            ) : selected ? (
+              <GuestPanel
+                key={selected.id}
+                mobileView
+                guest={selected}
+                tableName={selected.tableId ? tableName.get(selected.tableId) : undefined}
+                looseLabels={guestLooseChairLabels(selected, chairById)}
+                roomLabel={guestRoomLabel(
+                  selected,
+                  hasMultiRoom,
+                  tableById,
+                  chairById,
+                  roomNameById,
+                  firstRoomId,
+                )}
+                showRoom={hasMultiRoom}
+                areaLabel={selected.areaId ? areaById.get(selected.areaId)?.label : undefined}
+                arrived={selectedArrived}
+                count={count}
+                setCount={(n) => setCountFor(selected.id, n)}
+                tableSelectOptions={tableSelectOptions}
+                looseSeatOptions={looseSeatOptions}
+                canManageSeating={canManageSeating}
+                canMarkTidakHadir={canMarkTidakHadir}
+                canCheckIn={canCheckIn}
+                disabled={isStale}
+                history={(stats.arrivalsByGuest.get(selected.id) ?? [])
+                  .slice()
+                  .sort((a, b) => b.arrivedAt.localeCompare(a.arrivedAt))}
+                onCheckIn={() => void doCheckIn(selected, count, selectedArrived > 0)}
+                onCheckInAll={() => void doCheckIn(selected, Math.max(1, selected.peopleInvited))}
+                onReset={() => {
+                  clearGuestSelection()
+                  clearCount()
+                }}
+                onAssign={async (tableId) => {
+                  const res = await seatGuestAtTable({ chairs, guests, tables }, selected.id, tableId)
+                  flashInline(res.message)
+                }}
+                onAssignLooseChair={async (chairId) => {
+                  const res = await seatGuestOnChair({ chairs, guests, tables }, selected.id, chairId)
+                  flashInline(res.message)
+                }}
+                onAssignLooseAuto={async () => {
+                  const res = await seatGuestAtLooseChairs({ chairs, guests, tables }, selected.id)
+                  flashInline(res.message)
+                }}
+                onMarkTidakHadir={async () => {
+                  const res = await setGuestAttendance(selected.id, 'tidak_hadir')
+                  flashInline(res.message)
+                }}
+                onRestoreTidakHadir={async () => {
+                  const res = await setGuestAttendance(selected.id, 'belum_hadir')
+                  flashInline(res.message)
+                }}
+                onUndo={async (id) => {
+                  const res = await undoCheckIn(id)
+                  lastScanRef.current = null
+                  flashInline(res.message)
+                }}
+              />
+            ) : null}
+          </section>
+        ) : (
+          <section className="card flex min-h-0 flex-1 flex-col overflow-hidden" aria-label="Cari tamu">
+            <div className="shrink-0 space-y-2 border-b border-line/70 p-2.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <SearchBar
+                  compact
+                  className="min-w-0 flex-1"
+                  inputRef={searchRef}
+                  value={query}
+                  onChange={(v) => {
+                    setQuery(v)
+                    clearCount()
+                  }}
+                  onEnter={() => {
+                    const trimmed = query.trim()
+                    if (trimmed) {
+                      const norm = scanner.normalizeScanValue(trimmed)
+                      const tok = extractInviteToken(norm)
+                      if ((tok && guestByToken.has(tok)) || /^PNT:/i.test(norm) || /\/i\/[^/]+\/?$/i.test(trimmed)) {
+                        handleScan(trimmed)
+                        return
+                      }
+                    }
+                    if (list[0]) {
+                      setSelectionDismissed(false)
+                      setSelectedId(list[0].id)
+                      clearCount()
+                    }
+                  }}
+                  placeholder="Cari nama, tipe, meja…"
+                />
+                <button
+                  type="button"
+                  onClick={() => setFiltersOpen((o) => !o)}
+                  aria-expanded={filtersOpen}
+                  aria-label="Filter tamu"
+                  className={`btn-soft !min-h-[38px] shrink-0 !px-2 text-xs ${filtersActive ? '!border-primary-solid/50 !bg-primary-bg !text-primary-text' : ''}`}
+                  title="Filter kategori dan status"
+                >
+                  {filtersOpen ? <ChevronUp size={16} aria-hidden /> : <ChevronDown size={16} aria-hidden />}
+                  Filter
+                </button>
+                {canCheckIn && (
+                  <>
+                    <button
+                      type="button"
+                      aria-pressed={cameraOpen}
+                      aria-label={!cameraOpen ? 'Aktifkan kamera scan QR' : 'Matikan kamera scan QR'}
+                      className={`!min-h-[38px] shrink-0 !px-2.5 text-xs transition-[transform,background-color,box-shadow,filter] duration-150 ${
+                        !cameraOpen
+                          ? 'btn-tint'
+                          : cameraStatus === 'error'
+                            ? 'btn-danger border border-warn-text/30'
+                            : cameraStatus === 'starting'
+                              ? 'btn-tint border border-primary-solid/40'
+                              : `btn-primary ring-2 ring-offset-1 ring-offset-surface ${
+                                  scanPulse === 'success'
+                                    ? 'ring-primary-solid brightness-105'
+                                    : scanPulse === 'warn'
+                                      ? 'ring-warn-text/60'
+                                      : 'ring-primary-solid/30'
+                                }`
+                      }`}
+                      onClick={toggleCamera}
+                      title={!cameraOpen ? 'Aktifkan kamera scan QR' : 'Kamera QR aktif — ketuk untuk mematikan'}
+                    >
+                      {cameraOpen && cameraStatus === 'starting' ? (
+                        <Loader2 size={16} className="animate-spin" aria-hidden />
+                      ) : cameraOpen && cameraStatus === 'active' ? (
+                        <>
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-white" aria-hidden />
+                          <QrCode size={16} aria-hidden />
+                        </>
+                      ) : (
+                        <QrCode size={17} aria-hidden />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Tambah walk-in"
+                      className="btn-tint !min-h-[38px] shrink-0 !px-2.5 text-xs"
+                      onClick={() => setWalkIn(query.trim())}
+                      title="Tamu walk-in"
+                    >
+                      <UserPlus size={17} aria-hidden />
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {canCheckIn && cameraOpen && (
+                <Suspense
+                  fallback={
+                    <div className="dock-in flex h-[184px] w-full shrink-0 items-center justify-center gap-2 rounded-xl border border-line bg-subtle text-xs font-semibold text-mute">
+                      <Loader2 size={16} className="animate-spin text-primary-solid" aria-hidden />
+                      Menyiapkan kamera…
+                    </div>
+                  }
+                >
+                  <CameraQrScanner
+                    onClose={closeCamera}
+                    onScan={(raw) => handleScan(raw, 'camera')}
+                    onStatusChange={setCameraStatus}
+                    pill={dockPill}
+                    pulse={scanPulse}
+                  />
+                </Suspense>
+              )}
+
+              {filtersOpen && (
+                <div className="grid grid-cols-3 gap-1.5 border-t border-line/80 pt-2">
+                  <SelectDropdown<string>
+                    value={tierFilter}
+                    onChange={setTierFilter}
+                    ariaLabel="Filter tipe tamu"
+                    compact
+                    className="min-w-0"
+                    options={tierSelectOptions}
+                  />
+                  <SelectDropdown<string>
+                    value={categoryFilter}
+                    onChange={setCategoryFilter}
+                    ariaLabel="Filter kategori tamu"
+                    compact
+                    className="min-w-0"
+                    options={categorySelectOptions}
+                  />
+                  <SelectDropdown<StatusFilter>
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    ariaLabel="Filter kehadiran"
+                    compact
+                    className="min-w-0"
+                    options={[
+                      { value: 'all', label: 'Kehadiran' },
+                      { value: 'pending', label: 'Belum hadir' },
+                      { value: 'arrived', label: 'Hadir' },
+                      { value: 'absent', label: 'Tidak hadir' },
+                    ]}
+                  />
+                </div>
+              )}
+
+              {activeArea && (
+                <div className="flex items-center justify-between rounded-xl bg-primary-bg px-3 py-1.5 text-xs font-bold text-primary-text">
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <MapPin size={14} className="shrink-0" aria-hidden />
+                    <span className="truncate">Area: {activeArea.label}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAreaFilter(null)}
+                    className="ml-2 shrink-0 rounded-lg p-1 hover:bg-surface/60"
+                    aria-label="Hapus filter area"
+                  >
+                    <X size={14} aria-hidden />
+                  </button>
+                </div>
+              )}
+
+              {scanBanner && (
+                <ScanBannerStrip
+                  banner={scanBanner}
+                  busy={scanActionBusy}
+                  onDismiss={() => setScanBanner(null)}
+                  onEditGuest={openGuestFromScan}
+                  onCheckInRemaining={checkInRemainingFromScan}
+                />
+              )}
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5 [overscroll-behavior:contain]">
+              <CheckinStats
+                pct={pct}
+                stats={stats}
+                compact
+                className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-xl border border-line/80 bg-canvas/70 px-3 py-2"
+              />
+
+              {list.map((g) => {
+                const isAbsent = g.attendanceStatus === 'tidak_hadir'
+                const a = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
+                const tb = g.tableId ? tableName.get(g.tableId) : undefined
+                const looseLabels = guestLooseChairLabels(g, chairById)
+                const roomLbl = guestRoomLabel(g, hasMultiRoom, tableById, chairById, roomNameById, firstRoomId)
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    data-guest-card
+                    onClick={() => {
+                      setSelectionDismissed(false)
+                      setWalkIn(null)
+                      setSelectedId(g.id)
+                      clearCount()
+                    }}
+                    className={`cv-row flex min-h-[64px] w-full items-center gap-2 rounded-xl border px-3 py-2 text-left transition-[transform,background-color,border-color] duration-150 active:scale-[0.99] ${
+                      isAbsent
+                        ? 'border-absent-text/40 bg-absent-bg/30 hover:bg-absent-bg/50'
+                        : 'border-line bg-surface hover:bg-subtle'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1 overflow-hidden">
+                      <p
+                        className="min-w-0 truncate text-[15px] font-semibold leading-snug"
+                        title={`${fullName(g)}${g.category ? ` · ${g.category}` : ''}`}
+                      >
+                        <span className="align-middle">{fullName(g)}</span>
+                        {g.category ? (
+                          <CategoryBadge
+                            className="ml-2 shrink-0 align-middle !inline-flex"
+                            name={g.category}
+                            color={g.categoryColor}
+                            vip={Boolean(g.isVip && !g.tierIsPriority)}
+                          />
+                        ) : null}
+                      </p>
+                      <CheckinGuestMeta
+                        g={g}
+                        tableName={tb}
+                        looseLabels={looseLabels}
+                        roomLabel={roomLbl}
+                        showRoom={hasMultiRoom}
+                      />
+                    </div>
+                    <CheckinStatusColumn
+                      g={g}
+                      arrived={a}
+                      arrivedAt={a > 0 ? lastArrivedAt.get(g.id) : undefined}
+                    />
+                    <ChevronRight className="shrink-0 text-mute" size={18} aria-hidden />
+                  </button>
+                )
+              })}
+
+              {list.length === 0 && guests.length > 0 && (
+                <>
+                  {query.trim() && canCheckIn ? (
+                    <button
+                      type="button"
+                      onClick={() => setWalkIn(query.trim())}
+                      className="flex min-h-[76px] w-full items-center gap-3 rounded-xl border-2 border-dashed border-primary-solid bg-primary-bg px-3.5 py-3 text-left text-primary-text transition-transform active:scale-[0.99]"
+                    >
+                      <UserPlus size={22} className="shrink-0" aria-hidden />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-xs font-semibold">Tidak ada tamu yang cocok</span>
+                        <span className="block truncate text-base font-bold">
+                          Tambah walk-in: “{query.trim()}”
+                        </span>
+                      </span>
+                      <ArrowRight size={18} aria-hidden />
+                    </button>
+                  ) : (
+                    <EmptyState
+                      title="Tidak ada tamu di filter ini"
+                      hint="Ganti kategori atau status untuk melihat tamu lainnya."
+                    />
+                  )}
+                </>
+              )}
+              {list.length === 0 && guests.length === 0 && (
+                <EmptyState
+                  title="Belum ada tamu"
+                  hint="Tamu tanpa undangan bisa langsung dicatat lewat tombol Walk-in."
+                />
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2 border-t border-line bg-subtle px-3 py-2">
+              <History size={17} className="shrink-0 text-mute" aria-hidden />
+              <div className="min-w-0 flex-1">
+                {inlineFeedback ? (
+                  <>
+                    <p className="text-[11px] font-bold text-primary-text">Pembaruan terbaru</p>
+                    <p className="truncate text-xs font-semibold text-ink">{inlineFeedback.text}</p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-[11px] font-semibold text-mute">Check-in terakhir</p>
+                    {lastArrival ? (
+                      <p className="truncate text-xs font-semibold">
+                        {lastGuest ? fullName(lastGuest) : 'Tamu dihapus'}, {lastArrival.peopleArrived} orang,{' '}
+                        {formatTime(lastArrival.arrivedAt)} · {relativeTime(lastArrival.arrivedAt)}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-mute">Belum ada check-in</p>
+                    )}
+                  </>
+                )}
+              </div>
+              {inlineFeedback?.undo ? (
+                <button
+                  type="button"
+                  className="btn-soft !min-h-[38px] shrink-0 !px-2.5 text-xs"
+                  onClick={async () => {
+                    const fn = inlineFeedback.undo
+                    setInlineFeedback(null)
+                    await fn?.()
+                  }}
+                >
+                  <Undo2 size={15} aria-hidden /> Batalkan
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-soft !min-h-[38px] shrink-0 !px-2.5 text-xs"
+                  onClick={() => void doUndoLast()}
+                  disabled={!lastArrival}
+                >
+                  <Undo2 size={15} aria-hidden /> Undo
+                </button>
+              )}
+            </div>
+          </section>
         )}
       </div>
     )
@@ -1323,6 +1890,60 @@ export default function Checkin({
   )
 }
 
+function MobileCheckinToast({
+  notice,
+  leaving,
+  undoBusy,
+  onDismiss,
+  onUndo,
+}: {
+  notice: MobileCheckinNotice
+  leaving: boolean
+  undoBusy: boolean
+  onDismiss: () => void
+  onUndo: (notice: MobileCheckinNotice) => Promise<void>
+}) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest('button')) return
+        onDismiss()
+      }}
+      className={`fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-[72] flex cursor-pointer items-center gap-2.5 rounded-2xl border border-primary-solid/45 bg-surface px-3 py-2.5 shadow-soft ring-1 ring-primary-solid/15 ${
+        leaving ? 'mobile-notice-out' : 'mobile-notice-in'
+      }`}
+    >
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-bg text-primary-text">
+        <CheckCircle2 size={20} aria-hidden />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5">
+          <p className="truncate text-sm font-bold text-ink">{notice.guestName}</p>
+          <span className="shrink-0 rounded-full bg-primary-bg px-2 py-0.5 text-[11px] font-bold tabular-nums text-primary-text">
+            {notice.pax} org
+          </span>
+        </div>
+        <p className="mt-0.5 flex items-center gap-1 truncate text-xs font-bold text-primary-text">
+          <SeatIcon size={13} className="shrink-0" aria-hidden />
+          <span className="truncate">{notice.seatLabel ?? 'Kursi sedang disiapkan'}</span>
+        </p>
+      </div>
+      {notice.arrivalId && (
+        <button
+          type="button"
+          disabled={undoBusy}
+          className="btn-danger !min-h-[38px] shrink-0 !px-3 text-xs"
+          onClick={() => void onUndo(notice)}
+        >
+          <Undo2 size={14} aria-hidden /> Undo
+        </button>
+      )}
+    </div>
+  )
+}
+
 function ScanBannerStrip({
   banner,
   busy,
@@ -1639,6 +2260,7 @@ function WelcomeGreeting({
 }
 
 function GuestPanel({
+  mobileView = false,
   guest,
   tableName,
   looseLabels,
@@ -1665,6 +2287,7 @@ function GuestPanel({
   onRestoreTidakHadir,
   onUndo,
 }: {
+  mobileView?: boolean
   guest: Guest
   tableName?: string
   looseLabels: string[]
@@ -1696,55 +2319,107 @@ function GuestPanel({
   const remaining = guest.peopleInvited - arrived
   const complete = !isAbsent && arrived > 0 && remaining <= 0
 
-  return (
-    <div className="space-y-3.5 max-md:space-y-2 portrait:space-y-2 md:landscape:space-y-3.5">
-      <div className="flex items-start justify-between gap-2 max-md:gap-2 md:landscape:gap-3">
-        <div className="min-w-0">
-          <h2
-            className="font-display text-xl font-semibold leading-tight [overflow-wrap:anywhere] max-md:text-lg md:landscape:text-2xl"
-            title={`${fullName(guest)}${guest.category ? ` · ${guest.category}` : ''}`}
-          >
-            <span className="align-middle">{fullName(guest)}</span>
-            {guest.category ? (
-              <CategoryBadge
-                className="ml-2 shrink-0 align-middle !inline-flex"
-                name={guest.category}
-                color={guest.categoryColor}
-                vip={Boolean(guest.isVip && !guest.tierIsPriority)}
-              />
-            ) : null}
-          </h2>
-          <CheckinGuestMeta
-            g={guest}
-            tableName={tableName}
-            looseLabels={looseLabels}
-            roomLabel={roomLabel}
-            showRoom={showRoom}
-          />
-          {(areaLabel || guest.rsvpStatus !== 'pending') && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              {areaLabel && (
-                <span className="pill border border-line bg-canvas text-ink">
-                  <MapPin size={13} aria-hidden /> {areaLabel}
-                </span>
-              )}
-              {guest.rsvpStatus === 'attending' && (
-                <span className="rounded-full bg-primary-bg px-2.5 py-0.5 text-xs font-bold text-primary-text">
-                  RSVP Hadir{guest.rsvpPax != null ? ` (${guest.rsvpPax} org)` : ''}
-                </span>
-              )}
-              {guest.rsvpStatus === 'declined' && (
-                <span className="rounded-full bg-absent-bg px-2.5 py-0.5 text-xs font-bold text-absent-text">
-                  RSVP Berhalangan
-                </span>
-              )}
-            </div>
-          )}
+  const headerAndDetails = (
+    <>
+      {mobileView ? (
+        <div className="space-y-2.5">
+          <div>
+            <button type="button" className="btn-soft !min-h-[40px] !px-3 text-xs" onClick={onReset}>
+              <ArrowLeft size={16} aria-hidden /> Kembali
+            </button>
+          </div>
+          <div className="min-w-0">
+            <h2
+              className="font-display text-xl font-semibold leading-tight [overflow-wrap:anywhere]"
+              title={`${fullName(guest)}${guest.category ? ` · ${guest.category}` : ''}`}
+            >
+              <span className="align-middle">{fullName(guest)}</span>
+              {guest.category ? (
+                <CategoryBadge
+                  className="ml-2 shrink-0 align-middle !inline-flex"
+                  name={guest.category}
+                  color={guest.categoryColor}
+                  vip={Boolean(guest.isVip && !guest.tierIsPriority)}
+                />
+              ) : null}
+            </h2>
+            <CheckinGuestMeta
+              g={guest}
+              tableName={tableName}
+              looseLabels={looseLabels}
+              roomLabel={roomLabel}
+              showRoom={showRoom}
+            />
+            {(areaLabel || guest.rsvpStatus !== 'pending') && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                {areaLabel && (
+                  <span className="pill border border-line bg-canvas text-ink">
+                    <MapPin size={13} aria-hidden /> {areaLabel}
+                  </span>
+                )}
+                {guest.rsvpStatus === 'attending' && (
+                  <span className="rounded-full bg-primary-bg px-2.5 py-0.5 text-xs font-bold text-primary-text">
+                    RSVP Hadir{guest.rsvpPax != null ? ` (${guest.rsvpPax} org)` : ''}
+                  </span>
+                )}
+                {guest.rsvpStatus === 'declined' && (
+                  <span className="rounded-full bg-absent-bg px-2.5 py-0.5 text-xs font-bold text-absent-text">
+                    RSVP Berhalangan
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
         </div>
-        <button type="button" className="btn-soft shrink-0 !min-h-[40px] !px-3 text-xs" onClick={onReset}>
-          Ganti tamu
-        </button>
-      </div>
+      ) : (
+        <div className="flex items-start justify-between gap-2 max-md:gap-2 md:landscape:gap-3">
+          <div className="min-w-0">
+            <h2
+              className="font-display text-xl font-semibold leading-tight [overflow-wrap:anywhere] max-md:text-lg md:landscape:text-2xl"
+              title={`${fullName(guest)}${guest.category ? ` · ${guest.category}` : ''}`}
+            >
+              <span className="align-middle">{fullName(guest)}</span>
+              {guest.category ? (
+                <CategoryBadge
+                  className="ml-2 shrink-0 align-middle !inline-flex"
+                  name={guest.category}
+                  color={guest.categoryColor}
+                  vip={Boolean(guest.isVip && !guest.tierIsPriority)}
+                />
+              ) : null}
+            </h2>
+            <CheckinGuestMeta
+              g={guest}
+              tableName={tableName}
+              looseLabels={looseLabels}
+              roomLabel={roomLabel}
+              showRoom={showRoom}
+            />
+            {(areaLabel || guest.rsvpStatus !== 'pending') && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                {areaLabel && (
+                  <span className="pill border border-line bg-canvas text-ink">
+                    <MapPin size={13} aria-hidden /> {areaLabel}
+                  </span>
+                )}
+                {guest.rsvpStatus === 'attending' && (
+                  <span className="rounded-full bg-primary-bg px-2.5 py-0.5 text-xs font-bold text-primary-text">
+                    RSVP Hadir{guest.rsvpPax != null ? ` (${guest.rsvpPax} org)` : ''}
+                  </span>
+                )}
+                {guest.rsvpStatus === 'declined' && (
+                  <span className="rounded-full bg-absent-bg px-2.5 py-0.5 text-xs font-bold text-absent-text">
+                    RSVP Berhalangan
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          <button type="button" className="btn-soft shrink-0 !min-h-[40px] !px-3 text-xs" onClick={onReset}>
+            Ganti tamu
+          </button>
+        </div>
+      )}
 
       {guest.note && (
         <p className="rounded-xl bg-subtle px-3.5 py-2.5 text-sm [overflow-wrap:anywhere]">
@@ -1898,27 +2573,29 @@ function GuestPanel({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 max-md:gap-2 md:landscape:gap-3">
-                  <Stepper big min={0} value={count} onChange={setCount} label="Jumlah orang hadir" />
-                  <button
-                    type="button"
-                    className={`min-h-[52px] flex-1 !text-base max-md:min-h-[48px] max-md:!text-sm md:landscape:min-h-[64px] md:landscape:!text-lg ${
-                      count < 1
-                        ? 'btn-soft !border-line !bg-subtle !text-mute/70 disabled:!opacity-100'
-                        : 'btn-primary'
-                    }`}
-                    onClick={onCheckIn}
-                    disabled={disabled || count < 1}
-                    title={
-                      count < 1
-                        ? 'Naikkan jumlah orang dulu supaya tamu tidak tercatat hadir karena misklik'
-                        : undefined
-                    }
-                  >
-                    <CheckCircle2 size={20} className="max-md:h-[18px] max-md:w-[18px] md:landscape:h-6 md:landscape:w-6" aria-hidden />{' '}
-                    {count < 1 ? 'Naikkan jumlah dulu' : `${complete ? 'Tambah hadir' : 'Tandai hadir'} (${count})`}
-                  </button>
-                </div>
+                {!mobileView && (
+                  <div className="flex items-center gap-2 max-md:gap-2 md:landscape:gap-3">
+                    <Stepper big min={0} value={count} onChange={setCount} label="Jumlah orang hadir" />
+                    <button
+                      type="button"
+                      className={`min-h-[52px] flex-1 !text-base max-md:min-h-[48px] max-md:!text-sm md:landscape:min-h-[64px] md:landscape:!text-lg ${
+                        count < 1
+                          ? 'btn-soft !border-line !bg-subtle !text-mute/70 disabled:!opacity-100'
+                          : 'btn-primary'
+                      }`}
+                      onClick={onCheckIn}
+                      disabled={disabled || count < 1}
+                      title={
+                        count < 1
+                          ? 'Naikkan jumlah orang dulu supaya tamu tidak tercatat hadir karena misklik'
+                          : undefined
+                      }
+                    >
+                      <CheckCircle2 size={20} className="max-md:h-[18px] max-md:w-[18px] md:landscape:h-6 md:landscape:w-6" aria-hidden />{' '}
+                      {count < 1 ? 'Naikkan jumlah dulu' : `${complete ? 'Tambah hadir' : 'Tandai hadir'} (${count})`}
+                    </button>
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -1957,6 +2634,47 @@ function GuestPanel({
           Editan dijeda karena tablet tidak terhubung ke server.
         </p>
       )}
+    </>
+  )
+
+  if (mobileView) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5 [overscroll-behavior:contain]">
+          {headerAndDetails}
+        </div>
+        {canCheckIn && !isAbsent && (
+          <div className="shrink-0 border-t border-line bg-surface px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+            <div className="flex items-center gap-2">
+              <Stepper big min={0} value={count} onChange={setCount} label="Jumlah orang hadir" />
+              <button
+                type="button"
+                className={`min-h-[52px] flex-1 !px-3 !text-sm ${
+                  count < 1
+                    ? 'btn-soft !border-line !bg-subtle !text-mute/70 disabled:!opacity-100'
+                    : 'btn-primary'
+                }`}
+                onClick={onCheckIn}
+                disabled={disabled || count < 1}
+                title={
+                  count < 1
+                    ? 'Naikkan jumlah orang dulu supaya tamu tidak tercatat hadir karena misklik'
+                    : undefined
+                }
+              >
+                <CheckCircle2 size={18} aria-hidden />{' '}
+                {count < 1 ? 'Naikkan jumlah dulu' : `${complete ? 'Tambah hadir' : 'Tandai hadir'} (${count})`}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-3.5 max-md:space-y-2 portrait:space-y-2 md:landscape:space-y-3.5">
+      {headerAndDetails}
     </div>
   )
 }
