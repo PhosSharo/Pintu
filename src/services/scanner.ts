@@ -55,11 +55,17 @@ export const scanner = {
   /** Judul human-readable untuk kode QR undangan: hanya dipakai untuk pencarian. */
   normalizeScanValue(raw: string): string {
     let value = raw.trim()
-  if (/^PNT:/i.test(value)) return value.replace(/\s+/g, ' ')
+    if (/^PNT:/i.test(value)) return value.replace(/\s+/g, ' ')
     try {
       const url = new URL(value)
-      const invitePath = url.pathname.match(/^\/i\/([^/]+)$/i)
-      if (invitePath) return invitePath[1]
+      const invitePath = url.pathname.replace(/\/+$/, '').match(/^\/i\/([^/]+)$/i)
+      if (invitePath) {
+        try {
+          return decodeURIComponent(invitePath[1])
+        } catch {
+          return invitePath[1]
+        }
+      }
       const guest = url.searchParams.get('tamu') ?? url.searchParams.get('guest')
       if (guest) value = guest
     } catch {

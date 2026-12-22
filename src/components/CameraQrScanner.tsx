@@ -11,6 +11,10 @@ type Props = {
 export default function CameraQrScanner({ open, onClose, onScan }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const pausedRef = useRef(false)
+  const onScanRef = useRef(onScan)
+  const onCloseRef = useRef(onClose)
+  onScanRef.current = onScan
+  onCloseRef.current = onClose
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -38,8 +42,8 @@ export default function CameraQrScanner({ open, onClose, onScan }: Props) {
           const raw = codes[0]?.rawValue?.trim()
           if (raw) {
             pausedRef.current = true
-            onScan(raw)
-            onClose()
+            onScanRef.current(raw)
+            onCloseRef.current()
             cleanup()
             return
           }
@@ -84,7 +88,7 @@ export default function CameraQrScanner({ open, onClose, onScan }: Props) {
     })()
 
     return cleanup
-  }, [open, onClose, onScan])
+  }, [open])
 
   if (!open) return null
 
@@ -92,7 +96,7 @@ export default function CameraQrScanner({ open, onClose, onScan }: Props) {
     <Modal onClose={onClose} title="Scan QR Tamu" wide>
       <div className="space-y-3">
         {error ? (
-          <p className="rounded-xl border border-warn-line bg-warn-bg px-3 py-2 text-sm text-warn-text">{error}</p>
+          <p className="rounded-xl border border-warn-text/30 bg-warn-bg px-3 py-2 text-sm text-warn-text">{error}</p>
         ) : (
           <p className="text-sm text-mute">Arahkan kamera ke kode QR pada kartu tamu.</p>
         )}

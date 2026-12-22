@@ -21,6 +21,7 @@ import type {
   EventStatus,
   EventType,
   InvitationConfig,
+  ModuleFlags,
   FloorBlock,
   FloorBlockKind,
   FloorElementType,
@@ -132,6 +133,7 @@ export async function updateEvent(
     type: EventType
     status: EventStatus
     seatedTrackingEnabled: boolean
+    moduleFlags: ModuleFlags
     invitationConfig: InvitationConfig
   }>,
 ): Promise<ActionResult> {
@@ -141,16 +143,26 @@ export async function updateEvent(
   if (patch.type !== undefined) body.type = patch.type
   if (patch.status !== undefined) body.status = patch.status
   if (patch.seatedTrackingEnabled !== undefined) body.seated_tracking_enabled = patch.seatedTrackingEnabled
+  if (patch.moduleFlags !== undefined) body.module_flags = patch.moduleFlags
   if (patch.invitationConfig !== undefined) body.invitation_config = patch.invitationConfig
   if (Object.keys(body).length === 0) return { ok: true, data: undefined }
   const { error } = await getSupabase().from('events').update(body).eq('id', eventId)
   if (error) return fail(error)
-  if (patch.invitationConfig !== undefined) {
-    optimisticPatch((snapshot) => ({
-      ...snapshot,
-      event: { ...snapshot.event, invitationConfig: patch.invitationConfig! },
-    }))
-  }
+  optimisticPatch((snapshot) => ({
+    ...snapshot,
+    event: {
+      ...snapshot.event,
+      ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+      ...(patch.date !== undefined ? { date: patch.date || null } : {}),
+      ...(patch.type !== undefined ? { type: patch.type } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.seatedTrackingEnabled !== undefined
+        ? { seatedTrackingEnabled: patch.seatedTrackingEnabled }
+        : {}),
+      ...(patch.moduleFlags !== undefined ? { moduleFlags: patch.moduleFlags } : {}),
+      ...(patch.invitationConfig !== undefined ? { invitationConfig: patch.invitationConfig } : {}),
+    },
+  }))
   return done(undefined)
 }
 
@@ -314,6 +326,7 @@ export async function saveGuest(
   if (phoneWa !== undefined) body.phone_wa = phoneWa
   const supabase = getSupabase()
   let guestId = id
+  let createdInviteToken = ''
   const now = new Date().toISOString()
 
   if (guestId) {
@@ -323,10 +336,11 @@ export async function saveGuest(
     const { data, error } = await supabase
       .from('guests')
       .insert({ ...body, attendance_status: 'belum_hadir' })
-      .select('id')
+      .select('id, invite_token')
       .single()
     if (error) return fail(error)
     guestId = String(data.id)
+    createdInviteToken = typeof data.invite_token === 'string' ? data.invite_token : ''
   }
 
   // Perbarui potret cache segera agar semua layar (Tamu, Meja, Denah) sinkron tanpa refresh manual.
@@ -381,7 +395,10 @@ export async function saveGuest(
       attendanceStatus: 'belum_hadir',
       note: trimmedNote,
       isWalkIn: false,
-      ...guestInviteFields(phoneWa !== undefined ? { phoneWa } : {}),
+      ...guestInviteFields({
+        ...(createdInviteToken ? { inviteToken: createdInviteToken } : {}),
+        ...(phoneWa !== undefined ? { phoneWa } : {}),
+      }),
       createdAt: now,
       updatedAt: now,
       chairIds: [],

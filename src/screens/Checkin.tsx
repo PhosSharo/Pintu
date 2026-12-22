@@ -105,7 +105,6 @@ export default function Checkin({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [walkIn, setWalkIn] = useState<string | null>(null)
   const [cameraOpen, setCameraOpen] = useState(false)
-  const [scanLangsung, setScanLangsung] = useState(false)
   const lastScanRef = useRef<{ key: string; at: number } | null>(null)
   const [inlineFeedback, setInlineFeedback] = useState<{ text: string; undo?: () => Promise<void> } | null>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
@@ -145,7 +144,10 @@ export default function Checkin({
     dropGreeting()
   }, [dropGreeting])
 
-  const flashInline = (text: string, undo?: () => Promise<void>) => setInlineFeedback({ text, undo })
+  const flashInline = useCallback(
+    (text: string, undo?: () => Promise<void>) => setInlineFeedback({ text, undo }),
+    [],
+  )
 
   useEffect(() => {
     if (areaFilterRequest) {
@@ -227,7 +229,7 @@ export default function Checkin({
       if (categoryFilter !== ALL && g.categoryId !== categoryFilter) return false
       if (tierFilter !== ALL && g.tierId !== tierFilter) return false
       if (areaFilter && g.areaId !== areaFilter) return false
-      if (!matchesQuery(g, deferredQuery)) return false
+      if (!matchesQuery(g, deferredQuery, g.inviteToken)) return false
       const isAbsent = g.attendanceStatus === 'tidak_hadir'
       const a = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
       if (statusFilter === 'pending') return a === 0 && !isAbsent
@@ -398,11 +400,7 @@ export default function Checkin({
       if (prev && prev.key === scanKey && now - prev.at < 2500) return
       lastScanRef.current = { key: scanKey, at: now }
 
-      if (g.attendanceStatus === 'tidak_hadir') {
-        flashInline(`${fullName(g)} berstatus tidak hadir. Pulihkan dulu di panel kanan.`)
-        return
-      }
-
+      dropGreeting()
       setCategoryFilter(ALL)
       setTierFilter(ALL)
       setStatusFilter('all')
@@ -413,25 +411,39 @@ export default function Checkin({
       clearCount()
       setQuery('')
 
-      const arrived = stats.arrivedByGuest.get(g.id) ?? 0
-      const remaining = Math.max(0, g.peopleInvited - arrived)
-
-      if (scanLangsung && canCheckIn && remaining > 0) {
-        void doCheckIn(g, Math.max(1, remaining), false)
+      if (g.attendanceStatus === 'tidak_hadir') {
+        flashInline(`${fullName(g)} berstatus tidak hadir. Pulihkan atau tandai hadir di panel kanan.`)
         return
       }
 
-      if (remaining > 0) setCountFor(g.id, Math.max(1, remaining))
+      const arrived = stats.arrivedByGuest.get(g.id) ?? 0
+      const remaining = Math.max(0, g.peopleInvited - arrived)
+
+      if (arrived > 0 && remaining === 0) {
+        flashInline(`Tamu sudah tercatat hadir (${arrived}/${g.peopleInvited} org) — ${fullName(g)}`)
+        return
+      }
+
+      if (arrived > 0 && remaining > 0) {
+        setCountFor(g.id, remaining)
+        flashInline(`${fullName(g)} sudah tercatat hadir (${arrived}/${g.peopleInvited} org) — sisa ${remaining} org`)
+        return
+      }
+
+      setCountFor(g.id, Math.max(1, remaining))
+      flashInline(`QR terbaca: ${fullName(g)} — silakan konfirmasi kehadiran`)
     },
-    [canCheckIn, clearCount, doCheckIn, flashInline, scanLangsung, setCountFor, stats.arrivedByGuest],
+    [clearCount, dropGreeting, flashInline, setCountFor, stats.arrivedByGuest],
   )
 
   /** Pemindaian QR (`PNT:` / token) atau kata kunci pencarian (keyboard-wedge). */
   const handleScan = useCallback(
     (raw: string) => {
-      const value = scanner.normalizeScanValue(raw)
+      const trimmedRaw = raw.trim()
+      const value = scanner.normalizeScanValue(trimmedRaw)
       if (!value) return
 
+      const looksLikeInviteQr = /^PNT:/i.test(value) || /\/i\/[^/]+\/?$/i.test(trimmedRaw)
       const token = extractInviteToken(value)
       if (token) {
         const hit = guestByToken.get(token)
@@ -439,6 +451,13 @@ export default function Checkin({
           processTokenGuest(hit, token)
           return
         }
+        if (looksLikeInviteQr) {
+          flashInline('Kode QR tidak ditemukan di daftar tamu acara ini.')
+          return
+        }
+      } else if (looksLikeInviteQr) {
+        flashInline('Kode QR tidak valid untuk acara ini.')
+        return
       }
 
       setCategoryFilter(ALL)
@@ -449,21 +468,10 @@ export default function Checkin({
       setQuery(value)
       const matches = guests.filter((g) => matchesQuery(g, value, g.inviteToken))
       if (matches.length === 1) {
-        const g = matches[0]
-        if (g.inviteToken && token === g.inviteToken) {
-          processTokenGuest(g, g.inviteToken)
-          return
-        }
-        if (g.attendanceStatus === 'tidak_hadir') {
-          flashInline(`${fullName(g)} berstatus tidak hadir. Pulihkan dulu di panel kanan.`)
-          return
-        }
-        const remaining = Math.max(1, g.peopleInvited - (stats.arrivedByGuest.get(g.id) ?? 0))
-        setSelectedId(g.id)
-        void doCheckIn(g, remaining)
+        processTokenGuest(matches[0], matches[0].inviteToken || matches[0].id)
       }
     },
-    [guestByToken, guests, processTokenGuest, stats.arrivedByGuest, doCheckIn, flashInline],
+    [guestByToken, guests, processTokenGuest, flashInline],
   )
 
   useEffect(() => {
@@ -595,6 +603,15 @@ export default function Checkin({
                     dismissGreeting()
                   }}
                   onEnter={() => {
+                    const trimmed = query.trim()
+                    if (trimmed) {
+                      const norm = scanner.normalizeScanValue(trimmed)
+                      const tok = extractInviteToken(norm)
+                      if ((tok && guestByToken.has(tok)) || /^PNT:/i.test(norm) || /\/i\/[^/]+\/?$/i.test(trimmed)) {
+                        handleScan(trimmed)
+                        return
+                      }
+                    }
                     if (list[0]) {
                       setSelectionDismissed(false)
                       setSelectedId(list[0].id)
@@ -625,15 +642,6 @@ export default function Checkin({
                       <QrCode size={18} aria-hidden />
                       <span className="hidden sm:inline">Scan QR</span>
                     </button>
-                    <label className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-surface px-2 py-1 text-[11px] font-semibold text-mute">
-                      <input
-                        type="checkbox"
-                        className="h-3.5 w-3.5 accent-primary-solid"
-                        checked={scanLangsung}
-                        onChange={(e) => setScanLangsung(e.target.checked)}
-                      />
-                      Langsung hadir
-                    </label>
                     <button
                       type="button"
                       className="btn-tint !min-h-[38px] shrink-0 !px-2 text-sm max-md:!text-xs md:landscape:!min-h-[46px] md:landscape:!px-3 md:landscape:!text-sm"
@@ -1326,11 +1334,23 @@ function GuestPanel({
             roomLabel={roomLabel}
             showRoom={showRoom}
           />
-          {areaLabel && (
-            <div className="mt-1.5">
-              <span className="pill border border-line bg-canvas text-ink">
-                <MapPin size={13} aria-hidden /> {areaLabel}
-              </span>
+          {(areaLabel || guest.rsvpStatus !== 'pending') && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {areaLabel && (
+                <span className="pill border border-line bg-canvas text-ink">
+                  <MapPin size={13} aria-hidden /> {areaLabel}
+                </span>
+              )}
+              {guest.rsvpStatus === 'attending' && (
+                <span className="rounded-full bg-primary-bg px-2.5 py-0.5 text-xs font-bold text-primary-text">
+                  RSVP Hadir{guest.rsvpPax != null ? ` (${guest.rsvpPax} org)` : ''}
+                </span>
+              )}
+              {guest.rsvpStatus === 'declined' && (
+                <span className="rounded-full bg-absent-bg px-2.5 py-0.5 text-xs font-bold text-absent-text">
+                  RSVP Berhalangan
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -1466,8 +1486,8 @@ function GuestPanel({
             <>
               {complete && (
                 <p className="rounded-xl bg-primary-bg px-3.5 py-2.5 text-sm font-semibold text-primary-text">
-                  Semua {guest.peopleInvited} tamu undangan ini sudah tercatat hadir. Jumlah kehadiran boleh melebihi
-                  undangan — tekan Tambah hadir bila ada tambahan.
+                  Tamu sudah tercatat hadir ({arrived}/{guest.peopleInvited} org). Naikkan jumlah lalu tekan Tambah hadir
+                  bila ada rombongan tambahan.
                 </p>
               )}
 

@@ -16,8 +16,8 @@ export function drawQrToCanvas(
   canvas.height = total * modulePx
   const ctx = canvas.getContext('2d')
   if (!ctx) return
-  const light = opts?.light ?? '#FAF7F4'
-  const dark = opts?.dark ?? '#1F3A33'
+  const light = opts?.light ?? '#FFFFFF'
+  const dark = opts?.dark ?? '#1F1D1B'
   ctx.fillStyle = light
   ctx.fillRect(0, 0, canvas.width, canvas.height)
   ctx.fillStyle = dark
@@ -30,6 +30,19 @@ export function drawQrToCanvas(
   }
 }
 
+function triggerDownload(href: string, filename: string, revokeAfterMs?: number): void {
+  const a = document.createElement('a')
+  a.href = href
+  a.download = filename
+  a.rel = 'noopener'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  if (revokeAfterMs) {
+    window.setTimeout(() => URL.revokeObjectURL(href), revokeAfterMs)
+  }
+}
+
 export function downloadQrPassCard(input: {
   inviteToken: string
   guestTitle: string | null
@@ -39,7 +52,8 @@ export function downloadQrPassCard(input: {
   coupleNames?: string
 }): void {
   const w = 1080
-  const h = 1680
+  const h = 1620
+  const maxTextW = w - 160
   const canvas = document.createElement('canvas')
   canvas.width = w
   canvas.height = h
@@ -47,44 +61,80 @@ export function downloadQrPassCard(input: {
   if (!ctx) return
 
   const bg = '#FAF7F4'
-  const ink = '#1F3A33'
+  const card = '#FFFFFF'
+  const line = '#EAE2DA'
+  const ink = '#1F1D1B'
+  const mute = '#5B544F'
   const sage = '#4E8A6E'
+
   ctx.fillStyle = bg
   ctx.fillRect(0, 0, w, h)
 
   ctx.fillStyle = sage
-  ctx.fillRect(0, 0, w, 12)
+  ctx.fillRect(0, 0, w, 16)
 
   ctx.textAlign = 'center'
+  ctx.fillStyle = mute
+  ctx.font = '600 24px "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif'
+  ctx.fillText('KARTU TAMU', w / 2, 92, maxTextW)
+
   ctx.fillStyle = ink
-  ctx.font = '600 42px "Fraunces", Georgia, serif'
-  const couple = input.coupleNames?.trim() || 'Kartu Tamu'
-  ctx.fillText(couple, w / 2, 120)
+  ctx.font = '600 48px "Fraunces Variable", "Fraunces", Georgia, serif'
+  const couple = input.coupleNames?.trim() || 'Undangan Resepsi'
+  ctx.fillText(couple, w / 2, 162, maxTextW)
 
-  ctx.font = '500 36px "Plus Jakarta Sans", system-ui, sans-serif'
+  ctx.font = '600 40px "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif'
   const name = fullName({ title: input.guestTitle, name: input.guestName })
-  ctx.fillText(name, w / 2, 200)
+  ctx.fillText(name, w / 2, 248, maxTextW)
 
-  ctx.font = '400 28px "Plus Jakarta Sans", system-ui, sans-serif'
-  ctx.fillStyle = '#5C6B66'
-  ctx.fillText(`${input.pax} orang`, w / 2, 260)
-  if (input.tableName) {
-    ctx.fillText(`Meja ${input.tableName}`, w / 2, 310)
-  }
+  ctx.font = '500 30px "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif'
+  ctx.fillStyle = mute
+  const metaParts = [`${Math.max(1, input.pax)} orang`]
+  if (input.tableName) metaParts.push(`Meja ${input.tableName}`)
+  ctx.fillText(metaParts.join('  ·  '), w / 2, 306, maxTextW)
 
   const qrCanvas = document.createElement('canvas')
-  drawQrToCanvas(qrCanvas, qrPassPayload(input.inviteToken), { modulePx: 10, padModules: 3 })
-  const qrSize = Math.min(720, qrCanvas.width)
-  const qrY = input.tableName ? 360 : 320
-  ctx.drawImage(qrCanvas, (w - qrSize) / 2, qrY, qrSize, qrSize)
+  drawQrToCanvas(qrCanvas, qrPassPayload(input.inviteToken), {
+    modulePx: 12,
+    padModules: 3,
+    dark: ink,
+    light: card,
+  })
+  const qrSize = 720
+  const boxPad = 48
+  const boxSize = qrSize + boxPad * 2
+  const boxX = (w - boxSize) / 2
+  const boxY = 376
 
-  ctx.fillStyle = '#5C6B66'
-  ctx.font = '400 24px "Plus Jakarta Sans", system-ui, sans-serif'
-  ctx.fillText('Tunjukkan QR ini di pintu masuk', w / 2, qrY + qrSize + 56)
+  ctx.fillStyle = card
+  ctx.strokeStyle = line
+  ctx.lineWidth = 3
+  ctx.fillRect(boxX, boxY, boxSize, boxSize)
+  ctx.strokeRect(boxX, boxY, boxSize, boxSize)
 
-  const url = canvas.toDataURL('image/png')
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `kartu-qr-${input.inviteToken}.png`
-  a.click()
+  ctx.imageSmoothingEnabled = false
+  ctx.drawImage(qrCanvas, boxX + boxPad, boxY + boxPad, qrSize, qrSize)
+  ctx.imageSmoothingEnabled = true
+
+  ctx.fillStyle = ink
+  ctx.font = '600 30px ui-monospace, SFMono-Regular, Menlo, monospace'
+  ctx.fillText(`Kode: ${input.inviteToken}`, w / 2, boxY + boxSize + 72, maxTextW)
+
+  ctx.fillStyle = mute
+  ctx.font = '500 26px "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif'
+  ctx.fillText('Tunjukkan Kartu QR ini di meja registrasi', w / 2, boxY + boxSize + 124, maxTextW)
+
+  const filename = `kartu-qr-${input.inviteToken}.png`
+  if (typeof canvas.toBlob === 'function') {
+    canvas.toBlob((blob) => {
+      if (blob) {
+        const url = URL.createObjectURL(blob)
+        triggerDownload(url, filename, 2000)
+      } else {
+        triggerDownload(canvas.toDataURL('image/png'), filename)
+      }
+    }, 'image/png')
+    return
+  }
+  triggerDownload(canvas.toDataURL('image/png'), filename)
 }

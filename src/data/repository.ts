@@ -124,7 +124,11 @@ export {
 } from './mutations'
 
 export { fetchPublicInvitation, submitPublicRsvp } from './public-invitation'
-export type { PublicInvitationData, PublicInvitationGuest } from './public-invitation'
+export type {
+  PublicInvitationData,
+  PublicInvitationGuest,
+  PublicInvitationResult,
+} from './public-invitation'
 
 export type { ActionResult, SeatEntry, GeometryPatch, GuestCheckInResult } from './mutations'
 export type { EventSnapshot } from './queries'

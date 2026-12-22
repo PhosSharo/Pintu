@@ -1,4 +1,4 @@
-import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Armchair,
   ArrowUpRight,
@@ -102,10 +102,88 @@ export default function Guests({
   const [editing, setEditing] = useState<Guest | 'new' | null>(null)
   const [importing, setImporting] = useState(false)
   const [confirmAction, setConfirmAction] = useState<{ guestId: string; type: GuestConfirmKind } | null>(null)
+  const [copiedGuestId, setCopiedGuestId] = useState<string | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
   const toast = useToast()
+
+  const invitationActive = Boolean(snapshot?.event.moduleFlags?.invitation)
+  const invitationTitle =
+    snapshot?.event.invitationConfig?.coupleNames?.trim() || snapshot?.event.name?.trim() || 'acara kami'
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [])
 
   const flashNotice = (msg: string) => {
     toast(msg)
+  }
+
+  const copyInviteLink = async (g: Guest) => {
+    const url = publicInvitationUrl(g.inviteToken)
+    let copied = false
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url)
+        copied = true
+      }
+    } catch {
+      /* fallback di bawah */
+    }
+    if (!copied) {
+      try {
+        const el = document.createElement('textarea')
+        el.value = url
+        el.setAttribute('readonly', '')
+        el.style.position = 'fixed'
+        el.style.opacity = '0'
+        document.body.appendChild(el)
+        el.select()
+        copied = document.execCommand('copy')
+        el.remove()
+      } catch {
+        copied = false
+      }
+    }
+    if (copied) {
+      setCopiedGuestId(g.id)
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => setCopiedGuestId(null), 2000)
+      flashNotice(
+        invitationActive
+          ? `Tautan undangan ${fullName(g)} disalin`
+          : `Tautan disalin — aktifkan Undangan Digital di Pengaturan agar bisa dibuka tamu`,
+      )
+    } else {
+      flashNotice(url)
+    }
+  }
+
+  const sendWhatsAppInvite = (g: Guest) => {
+    const rawPhone = g.phoneWa?.trim() ?? ''
+    const wa = rawPhone ? normalizeWaPhone(rawPhone) : null
+    if (!wa) {
+      flashNotice(
+        rawPhone
+          ? `Format No. WA ${fullName(g)} belum valid. Perbarui nomor di formulir tamu.`
+          : `No. WA ${fullName(g)} belum diisi. Tambahkan nomor terlebih dahulu.`,
+      )
+      setImporting(false)
+      setEditing(g)
+      return
+    }
+    const url = publicInvitationUrl(g.inviteToken)
+    const text = encodeURIComponent(
+      `Kepada Yth. ${fullName(g)},\n\nDengan hormat, kami mengundang Anda pada acara ${invitationTitle}. Silakan buka undangan digital dan konfirmasi kehadiran melalui tautan berikut:\n${url}\n\nTerima kasih.`,
+    )
+    window.open(`https://wa.me/${wa}?text=${text}`, '_blank', 'noopener,noreferrer')
+    void markWaSent(g.id)
+    flashNotice(
+      invitationActive
+        ? `Membuka WhatsApp untuk ${fullName(g)}`
+        : `Membuka WhatsApp — pastikan Undangan Digital sudah aktif di Pengaturan`,
+    )
   }
 
   useEffect(() => {
@@ -682,40 +760,44 @@ export default function Guests({
                           {canEditGuests && g.inviteToken && (
                             <button
                               type="button"
-                              className="btn-soft !min-h-[44px] !px-2.5 text-xs"
+                              className={`!min-h-[44px] !px-2.5 text-xs ${
+                                copiedGuestId === g.id ? 'btn-tint' : 'btn-soft'
+                              }`}
                               title="Salin tautan undangan"
-                              onClick={async () => {
-                                const url = publicInvitationUrl(g.inviteToken)
-                                try {
-                                  await navigator.clipboard.writeText(url)
-                                  flashNotice('Tautan undangan disalin')
-                                } catch {
-                                  flashNotice(url)
+                              onClick={() => void copyInviteLink(g)}
+                            >
+                              {copiedGuestId === g.id ? (
+                                <>
+                                  <Check size={15} aria-hidden /> Tersalin
+                                </>
+                              ) : (
+                                <>
+                                  <Link2 size={15} aria-hidden /> Salin Link
+                                </>
+                              )}
+                            </button>
+                          )}
+                          {canEditGuests && g.inviteToken && (() => {
+                            const hasValidWa = Boolean(g.phoneWa && normalizeWaPhone(g.phoneWa))
+                            return (
+                              <button
+                                type="button"
+                                className={`btn-soft !min-h-[44px] !px-2.5 text-xs ${
+                                  hasValidWa ? '' : 'text-mute opacity-75'
+                                }`}
+                                title={
+                                  hasValidWa
+                                    ? g.waSentAt
+                                      ? `WhatsApp sudah dikirim (${relativeTime(g.waSentAt)}) — ketuk untuk kirim lagi`
+                                      : 'Kirim undangan lewat WhatsApp'
+                                    : 'No. WA belum diisi — ketuk untuk menambahkan'
                                 }
-                              }}
-                            >
-                              <Link2 size={15} aria-hidden /> Salin Link
-                            </button>
-                          )}
-                          {canEditGuests && g.inviteToken && g.phoneWa && normalizeWaPhone(g.phoneWa) && (
-                            <button
-                              type="button"
-                              className="btn-soft !min-h-[44px] !px-2.5 text-xs"
-                              title="Kirim undangan lewat WhatsApp"
-                              onClick={() => {
-                                const wa = normalizeWaPhone(g.phoneWa!)
-                                if (!wa) return
-                                const url = publicInvitationUrl(g.inviteToken)
-                                const text = encodeURIComponent(
-                                  `Kepada Yth. ${fullName(g)},\n\nDengan hormat, kami mengundang Anda. Silakan buka undangan digital:\n${url}\n\nTerima kasih.`,
-                                )
-                                window.open(`https://wa.me/${wa}?text=${text}`, '_blank', 'noopener,noreferrer')
-                                void markWaSent(g.id)
-                              }}
-                            >
-                              <MessageCircle size={15} aria-hidden /> Kirim WA
-                            </button>
-                          )}
+                                onClick={() => sendWhatsAppInvite(g)}
+                              >
+                                <MessageCircle size={15} aria-hidden /> Kirim WA
+                              </button>
+                            )
+                          })()}
                           {canEditGuests && (
                             <button
                               type="button"
@@ -853,9 +935,17 @@ function TamuGuestStatusColumn({
   const status: AttendanceStatus = isAbsent ? 'tidak_hadir' : arrived > 0 ? 'hadir' : 'belum_hadir'
   return (
     <div className="flex shrink-0 flex-col items-end gap-1 pl-1">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-1.5">
         {status === 'hadir' && arrivedAt && (
           <span className="text-[10px] font-normal tabular-nums text-mute/75">{relativeTime(arrivedAt)}</span>
+        )}
+        {g.waSentAt && (
+          <span
+            className="inline-flex items-center gap-1 rounded-full bg-subtle px-2 py-0.5 text-[10px] font-bold text-primary-text"
+            title={`Undangan WA dikirim ${relativeTime(g.waSentAt)}`}
+          >
+            <Check size={10} aria-hidden /> WA Terkirim
+          </span>
         )}
         {g.rsvpStatus === 'attending' && (
           <span className="rounded-full bg-primary-bg px-2 py-0.5 text-[10px] font-bold text-primary-text">
