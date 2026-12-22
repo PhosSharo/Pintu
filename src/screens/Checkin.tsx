@@ -19,6 +19,7 @@ import {
   ChevronUp,
   Crown,
   History,
+  Loader2,
   MapPin,
   QrCode,
   RotateCcw,
@@ -34,7 +35,6 @@ import {
   deleteGuest,
   setGuestAttendance,
   undoCheckIn,
-  updateGuestGift,
   useArrivals,
   useCategories,
   useChairs,
@@ -57,7 +57,7 @@ import { computeStats, computeTableLoads, fullName, greetingAddress, matchesQuer
 import { formatTime, relativeTime } from '../lib/format'
 import { scanner, type ScannerSource } from '../services/scanner'
 import { extractInviteToken } from '../lib/inviteToken'
-import type { ScanBanner } from '../components/CameraQrScanner'
+import type { CameraStatus, DockPill, ScanBanner } from '../components/CameraQrScanner'
 
 const CameraQrScanner = lazy(() => import('../components/CameraQrScanner'))
 import { CategoryBadge, MetaText, TierBadge, AttendanceBadge, PaxCountBadge } from '../components/badges'
@@ -107,6 +107,9 @@ export default function Checkin({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [walkIn, setWalkIn] = useState<string | null>(null)
   const [cameraOpen, setCameraOpen] = useState(false)
+  const [cameraStatus, setCameraStatus] = useState<CameraStatus>('idle')
+  const [dockPill, setDockPill] = useState<DockPill | null>(null)
+  const [scanPulse, setScanPulse] = useState<'none' | 'success' | 'warn'>('none')
   const lastScanRef = useRef<{ key: string; at: number } | null>(null)
   const scanSeqRef = useRef(0)
   const [scanBanner, setScanBanner] = useState<ScanBanner | null>(null)
@@ -161,10 +164,30 @@ export default function Checkin({
     | Omit<Extract<ScanBanner, { kind: 'absent' }>, 'id'>
     | Omit<Extract<ScanBanner, { kind: 'warning' }>, 'id'>
 
-  const pushScanBanner = useCallback((next: ScanBannerInput) => {
+  const triggerDockFeedback = useCallback((tone: 'success' | 'warn' | 'neutral', text: string) => {
     scanSeqRef.current += 1
-    setScanBanner({ ...next, id: scanSeqRef.current })
+    setDockPill({ id: scanSeqRef.current, tone, text })
+    setScanPulse(tone === 'success' ? 'success' : 'warn')
   }, [])
+
+  const pushScanBanner = useCallback(
+    (next: ScanBannerInput) => {
+      scanSeqRef.current += 1
+      setScanBanner({ ...next, id: scanSeqRef.current })
+      if (next.kind === 'checked_in') {
+        triggerDockFeedback('success', `${next.guestName} · Hadir`)
+      } else if (next.kind === 'partial') {
+        triggerDockFeedback('warn', `Hadir sebagian · ${next.guestName} (${next.arrived}/${next.invited})`)
+      } else if (next.kind === 'complete') {
+        triggerDockFeedback('neutral', `Sudah hadir · ${next.guestName} (${next.arrived}/${next.invited})`)
+      } else if (next.kind === 'absent') {
+        triggerDockFeedback('warn', `${next.guestName} · Tidak hadir`)
+      } else {
+        triggerDockFeedback('warn', next.message)
+      }
+    },
+    [triggerDockFeedback],
+  )
 
   useEffect(() => {
     if (!scanBanner) return
@@ -173,6 +196,40 @@ export default function Checkin({
     }, 6500)
     return () => window.clearTimeout(timer)
   }, [scanBanner])
+
+  useEffect(() => {
+    if (!dockPill) return
+    const timer = window.setTimeout(() => {
+      setDockPill((cur) => (cur?.id === dockPill.id ? null : cur))
+    }, 2200)
+    return () => window.clearTimeout(timer)
+  }, [dockPill])
+
+  useEffect(() => {
+    if (scanPulse === 'none') return
+    const timer = window.setTimeout(() => setScanPulse('none'), 450)
+    return () => window.clearTimeout(timer)
+  }, [scanPulse])
+
+  const toggleCamera = useCallback(() => {
+    setCameraOpen((prev) => {
+      if (prev) {
+        setCameraStatus('idle')
+        setDockPill(null)
+        setScanPulse('none')
+        return false
+      }
+      setCameraStatus('starting')
+      return true
+    })
+  }, [])
+
+  const closeCamera = useCallback(() => {
+    setCameraOpen(false)
+    setCameraStatus('idle')
+    setDockPill(null)
+    setScanPulse('none')
+  }, [])
 
   useEffect(() => {
     if (areaFilterRequest) {
@@ -418,10 +475,8 @@ export default function Checkin({
     flashInline(res.message)
   }
 
-  const openGuestFromScan = useCallback(
+  const focusScannedGuest = useCallback(
     (guestId: string) => {
-      setCameraOpen(false)
-      setScanBanner(null)
       dropGreeting()
       setCategoryFilter(ALL)
       setTierFilter(ALL)
@@ -436,6 +491,14 @@ export default function Checkin({
     [clearCount, dropGreeting],
   )
 
+  const openGuestFromScan = useCallback(
+    (guestId: string) => {
+      setScanBanner(null)
+      focusScannedGuest(guestId)
+    },
+    [focusScannedGuest],
+  )
+
   const undoScannedArrival = useCallback(
     async (arrivalId: string, guestName: string) => {
       await tapGuard.once(`undo:${arrivalId}`, async () => {
@@ -444,6 +507,7 @@ export default function Checkin({
         setScanActionBusy(false)
         lastScanRef.current = null
         setScanBanner(null)
+        setDockPill(null)
         dropGreeting()
         flashInline(res.ok ? `Check-in ${guestName} dibatalkan` : res.message)
       })
@@ -478,6 +542,7 @@ export default function Checkin({
           (guestLooseChairLabels(g, chairById).join(', ') || undefined)
         const label = fullName(g)
         const arrivalId = res.arrivalId
+        focusScannedGuest(g.id)
         pushScanBanner({
           kind: 'checked_in',
           guestId: g.id,
@@ -498,18 +563,17 @@ export default function Checkin({
               }
             : undefined,
         )
-        showGreeting(g.id, remaining)
       })
     },
     [
       arrivals,
       chairById,
       flashInline,
+      focusScannedGuest,
       guestById,
       guests,
       isStale,
       pushScanBanner,
-      showGreeting,
       tableName,
       tapGuard,
     ],
@@ -532,11 +596,13 @@ export default function Checkin({
       }
 
       if (!canCheckIn) {
-        openGuestFromScan(g.id)
+        focusScannedGuest(g.id)
         return
       }
 
       const label = fullName(g)
+      focusScannedGuest(g.id)
+
       if (g.attendanceStatus === 'tidak_hadir') {
         pushScanBanner({ kind: 'absent', guestId: g.id, guestName: label })
         flashInline(`${label} berstatus tidak hadir.`)
@@ -621,24 +687,17 @@ export default function Checkin({
               }
             : undefined,
         )
-        showGreeting(g.id, pax)
-        setSelectedId(null)
-        setWalkIn(null)
-        setQuery('')
-        clearCount()
       })
     },
     [
       arrivals,
       canCheckIn,
       chairById,
-      clearCount,
       flashInline,
+      focusScannedGuest,
       guests,
       isStale,
-      openGuestFromScan,
       pushScanBanner,
-      showGreeting,
       stats.arrivedByGuest,
       tableName,
       tapGuard,
@@ -866,12 +925,47 @@ export default function Checkin({
                   <>
                     <button
                       type="button"
-                      className="btn-tint !min-h-[38px] shrink-0 !px-2 text-sm max-md:!text-xs md:landscape:!min-h-[46px] md:landscape:!px-3 md:landscape:!text-sm"
-                      onClick={() => setCameraOpen(true)}
-                      title="Buka kamera untuk scan QR tamu"
+                      aria-pressed={cameraOpen}
+                      className={`!min-h-[38px] shrink-0 !px-2.5 text-sm transition-[transform,background-color,box-shadow,filter] duration-150 max-md:!text-xs md:landscape:!min-h-[46px] md:landscape:!px-3 md:landscape:!text-sm ${
+                        !cameraOpen
+                          ? 'btn-tint'
+                          : cameraStatus === 'error'
+                            ? 'btn-danger border border-warn-text/30'
+                            : cameraStatus === 'starting'
+                              ? 'btn-tint border border-primary-solid/40'
+                              : `btn-primary ring-2 ring-offset-1 ring-offset-surface ${
+                                  scanPulse === 'success'
+                                    ? 'ring-primary-solid brightness-105'
+                                    : scanPulse === 'warn'
+                                      ? 'ring-warn-text/60'
+                                      : 'ring-primary-solid/30'
+                                }`
+                      }`}
+                      onClick={toggleCamera}
+                      title={
+                        !cameraOpen
+                          ? 'Aktifkan kamera scan QR'
+                          : cameraStatus === 'starting'
+                            ? 'Menyiapkan kamera… Ketuk untuk membatalkan'
+                            : 'Kamera QR aktif — ketuk untuk mematikan'
+                      }
                     >
-                      <QrCode size={18} aria-hidden />
-                      <span className="hidden sm:inline">Scan QR</span>
+                      {cameraOpen && cameraStatus === 'starting' ? (
+                        <Loader2 size={17} className="animate-spin" aria-hidden />
+                      ) : cameraOpen && cameraStatus === 'active' ? (
+                        <span className="h-2 w-2 shrink-0 rounded-full bg-white" aria-hidden />
+                      ) : (
+                        <QrCode size={18} aria-hidden />
+                      )}
+                      <span className="hidden sm:inline">
+                        {!cameraOpen
+                          ? 'Scan QR'
+                          : cameraStatus === 'starting'
+                            ? 'Memuat…'
+                            : cameraStatus === 'error'
+                              ? 'Kamera'
+                              : 'QR Aktif'}
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -885,6 +979,25 @@ export default function Checkin({
                   </>
                 )}
               </div>
+
+              {canCheckIn && cameraOpen && (
+                <Suspense
+                  fallback={
+                    <div className="dock-in flex h-[184px] w-full shrink-0 items-center justify-center gap-2 rounded-xl border border-line bg-subtle text-xs font-semibold text-mute sm:h-[192px]">
+                      <Loader2 size={16} className="animate-spin text-primary-solid" aria-hidden />
+                      Menyiapkan kamera…
+                    </div>
+                  }
+                >
+                  <CameraQrScanner
+                    onClose={closeCamera}
+                    onScan={(raw) => handleScan(raw, 'camera')}
+                    onStatusChange={setCameraStatus}
+                    pill={dockPill}
+                    pulse={scanPulse}
+                  />
+                </Suspense>
+              )}
 
               {filtersOpen && (
                 <div className="grid grid-cols-3 gap-2 border-t border-line/80 pt-2">
@@ -1145,10 +1258,9 @@ export default function Checkin({
                     }}
                     onUndo={async (id) => {
                       const res = await undoCheckIn(id)
+                      lastScanRef.current = null
                       flashInline(res.message)
                     }}
-                    onSouvenirChange={(v) => void updateGuestGift(selected.id, { souvenirClaimed: v })}
-                    onGiftNoteChange={(note) => void updateGuestGift(selected.id, { giftNote: note })}
                   />
                 ) : greetGuest ? (
                   <WelcomeGreeting
@@ -1223,21 +1335,6 @@ export default function Checkin({
             </section>
           </div>
         </div>
-      {canCheckIn && (
-        <Suspense fallback={null}>
-          <CameraQrScanner
-            open={cameraOpen}
-            onClose={() => setCameraOpen(false)}
-            onScan={(raw) => handleScan(raw, 'camera')}
-            feedback={scanBanner}
-            busy={scanActionBusy}
-            onDismissFeedback={() => setScanBanner(null)}
-            onEditGuest={openGuestFromScan}
-            onUndoArrival={undoScannedArrival}
-            onCheckInRemaining={checkInRemainingFromScan}
-          />
-        </Suspense>
-      )}
     </div>
   )
 }
@@ -1329,7 +1426,7 @@ function ScanBannerStrip({
             className="btn-soft !min-h-[38px] !px-3 text-xs"
             onClick={() => onEditGuest(banner.guestId)}
           >
-            Ubah / Souvenir
+            Lihat tamu
           </button>
         )}
         {banner.kind === 'checked_in' && banner.arrivalId && (
@@ -1615,8 +1712,6 @@ function GuestPanel({
   onMarkTidakHadir,
   onRestoreTidakHadir,
   onUndo,
-  onSouvenirChange,
-  onGiftNoteChange,
 }: {
   guest: Guest
   tableName?: string
@@ -1644,14 +1739,7 @@ function GuestPanel({
   onMarkTidakHadir: () => void
   onRestoreTidakHadir: () => void
   onUndo: (id: string) => void
-  onSouvenirChange: (claimed: boolean) => void
-  onGiftNoteChange: (note: string) => void
 }) {
-  const [giftDraft, setGiftDraft] = useState(guest.giftNote ?? '')
-  useEffect(() => {
-    setGiftDraft(guest.giftNote ?? '')
-  }, [guest.id, guest.giftNote])
-
   const isAbsent = guest.attendanceStatus === 'tidak_hadir'
   const remaining = guest.peopleInvited - arrived
   const complete = !isAbsent && arrived > 0 && remaining <= 0
@@ -1883,33 +1971,6 @@ function GuestPanel({
             </>
           )}
         </>
-      )}
-
-      {!isAbsent && (
-        <div className="flex flex-wrap items-start gap-3 rounded-xl border border-line/80 bg-subtle/40 px-3 py-2.5">
-          <label className="flex min-h-[40px] cursor-pointer items-center gap-2 text-sm font-semibold text-ink">
-            <input
-              type="checkbox"
-              className="h-4 w-4 accent-primary-solid"
-              checked={guest.souvenirClaimed}
-              onChange={(e) => onSouvenirChange(e.target.checked)}
-              disabled={disabled}
-            />
-            Souvenir
-          </label>
-          <input
-            type="text"
-            className="field min-h-[40px] min-w-[min(100%,12rem)] flex-1 py-2 text-sm"
-            placeholder="Catatan amplop / kado (opsional)"
-            value={giftDraft}
-            onChange={(e) => setGiftDraft(e.target.value)}
-            onBlur={() => {
-              const trimmed = giftDraft.trim()
-              if (trimmed !== (guest.giftNote ?? '').trim()) onGiftNoteChange(trimmed || '')
-            }}
-            disabled={disabled}
-          />
-        </div>
       )}
 
       {history.length > 0 && (

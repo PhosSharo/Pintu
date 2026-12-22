@@ -254,6 +254,11 @@
   to { opacity: 1; transform: none; }
 }
 .animate-pop { animation: pop-in 180ms var(--ease-out); }
+@keyframes dock-in {
+  from { opacity: 0; transform: scale(0.97) translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+.dock-in { animation: dock-in var(--dur-ui) var(--ease-out); }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 .animate-fade { animation: fade-in 140ms var(--ease-out); }
 
@@ -329,7 +334,7 @@
 
 /* Gerak dikurangi: tetap ada kejelasan lewat pudar, tanpa pergeseran atau skala */
 @media (prefers-reduced-motion: reduce) {
-  .animate-pop, .drawer-panel, .sheet-panel { animation-name: fade-in; }
+  .animate-pop, .dock-in, .drawer-panel, .sheet-panel { animation-name: fade-in; }
   .greet-panel, .greet-panel--leaving { animation-name: fade-in; }
   .screen-in { animation-name: fade-in; }
   .skeleton { animation: none; }
