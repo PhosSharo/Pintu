@@ -81,6 +81,9 @@ export type MoveGuestScope =
   | { scope: 'single_seat'; guest: Guest; fromChairId: string; seatIndex: number; seatTotal: number }
   | { scope: 'bundle'; guest: Guest }
 
+const ID_NAME_COLLATOR = new Intl.Collator('id')
+const EMPTY_GUEST_MAP = new Map<string, Guest>()
+
 const FACILITY_KINDS: { kind: FloorBlockKind; label: string; Icon: React.ComponentType<{ size?: number; strokeWidth?: number }> }[] = [
   { kind: 'stage', label: 'Pelaminan', Icon: Crown },
   { kind: 'catering', label: 'Prasmanan', Icon: Utensils },
@@ -204,13 +207,6 @@ export default function SelectionToolbar({
   onDeleteMulti: () => void
   onClose: () => void
 }) {
-  const tapGuard = useTapGuard()
-  const [assignSearch, setAssignSearch] = useState('')
-  const [confirmDelete, setConfirmDelete] = useState(false)
-  const [inlineNotice, setInlineNotice] = useState<string | null>(null)
-  const [sofaSeats, setSofaSeats] = useState(3)
-  const [subPanel, setSubPanel] = useState<ActiveSubPanel>(null)
-
   const isSelectedSofa = Boolean(
     selectedChair && (selectedChair.kind === 'sofa' || (selectedChair.seatCount ?? 1) >= 2),
   )
@@ -223,13 +219,23 @@ export default function SelectionToolbar({
         (selectedChair && (!selectedChairGuest || selectedChairGuest.attendanceStatus === 'tidak_hadir'))),
   )
 
+  const tapGuard = useTapGuard()
+  const [assignSearch, setAssignSearch] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [inlineNotice, setInlineNotice] = useState<string | null>(null)
+  const [sofaSeats, setSofaSeats] = useState(3)
+  const [subPanel, setSubPanel] = useState<ActiveSubPanel>(() => (shouldAutoOpenPantau ? 'pantau' : null))
+
   useEffect(() => {
     setConfirmDelete(false)
     setAssignSearch('')
     setSubPanel(shouldAutoOpenPantau ? 'pantau' : null)
   }, [selectionIdentity, shouldAutoOpenPantau])
 
-  const guestById = useMemo(() => new Map(allGuests.map((g) => [g.id, g])), [allGuests])
+  const guestById = useMemo(
+    () => (pantauMode ? new Map(allGuests.map((g) => [g.id, g])) : EMPTY_GUEST_MAP),
+    [pantauMode, allGuests],
+  )
 
   const tableSeatUnits = useMemo(
     () => selectedTableChairs.reduce((sum, c) => sum + Math.max(1, c.seatCount || 1), 0),
@@ -242,6 +248,7 @@ export default function SelectionToolbar({
   )
 
   const candidates = useMemo(() => {
+    if (!pantauMode || (!selectedTable && !selectedChair)) return []
     return allGuests
       .filter(
         (g) =>
@@ -258,9 +265,9 @@ export default function SelectionToolbar({
         const aArr = (arrivedByGuest.get(a.id) ?? 0) > 0 ? 0 : 1
         const bArr = (arrivedByGuest.get(b.id) ?? 0) > 0 ? 0 : 1
         if (aArr !== bArr) return aArr - bArr
-        return a.name.localeCompare(b.name, 'id')
+        return ID_NAME_COLLATOR.compare(a.name, b.name)
       })
-  }, [allGuests, selectedChairGuest?.id, isSelectedSofa, selectedSofaSlots, assignSearch, arrivedByGuest])
+  }, [pantauMode, selectedTable, selectedChair, allGuests, selectedChairGuest?.id, isSelectedSofa, selectedSofaSlots, assignSearch, arrivedByGuest])
 
   const pantauTableStats = useMemo(() => {
     if (!selectedTable) return { totalUnits: 0, occupiedUnits: 0, hasSofaAtTable: false, hasAnyArrivedUnseated: false }
@@ -376,11 +383,17 @@ export default function SelectionToolbar({
       data-floor-overlay
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
-      className="no-print pointer-events-none absolute bottom-[4.25rem] left-1/2 z-30 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-col items-center gap-2"
+      className={`no-print pointer-events-none absolute left-1/2 z-30 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-col items-center gap-2 ${
+        pantauMode ? 'bottom-3' : 'bottom-[4.25rem]'
+      }`}
     >
       {/* ==================== POPOVER RINGKAS DI ATAS BILAH KONTEKSTUAL ==================== */}
       {subPanel !== null && (
-        <div className="floor-island floor-pop-up pointer-events-auto flex max-h-[min(23rem,calc(100dvh-14rem))] w-[min(21.5rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl">
+        <div
+          className={`floor-island floor-pop-up pointer-events-auto flex w-[min(21.5rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl ${
+            pantauMode ? 'max-h-[min(25rem,calc(100dvh-11rem))]' : 'max-h-[min(23rem,calc(100dvh-14rem))]'
+          }`}
+        >
           {inlineNotice && (
             <div
               role="status"
