@@ -156,3 +156,34 @@ export function getOrCreateAlbumDeviceToken(slug: string): string {
 
   return created
 }
+
+/**
+ * Menyusun nama berkas unduhan satuan yang rapi (`<slug>-<nama>-<001>.<ext>`).
+ * Sengaja tinggal di `helpers.ts` agar `albumZip.ts` tetap 100% lazy-imported.
+ */
+export function buildSinglePhotoDownloadName(params: {
+  slug: string
+  contributorName: string
+  index: number
+  storagePath: string
+  contentType?: string | null
+}): string {
+  const safeSlug = normalizeAlbumSlug(params.slug) || 'album'
+  const safeAuthor = normalizeAlbumSlug(params.contributorName).slice(0, 32) || 'tamu'
+  const padIndex = String(Math.max(1, Math.floor(params.index))).padStart(3, '0')
+  const mime = (params.contentType ?? '').toLowerCase()
+
+  let ext = 'webp'
+  if (mime.includes('jpeg') || mime.includes('jpg')) {
+    ext = 'jpg'
+  } else if (mime.includes('png')) {
+    ext = 'png'
+  } else {
+    const pathMatch = params.storagePath.match(/\.([a-z0-9]+)(?:[?#].*)?$/i)
+    const rawExt = pathMatch?.[1]?.toLowerCase()
+    if (rawExt === 'jpeg' || rawExt === 'jpg') ext = 'jpg'
+    else if (rawExt === 'png') ext = 'png'
+  }
+
+  return `${safeSlug}-${safeAuthor}-${padIndex}.${ext}`
+}

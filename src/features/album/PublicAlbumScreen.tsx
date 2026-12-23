@@ -21,14 +21,13 @@ import {
 import {
   AlertCircle,
   Camera,
-  Check,
   Clock,
   Film,
   ImagePlus,
   Loader2,
+  Lock,
   RefreshCw,
   RotateCcw,
-  Sparkles,
   Trash2,
   Upload,
   WifiOff,
@@ -43,6 +42,8 @@ import {
   joinPublicAlbum,
 } from './albumApi'
 import AlbumCameraView from './AlbumCameraView'
+import AlbumGalleryGrid from './AlbumGalleryGrid'
+import AlbumLightbox from './AlbumLightbox'
 import {
   formatRevealCountdown,
   formatRevealCountdownCompact,
@@ -163,6 +164,20 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   const [myPhotosHasMore, setMyPhotosHasMore] = useState(false)
   const [loadingMorePhotos, setLoadingMorePhotos] = useState(false)
 
+  // Galeri bersama (`scope = 'all'`) pasca-reveal
+  const [sharedPhotos, setSharedPhotos] = useState<AlbumPhoto[]>([])
+  const [sharedPhotosLoading, setSharedPhotosLoading] = useState(false)
+  const [sharedPhotosError, setSharedPhotosError] = useState<string | null>(null)
+  const [sharedPhotosCursor, setSharedPhotosCursor] = useState<string | null>(null)
+  const [sharedPhotosHasMore, setSharedPhotosHasMore] = useState(false)
+  const [loadingMoreShared, setLoadingMoreShared] = useState(false)
+
+  // Lightbox editorial (dipakai baik dari Rollmu maupun Semua Tamu)
+  const [lightboxState, setLightboxState] = useState<{
+    photos: AlbumPhoto[]
+    index: number
+  } | null>(null)
+
   // Kontrol hapus foto milik sendiri (konfirmasi cepat 2 ketukan per kartu)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [deletingPhotoId, setDeletingPhotoId] = useState<string | null>(null)
@@ -180,6 +195,12 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   const fileInputRef = useRef<HTMLInputElement>(null)
   const dragDepthRef = useRef(0)
   const noticeTimerRef = useRef<number | null>(null)
+  const autoRevealStateRef = useRef<{ key: string; attempts: number; inFlight: boolean }>({
+    key: '',
+    attempts: 0,
+    inFlight: false,
+  })
+  const autoRevealRetryTimerRef = useRef<number | null>(null)
 
   const pushBanner = useCallback(
     (text: string, tone: 'neutral' | 'warn' | 'success' = 'neutral') => {
@@ -195,6 +216,9 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   useEffect(() => {
     return () => {
       if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
+      if (autoRevealRetryTimerRef.current !== null) {
+        window.clearTimeout(autoRevealRetryTimerRef.current)
+      }
     }
   }, [])
 
@@ -247,8 +271,14 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
     setMyPhotosCursor(null)
     setMyPhotosHasMore(false)
     setMyPhotosError(null)
+    setSharedPhotos([])
+    setSharedPhotosCursor(null)
+    setSharedPhotosHasMore(false)
+    setSharedPhotosError(null)
+    setLightboxState(null)
     setJoinError(null)
     setConfirmDeleteId(null)
+    autoRevealStateRef.current = { key: '', attempts: 0, inFlight: false }
 
     void fetchPublicAlbum({ slug, deviceToken, inviteToken }).then((res) => {
       if (cancelled) return
@@ -303,25 +333,136 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   const revealMode = album?.config.revealMode ?? null
   const revealAt = album?.config.revealAt ?? null
   const serverRevealed = album?.isRevealed ?? false
+  const guestCanViewAll = album?.config.guestCanViewAll ?? false
+
+  const revealTargetMs =
+    revealMode === 'scheduled' && revealAt ? Date.parse(revealAt) : Number.NaN
+  const countdownPending =
+    !serverRevealed && !Number.isNaN(revealTargetMs) && nowMs < revealTargetMs
+  const isNearReveal = countdownPending && revealTargetMs - nowMs < 120_000
 
   useEffect(() => {
-    if (revealMode !== 'scheduled' || !revealAt || serverRevealed) return
-    const targetMs = Date.parse(revealAt)
-    if (Number.isNaN(targetMs)) return
+    if (!countdownPending) return
+    const intervalMs = isNearReveal ? 1000 : 15_000
+    const id = window.setInterval(() => {
+      setNowMs(Date.now())
+    }, intervalMs)
+    return () => window.clearInterval(id)
+  }, [countdownPending, isNearReveal])
 
-    const tick = () => setNowMs(Date.now())
-    const diff = targetMs - Date.now()
-    if (diff <= 0) {
-      tick()
+  // Begitu hitung mundur mencapai 0, muat ulang `fetchPublicAlbum` otomatis sekali
+  // agar galeri bersama terbuka mulus tanpa perlu refresh manual.
+  useEffect(() => {
+    if (!resolvedSlug || revealMode !== 'scheduled' || !revealAt || serverRevealed) return
+    const targetMs = Date.parse(revealAt)
+    if (Number.isNaN(targetMs) || nowMs < targetMs) return
+
+    const key = `${resolvedSlug}:${revealAt}`
+    const tracker = autoRevealStateRef.current
+    if (tracker.key !== key) {
+      tracker.key = key
+      tracker.attempts = 0
+      tracker.inFlight = false
+    }
+    if (tracker.inFlight || tracker.attempts >= 2) return
+
+    let cancelled = false
+    tracker.inFlight = true
+    tracker.attempts += 1
+
+    const runRevealCheck = async () => {
+      const res = await fetchPublicAlbum({
+        slug: resolvedSlug,
+        deviceToken,
+        inviteToken,
+      })
+      if (cancelled) return
+      tracker.inFlight = false
+
+      if (!res.ok) return
+      setAlbum(res.data)
+      if (res.data.isRevealed) {
+        if (res.data.config.guestCanViewAll) {
+          pushBanner('Galeri semua tamu kini sudah terbuka.', 'success')
+        }
+        return
+      }
+
+      // Toleransi selisih jam perangkat 1–3 detik terhadap waktu server (maks 1 kali ulang).
+      if (tracker.attempts < 2) {
+        if (autoRevealRetryTimerRef.current !== null) {
+          window.clearTimeout(autoRevealRetryTimerRef.current)
+        }
+        autoRevealRetryTimerRef.current = window.setTimeout(() => {
+          setNowMs(Date.now())
+        }, 3000)
+      }
+    }
+
+    void runRevealCheck()
+    return () => {
+      cancelled = true
+      tracker.inFlight = false
+    }
+  }, [deviceToken, inviteToken, nowMs, pushBanner, revealAt, revealMode, resolvedSlug, serverRevealed])
+
+  // Muat galeri bersama (`scope = 'all'`, 24 per halaman) saat sudah terbuka dan diizinkan.
+  const loadSharedPhotos = useCallback(async () => {
+    if (!resolvedSlug || !serverRevealed || !guestCanViewAll) return
+    setSharedPhotosLoading(true)
+    setSharedPhotosError(null)
+    const res = await fetchPublicAlbumPhotos({
+      slug: resolvedSlug,
+      deviceToken,
+      scope: 'all',
+      cursor: null,
+      limit: 24,
+    })
+    setSharedPhotosLoading(false)
+    if (!res.ok) {
+      setSharedPhotosError(res.message)
       return
     }
-    const intervalMs = diff < 120_000 ? 1000 : 15_000
-    const id = window.setInterval(tick, intervalMs)
-    return () => window.clearInterval(id)
-  }, [revealAt, revealMode, serverRevealed, nowMs])
+    setSharedPhotos(res.data.items)
+    setSharedPhotosCursor(res.data.nextCursor)
+    setSharedPhotosHasMore(res.data.hasMore)
+  }, [deviceToken, guestCanViewAll, resolvedSlug, serverRevealed])
+
+  useEffect(() => {
+    if (!resolvedSlug || !participantId || !serverRevealed || !guestCanViewAll) return
+    void loadSharedPhotos()
+  }, [guestCanViewAll, loadSharedPhotos, participantId, resolvedSlug, serverRevealed])
+
+  const handleLoadMoreSharedPhotos = useCallback(async () => {
+    if (!resolvedSlug || !sharedPhotosCursor || loadingMoreShared) return
+    setLoadingMoreShared(true)
+    const res = await fetchPublicAlbumPhotos({
+      slug: resolvedSlug,
+      deviceToken,
+      scope: 'all',
+      cursor: sharedPhotosCursor,
+      limit: 24,
+    })
+    setLoadingMoreShared(false)
+    if (!res.ok) {
+      pushBanner(res.message, 'warn')
+      return
+    }
+    setSharedPhotos((prev) => {
+      const seen = new Set(prev.map((item) => item.id))
+      const appended = res.data.items.filter((item) => !seen.has(item.id))
+      return [...prev, ...appended]
+    })
+    setSharedPhotosCursor(res.data.nextCursor)
+    setSharedPhotosHasMore(res.data.hasMore)
+  }, [deviceToken, loadingMoreShared, pushBanner, resolvedSlug, sharedPhotosCursor])
 
   const handlePhotoUploaded = useCallback((photo: AlbumPhoto, nextPhotoCount: number) => {
     setMyPhotos((prev) => {
+      if (prev.some((existing) => existing.id === photo.id)) return prev
+      return [photo, ...prev]
+    })
+    setSharedPhotos((prev) => {
       if (prev.some((existing) => existing.id === photo.id)) return prev
       return [photo, ...prev]
     })
@@ -440,35 +581,55 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
     })
   }
 
-  const handleConfirmDeletePhoto = async (photo: AlbumPhoto) => {
-    if (!album || deletingPhotoId) return
-    setDeletingPhotoId(photo.id)
-    const res = await deleteOwnAlbumPhoto({
-      slug: album.config.slug,
-      deviceToken,
-      photoId: photo.id,
-    })
-    setDeletingPhotoId(null)
-    setConfirmDeleteId(null)
+  const handleOpenLightbox = useCallback((list: readonly AlbumPhoto[], index: number) => {
+    if (list.length === 0) return
+    const clamped = Math.max(0, Math.min(list.length - 1, index))
+    setLightboxState({ photos: [...list], index: clamped })
+  }, [])
 
-    if (!res.ok) {
-      pushBanner(res.message, 'warn')
-      return
-    }
+  const handleConfirmDeletePhoto = useCallback(
+    async (photo: AlbumPhoto): Promise<boolean> => {
+      if (!resolvedSlug || deletingPhotoId) return false
+      setDeletingPhotoId(photo.id)
+      const res = await deleteOwnAlbumPhoto({
+        slug: resolvedSlug,
+        deviceToken,
+        photoId: photo.id,
+      })
+      setDeletingPhotoId(null)
+      setConfirmDeleteId(null)
 
-    setMyPhotos((prev) => prev.filter((item) => item.id !== photo.id))
-    setAlbum((prev) => {
-      if (!prev) return prev
-      return {
-        ...prev,
-        totalPhotos: Math.max(0, prev.totalPhotos - 1),
-        participant: prev.participant
-          ? { ...prev.participant, photoCount: res.data.photoCount }
-          : prev.participant,
+      if (!res.ok) {
+        pushBanner(res.message, 'warn')
+        return false
       }
-    })
-    pushBanner('Foto dihapus dari Rollmu.', 'neutral')
-  }
+
+      setMyPhotos((prev) => prev.filter((item) => item.id !== photo.id))
+      setSharedPhotos((prev) => prev.filter((item) => item.id !== photo.id))
+      setLightboxState((prev) => {
+        if (!prev) return null
+        const remainingPhotos = prev.photos.filter((item) => item.id !== photo.id)
+        if (remainingPhotos.length === 0) return null
+        return {
+          photos: remainingPhotos,
+          index: Math.min(prev.index, remainingPhotos.length - 1),
+        }
+      })
+      setAlbum((prev) => {
+        if (!prev) return prev
+        return {
+          ...prev,
+          totalPhotos: Math.max(0, prev.totalPhotos - 1),
+          participant: prev.participant
+            ? { ...prev.participant, photoCount: res.data.photoCount }
+            : prev.participant,
+        }
+      })
+      pushBanner('Foto dihapus dari Rollmu.', 'neutral')
+      return true
+    },
+    [deletingPhotoId, deviceToken, pushBanner, resolvedSlug],
+  )
 
   const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault()
@@ -754,8 +915,14 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
     setSelectedFilter(next.id)
   }
 
+  const overlayLocked = cameraOpen || lightboxState !== null
+
   return (
-    <div className="album-theme h-dvh overflow-y-auto [overscroll-behavior-y:contain]">
+    <div
+      className={`album-theme h-dvh [overscroll-behavior-y:contain] ${
+        overlayLocked ? 'overflow-hidden' : 'overflow-y-auto'
+      }`}
+    >
       {/* Pemilih berkas foto bersama (untuk tombol Unggah mobile & desktop) */}
       <input
         ref={fileInputRef}
@@ -840,7 +1007,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
       </header>
 
       {/* ==================== KONTEN UTAMA (MOBILE & DESKTOP) ==================== */}
-      <main className="mx-auto w-full max-w-5xl px-4 pb-[calc(8.75rem+env(safe-area-inset-bottom))] pt-5 md:px-8 md:pb-16 md:pt-10">
+      <main className="mx-auto w-full max-w-6xl px-4 pb-[calc(8.75rem+env(safe-area-inset-bottom))] pt-5 md:px-8 md:pb-16 md:pt-10">
         {/* ==================== SPLIT HERO DESKTOP / TABLET (>= 768px) ==================== */}
         <section className="hidden md:grid md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:items-center md:gap-9 lg:gap-12">
           {/* Kiri: foto sampul berbingkai archival */}
@@ -1136,19 +1303,28 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
                       key={photo.id}
                       className="album-photo-tile group relative aspect-[4/5] overflow-hidden rounded-xl border border-[rgba(245,240,232,0.1)] bg-[#191715]"
                     >
-                      {thumbUrl ? (
-                        <img
-                          src={thumbUrl}
-                          alt={`Foto Rollmu #${frameNum}`}
-                          loading="lazy"
-                          decoding="async"
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center text-xs text-[#7E766C]">
-                          Foto #{frameNum}
-                        </div>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleOpenLightbox(myPhotos, index)}
+                        aria-label={`Lihat foto Rollmu #${frameNum}`}
+                        className="block h-full w-full text-left focus:outline-none"
+                      >
+                        {thumbUrl ? (
+                          <img
+                            src={thumbUrl}
+                            alt={`Foto Rollmu #${frameNum}`}
+                            width={photo.width}
+                            height={photo.height}
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-xs text-[#7E766C]">
+                            Foto #{frameNum}
+                          </div>
+                        )}
+                      </button>
 
                       {/* Gradasi halus bawah untuk keterbacaan nomor bingkai contact sheet */}
                       <div
@@ -1175,7 +1351,10 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
                       {!isConfirming && (
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteId(photo.id)}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setConfirmDeleteId(photo.id)
+                          }}
                           aria-label={`Hapus foto #${frameNum}`}
                           title="Hapus foto"
                           className="album-press absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full border border-[rgba(245,240,232,0.14)] bg-[#11100F]/72 text-[#D5CDC2] transition-[transform,background-color,color] duration-150 hover:bg-[#2F1916] hover:text-[#F4B4AA]"
@@ -1240,81 +1419,82 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
           )}
         </section>
 
-        {/* ==================== TEASER / STATUS GALERI BERSAMA ==================== */}
-        <section className="mt-8 md:mt-10" aria-label="Status galeri bersama">
-          {!effectiveRevealed ? (
-            <div className="rounded-2xl border border-[rgba(245,240,232,0.1)] bg-[#191715] p-5 sm:p-6">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-start gap-3.5">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#D8A866]/30 bg-[#2B2217] text-[#D8A866]">
-                    <Clock size={20} aria-hidden />
+        {/* ==================== PRA-REVEAL / GALERI BERSAMA (`Semua Tamu`) ==================== */}
+        {!album.isRevealed ? (
+          <section className="mt-10 md:mt-12" aria-label="Galeri bersama terkunci">
+            <div className="relative overflow-hidden rounded-2xl border border-[rgba(245,240,232,0.1)] bg-[#191715] p-6 sm:p-7">
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  backgroundImage:
+                    'radial-gradient(circle at 88% 18%, rgba(216,168,102,0.12), transparent 52%)',
+                }}
+              />
+              <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-4">
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#D8A866]/30 bg-[#2B2217] text-[#D8A866]">
+                    <Lock size={20} aria-hidden />
                   </span>
                   <div className="min-w-0">
-                    <h2 className="font-display text-lg font-medium text-[#F5F0E8]">
+                    <h2 className="font-display text-xl font-medium text-[#F5F0E8]">
                       {countdownHeadline}
                     </h2>
+                    <p className="mt-1.5 text-sm font-medium tabular-nums text-[#E8C58E]">
+                      {album.totalPhotos} momen dari {album.participantCount} tamu siap dibuka
+                    </p>
                     <p className="mt-1 text-xs leading-relaxed text-[#A89F94]">
                       {revealScheduleLabel
                         ? `Dijadwalkan terbuka pada ${revealScheduleLabel}. `
                         : ''}
-                      Selama menunggu, semua hasil bidikanmu tetap tersimpan aman di Rollmu.
+                      Halaman ini akan membuka galeri secara otomatis saat waktunya tiba. Selama
+                      menunggu, kamu tetap bisa melihat dan mengunduh foto di Rollmu.
                     </p>
                   </div>
                 </div>
-                <span className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-full border border-[rgba(245,240,232,0.1)] bg-[#141210] px-3 py-1.5 text-xs font-medium tabular-nums text-[#D5CDC2] sm:self-center">
-                  <Film size={13} className="text-[#D8A866]" aria-hidden />
-                  {album.totalPhotos} momen terkumpul
+                <span className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-full border border-[rgba(245,240,232,0.1)] bg-[#141210] px-3.5 py-1.5 text-xs font-medium tabular-nums text-[#D5CDC2] sm:self-center">
+                  <Clock size={13} className="text-[#D8A866]" aria-hidden />
+                  {effectiveRevealed ? 'Membuka galeri…' : compactCountdown}
                 </span>
               </div>
             </div>
-          ) : album.config.guestCanViewAll ? (
-            <div className="rounded-2xl border border-[#D8A866]/25 bg-[#191715] p-5 sm:p-6">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-start gap-3.5">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#D8A866]/35 bg-[#2B2217] text-[#E8C58E]">
-                    <Sparkles size={20} aria-hidden />
-                  </span>
-                  <div className="min-w-0">
-                    <h2 className="font-display text-lg font-medium text-[#F5F0E8]">
-                      Galeri bersama sudah terbuka
-                    </h2>
-                    <p className="mt-1 text-xs leading-relaxed text-[#A89F94]">
-                      Saat ini terkumpul{' '}
-                      <span className="font-semibold text-[#F5F0E8] tabular-nums">
-                        {album.totalPhotos} momen
-                      </span>{' '}
-                      dari{' '}
-                      <span className="font-semibold text-[#F5F0E8] tabular-nums">
-                        {album.participantCount} tamu
-                      </span>
-                      . Kamu tetap bisa menambah foto selama sisa roll masih tersedia.
-                    </p>
-                  </div>
-                </div>
-                <span className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-full border border-[#D8A866]/30 bg-[#2B2217] px-3 py-1.5 text-xs font-semibold text-[#F2D3A2] sm:self-center">
-                  <Check size={13} aria-hidden />
-                  Terbuka
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-[rgba(245,240,232,0.1)] bg-[#191715] p-5 sm:p-6">
+          </section>
+        ) : !album.config.guestCanViewAll ? (
+          <section className="mt-10 md:mt-12" aria-label="Galeri pribadi penyelenggara">
+            <div className="rounded-2xl border border-[rgba(245,240,232,0.1)] bg-[#191715] p-6">
               <div className="flex items-start gap-3.5">
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[rgba(245,240,232,0.1)] bg-[#23201D] text-[#D8A866]">
                   <Film size={20} aria-hidden />
                 </span>
                 <div>
                   <h2 className="font-display text-lg font-medium text-[#F5F0E8]">
-                    Album pribadi penyelenggara
+                    Galeri khusus penyelenggara
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed text-[#A89F94]">
-                    Semua foto yang kamu kirim tersimpan langsung untuk penyelenggara acara. Kamu tetap dapat melihat dan mengelola hasil fotomu di Rollmu.
+                    Galeri penuh hanya dapat dilihat oleh penyelenggara — kamu tetap dapat melihat
+                    dan mengunduh Rollmu di atas.
                   </p>
                 </div>
               </div>
             </div>
-          )}
-        </section>
+          </section>
+        ) : (
+          <AlbumGalleryGrid
+            slug={album.config.slug}
+            deviceToken={deviceToken}
+            currentParticipantId={album.participant.id}
+            photos={sharedPhotos}
+            totalPhotos={album.totalPhotos}
+            loading={sharedPhotosLoading}
+            loadingMore={loadingMoreShared}
+            hasMore={sharedPhotosHasMore}
+            error={sharedPhotosError}
+            onRetry={() => void loadSharedPhotos()}
+            onLoadMore={() => void handleLoadMoreSharedPhotos()}
+            onOpenLightbox={handleOpenLightbox}
+            onNotify={pushBanner}
+          />
+        )}
       </main>
 
       {/* ==================== DOCK AKSI UTAMA MOBILE (< 768px) ==================== */}
@@ -1379,6 +1559,20 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
           handleIncomingFiles(files, filterId)
         }}
         onClose={() => setCameraOpen(false)}
+      />
+
+      {/* ==================== LIGHTBOX EDITORIAL LAYAR PENUH ==================== */}
+      <AlbumLightbox
+        open={lightboxState !== null}
+        photos={lightboxState?.photos ?? []}
+        currentIndex={lightboxState?.index ?? 0}
+        slug={album.config.slug}
+        currentParticipantId={album.participant.id}
+        onChangeIndex={(nextIndex) =>
+          setLightboxState((prev) => (prev ? { ...prev, index: nextIndex } : null))
+        }
+        onClose={() => setLightboxState(null)}
+        onDeletePhoto={handleConfirmDeletePhoto}
       />
     </div>
   )

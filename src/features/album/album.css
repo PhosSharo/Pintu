@@ -118,6 +118,40 @@
   .album-photo-tile:hover img {
     transform: scale(1.03);
   }
+  .album-gallery-tile {
+    transition: transform 220ms var(--album-ease-out), border-color 180ms var(--album-ease-out);
+  }
+  .album-gallery-tile:hover {
+    transform: translate3d(0, -2px, 0);
+    border-color: rgba(245, 240, 232, 0.22);
+  }
+  .album-gallery-scrim {
+    opacity: 0;
+    transition: opacity 180ms var(--album-ease-out);
+  }
+  .album-gallery-tile:hover .album-gallery-scrim,
+  .album-gallery-tile:focus-within .album-gallery-scrim {
+    opacity: 1;
+  }
+}
+
+/* Pilihan kontributor gelap di dalam tema album (timpa gaya select terang global) */
+.album-theme .album-select {
+  background-color: #191715;
+  color: #F5F0E8;
+  border-color: rgba(245, 240, 232, 0.14);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23A89F94' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+.album-theme .album-select:hover:not(:disabled) {
+  border-color: rgba(245, 240, 232, 0.26);
+  background-color: #201D1A;
+}
+.album-theme .album-select:focus {
+  border-color: var(--album-amber);
+}
+.album-theme .album-select option {
+  background-color: #191715;
+  color: #F5F0E8;
 }
 
 @keyframes album-fade-only {
@@ -146,7 +180,8 @@
   .album-shutter-flash.is-flashing {
     opacity: 0.25;
   }
-  .album-photo-tile:hover img {
+  .album-photo-tile:hover img,
+  .album-gallery-tile:hover {
     transform: none;
   }
 }

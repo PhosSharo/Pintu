@@ -3,6 +3,7 @@ import { buildAlbumCoverPath, buildAlbumPhotoPaths } from '../../data/albumStora
 import { matchPublicRoute } from '../../lib/publicRoutes'
 import { mapAlbumError } from './albumApi'
 import {
+  buildSinglePhotoDownloadName,
   formatRevealCountdown,
   formatRevealCountdownCompact,
   getOrCreateAlbumDeviceToken,
@@ -10,6 +11,14 @@ import {
   normalizeAlbumSlug,
   remainingQuota,
 } from './helpers'
+import {
+  buildStoreZipBytes,
+  buildZipPhotoEntryName,
+  crc32,
+  createStoreZipBlob,
+  dedupeZipFilename,
+  sanitizeZipSegment,
+} from './albumZip'
 import {
   isAcceptableAlbumImageFile,
   selectFilesWithinQuota,
@@ -323,5 +332,107 @@ describe('selectFilesWithinQuota & validasi berkas antrean unggah', () => {
     expect(full.accepted).toHaveLength(0)
     expect(full.skippedForQuota).toBe(4)
     expect(full.skippedInvalid).toBe(1)
+  })
+})
+
+describe('albumZip (CRC32, header ZIP STORE, & sanitasi/deduplikasi nama berkas)', () => {
+  it('menghitung CRC32 IEEE 802.3 sesuai vektor uji standar', () => {
+    const encoder = new TextEncoder()
+    expect(crc32(new Uint8Array(0))).toBe(0x00000000)
+    expect(crc32(encoder.encode('123456789'))).toBe(0xcbf43926)
+  })
+
+  it('menghasilkan berkas ZIP mode STORE yang valid dengan tanda tangan PK\\x03\\x04, PK\\x01\\x02, dan PK\\x05\\x06', () => {
+    const encoder = new TextEncoder()
+    const payloadA = encoder.encode('foto-pertama-webp-bytes')
+    const payloadB = encoder.encode('foto-kedua-jpeg-bytes-12345')
+
+    const bytes = buildStoreZipBytes([
+      { name: '001-andi-pratama.webp', data: payloadA, modifiedAt: '2026-12-23T14:00:00Z' },
+      { name: '001-andi-pratama.webp', data: payloadB, modifiedAt: '2026-12-23T14:05:00Z' },
+    ])
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+
+    // 1. Local File Header pertama (PK\x03\x04)
+    expect(view.getUint32(0, true)).toBe(0x04034b50)
+    expect(view.getUint16(6, true)).toBe(0x0800) // UTF-8
+    expect(view.getUint16(8, true)).toBe(0) // metode STORE
+    expect(view.getUint32(14, true)).toBe(crc32(payloadA))
+    expect(view.getUint32(18, true)).toBe(payloadA.byteLength)
+    expect(view.getUint32(22, true)).toBe(payloadA.byteLength)
+
+    const name1Len = view.getUint16(26, true)
+    const name1 = new TextDecoder().decode(bytes.subarray(30, 30 + name1Len))
+    expect(name1).toBe('001-andi-pratama.webp')
+    expect(bytes.subarray(30 + name1Len, 30 + name1Len + payloadA.byteLength)).toEqual(payloadA)
+
+    // 2. Local File Header kedua harus terdeduplikasi namanya
+    const secondOffset = 30 + name1Len + payloadA.byteLength
+    expect(view.getUint32(secondOffset, true)).toBe(0x04034b50)
+    expect(view.getUint32(secondOffset + 14, true)).toBe(crc32(payloadB))
+    const name2Len = view.getUint16(secondOffset + 26, true)
+    const name2 = new TextDecoder().decode(
+      bytes.subarray(secondOffset + 30, secondOffset + 30 + name2Len),
+    )
+    expect(name2).toBe('001-andi-pratama-2.webp')
+
+    // 3. End of Central Directory (PK\x05\x06) di 22 byte terakhir
+    const eocdOffset = bytes.byteLength - 22
+    expect(view.getUint32(eocdOffset, true)).toBe(0x06054b50)
+    expect(view.getUint16(eocdOffset + 8, true)).toBe(2)
+    expect(view.getUint16(eocdOffset + 10, true)).toBe(2)
+
+    const cdSize = view.getUint32(eocdOffset + 12, true)
+    const cdOffset = view.getUint32(eocdOffset + 16, true)
+    expect(cdOffset + cdSize).toBe(eocdOffset)
+
+    // 4. Central Directory Header pertama (PK\x01\x02) & kedua
+    expect(view.getUint32(cdOffset, true)).toBe(0x02014b50)
+    expect(view.getUint32(cdOffset + 42, true)).toBe(0)
+    const cd2Offset = cdOffset + 46 + name1Len
+    expect(view.getUint32(cd2Offset, true)).toBe(0x02014b50)
+    expect(view.getUint32(cd2Offset + 42, true)).toBe(secondOffset)
+
+    // 5. Blob pembungkus bertipe application/zip dengan ukuran identik
+    const blob = createStoreZipBlob([{ name: 'uji.webp', data: payloadA }])
+    expect(blob.type).toBe('application/zip')
+    expect(blob.size).toBeGreaterThan(payloadA.byteLength + 90)
+  })
+
+  it('membersihkan dan mendeduplikasi nama berkas ZIP serta nama unduhan satuan', () => {
+    expect(sanitizeZipSegment('  Andi Pratama (VIP)!  ')).toBe('andi-pratama-vip')
+    expect(sanitizeZipSegment('Réné & Chloé')).toBe('rene-chloe')
+    expect(sanitizeZipSegment('!!!')).toBe('tamu')
+
+    const used = new Set<string>()
+    expect(dedupeZipFilename('../folder/Andi Pratama.JPG', used)).toBe('folder-andi-pratama.jpg')
+    expect(dedupeZipFilename('001-andi.webp', used)).toBe('001-andi.webp')
+    expect(dedupeZipFilename('001-ANDI.WEBP', used)).toBe('001-andi-2.webp')
+    expect(dedupeZipFilename('001-andi.webp', used)).toBe('001-andi-3.webp')
+
+    expect(
+      buildZipPhotoEntryName({
+        index: 1,
+        contributorName: 'Andi Pratama',
+        storagePath: 'ev1/p1.webp',
+      }),
+    ).toBe('001-andi-pratama.webp')
+    expect(
+      buildZipPhotoEntryName({
+        index: 12,
+        contributorName: 'Siti & Budi',
+        storagePath: 'ev1/p2.jpeg',
+        contentType: 'image/jpeg',
+      }),
+    ).toBe('012-siti-budi.jpg')
+
+    expect(
+      buildSinglePhotoDownloadName({
+        slug: 'shefa-adel',
+        contributorName: 'Andi Pratama',
+        index: 4,
+        storagePath: 'ev1/p4.webp',
+      }),
+    ).toBe('shefa-adel-andi-pratama-004.webp')
   })
 })
