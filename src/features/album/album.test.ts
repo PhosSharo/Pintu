@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { buildAlbumCoverPath, buildAlbumPhotoPaths } from '../../data/albumStorage'
-import { matchPublicRoute } from '../../lib/publicRoutes'
+import { matchPublicRoute, parsePublicRoute } from '../../lib/publicRoutes'
 import { mapAlbumError } from './albumApi'
 import {
   buildInvitationAlbumUrl,
   buildSinglePhotoDownloadName,
+  clampPhotoAspectRatio,
   extractEventMonogram,
   formatRevealCountdown,
   formatRevealCountdownCompact,
+  formatSocialPostTime,
+  getContributorShortName,
   getOrCreateAlbumDeviceToken,
   isAlbumRevealed,
   normalizeAlbumSlug,
@@ -262,22 +265,33 @@ describe('AlbumTableTentPrint (layout cetak A5, A6, & 2× A6 di A4)', () => {
   })
 })
 
-describe('matchPublicRoute untuk /a/:slug', () => {
-  it('mencocokkan rute /a/:slug beserta query ?invite=<token> opsional', () => {
-    expect(matchPublicRoute('/a/shefa-adel', '')).toEqual({
+describe('parsePublicRoute / matchPublicRoute untuk /a/:slug', () => {
+  it('mencocokkan rute /a/:slug, menghapus trailing slash, mendekode URI, dan menormalkan slug', () => {
+    expect(parsePublicRoute('/a/shefa-adel', '')).toEqual({
       kind: 'album',
       slug: 'shefa-adel',
       inviteToken: null,
     })
-    expect(matchPublicRoute('/a/shefa-adel/', '?invite=abc-123')).toEqual({
+    expect(matchPublicRoute('/a/Shefa-Adel///', '?invite=abc-123')).toEqual({
       kind: 'album',
       slug: 'shefa-adel',
       inviteToken: 'abc-123',
     })
-    expect(matchPublicRoute('/a/shefa%20adel', '?invite=%20tok99%20')).toEqual({
+    expect(parsePublicRoute('/a/Shefa%20%26%20Adel/', '?invite=%20tok99%20')).toEqual({
       kind: 'album',
-      slug: 'shefa adel',
+      slug: 'shefa-adel',
       inviteToken: 'tok99',
+    })
+    expect(parsePublicRoute('/A/Armando_Saputra/', '')).toEqual({
+      kind: 'album',
+      slug: 'armando-saputra',
+      inviteToken: null,
+    })
+    // URI rusak (% tidak lengkap) tidak melempar galat
+    expect(parsePublicRoute('/a/armando%2', '')).toEqual({
+      kind: 'album',
+      slug: 'armando-2',
+      inviteToken: null,
     })
   })
 
@@ -295,15 +309,57 @@ describe('matchPublicRoute untuk /a/:slug', () => {
   })
 })
 
-describe('getOrCreateAlbumDeviceToken & formatRevealCountdownCompact', () => {
-  it('menghasilkan token stabil per slug dan berbeda antar slug', () => {
-    const a1 = getOrCreateAlbumDeviceToken('shefa-adel')
-    const a2 = getOrCreateAlbumDeviceToken('Shefa & Adel')
-    const b1 = getOrCreateAlbumDeviceToken('acara-lain')
+describe('getOrCreateAlbumDeviceToken & helper tampilan sosial', () => {
+  it('mengisolasi device_token ketat per pintu_album_device_<normalizedSlug> tanpa kunci fallback bersama', () => {
+    const store = new Map<string, string>()
+    const prevWindow = (globalThis as { window?: unknown }).window
+    ;(globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v)
+        },
+      },
+    }
 
-    expect(a1.length).toBeGreaterThanOrEqual(16)
-    expect(a1).toBe(a2)
-    expect(b1).not.toBe(a1)
+    try {
+      const a1 = getOrCreateAlbumDeviceToken('shefa-adel')
+      const a2 = getOrCreateAlbumDeviceToken('Shefa & Adel')
+      const b1 = getOrCreateAlbumDeviceToken('acara-lain')
+      const invalid = getOrCreateAlbumDeviceToken('   !!!   ')
+
+      expect(a1.length).toBeGreaterThanOrEqual(16)
+      expect(a1).toBe(a2)
+      expect(b1).not.toBe(a1)
+      expect(invalid).toBe('')
+
+      expect(store.get('pintu_album_device_shefa-adel')).toBe(a1)
+      expect(store.get('pintu_album_device_acara-lain')).toBe(b1)
+      expect(store.has('pintu_album_device_default')).toBe(false)
+      expect(store.size).toBe(2)
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window
+      } else {
+        ;(globalThis as { window?: unknown }).window = prevWindow
+      }
+    }
+  })
+
+  it('menjepit rasio aspek foto feed antara 4:5 dan 16:9 serta menyingkat nama & waktu posting', () => {
+    expect(clampPhotoAspectRatio(1000, 3000)).toBeCloseTo(4 / 5, 5)
+    expect(clampPhotoAspectRatio(4000, 1000)).toBeCloseTo(16 / 9, 5)
+    expect(clampPhotoAspectRatio(1200, 1200)).toBe(1)
+    expect(clampPhotoAspectRatio(0, 0)).toBeCloseTo(4 / 5, 5)
+
+    expect(getContributorShortName('Andi Pratama')).toBe('Andi')
+    expect(getContributorShortName('Bpk. Hendra Wijaya')).toBe('Hendra')
+    expect(getContributorShortName('Zaky')).toBe('Zaky')
+
+    const now = Date.parse('2026-12-23T14:30:00Z')
+    expect(formatSocialPostTime('2026-12-23T14:29:40Z', now)).toBe('Baru saja')
+    expect(formatSocialPostTime('2026-12-23T14:15:00Z', now)).toBe('15 mnt')
+    expect(formatSocialPostTime('', now)).toBe('')
   })
 
   it('memformat hitung mundur ringkas untuk bilah metrik', () => {

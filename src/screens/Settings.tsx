@@ -837,7 +837,7 @@ export default function Settings() {
         {albumActive && (
           <div className="mt-5 border-t border-line pt-5">
             <Suspense fallback={<AlbumSettingsFallback />}>
-              <AlbumHostSettings event={event} canManageEvent={canManageEvent} />
+              <AlbumHostSettings key={event.id} event={event} canManageEvent={canManageEvent} />
             </Suspense>
           </div>
         )}

@@ -8,7 +8,51 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],
-      workbox: { globPatterns: ['**/*.{js,css,html,svg,woff2,woff,png}'] },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,woff2,woff,png}'],
+        cleanupOutdatedCaches: true,
+        clientsClaim: true,
+        skipWaiting: true,
+        navigateFallback: 'index.html',
+        navigateFallbackDenylist: [
+          /^\/rest\//i,
+          /^\/storage\//i,
+          /^\/auth\//i,
+          /^\/functions\//i,
+          /^\/a(\/|$)/i,
+        ],
+        runtimeCaching: [
+          // RPC publik & mutasi Supabase tidak boleh pernah dilayani dari cache SW.
+          {
+            urlPattern: /\/rest\/v1\/rpc\//i,
+            method: 'POST',
+            handler: 'NetworkOnly',
+          },
+          {
+            urlPattern: /\/rest\/v1\/rpc\//i,
+            method: 'GET',
+            handler: 'NetworkOnly',
+          },
+          // Pembacaan tabel REST Supabase selalu segar dari jaringan.
+          {
+            urlPattern: /\/rest\/v1\//i,
+            method: 'GET',
+            handler: 'NetworkOnly',
+          },
+          // Navigasi /a/:slug selalu mengambil app shell segar dari jaringan (tanpa menyimpan
+          // cache per slug) dan jatuh ke precached index.html hanya saat benar-benar luring.
+          {
+            urlPattern: ({ request, url }) =>
+              request.mode === 'navigate' && /^\/a(\/|$)/i.test(url.pathname),
+            handler: 'NetworkOnly',
+            options: {
+              precacheFallback: {
+                fallbackURL: 'index.html',
+              },
+            },
+          },
+        ],
+      },
       manifest: {
         name: 'Pintu - Penataan Tamu & Check-in Resepsi',
         short_name: 'Pintu',

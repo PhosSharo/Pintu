@@ -1,20 +1,7 @@
 import type { AlbumConfig } from './types'
+import { normalizeAlbumSlug } from './slug'
 
-const MAX_SLUG_LENGTH = 80
-
-/**
- * Menormalkan teks bebas menjadi slug URL-safe huruf kecil (mis. "Shefa & Adel" -> "shefa-adel").
- */
-export function normalizeAlbumSlug(raw: string): string {
-  return raw
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, MAX_SLUG_LENGTH)
-    .replace(/-+$/g, '')
-}
+export { normalizeAlbumSlug }
 
 /**
  * Menentukan apakah galeri foto bersama sudah terbuka untuk tamu.
@@ -121,11 +108,12 @@ function generateSafeUuid(): string {
 
 /**
  * Mengambil atau membuat `device_token` stabil per slug album pada `localStorage`
- * dengan kunci `pintu_album_device_<slug>`, lengkap dengan fallback aman bila
- * storage diblokir (mis. mode privat Safari).
+ * dengan kunci `pintu_album_device_<normalizedSlug>`, tanpa fallback kunci bersama
+ * antar slug (mengembalikan string kosong bila slug tidak valid).
  */
 export function getOrCreateAlbumDeviceToken(slug: string): string {
-  const cleanSlug = normalizeAlbumSlug(slug) || 'default'
+  const cleanSlug = normalizeAlbumSlug(slug)
+  if (!cleanSlug) return ''
   const storageKey = `pintu_album_device_${cleanSlug}`
 
   if (typeof window !== 'undefined') {
@@ -155,6 +143,82 @@ export function getOrCreateAlbumDeviceToken(slug: string): string {
   }
 
   return created
+}
+
+export type AlbumViewMode = 'feed' | 'grid'
+
+const VIEW_MODE_STORAGE_KEY = 'pintu_album_view_mode'
+
+/** Membaca mode tampilan Feed/Grid tersimpan (default Feed di ponsel, Grid di desktop). */
+export function readAlbumViewMode(): AlbumViewMode {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY)
+      if (saved === 'feed' || saved === 'grid') return saved
+    } catch {
+      // Abaikan jika localStorage diblokir
+    }
+    if (typeof window.matchMedia === 'function') {
+      return window.matchMedia('(min-width: 768px)').matches ? 'grid' : 'feed'
+    }
+  }
+  return 'feed'
+}
+
+/** Menyimpan pilihan mode tampilan Feed/Grid secara persisten. */
+export function writeAlbumViewMode(mode: AlbumViewMode): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode)
+  } catch {
+    // Abaikan jika localStorage diblokir
+  }
+}
+
+/**
+ * Menjepit rasio aspek foto feed antara 4:5 (0.8) dan 16:9 (~1.778) agar foto
+ * tetap proporsional tanpa memicu pergeseran tata letak (CLS) atau terlalu tinggi.
+ */
+export function clampPhotoAspectRatio(width: number, height: number): number {
+  const safeW = Number.isFinite(width) && width > 0 ? width : 4
+  const safeH = Number.isFinite(height) && height > 0 ? height : 5
+  const raw = safeW / safeH
+  return Math.max(4 / 5, Math.min(16 / 9, raw))
+}
+
+/** Mengambil nama panggilan singkat (kata pertama bermakna) untuk bubble cerita. */
+export function getContributorShortName(name: string): string {
+  const trimmed = name.trim()
+  if (!trimmed) return 'Tamu'
+  const parts = trimmed.split(/\s+/).filter(Boolean)
+  if (parts.length <= 1) return trimmed
+  const firstClean = parts[0].replace(/\.$/, '').toLowerCase()
+  const honorifics = new Set(['bpk', 'bapak', 'ibu', 'sdr', 'sdri', 'h', 'hj', 'dr', 'drs', 'ir', 'prof'])
+  if (honorifics.has(firstClean) && parts[1]) {
+    return parts[1]
+  }
+  return parts[0]
+}
+
+/** Format waktu singkat ala linimasa sosial (`Baru saja`, `5 mnt`, `21.23`, atau `23 Des`). */
+export function formatSocialPostTime(iso: string, nowMs: number = Date.now()): string {
+  if (!iso) return ''
+  const parsed = Date.parse(iso)
+  if (Number.isNaN(parsed)) return ''
+  const diffMs = Math.max(0, nowMs - parsed)
+  const mins = Math.floor(diffMs / 60_000)
+  if (mins < 1) return 'Baru saja'
+  if (mins < 60) return `${mins} mnt`
+  const date = new Date(parsed)
+  const now = new Date(nowMs)
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  if (sameDay) {
+    return date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+  }
+  return date.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })
 }
 
 /**

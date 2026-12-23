@@ -1,3 +1,5 @@
+import { normalizeAlbumSlug } from '../features/album/slug'
+
 /** Rute publik berbasis `location.pathname` (di luar LoginGate & MobileBlocker). */
 export type PublicRouteMatch =
   | { kind: 'invitation'; token: string }
@@ -12,13 +14,19 @@ function safeDecode(raw: string): string {
   }
 }
 
-export function matchPublicRoute(
+export function parsePublicRoute(
   pathname?: string,
   search?: string,
 ): PublicRouteMatch | null {
-  if (pathname === undefined && typeof location === 'undefined') return null
-  const rawPath = pathname ?? location.pathname
-  const rawSearch = search ?? (typeof location !== 'undefined' ? location.search : '')
+  const loc =
+    typeof window !== 'undefined'
+      ? window.location
+      : typeof location !== 'undefined'
+        ? location
+        : null
+  if (pathname === undefined && !loc) return null
+  const rawPath = pathname ?? loc?.pathname ?? '/'
+  const rawSearch = search ?? loc?.search ?? ''
   const path = rawPath.replace(/\/+$/, '') || '/'
 
   const invite = path.match(/^\/i\/([^/]+)$/i)
@@ -27,7 +35,8 @@ export function matchPublicRoute(
   const album = path.match(/^\/a\/([^/]+)$/i)
   if (album) {
     const inviteToken = new URLSearchParams(rawSearch).get('invite')?.trim() || null
-    return { kind: 'album', slug: safeDecode(album[1]), inviteToken }
+    const slug = normalizeAlbumSlug(safeDecode(album[1]))
+    return { kind: 'album', slug, inviteToken }
   }
 
   if (/^\/sapa(\/|$)/i.test(path)) {
@@ -42,3 +51,5 @@ export function matchPublicRoute(
 
   return null
 }
+
+export const matchPublicRoute = parsePublicRoute

@@ -239,6 +239,9 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
   const previewQrCanvasRef = useRef<HTMLCanvasElement>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
   const localCoverUrlRef = useRef<string | null>(null)
+  const activeEventIdRef = useRef(event.id)
+  activeEventIdRef.current = event.id
+  const loadSeqRef = useRef(0)
   const eventDefaultsRef = useRef({ suggestedSlug, eventDate: event.date })
   eventDefaultsRef.current = { suggestedSlug, eventDate: event.date }
 
@@ -263,8 +266,11 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
 
   useEffect(() => {
     let cancelled = false
+    const reqSeq = ++loadSeqRef.current
+    const targetEventId = event.id
     setLoading(true)
     setSavedConfig(null)
+    setSlugInput(eventDefaultsRef.current.suggestedSlug)
     setPhotoCounts(null)
     setActiveTab('settings')
     setLoadError(null)
@@ -275,9 +281,11 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
     setJustSaved(false)
     replaceLocalCoverUrl(null)
 
-    void Promise.all([getHostAlbumConfig(event.id), getHostAlbumPhotoCounts(event.id)]).then(
+    void Promise.all([getHostAlbumConfig(targetEventId), getHostAlbumPhotoCounts(targetEventId)]).then(
       ([res, countsRes]) => {
-        if (cancelled) return
+        if (cancelled || loadSeqRef.current !== reqSeq || activeEventIdRef.current !== targetEventId) {
+          return
+        }
         setLoading(false)
         if (!res.ok) {
           setLoadError(res.message)
@@ -387,7 +395,9 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
   }, [loading, activeTab, albumUrl])
 
   const handleModerationConfigUpdated = useCallback((nextConfig: AlbumConfig) => {
+    if (nextConfig.eventId !== activeEventIdRef.current) return
     setSavedConfig(nextConfig)
+    setSlugInput(nextConfig.slug)
     setRevealMode(nextConfig.revealMode)
     const parts = isoToLocalParts(nextConfig.revealAt)
     if (parts.date) setRevealDate(parts.date)
@@ -548,9 +558,10 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
       return
     }
 
+    const targetEventId = event.id
     setSaving(true)
     const res = await upsertHostAlbumConfig({
-      eventId: event.id,
+      eventId: targetEventId,
       slug: cleanSlug,
       coverPath,
       revealMode,
@@ -559,6 +570,7 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
       defaultFilter,
       guestCanViewAll,
     })
+    if (activeEventIdRef.current !== targetEventId) return
     setSaving(false)
 
     if (!res.ok) {
@@ -573,6 +585,10 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
 
     setSavedConfig(res.data)
     setSlugInput(res.data.slug)
+    setCoverPath(res.data.coverPath)
+    setRevealMode(res.data.revealMode)
+    setGuestCanViewAll(res.data.guestCanViewAll)
+    setDefaultFilter(res.data.defaultFilter)
     setMaxPhotosInput(String(res.data.maxPhotosPerGuest))
     setJustSaved(true)
     toast('Pengaturan Album Acara disimpan')

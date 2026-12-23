@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react'
-import { matchPublicRoute, type PublicRouteMatch } from '../lib/publicRoutes'
+import { parsePublicRoute, type PublicRouteMatch } from '../lib/publicRoutes'
 
 const PublicInvitation = lazy(() => import('../screens/PublicInvitation'))
 const LayarSapa = lazy(() => import('../screens/LayarSapa'))
@@ -16,57 +16,102 @@ function PublicFallback() {
 function AlbumFallback() {
   return (
     <main
-      className="flex h-dvh flex-col overflow-hidden bg-[#11100F] text-[#F5F0E8]"
+      className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink"
       role="status"
       aria-label="Menyiapkan album acara"
       aria-busy="true"
     >
-      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-5 pb-10 pt-8 md:grid md:grid-cols-[5fr_7fr] md:items-center md:gap-10 md:px-8">
-        <div className="aspect-[4/3] w-full rounded-2xl border border-[rgba(245,240,232,0.08)] bg-[#191715]" />
-        <div className="space-y-4">
-          <div className="h-3.5 w-28 rounded-full bg-[#191715]" />
-          <div className="h-10 w-4/5 rounded-xl bg-[#191715]" />
-          <div className="h-14 w-full rounded-xl border border-[rgba(245,240,232,0.08)] bg-[#191715]" />
-          <div className="flex gap-3 pt-2">
-            <div className="h-12 flex-1 rounded-xl bg-[#23201D]" />
-            <div className="h-12 w-28 rounded-xl bg-[#191715]" />
+      <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-line bg-surface px-4 md:h-[60px] md:px-6">
+        <div className="flex items-center gap-2.5">
+          <div className="skeleton h-8 w-8 rounded-full" />
+          <div className="space-y-1.5">
+            <div className="skeleton h-3.5 w-32 rounded-full" />
+            <div className="skeleton h-2.5 w-24 rounded-full" />
           </div>
+        </div>
+        <div className="skeleton h-8 w-16 rounded-full" />
+      </div>
+      <div className="mx-auto w-full max-w-[540px] flex-1 space-y-3 p-4">
+        <div className="flex gap-3 overflow-hidden py-1">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="flex flex-col items-center gap-1.5">
+              <div className="skeleton h-12 w-12 rounded-full" />
+              <div className="skeleton h-2.5 w-10 rounded-full" />
+            </div>
+          ))}
+        </div>
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+          <div className="flex items-center gap-2.5 px-3.5 py-2.5">
+            <div className="skeleton h-8 w-8 rounded-full" />
+            <div className="skeleton h-3.5 w-28 rounded-full" />
+          </div>
+          <div className="skeleton aspect-[4/5] w-full" />
         </div>
       </div>
     </main>
   )
 }
 
+function samePublicRoute(a: PublicRouteMatch | null, b: PublicRouteMatch | null): boolean {
+  if (a === b) return true
+  if (!a || !b || a.kind !== b.kind) return false
+  if (a.kind === 'album' && b.kind === 'album') {
+    return a.slug === b.slug && a.inviteToken === b.inviteToken
+  }
+  if (a.kind === 'invitation' && b.kind === 'invitation') {
+    return a.token === b.token
+  }
+  if (a.kind === 'sapa' && b.kind === 'sapa') {
+    return a.eventId === b.eventId
+  }
+  return false
+}
+
+function readCurrentPublicRoute(): PublicRouteMatch | null {
+  if (typeof window === 'undefined') return null
+  return parsePublicRoute(window.location.pathname, window.location.search)
+}
+
 function renderPublic(route: PublicRouteMatch) {
   if (route.kind === 'invitation') {
     return (
       <Suspense fallback={<PublicFallback />}>
-        <PublicInvitation token={route.token} />
+        <PublicInvitation key={route.token} token={route.token} />
       </Suspense>
     )
   }
   if (route.kind === 'album') {
     return (
       <Suspense fallback={<AlbumFallback />}>
-        <PublicAlbumScreen slug={route.slug} inviteToken={route.inviteToken} />
+        <PublicAlbumScreen key={route.slug} slug={route.slug} inviteToken={route.inviteToken} />
       </Suspense>
     )
   }
   return (
     <Suspense fallback={<PublicFallback />}>
-      <LayarSapa eventId={route.eventId} />
+      <LayarSapa key={route.eventId ?? 'sapa-default'} eventId={route.eventId} />
     </Suspense>
   )
 }
 
 /** Rute publik `/i/:token`, `/a/:slug`, dan `/sapa` di luar LoginGate & MobileBlocker. */
 export default function PublicShell({ children }: { children: ReactNode }) {
-  const [route, setRoute] = useState<PublicRouteMatch | null>(() => matchPublicRoute())
+  const [route, setRoute] = useState<PublicRouteMatch | null>(() => readCurrentPublicRoute())
 
   useEffect(() => {
-    const sync = () => setRoute(matchPublicRoute())
+    const sync = () => {
+      const next = readCurrentPublicRoute()
+      setRoute((prev) => (samePublicRoute(prev, next) ? prev : next))
+    }
+    sync()
     window.addEventListener('popstate', sync)
-    return () => window.removeEventListener('popstate', sync)
+    window.addEventListener('hashchange', sync)
+    window.addEventListener('pageshow', sync)
+    return () => {
+      window.removeEventListener('popstate', sync)
+      window.removeEventListener('hashchange', sync)
+      window.removeEventListener('pageshow', sync)
+    }
   }, [])
 
   if (route) return renderPublic(route)

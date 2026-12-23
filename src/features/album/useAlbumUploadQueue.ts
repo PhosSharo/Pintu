@@ -148,6 +148,10 @@ export function useAlbumUploadQueue({
     persistedCountRef.current = persistedPhotoCount
   }, [persistedPhotoCount])
 
+  const sessionKey = `${slug ?? ''}:${eventId ?? ''}`
+  const sessionKeyRef = useRef(sessionKey)
+  sessionKeyRef.current = sessionKey
+
   const createTrackedUrl = useCallback((blob: Blob): string => {
     const url = URL.createObjectURL(blob)
     ownedUrlsRef.current.add(url)
@@ -200,6 +204,7 @@ export function useAlbumUploadQueue({
         const currentSlug = configRef.current.slug
         const currentEventId = configRef.current.eventId
         const currentDevice = configRef.current.deviceToken
+        const startedSessionKey = sessionKeyRef.current
         if (!currentSlug || !currentEventId || !currentDevice) break
 
         // Ambil item antrean terlama (FIFO) sementara urutan tampilan tetap terbaru di atas.
@@ -235,7 +240,7 @@ export function useAlbumUploadQueue({
             }))
 
             processed = await processAlbumPhoto(job.file, job.filterUsed)
-            if (!mountedRef.current) break
+            if (!mountedRef.current || sessionKeyRef.current !== startedSessionKey) break
             if (!jobsRef.current.has(localId)) continue
 
             // Simpan hasil kompresi siap unggah dan bebaskan File mentah + URL besar.
@@ -252,7 +257,7 @@ export function useAlbumUploadQueue({
             revokeTrackedUrl(oldPreviewUrl)
           }
 
-          if (!mountedRef.current) break
+          if (!mountedRef.current || sessionKeyRef.current !== startedSessionKey) break
           if (!jobsRef.current.has(localId)) continue
 
           updateItem(localId, (prev) => ({
@@ -271,7 +276,7 @@ export function useAlbumUploadQueue({
             processed,
           })
 
-          if (!mountedRef.current) break
+          if (!mountedRef.current || sessionKeyRef.current !== startedSessionKey) break
 
           if (result.ok) {
             const finishedItem = itemsRef.current.find((i) => i.localId === localId)
@@ -290,7 +295,7 @@ export function useAlbumUploadQueue({
             }))
           }
         } catch (err) {
-          if (!mountedRef.current) break
+          if (!mountedRef.current || sessionKeyRef.current !== startedSessionKey) break
           const message =
             err instanceof Error && err.message.trim()
               ? err.message
@@ -310,7 +315,6 @@ export function useAlbumUploadQueue({
   }, [commitItems, createTrackedUrl, revokeTrackedUrl, updateItem])
 
   // Bersihkan seluruh antrean saat slug berubah atau komponen unmount.
-  const sessionKey = `${slug ?? ''}:${eventId ?? ''}`
   const prevSessionKeyRef = useRef(sessionKey)
   useEffect(() => {
     if (prevSessionKeyRef.current === sessionKey) return
@@ -418,12 +422,13 @@ export function useAlbumUploadQueue({
         }
       }
 
+      const startedSessionKey = sessionKeyRef.current
       pendingCapturesRef.current += 1
       if (mountedRef.current) setPendingCaptures(pendingCapturesRef.current)
 
       try {
         const processed = await processAlbumPhoto(video, filterUsed)
-        if (!mountedRef.current) {
+        if (!mountedRef.current || sessionKeyRef.current !== startedSessionKey) {
           return { ok: false, reason: 'failed', message: 'Sesi pengambilan foto dibatalkan.' }
         }
 
