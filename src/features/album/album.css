@@ -7,8 +7,8 @@
 .album-theme {
   --album-ease-out: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   --album-ease-drawer: var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
-  --album-dock-bg: #1f2a24;
-  --album-dock-border: rgba(250, 247, 244, 0.13);
+  --album-cta-bg: #1e2d26;
+  --album-cta-border: rgba(250, 247, 244, 0.14);
 
   background-color: var(--bg-canvas, #faf7f4);
   color: var(--text-primary, #1f1d1b);
@@ -16,9 +16,16 @@
   scrollbar-color: rgba(31, 29, 27, 0.22) transparent;
 }
 
-.album-theme :focus-visible {
-  outline: 2px solid var(--accent-primary-solid, #4e8a6e);
-  outline-offset: 2px;
+/* Fokus murni untuk navigasi papan ketik (:focus-visible), tanpa kotak hijau saat klik/sentuh */
+.album-theme :focus {
+  outline: none;
+}
+
+.album-theme :where(button, [role='button'], [role='tab'], [role='radio'], a):focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--bg-canvas, #faf7f4),
+    0 0 0 4px rgba(78, 138, 110, 0.4);
 }
 
 .album-theme::-webkit-scrollbar-thumb {
@@ -33,12 +40,14 @@
   transform: scale(0.97);
 }
 
-/* Strip horizontal kontributor dengan gulir sentuh mulus tanpa scrollbar kasar */
+/* Strip horizontal kontributor: padding vertikal & horizontal di dalam container gulir
+   agar ring-2 ring-offset-2 tidak pernah terpotong di tepi atas/bawah/samping. */
 .album-stories-strip {
   display: flex;
   align-items: flex-start;
-  gap: 0.75rem;
+  gap: 0.875rem;
   overflow-x: auto;
+  padding: 0.625rem 0.25rem;
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
@@ -47,23 +56,7 @@
   display: none;
 }
 
-/* Titik indikator tab aktif (mulai dari 0.65, bukan 0) */
-@keyframes album-dot-in {
-  from {
-    opacity: 0;
-    transform: scale(0.65);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-.album-tab-dot {
-  animation: album-dot-in 160ms var(--album-ease-out);
-}
-
-/* Pill melayang bawah bergaya Pintu Deep Forest-Sage (solid, tanpa blur) */
+/* Pill aksi melayang mobile (+ Bagikan Foto) — solid hijau hutan gelap, tanpa blur */
 @keyframes album-dock-rise {
   from {
     opacity: 0;
@@ -75,27 +68,28 @@
   }
 }
 
-.album-floating-dock {
-  background-color: var(--album-dock-bg);
-  border: 1px solid var(--album-dock-border);
+.album-floating-cta {
+  background-color: var(--album-cta-bg);
+  border: 1px solid var(--album-cta-border);
   box-shadow:
-    0 14px 34px -8px rgba(20, 28, 23, 0.36),
+    0 14px 32px -8px rgba(20, 28, 23, 0.36),
     0 3px 10px -2px rgba(20, 28, 23, 0.18);
+  transition: transform 140ms var(--album-ease-out), opacity 150ms var(--album-ease-out);
   animation: album-dock-rise 220ms var(--album-ease-out);
 }
-
-.album-dock-plus {
-  background-color: #faf7f4;
-  color: #1f2a24;
-  transition: transform 140ms var(--album-ease-out), opacity 150ms var(--album-ease-out);
-}
-.album-dock-plus:active:not(:disabled) {
-  transform: scale(0.93);
+.album-floating-cta:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 /* Bingkai halus foto masonry & stream agar foto cerah tetap tegas di atas kanvas gading */
 .album-masonry-card {
   box-shadow: inset 0 0 0 1px rgba(31, 29, 27, 0.055);
+}
+
+/* Scrim hover desktop pada kartu Masonry (composite-only opacity, tanpa pergeseran layout) */
+.album-masonry-scrim {
+  opacity: 0;
+  transition: opacity 180ms var(--album-ease-out);
 }
 
 /* Tombol rana & kilatan kamera browser (AlbumCameraView) */
@@ -222,6 +216,10 @@
   .album-masonry-card:hover .album-masonry-img {
     transform: scale(1.022);
   }
+  .album-masonry-card:hover .album-masonry-scrim,
+  .album-masonry-card:focus-within .album-masonry-scrim {
+    opacity: 1;
+  }
 }
 
 @keyframes album-fade-only {
@@ -238,8 +236,7 @@
   .album-viewfinder-enter,
   .album-sheet-panel,
   .album-modal-panel,
-  .album-floating-dock,
-  .album-tab-dot {
+  .album-floating-cta {
     animation-name: album-fade-only;
     animation-duration: 160ms;
   }
@@ -247,7 +244,7 @@
     animation: none;
   }
   .album-press:active:not(:disabled),
-  .album-dock-plus:active:not(:disabled),
+  .album-floating-cta:active:not(:disabled),
   .album-shutter-btn:active:not(:disabled) {
     transform: none;
   }

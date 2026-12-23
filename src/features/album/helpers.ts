@@ -212,7 +212,7 @@ export function distributeMasonryColumns<T>(
 ): MasonryColumnItem<T>[][] {
   const safeCols = Math.max(1, Math.floor(Number.isFinite(columnCount) ? columnCount : 1))
   const columns: MasonryColumnItem<T>[][] = Array.from({ length: safeCols }, () => [])
-  const heights = new Array<number>(safeCols).fill(0)
+  const heights: number[] = Array.from({ length: safeCols }, () => 0)
 
   for (let originalIndex = 0; originalIndex < items.length; originalIndex++) {
     const item = items[originalIndex]

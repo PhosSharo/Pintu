@@ -4,7 +4,7 @@
  * - Mobile (`< 768px`): bottom sheet slide-up dengan kurva iOS (`--ease-drawer`).
  * - Desktop (`>= 768px`): modal ringkas di tengah layar dengan dukungan drag-and-drop.
  * - Urutan aksi jelas: Kamera HP (utama, tajam di ruangan redup) -> Pilih dari Galeri
- *   (multi-foto) -> Pratinjau Filter (Kamera Browser), plus pemilih 4 tone film taktil.
+ *   (multi-foto) -> Pratinjau Filter (Kamera Browser), plus pemilih 4 tone film 2×2 / 4 kolom.
  */
 import { useEffect, useState, type DragEvent } from 'react'
 import { Camera, Images, SlidersHorizontal, X } from 'lucide-react'
@@ -101,7 +101,7 @@ export default function AlbumPostSheet({
         type="button"
         aria-label="Tutup lembar tambah foto"
         onClick={onClose}
-        className="album-sheet-backdrop absolute inset-0 bg-ink/45"
+        className="album-sheet-backdrop absolute inset-0 bg-ink/45 focus:outline-none"
       />
 
       {/* Panel sheet mobile / modal desktop */}
@@ -126,12 +126,12 @@ export default function AlbumPostSheet({
               id="album-post-sheet-title"
               className="font-display text-xl font-normal leading-snug text-ink"
             >
-              Bagikan Momen
+              Bagikan Foto
             </h2>
             <p className="mt-0.5 text-xs font-medium tabular-nums text-mute">
               {isQuotaFull
-                ? `Roll penuh (${usedCount}/${maxPhotos} foto)`
-                : `Sisa ${remaining} dari ${maxPhotos} foto di Rollmu`}
+                ? `Kuota penuh (${usedCount}/${maxPhotos} foto)`
+                : `Sisa ${remaining} dari ${maxPhotos} foto di Foto Saya`}
             </p>
           </div>
 
@@ -139,7 +139,7 @@ export default function AlbumPostSheet({
             type="button"
             onClick={onClose}
             aria-label="Tutup"
-            className="album-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line/90 bg-canvas text-mute transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink"
+            className="album-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line/90 bg-canvas text-mute transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2"
           >
             <X size={16} aria-hidden />
           </button>
@@ -157,7 +157,7 @@ export default function AlbumPostSheet({
           </div>
           {isQuotaFull && (
             <p className="mt-2.5 rounded-xl bg-warn-bg px-3.5 py-2 text-xs font-medium text-warn-text">
-              Kuota roll kamu sudah penuh. Hapus salah satu foto di Rollmu bila ingin mengganti.
+              Kuota fotomu sudah penuh. Hapus salah satu foto di Foto Saya bila ingin mengganti.
             </p>
           )}
         </div>
@@ -171,7 +171,7 @@ export default function AlbumPostSheet({
               onClose()
               onPickNativeCamera()
             }}
-            className="album-press flex w-full items-center gap-3.5 rounded-2xl bg-primary-solid px-4 py-3.5 text-left text-white transition-[transform,opacity] duration-150 hover:brightness-95 disabled:opacity-40"
+            className="album-press flex w-full items-center gap-3.5 rounded-2xl bg-primary-solid px-4 py-3.5 text-left text-white transition-[transform,opacity] duration-150 hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 disabled:opacity-40"
           >
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/15">
               <Camera size={19} aria-hidden />
@@ -191,7 +191,7 @@ export default function AlbumPostSheet({
               onClose()
               onPickGallery()
             }}
-            className={`album-press flex w-full items-center gap-3.5 rounded-2xl border px-4 py-3.5 text-left transition-[transform,background-color,border-color,opacity] duration-150 disabled:opacity-40 ${
+            className={`album-press flex w-full items-center gap-3.5 rounded-2xl border px-4 py-3.5 text-left transition-[transform,background-color,border-color,opacity] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 disabled:opacity-40 ${
               dropActive
                 ? 'border-primary-solid bg-primary-bg/50 text-ink'
                 : 'border-line bg-canvas/70 text-ink hover:bg-subtle'
@@ -218,7 +218,7 @@ export default function AlbumPostSheet({
                 onClose()
                 onOpenBrowserCamera()
               }}
-              className="album-press inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-medium text-mute transition-[transform,color] duration-150 hover:text-ink disabled:opacity-40"
+              className="album-press inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-medium text-mute transition-[transform,color] duration-150 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 disabled:opacity-40"
             >
               <SlidersHorizontal size={13} aria-hidden />
               Pratinjau Filter (Kamera Browser)
@@ -226,14 +226,14 @@ export default function AlbumPostSheet({
           </div>
         </div>
 
-        {/* Pemilih 4 tone film dengan penanda warna lembut */}
+        {/* Pemilih 4 tone film: 2×2 di ponsel, 4 kolom di layar lebih lebar (Monokrom tidak pernah terpotong) */}
         <div className="mt-3.5 border-t border-line/80 px-5 pt-4">
           <div className="mb-2.5 flex items-baseline justify-between gap-2">
             <span className="text-xs font-semibold text-ink">Tone film</span>
             <span className="truncate text-[11px] text-mute">{activePreset.description}</span>
           </div>
           <div
-            className="grid grid-cols-4 gap-1.5"
+            className="grid grid-cols-2 gap-2 sm:grid-cols-4"
             role="radiogroup"
             aria-label="Pilih tone film"
           >
@@ -246,7 +246,7 @@ export default function AlbumPostSheet({
                   role="radio"
                   aria-checked={active}
                   onClick={() => onSelectFilter(preset.id)}
-                  className={`album-press flex min-h-[40px] items-center justify-center gap-1.5 rounded-full border px-2 text-xs transition-[transform,background-color,border-color,color] duration-150 ${
+                  className={`album-press flex min-h-[42px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs transition-[transform,background-color,border-color,color] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 ${
                     active
                       ? 'border-primary-solid bg-primary-bg/75 font-semibold text-primary-text'
                       : 'border-line bg-canvas text-ink/85 hover:bg-subtle'
@@ -257,7 +257,7 @@ export default function AlbumPostSheet({
                     className="h-2 w-2 shrink-0 rounded-full ring-1 ring-ink/15"
                     style={{ backgroundColor: TONE_SWATCH_COLOR[preset.id] }}
                   />
-                  <span className="truncate">{preset.label}</span>
+                  <span>{preset.label}</span>
                 </button>
               )
             })}

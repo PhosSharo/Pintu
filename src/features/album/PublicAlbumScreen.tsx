@@ -1,13 +1,16 @@
 /**
  * Layar tamu publik Album Acara (`/a/:slug`) — Pinterest × Instagram Quiet-Luxury Wedding Album.
  *
- * - Palet gading hangat + hijau sage Pintu (`bg-canvas`, `bg-surface`, `border-line`,
- *   `bg-primary-solid`), dengan dock pill melayang hijau hutan gelap (`#1F2A24`) dan tombol `+`
- *   gading hangat; latar gelap murni hanya di `AlbumLightbox` dan `AlbumCameraView`.
- * - Foto langsung tampil di atas lipatan dalam galeri Pinterest Masonry (default ponsel & desktop)
- *   atau aliran editorial `Feed` yang lapang melalui tab indikator titik tanpa bingkai berat.
- * - Penjaga urutan permintaan (`reqSeq`) di setiap fetch asinkron agar respons lambat dari
- *   slug sebelumnya tidak pernah menimpa album yang baru dibuka.
+ * - Arsitektur informasi bersih tanpa duplikasi navigasi:
+ *   1. Header editorial (`Fraunces` italic + 1 baris tanggal/status; desktop memuat grup aksi
+ *      tunggal `Pilih Foto`, `Unduh ZIP`, `Info`, `+ Bagikan Foto`).
+ *   2. People Strip sebagai satu-satunya penyaring kontributor (`Semua` · `Foto Saya` + kuota ·
+ *      para tamu), dengan padding internal agar cincin aktif tidak pernah terpotong.
+ *   3. Sub-Bar Galeri ringkas: jumlah momen / kontrol multi-pilih di kiri, dan toggle ikon
+ *      2-opsi (`Galeri` Masonry / `Feed` Stream) di kanan.
+ * - Mobile (`< 768px`): satu pill melayang solid hijau hutan gelap `+ Bagikan Foto` di bawah.
+ * - Desktop (`>= 768px`): tanpa dock melayang; Masonry 3–4 kolom rata `max-w-6xl`, dan mode Feed
+ *   2-kolom dengan sidebar kenangan sticky di sebelah kanan.
  */
 import {
   useCallback,
@@ -43,7 +46,7 @@ import {
 } from 'lucide-react'
 import '@fontsource-variable/fraunces/wght-italic.css'
 import { albumStorage } from '../../data/albumStorage'
-import { formatDate, initials } from '../../lib/format'
+import { formatDate, formatDateShort, initials } from '../../lib/format'
 import {
   deleteOwnAlbumPhoto,
   fetchPublicAlbum,
@@ -159,7 +162,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   const [sharedPhotosHasMore, setSharedPhotosHasMore] = useState(false)
   const [loadingMoreShared, setLoadingMoreShared] = useState(false)
 
-  // Mode tampilan (Masonry default / Feed editorial) & filter aktif
+  // Mode tampilan (Galeri Masonry default / Feed editorial) & filter aktif
   const [viewMode, setViewMode] = useState<AlbumViewMode>(() => readAlbumViewMode())
   const [activeFilter, setActiveFilter] = useState<ActiveFilter>({ kind: 'all' })
 
@@ -341,7 +344,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   const serverRevealed = album?.isRevealed ?? false
   const guestCanViewAll = album?.config.guestCanViewAll ?? false
 
-  // Muat Roll milik tamu sendiri (terjaga oleh reqSeq).
+  // Muat Foto Saya (`scope = 'mine'`, terjaga oleh reqSeq).
   const loadMyPhotos = useCallback(async () => {
     if (!resolvedSlug || !participantId) return
     const reqSeq = ++myPhotosReqSeqRef.current
@@ -564,7 +567,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
 
       if (summary.accepted === 0) {
         if (summary.skippedForQuota > 0) {
-          pushBanner('Roll kamu sudah penuh. Hapus salah satu foto jika ingin menggantinya.', 'warn')
+          pushBanner('Kuota fotomu sudah penuh. Hapus salah satu foto di Foto Saya jika ingin menggantinya.', 'warn')
         } else if (summary.skippedInvalid > 0) {
           pushBanner('Pilih berkas foto (JPG, PNG, WebP, atau HEIC).', 'warn')
         }
@@ -573,7 +576,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
 
       if (summary.skippedForQuota > 0) {
         pushBanner(
-          `${summary.accepted} foto diunggah. ${summary.skippedForQuota} foto dilewati karena batas roll.`,
+          `${summary.accepted} foto diunggah. ${summary.skippedForQuota} foto dilewati karena batas kuota.`,
           'warn',
         )
       } else if (summary.skippedInvalid > 0) {
@@ -583,7 +586,6 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
         )
       }
 
-      // Gulir ke atas agar foto baru langsung terlihat di puncak galeri.
       scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
     },
     [pushBanner, uploadQueue],
@@ -683,7 +685,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
             : prev.participant,
         }
       })
-      pushBanner('Foto dihapus dari Rollmu.', 'neutral')
+      pushBanner('Foto dihapus dari Foto Saya.', 'neutral')
       return true
     },
     [deviceToken, pushBanner, resolvedSlug],
@@ -694,13 +696,14 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
     writeAlbumViewMode(next)
   }
 
-  // Daftar kontributor untuk strip lingkaran (diambil dari foto yang sudah termuat).
+  // Daftar tamu kontributor lain untuk People Strip (tanpa menduplikasi diri sendiri di sebelah "Foto Saya").
   const storyContributors = useMemo(() => {
     const map = new Map<
       string,
       { id: string; name: string; shortName: string; latestThumbUrl: string | null; count: number }
     >()
     for (const photo of sharedPhotos) {
+      if (participantId && photo.participantId === participantId) continue
       const existing = map.get(photo.participantId)
       if (existing) {
         existing.count += 1
@@ -715,7 +718,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
       }
     }
     return Array.from(map.values())
-  }, [sharedPhotos])
+  }, [participantId, sharedPhotos])
 
   // Reset filter kontributor jika kontributor tidak ada lagi di daftar foto.
   useEffect(() => {
@@ -1017,45 +1020,49 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
     [album?.event.date],
   )
 
+  const shortDateLabel = useMemo(
+    () => (album?.event.date ? formatDateShort(album.event.date) : ''),
+    [album?.event.date],
+  )
+
   // =========================================================================
-  //  1. STATUS MEMUAT (KERANGKA MASONRY GADING HANGAT)
+  //  1. STATUS MEMUAT (KERANGKA MASONRY RATA max-w-6xl)
   // =========================================================================
   if (loading) {
     return (
       <div className="album-theme h-dvh overflow-y-auto [overscroll-behavior-y:contain]">
-        <div className="border-b border-line/65 bg-canvas">
-          <div className="mx-auto flex h-[54px] max-w-5xl items-center justify-between px-4 md:h-[60px] md:px-6">
-            <div className="space-y-1.5">
-              <div className="album-skeleton h-4 w-36 rounded-full" />
-              <div className="album-skeleton h-2.5 w-24 rounded-full" />
+        <div className="border-b border-line/70 bg-canvas">
+          <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 md:px-6 md:py-4">
+            <div className="space-y-2">
+              <div className="album-skeleton h-5 w-40 rounded-full" />
+              <div className="album-skeleton h-3 w-28 rounded-full" />
             </div>
-            <div className="album-skeleton h-9 w-9 rounded-full" />
+            <div className="album-skeleton h-9 w-9 rounded-full md:w-28" />
           </div>
         </div>
         <main
-          className="mx-auto max-w-5xl space-y-4 px-4 py-4 md:px-6"
+          className="mx-auto max-w-6xl space-y-4 px-4 py-4 md:px-6"
           role="status"
           aria-label="Memuat album acara"
           aria-busy="true"
         >
-          <div className="flex gap-3 py-1">
+          <div className="flex gap-3.5 py-2.5">
             {[0, 1, 2, 3].map((idx) => (
               <div key={idx} className="flex flex-col items-center gap-1.5">
-                <div className="album-skeleton h-12 w-12 rounded-full" />
-                <div className="album-skeleton h-2.5 w-10 rounded-full" />
+                <div className="album-skeleton h-[52px] w-[52px] rounded-full" />
+                <div className="album-skeleton h-2.5 w-11 rounded-full" />
               </div>
             ))}
           </div>
-          <div className="flex gap-5 pt-1">
-            <div className="album-skeleton h-3.5 w-12 rounded-full" />
-            <div className="album-skeleton h-3.5 w-10 rounded-full" />
-            <div className="album-skeleton h-3.5 w-14 rounded-full" />
+          <div className="flex items-center justify-between">
+            <div className="album-skeleton h-3.5 w-24 rounded-full" />
+            <div className="album-skeleton h-8 w-20 rounded-full" />
           </div>
-          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 md:gap-3.5 lg:grid-cols-4 lg:gap-4">
-            <div className="album-skeleton aspect-[3/4] rounded-2xl" />
-            <div className="album-skeleton aspect-square rounded-2xl" />
-            <div className="album-skeleton hidden aspect-[4/5] rounded-2xl md:block" />
-            <div className="album-skeleton hidden aspect-[4/3] rounded-2xl lg:block" />
+          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 md:gap-4 lg:grid-cols-4">
+            <div className="album-skeleton aspect-[3/4] rounded-xl" />
+            <div className="album-skeleton aspect-square rounded-xl" />
+            <div className="album-skeleton hidden aspect-[4/5] rounded-xl md:block" />
+            <div className="album-skeleton hidden aspect-[4/3] rounded-xl lg:block" />
           </div>
         </main>
       </div>
@@ -1103,7 +1110,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
               <button
                 type="button"
                 onClick={() => setReloadNonce((n) => n + 1)}
-                className="album-press mt-6 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-primary-solid px-5 text-sm font-semibold text-white transition-[transform,opacity] duration-150"
+                className="album-press mt-6 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-primary-solid px-5 text-sm font-semibold text-white transition-[transform,opacity] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2"
               >
                 <RefreshCw size={15} aria-hidden />
                 {isNetwork ? 'Coba Lagi' : 'Periksa Ulang'}
@@ -1180,7 +1187,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
                       if (joinError) setJoinError(null)
                     }}
                     placeholder="Tulis nama panggilan atau nama lengkap"
-                    className="min-h-[48px] w-full rounded-xl border border-line bg-canvas px-4 text-base text-ink placeholder:text-mute/70 transition-[border-color] duration-150 focus:border-primary-solid focus:outline-none disabled:opacity-55"
+                    className="min-h-[48px] w-full rounded-xl border border-line bg-canvas px-4 text-base text-ink placeholder:text-mute/70 transition-[border-color] duration-150 focus:border-primary-solid focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/30 disabled:opacity-55"
                   />
                   {album.prefillGuestName && (
                     <p className="mt-1.5 text-xs text-mute">
@@ -1202,7 +1209,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
                 <button
                   type="submit"
                   disabled={joinBusy}
-                  className="album-press flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-primary-solid px-5 text-sm font-semibold text-white transition-[transform,opacity] duration-150 disabled:opacity-50"
+                  className="album-press flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-primary-solid px-5 text-sm font-semibold text-white transition-[transform,opacity] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 disabled:opacity-50"
                 >
                   {joinBusy ? (
                     <>
@@ -1231,7 +1238,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   }
 
   // =========================================================================
-  //  4. ALBUM KENANGAN (PINTEREST × INSTAGRAM QUIET-LUXURY)
+  //  4. ALBUM KENANGAN (ARSITEKTUR BERSIH — MOBILE & DESKTOP TERARAH)
   // =========================================================================
   const maxPhotos = album.config.maxPhotosPerGuest
   const usedCount = Math.min(
@@ -1259,11 +1266,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
       ? Math.min(1, zipProgress.completed / zipProgress.total)
       : 0
 
-  const isRollTab = activeFilter.kind === 'mine'
-  const isFeedTab = !isRollTab && viewMode === 'feed'
-  const isMasonryTab = !isRollTab && viewMode === 'grid'
-
-  const isViewingMineOnly = !canViewShared || isRollTab
+  const isViewingMineOnly = !canViewShared || activeFilter.kind === 'mine'
   const showQueuedInStream =
     isViewingMineOnly ||
     activeFilter.kind === 'all' ||
@@ -1286,12 +1289,15 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
       ? storyContributors.find((c) => c.id === activeFilter.participantId) ?? null
       : null
 
-  const showStoriesStrip =
-    canViewShared && (sharedPhotos.length > 0 || myPhotos.length > 0)
-
   const latestMineThumb = myPhotos[0]
     ? safePublicAssetUrl(myPhotos[0].thumbPath)
     : uploadQueue.items[0]?.previewUrl ?? null
+
+  const statusEyebrowWord = effectiveRevealed
+    ? album.config.guestCanViewAll
+      ? 'Terbuka'
+      : 'Foto Saya'
+    : `Terbuka dlm ${compactCountdown}`
 
   const handleInfoSheetZipClick = () => {
     const isNarrowMobile =
@@ -1323,27 +1329,16 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  const selectMasonryTab = () => {
-    handleSwitchViewMode('grid')
-    setActiveFilter({ kind: 'all' })
-  }
-
-  const selectFeedTab = () => {
-    handleSwitchViewMode('feed')
-    if (activeFilter.kind === 'mine') {
-      setActiveFilter({ kind: 'all' })
-    }
-  }
-
-  const selectRollTab = () => {
-    setActiveFilter({ kind: 'mine' })
-  }
-
   const overlayLocked = cameraOpen || lightboxState !== null || postSheetOpen || infoSheetOpen
+
+  const totalVisibleCount =
+    activeFilter.kind === 'all' && canViewShared
+      ? Math.max(album.totalPhotos, displayedPhotos.length)
+      : displayedPhotos.length
 
   const emptyCopy = isViewingMineOnly
     ? {
-        title: 'Rollmu masih kosong',
+        title: 'Belum ada foto di Foto Saya',
         hint: 'Ambil foto dengan kamera HP atau unggah dari galeri untuk mulai berbagi momen.',
         canReset: false,
       }
@@ -1358,6 +1353,30 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
           hint: 'Jadilah yang pertama mengabadikan momen hangat acara hari ini.',
           canReset: false,
         }
+
+  const desktopFeedSidebar = (
+    <DesktopFeedSidebar
+      monogram={monogram}
+      conciseTitle={conciseTitle}
+      eventDateLabel={eventDateLabel}
+      participantName={album.participant.displayName}
+      totalPhotos={album.totalPhotos}
+      participantCount={album.participantCount}
+      isRevealed={effectiveRevealed}
+      guestCanViewAll={album.config.guestCanViewAll}
+      countdownHeadline={countdownHeadline}
+      remaining={remaining}
+      maxPhotos={maxPhotos}
+      rollProgressRatio={rollProgressRatio}
+      isQuotaFull={isQuotaFull}
+      activeToneLabel={activePreset.label}
+      downloadableCount={downloadableCount}
+      isZipBusy={isZipBusy}
+      onOpenPostSheet={() => setPostSheetOpen(true)}
+      onDropFiles={(files) => handleIncomingFiles(files, selectedFilter)}
+      onDownloadZip={() => void runZipExport('all')}
+    />
+  )
 
   return (
     <div
@@ -1400,43 +1419,72 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
         }}
       />
 
-      {/* ==================== A. BILAH ATAS MINIMAL (KANVAS GADING HANGAT) ==================== */}
-      <header className="sticky top-0 z-20 border-b border-line/65 bg-canvas">
-        <div className="mx-auto flex h-[54px] max-w-5xl items-center justify-between gap-3 px-4 md:h-[60px] md:px-6">
-          {/* Kiri: Wordmark pasangan bergaya editorial + bisikan tanggal/status */}
+      {/* ==================== A. HEADER MASTHEAD (RUANG NAPAS NYAMAN) ==================== */}
+      <header className="sticky top-0 z-20 border-b border-line/70 bg-canvas">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 md:px-6 md:py-4">
+          {/* Kiri: Wordmark pasangan Fraunces italic + 1 baris tanggal & status */}
           <button
             type="button"
             onClick={scrollToTop}
-            className="min-w-0 flex-1 text-left focus:outline-none"
+            className="min-w-0 flex-1 rounded-lg text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
           >
-            <span className="block truncate font-display text-[21px] italic font-normal leading-none tracking-[-0.015em] text-ink md:text-[23px]">
+            <span className="block truncate font-display text-[22px] italic font-normal leading-[1.15] tracking-[-0.015em] text-ink md:text-[26px]">
               {conciseTitle}
             </span>
-            <span className="mt-1 flex items-center gap-1.5 truncate text-[11px] font-medium text-mute">
-              {!effectiveRevealed ? (
-                <span className="inline-flex items-center gap-1 font-semibold tabular-nums text-primary-text">
-                  <Lock size={10} aria-hidden />
-                  <span>Terbuka dlm {compactCountdown}</span>
-                </span>
-              ) : eventDateLabel ? (
-                <span>{eventDateLabel}</span>
-              ) : (
-                <span>Album Kenangan</span>
+            <span className="mt-1 flex items-center gap-1.5 truncate text-xs font-medium text-mute">
+              {!effectiveRevealed && (
+                <Lock size={11} className="shrink-0 text-primary-text" aria-hidden />
               )}
+              <span className="truncate tabular-nums">
+                {shortDateLabel ? `${shortDateLabel} · ${statusEyebrowWord}` : statusEyebrowWord}
+              </span>
             </span>
           </button>
 
-          {/* Kanan: indikator unggah sunyi (jika aktif) + 1 ikon info & arsip */}
+          {/* Kanan: Mobile (1 tombol Info/ZIP) | Desktop (Pilih Foto, Unduh ZIP, Info, + Bagikan Foto) */}
           <div className="flex shrink-0 items-center gap-2">
             {uploadQueue.activeUploadCount > 0 && (
               <span
                 role="status"
                 aria-live="polite"
-                className="inline-flex items-center gap-1.5 rounded-full bg-primary-bg/80 px-2.5 py-1 text-[11px] font-semibold tabular-nums text-primary-text"
+                className="inline-flex items-center gap-1.5 rounded-full bg-primary-bg/85 px-2.5 py-1 text-[11px] font-semibold tabular-nums text-primary-text"
               >
                 <Loader2 size={11} className="animate-spin" aria-hidden />
                 <span>Mengunggah {uploadQueue.activeUploadCount}</span>
               </span>
+            )}
+
+            {displayedPhotos.length > 0 && (
+              <button
+                type="button"
+                disabled={isZipBusy}
+                onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+                aria-pressed={selectMode}
+                className={`album-press hidden h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-[transform,background-color,border-color,color,opacity] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:opacity-40 md:inline-flex ${
+                  selectMode
+                    ? 'border-primary-solid bg-primary-bg/80 text-primary-text'
+                    : 'border-line bg-surface text-ink hover:bg-subtle'
+                }`}
+              >
+                <CheckSquare size={14} className="text-primary-text" aria-hidden />
+                <span>{selectMode ? 'Batal Pilih' : 'Pilih Foto'}</span>
+              </button>
+            )}
+
+            {downloadableCount > 0 && (
+              <button
+                type="button"
+                disabled={isZipBusy}
+                onClick={() => void runZipExport('all')}
+                className="album-press hidden h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-semibold text-ink transition-[transform,background-color,opacity] duration-150 hover:bg-subtle focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:opacity-45 md:inline-flex"
+              >
+                {isZipBusy ? (
+                  <Loader2 size={14} className="animate-spin text-primary-text" aria-hidden />
+                ) : (
+                  <Archive size={14} className="text-primary-text" aria-hidden />
+                )}
+                <span>Unduh ZIP</span>
+              </button>
             )}
 
             <button
@@ -1445,39 +1493,44 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
               aria-label="Info album dan unduh arsip"
               aria-expanded={infoSheetOpen}
               title="Info album & unduh ZIP"
-              className="album-press relative flex h-9 w-9 items-center justify-center rounded-full text-ink/80 transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink"
+              className="album-press relative flex h-9 w-9 items-center justify-center rounded-full border border-line/80 bg-surface text-ink/80 transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
             >
-              <Info size={18} strokeWidth={1.85} aria-hidden />
-              {effectiveRevealed && (
-                <span
-                  aria-hidden
-                  className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-primary-solid ring-2 ring-canvas"
-                />
-              )}
+              <Info size={17} strokeWidth={1.85} aria-hidden />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPostSheetOpen(true)}
+              className="album-press hidden h-9 items-center gap-1.5 rounded-full bg-primary-solid px-4 text-xs font-semibold text-white transition-[transform,opacity] duration-150 hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas md:inline-flex"
+            >
+              <Plus size={15} strokeWidth={2.4} aria-hidden />
+              <span>Bagikan Foto</span>
             </button>
           </div>
         </div>
       </header>
 
-      {/* ==================== B. BUBBLE KONTRIBUTOR RINGKAS (LANGSUNG DI KANVAS) ==================== */}
-      {showStoriesStrip && (
+      {/* ==================== B. PEOPLE STRIP (SATU-SATUNYA FILTER KONTRIBUTOR) ==================== */}
+      {canViewShared && (
         <section aria-label="Saring berdasarkan kontributor">
-          <div className="mx-auto max-w-5xl px-4 pb-1 pt-3 md:px-6">
+          <div className="mx-auto max-w-6xl px-4 pt-1.5 md:px-6 md:pt-2.5">
             <div className="album-stories-strip">
               <StoryBubble
                 label="Semua"
                 thumbUrl={null}
                 active={activeFilter.kind === 'all'}
-                fallbackIcon={<Images size={17} aria-hidden />}
+                fallbackIcon={<Images size={18} aria-hidden />}
                 onClick={() => setActiveFilter({ kind: 'all' })}
               />
 
               <StoryBubble
-                label="Rollmu"
+                label="Foto Saya"
+                subLabel={`${usedCount}/${maxPhotos}`}
+                fullName={`${album.participant.displayName} (${usedCount}/${maxPhotos})`}
                 thumbUrl={latestMineThumb}
-                fallbackInitials={initials(album.participant.displayName) || 'R'}
+                fallbackInitials={initials(album.participant.displayName) || undefined}
+                fallbackIcon={<User size={18} aria-hidden />}
                 active={activeFilter.kind === 'mine'}
-                badge={usedCount > 0 ? String(usedCount) : undefined}
                 onClick={() => setActiveFilter({ kind: 'mine' })}
               />
 
@@ -1507,110 +1560,125 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
         </section>
       )}
 
-      {/* ==================== C. TAB INDIKATOR TITIK + AKSI DESKTOP TUNGGAL ==================== */}
-      <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 pb-3 pt-2 md:px-6">
-        <div className="flex min-w-0 items-center gap-5" role="tablist" aria-label="Tampilan album">
-          <DotTab label="Semua" active={isMasonryTab} onClick={selectMasonryTab} />
-          <DotTab label="Feed" active={isFeedTab} onClick={selectFeedTab} />
-          <DotTab
-            label={usedCount > 0 ? `Rollmu (${usedCount})` : 'Rollmu'}
-            active={isRollTab}
-            onClick={selectRollTab}
-          />
+      {/* ==================== C. SUB-BAR GALERI RINGKAS (JUMLAH MOMEN + TOGGLE 2-OPSI) ==================== */}
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 pb-3 pt-1.5 md:px-6 md:pb-4 md:pt-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {selectMode ? (
+            <>
+              <span className="text-xs font-semibold tabular-nums text-ink">
+                {selectedIds.size} dipilih
+              </span>
+              <button
+                type="button"
+                onClick={handleToggleSelectAll}
+                className="album-press inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-semibold text-ink transition-[transform,background-color] duration-150 hover:bg-subtle focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+              >
+                {allDisplayedSelected ? (
+                  <>
+                    <Square size={12} aria-hidden />
+                    <span>Batal Semua</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckSquare size={12} aria-hidden />
+                    <span>Pilih Semua</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={selectedIds.size === 0 || isZipBusy}
+                onClick={() => void runZipExport('selected')}
+                className="album-press inline-flex h-8 items-center gap-1.5 rounded-full bg-primary-solid px-3.5 text-xs font-semibold text-white transition-[transform,opacity] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:opacity-40"
+              >
+                <Download size={13} aria-hidden />
+                <span>Unduh Terpilih ({selectedIds.size})</span>
+              </button>
+              <button
+                type="button"
+                onClick={exitSelectMode}
+                className="album-press inline-flex h-8 items-center rounded-full px-2.5 text-xs font-medium text-mute transition-[transform,color] duration-150 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+              >
+                Selesai
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="truncate text-xs font-medium tabular-nums text-mute">
+                {activeContributor
+                  ? `Foto ${activeContributor.shortName} · ${totalVisibleCount} momen`
+                  : activeFilter.kind === 'mine' || !canViewShared
+                    ? `Foto Saya · ${totalVisibleCount} momen`
+                    : `${totalVisibleCount} momen`}
+              </span>
 
-          {activeContributor && (
-            <button
-              type="button"
-              onClick={() => setActiveFilter({ kind: 'all' })}
-              className="album-press inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-primary-bg/75 px-2.5 text-[11px] font-semibold text-primary-text transition-[transform,background-color] duration-150 hover:bg-primary-bg"
-            >
-              <span className="max-w-[110px] truncate">{activeContributor.shortName}</span>
-              <X size={11} aria-hidden />
-            </button>
+              {activeContributor && (
+                <button
+                  type="button"
+                  onClick={() => setActiveFilter({ kind: 'all' })}
+                  className="album-press inline-flex h-6 items-center gap-1 rounded-full bg-primary-bg/75 px-2.5 text-[11px] font-semibold text-primary-text transition-[transform,background-color] duration-150 hover:bg-primary-bg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+                >
+                  <span>Semua</span>
+                  <X size={11} aria-hidden />
+                </button>
+              )}
+
+              {uploadQueue.failedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={uploadQueue.retryAllFailed}
+                  className="album-press inline-flex h-7 items-center gap-1 rounded-full bg-absent-bg px-2.5 text-[11px] font-semibold text-absent-text focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+                >
+                  <RotateCcw size={11} aria-hidden />
+                  <span>Coba ulang ({uploadQueue.failedCount})</span>
+                </button>
+              )}
+            </>
           )}
         </div>
 
-        {/* Multi-Pilih & Unduh ZIP desktop — tampil SATU KALI secara bersih */}
-        {(displayedPhotos.length > 0 || downloadableCount > 0) && (
-          <div className="hidden shrink-0 items-center gap-1.5 md:flex">
-            {selectMode ? (
-              <>
-                <span className="mr-1 text-xs font-medium tabular-nums text-mute">
-                  {selectedIds.size} dipilih
-                </span>
-                <button
-                  type="button"
-                  onClick={handleToggleSelectAll}
-                  className="album-press inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-ink transition-[transform,background-color] duration-150 hover:bg-subtle"
-                >
-                  {allDisplayedSelected ? (
-                    <>
-                      <Square size={12} aria-hidden />
-                      Batal Pilih
-                    </>
-                  ) : (
-                    <>
-                      <CheckSquare size={12} aria-hidden />
-                      Pilih Semua
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  disabled={selectedIds.size === 0 || isZipBusy}
-                  onClick={() => void runZipExport('selected')}
-                  className="album-press inline-flex h-8 items-center gap-1.5 rounded-full bg-primary-solid px-3.5 text-xs font-semibold text-white transition-[transform,opacity] duration-150 disabled:opacity-40"
-                >
-                  <Download size={13} aria-hidden />
-                  Unduh ({selectedIds.size})
-                </button>
-                <button
-                  type="button"
-                  onClick={exitSelectMode}
-                  className="album-press inline-flex h-8 items-center rounded-full px-2.5 text-xs font-medium text-mute transition-[transform,color] duration-150 hover:text-ink"
-                >
-                  Selesai
-                </button>
-              </>
-            ) : (
-              <>
-                {displayedPhotos.length > 0 && (
-                  <button
-                    type="button"
-                    disabled={isZipBusy}
-                    onClick={() => setSelectMode(true)}
-                    className="album-press inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-mute transition-[transform,background-color,color,opacity] duration-150 hover:bg-subtle hover:text-ink disabled:opacity-40"
-                  >
-                    <CheckSquare size={13} aria-hidden />
-                    Pilih Foto
-                  </button>
-                )}
-                {downloadableCount > 0 && (
-                  <button
-                    type="button"
-                    disabled={isZipBusy}
-                    onClick={() => void runZipExport('all')}
-                    className="album-press inline-flex h-8 items-center gap-1.5 rounded-full bg-primary-bg/75 px-3.5 text-xs font-semibold text-primary-text transition-[transform,background-color,opacity] duration-150 hover:bg-primary-bg disabled:opacity-45"
-                  >
-                    {isZipBusy ? (
-                      <Loader2 size={13} className="animate-spin" aria-hidden />
-                    ) : (
-                      <Archive size={13} aria-hidden />
-                    )}
-                    Unduh ZIP
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        )}
+        {/* Toggle 2-opsi bersih: Galeri (Masonry) vs Feed (Stream) */}
+        <div
+          role="group"
+          aria-label="Mode tampilan galeri"
+          className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-line bg-surface p-0.5"
+        >
+          <button
+            type="button"
+            onClick={() => handleSwitchViewMode('grid')}
+            aria-label="Tampilan Galeri Masonry"
+            aria-pressed={viewMode === 'grid'}
+            title="Galeri (Masonry)"
+            className={`album-press flex h-8 w-9 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 ${
+              viewMode === 'grid'
+                ? 'bg-primary-bg/90 text-primary-text'
+                : 'text-mute hover:text-ink'
+            }`}
+          >
+            <LayoutGrid size={15} strokeWidth={viewMode === 'grid' ? 2.15 : 1.8} aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSwitchViewMode('feed')}
+            aria-label="Tampilan Feed"
+            aria-pressed={viewMode === 'feed'}
+            title="Feed"
+            className={`album-press flex h-8 w-9 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 ${
+              viewMode === 'feed'
+                ? 'bg-primary-bg/90 text-primary-text'
+                : 'text-mute hover:text-ink'
+            }`}
+          >
+            <Rows3 size={15} strokeWidth={viewMode === 'feed' ? 2.15 : 1.8} aria-hidden />
+          </button>
+        </div>
       </div>
 
-      {/* ==================== KONTEN UTAMA (FOTO LANGSUNG DI ATAS LIPATAN) ==================== */}
-      <main className="pb-28 md:pb-24">
+      {/* ==================== KONTEN UTAMA (RATA max-w-6xl, PADDING BAWAH AMAN) ==================== */}
+      <main className="pb-24 md:pb-16">
         {/* Pemberitahuan singkat */}
         {bannerNotice && (
-          <div className="mx-auto mb-3 max-w-5xl px-4 md:px-6">
+          <div className="mx-auto mb-3.5 max-w-6xl px-4 md:px-6">
             <div
               role="status"
               aria-live="polite"
@@ -1627,7 +1695,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
                 type="button"
                 onClick={() => setBannerNotice(null)}
                 aria-label="Tutup pemberitahuan"
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-current opacity-70 hover:opacity-100"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-current opacity-70 hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40"
               >
                 <X size={14} aria-hidden />
               </button>
@@ -1637,7 +1705,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
 
         {/* Progres unduhan ZIP (non-blocking) */}
         {zipProgress && (
-          <div className="mx-auto mb-3.5 max-w-5xl px-4 md:px-6">
+          <div className="mx-auto mb-3.5 max-w-6xl px-4 md:px-6">
             <div
               role="status"
               aria-live="polite"
@@ -1661,7 +1729,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
                 <button
                   type="button"
                   onClick={handleCancelZip}
-                  className="album-press shrink-0 rounded-full border border-line bg-canvas px-3 py-1 text-xs font-semibold text-ink hover:bg-subtle"
+                  className="album-press shrink-0 rounded-full border border-line bg-canvas px-3 py-1 text-xs font-semibold text-ink hover:bg-subtle focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2"
                 >
                   Batal
                 </button>
@@ -1680,9 +1748,9 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
           </div>
         )}
 
-        {/* Catatan pra-reveal hangat / galeri pribadi di puncak galeri */}
-        {!album.isRevealed && !isRollTab ? (
-          <div className="mx-auto mb-3.5 max-w-5xl px-4 md:px-6">
+        {/* Catatan pra-reveal hangat / galeri pribadi penyelenggara */}
+        {!album.isRevealed ? (
+          <div className="mx-auto mb-4 max-w-6xl px-4 md:px-6">
             <div className="flex items-start gap-3 rounded-2xl border border-line/85 bg-surface px-4 py-3.5">
               <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-bg/80 text-primary-text">
                 <Lock size={14} aria-hidden />
@@ -1696,61 +1764,22 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
               </div>
             </div>
           </div>
-        ) : album.isRevealed && !album.config.guestCanViewAll && !isRollTab ? (
-          <div className="mx-auto mb-3.5 max-w-5xl px-4 md:px-6">
+        ) : !album.config.guestCanViewAll ? (
+          <div className="mx-auto mb-4 max-w-6xl px-4 md:px-6">
             <div className="flex items-center gap-2.5 rounded-2xl border border-line/85 bg-surface px-4 py-3 text-xs text-mute">
               <Film size={14} className="shrink-0 text-primary-text" aria-hidden />
               <span>
                 Galeri bersama khusus penyelenggara — kamu tetap dapat melihat dan mengunduh seluruh
-                foto di Rollmu.
+                foto di Foto Saya.
               </span>
             </div>
           </div>
         ) : null}
 
-        {/* Bisikan kuota ringkas saat di tab Rollmu + tombol coba ulang unggahan gagal */}
-        {(isViewingMineOnly || uploadQueue.failedCount > 0) && (
-          <div className="mx-auto mb-3.5 max-w-5xl px-4 md:px-6">
-            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-line/80 bg-surface/85 px-4 py-2.5">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-ink">
-                    {isQuotaFull
-                      ? 'Rollmu sudah penuh'
-                      : `Sisa ${remaining} dari ${maxPhotos} foto di Rollmu`}
-                  </span>
-                  <span className="tabular-nums font-medium text-mute">
-                    {usedCount}/{maxPhotos}
-                  </span>
-                </div>
-                <div className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-subtle">
-                  <div
-                    className={`album-progress-fill h-full w-full rounded-full ${
-                      isQuotaFull ? 'bg-warn-text' : 'bg-primary-solid'
-                    }`}
-                    style={{ transform: `scaleX(${Math.max(0.02, rollProgressRatio)})` }}
-                  />
-                </div>
-              </div>
-
-              {uploadQueue.failedCount > 0 && (
-                <button
-                  type="button"
-                  onClick={uploadQueue.retryAllFailed}
-                  className="album-press inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full bg-absent-bg px-3 text-xs font-semibold text-absent-text"
-                >
-                  <RotateCcw size={12} aria-hidden />
-                  Coba ulang ({uploadQueue.failedCount})
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Galeri Foto (Pinterest Masonry di Semua & Rollmu, Editorial Stream di Feed) */}
+        {/* Galeri Foto (Masonry rata max-w-6xl | Feed dengan Sidebar Kenangan sticky di desktop) */}
         <AlbumPhotoFeed
           slug={album.config.slug}
-          viewMode={isRollTab ? 'grid' : viewMode}
+          viewMode={viewMode}
           photos={displayedPhotos}
           queuedItems={streamQueuedItems}
           currentParticipantId={album.participant.id}
@@ -1764,6 +1793,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
           emptyTitle={emptyCopy.title}
           emptyHint={emptyCopy.hint}
           canResetFilter={emptyCopy.canReset}
+          desktopSidebar={viewMode === 'feed' ? desktopFeedSidebar : undefined}
           onResetFilter={() => setActiveFilter({ kind: 'all' })}
           onRetry={handleStreamRetry}
           onLoadMore={handleStreamLoadMore}
@@ -1777,120 +1807,20 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
         />
       </main>
 
-      {/* ==================== D. PILL DOCK MELAYANG BAWAH (DEEP FOREST-SAGE) ==================== */}
-      <nav
-        aria-label="Navigasi album"
-        className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4"
-        style={{ paddingBottom: 'max(0.85rem, env(safe-area-inset-bottom))' }}
+      {/* ==================== D. PILL AKSI MELAYANG TUNGGAL (KHUSUS MOBILE < 768px) ==================== */}
+      <div
+        className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex justify-center px-4 md:hidden"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
-        <div className="album-floating-dock pointer-events-auto flex h-[56px] items-center gap-1.5 rounded-full px-3 sm:gap-2.5 sm:px-3.5">
-          {/* 1. Semua (Masonry) */}
-          <button
-            type="button"
-            onClick={() => {
-              selectMasonryTab()
-              scrollToTop()
-            }}
-            aria-label="Galeri Semua"
-            aria-current={isMasonryTab ? 'page' : undefined}
-            title="Galeri Semua"
-            className={`album-press relative flex h-10 w-10 items-center justify-center rounded-full transition-[transform,color] duration-150 ${
-              isMasonryTab ? 'text-[#FAF7F4]' : 'text-[#FAF7F4]/55 hover:text-[#FAF7F4]'
-            }`}
-          >
-            <LayoutGrid size={18} strokeWidth={isMasonryTab ? 2.1 : 1.75} aria-hidden />
-            {isMasonryTab && (
-              <span
-                aria-hidden
-                className="album-tab-dot absolute bottom-1 h-1 w-1 rounded-full bg-[#7DC09E]"
-              />
-            )}
-          </button>
-
-          {/* 2. Feed (Aliran Editorial) */}
-          <button
-            type="button"
-            onClick={() => {
-              selectFeedTab()
-              scrollToTop()
-            }}
-            aria-label="Tampilan Feed"
-            aria-current={isFeedTab ? 'page' : undefined}
-            title="Tampilan Feed"
-            className={`album-press relative flex h-10 w-10 items-center justify-center rounded-full transition-[transform,color] duration-150 ${
-              isFeedTab ? 'text-[#FAF7F4]' : 'text-[#FAF7F4]/55 hover:text-[#FAF7F4]'
-            }`}
-          >
-            <Rows3 size={18} strokeWidth={isFeedTab ? 2.1 : 1.75} aria-hidden />
-            {isFeedTab && (
-              <span
-                aria-hidden
-                className="album-tab-dot absolute bottom-1 h-1 w-1 rounded-full bg-[#7DC09E]"
-              />
-            )}
-          </button>
-
-          {/* 3. Tombol Utama Tengah (+) — Gading Hangat Taktil */}
-          <button
-            type="button"
-            onClick={() => setPostSheetOpen(true)}
-            aria-label="Tambah foto"
-            title="Tambah foto"
-            className="album-dock-plus mx-1 flex h-11 w-11 items-center justify-center rounded-full shadow-soft"
-          >
-            <Plus size={21} strokeWidth={2.35} aria-hidden />
-          </button>
-
-          {/* 4. Rollmu */}
-          <button
-            type="button"
-            onClick={() => {
-              selectRollTab()
-              scrollToTop()
-            }}
-            aria-label="Rollmu"
-            aria-current={isRollTab ? 'page' : undefined}
-            title="Rollmu"
-            className={`album-press relative flex h-10 w-10 items-center justify-center rounded-full transition-[transform,color] duration-150 ${
-              isRollTab ? 'text-[#FAF7F4]' : 'text-[#FAF7F4]/55 hover:text-[#FAF7F4]'
-            }`}
-          >
-            <User size={18} strokeWidth={isRollTab ? 2.1 : 1.75} aria-hidden />
-            {usedCount > 0 && !isRollTab && (
-              <span
-                aria-hidden
-                className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[#7DC09E]"
-              />
-            )}
-            {isRollTab && (
-              <span
-                aria-hidden
-                className="album-tab-dot absolute bottom-1 h-1 w-1 rounded-full bg-[#7DC09E]"
-              />
-            )}
-          </button>
-
-          {/* 5. Info Acara & Unduh ZIP */}
-          <button
-            type="button"
-            onClick={() => setInfoSheetOpen(true)}
-            aria-label="Info album dan unduh arsip"
-            aria-expanded={infoSheetOpen}
-            title="Info & Unduh ZIP"
-            className={`album-press relative flex h-10 w-10 items-center justify-center rounded-full transition-[transform,color] duration-150 ${
-              infoSheetOpen ? 'text-[#FAF7F4]' : 'text-[#FAF7F4]/55 hover:text-[#FAF7F4]'
-            }`}
-          >
-            <Info size={18} strokeWidth={infoSheetOpen ? 2.1 : 1.75} aria-hidden />
-            {infoSheetOpen && (
-              <span
-                aria-hidden
-                className="album-tab-dot absolute bottom-1 h-1 w-1 rounded-full bg-[#7DC09E]"
-              />
-            )}
-          </button>
-        </div>
-      </nav>
+        <button
+          type="button"
+          onClick={() => setPostSheetOpen(true)}
+          className="album-floating-cta pointer-events-auto inline-flex h-12 items-center gap-2 rounded-full px-5 text-[13.5px] font-semibold text-[#FAF7F4] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/50 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+        >
+          <Plus size={17} strokeWidth={2.4} aria-hidden />
+          <span>Bagikan Foto</span>
+        </button>
+      </div>
 
       {/* ==================== OVERLAY DRAG-OVER DESKTOP ==================== */}
       {windowDragActive && (
@@ -1990,54 +1920,187 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   )
 }
 
-function DotTab({
-  label,
-  active,
-  onClick,
+function DesktopFeedSidebar({
+  monogram,
+  conciseTitle,
+  eventDateLabel,
+  participantName,
+  totalPhotos,
+  participantCount,
+  isRevealed,
+  guestCanViewAll,
+  countdownHeadline,
+  remaining,
+  maxPhotos,
+  rollProgressRatio,
+  isQuotaFull,
+  activeToneLabel,
+  downloadableCount,
+  isZipBusy,
+  onOpenPostSheet,
+  onDropFiles,
+  onDownloadZip,
 }: {
-  label: string
-  active: boolean
-  onClick: () => void
+  monogram: string
+  conciseTitle: string
+  eventDateLabel: string
+  participantName: string
+  totalPhotos: number
+  participantCount: number
+  isRevealed: boolean
+  guestCanViewAll: boolean
+  countdownHeadline: string
+  remaining: number
+  maxPhotos: number
+  rollProgressRatio: number
+  isQuotaFull: boolean
+  activeToneLabel: string
+  downloadableCount: number
+  isZipBusy: boolean
+  onOpenPostSheet: () => void
+  onDropFiles: (files: FileList) => void
+  onDownloadZip: () => void
 }) {
+  const [sidebarDropActive, setSidebarDropActive] = useState(false)
+
+  const handleDragOver = (e: DragEvent<HTMLButtonElement>) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!isQuotaFull) setSidebarDropActive(true)
+  }
+
+  const handleDragLeave = (e: DragEvent<HTMLButtonElement>) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
+    setSidebarDropActive(false)
+  }
+
+  const handleDrop = (e: DragEvent<HTMLButtonElement>) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setSidebarDropActive(false)
+    if (isQuotaFull) return
+    const files = e.dataTransfer?.files
+    if (files && files.length > 0) {
+      onDropFiles(files)
+    }
+  }
+
   return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={active}
-      onClick={onClick}
-      className={`album-press relative inline-flex flex-col items-center py-1 text-[13.5px] tracking-[-0.01em] transition-[transform,color] duration-150 focus:outline-none ${
-        active ? 'font-semibold text-ink' : 'font-medium text-mute/75 hover:text-ink'
-      }`}
+    <aside
+      aria-label="Ringkasan album acara"
+      className="sticky top-24 hidden self-start md:block"
     >
-      <span>{label}</span>
-      {active ? (
-        <span
-          aria-hidden
-          className="album-tab-dot mt-1 h-1 w-1 rounded-full bg-primary-solid"
-        />
-      ) : (
-        <span aria-hidden className="mt-1 h-1 w-1 rounded-full opacity-0" />
-      )}
-    </button>
+      <div className="rounded-2xl border border-line bg-surface p-5 shadow-soft">
+        {/* Monogram pasangan + tanggal + status reveal */}
+        <div className="flex items-start gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-primary-solid/25 bg-primary-bg/65 font-display text-base italic font-normal text-primary-text">
+            {monogram}
+          </span>
+          <div className="min-w-0">
+            <h2 className="font-display text-lg font-normal leading-snug text-ink [overflow-wrap:anywhere]">
+              {conciseTitle}
+            </h2>
+            {eventDateLabel && (
+              <p className="mt-0.5 text-xs text-mute">{eventDateLabel}</p>
+            )}
+          </div>
+        </div>
+
+        <p className="mt-3 flex items-center gap-1.5 text-xs text-mute">
+          {!isRevealed && <Lock size={11} className="shrink-0 text-primary-text" aria-hidden />}
+          <span className="tabular-nums">
+            {isRevealed
+              ? guestCanViewAll
+                ? `Galeri terbuka · ${totalPhotos} momen dari ${participantCount} tamu`
+                : 'Galeri pribadi penyelenggara'
+              : countdownHeadline}
+          </span>
+        </p>
+
+        {/* Kuota Foto Saya */}
+        <div className="mt-4 border-t border-line/80 pt-4">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="truncate font-semibold text-ink">{participantName}</span>
+            <span className="shrink-0 font-semibold tabular-nums text-mute">
+              {isQuotaFull ? `${maxPhotos}/${maxPhotos}` : `Sisa ${remaining}/${maxPhotos} foto`}
+            </span>
+          </div>
+          <div className="mt-2 h-[3px] overflow-hidden rounded-full bg-subtle">
+            <div
+              className={`album-progress-fill h-full w-full rounded-full ${
+                isQuotaFull ? 'bg-warn-text' : 'bg-primary-solid'
+              }`}
+              style={{ transform: `scaleX(${Math.max(0.02, rollProgressRatio)})` }}
+            />
+          </div>
+        </div>
+
+        {/* Area unggah drag-and-drop ringkas */}
+        <button
+          type="button"
+          disabled={isQuotaFull}
+          onClick={onOpenPostSheet}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          className={`album-press mt-4 flex w-full flex-col items-center gap-1.5 rounded-xl border border-dashed px-3.5 py-4 text-center transition-[transform,background-color,border-color,opacity] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 disabled:opacity-45 ${
+            sidebarDropActive
+              ? 'border-primary-solid bg-primary-bg/55 text-ink'
+              : 'border-line bg-canvas/80 text-ink hover:border-primary-solid/55 hover:bg-subtle/60'
+          }`}
+        >
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-bg/85 text-primary-text">
+            <Images size={15} aria-hidden />
+          </span>
+          <span className="text-xs font-semibold text-ink">
+            {isQuotaFull
+              ? 'Kuota foto sudah penuh'
+              : sidebarDropActive
+                ? 'Lepaskan foto di sini'
+                : 'Tarik foto ke sini atau klik'}
+          </span>
+          {!isQuotaFull && (
+            <span className="text-[11px] text-mute">Tone aktif: {activeToneLabel}</span>
+          )}
+        </button>
+
+        {/* Aksi cepat Unduh Semua (ZIP) */}
+        {downloadableCount > 0 && (
+          <button
+            type="button"
+            disabled={isZipBusy}
+            onClick={onDownloadZip}
+            className="album-press mt-3 flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-primary-solid/25 bg-primary-bg/65 px-3.5 text-xs font-semibold text-primary-text transition-[transform,background-color,opacity] duration-150 hover:bg-primary-bg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 disabled:opacity-45"
+          >
+            {isZipBusy ? (
+              <Loader2 size={14} className="animate-spin" aria-hidden />
+            ) : (
+              <Archive size={14} aria-hidden />
+            )}
+            <span>Unduh Semua (ZIP)</span>
+          </button>
+        )}
+      </div>
+    </aside>
   )
 }
 
 function StoryBubble({
   label,
+  subLabel,
   fullName,
   thumbUrl,
   fallbackInitials,
   fallbackIcon,
-  badge,
   active,
   onClick,
 }: {
   label: string
+  subLabel?: string
   fullName?: string
   thumbUrl: string | null
   fallbackInitials?: string
   fallbackIcon?: ReactNode
-  badge?: string
   active: boolean
   onClick: () => void
 }) {
@@ -2047,16 +2110,16 @@ function StoryBubble({
       onClick={onClick}
       aria-pressed={active}
       title={fullName ?? label}
-      className="album-press flex w-[56px] shrink-0 flex-col items-center gap-1.5 text-center focus:outline-none"
+      className="album-press flex w-[64px] shrink-0 flex-col items-center rounded-xl text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
     >
       <span
-        className={`relative flex h-12 w-12 items-center justify-center rounded-full p-[2px] transition-colors duration-150 ${
+        className={`relative flex h-[52px] w-[52px] items-center justify-center rounded-full p-[2px] transition-colors duration-150 ${
           active
-            ? 'ring-[1.75px] ring-primary-solid ring-offset-2 ring-offset-canvas'
+            ? 'ring-2 ring-primary-solid ring-offset-2 ring-offset-canvas'
             : 'ring-1 ring-line'
         }`}
       >
-        <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-primary-bg/85 text-[11px] font-semibold text-primary-text">
+        <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-primary-bg/85 text-xs font-semibold text-primary-text">
           {thumbUrl ? (
             <img
               src={thumbUrl}
@@ -2066,26 +2129,22 @@ function StoryBubble({
               className="h-full w-full object-cover"
             />
           ) : (
-            fallbackIcon ?? fallbackInitials ?? 'T'
+            fallbackInitials ?? fallbackIcon ?? 'T'
           )}
         </span>
-
-        {badge && (
-          <span
-            aria-hidden
-            className="absolute -bottom-0.5 -right-0.5 flex h-[17px] min-w-[17px] items-center justify-center rounded-full border-2 border-canvas bg-primary-solid px-1 text-[9px] font-bold tabular-nums text-white"
-          >
-            {badge}
-          </span>
-        )}
       </span>
       <span
-        className={`w-full truncate text-[11px] leading-tight ${
+        className={`mt-1.5 w-full truncate text-[11.5px] leading-tight ${
           active ? 'font-semibold text-ink' : 'font-medium text-mute'
         }`}
       >
         {label}
       </span>
+      {subLabel && (
+        <span className="mt-0.5 text-[10px] font-medium tabular-nums leading-tight text-mute/85">
+          {subLabel}
+        </span>
+      )}
     </button>
   )
 }
