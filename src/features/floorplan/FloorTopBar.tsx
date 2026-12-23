@@ -107,10 +107,12 @@ export default function FloorTopBar({
       data-floor-overlay
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
-      className="floor-top-bar no-print pointer-events-auto flex max-w-[min(100%,28rem)] shrink-0 flex-col items-start gap-1.5"
+      className={`floor-top-bar no-print pointer-events-none flex max-w-[min(100%,28rem)] shrink-0 flex-col items-start gap-1.5 ${
+        guestPanelOpen ? 'floor-top-bar--drawer-open' : ''
+      }`}
     >
       <div
-        className="floor-island flex w-fit items-center gap-1 rounded-2xl p-1"
+        className="floor-island pointer-events-auto flex w-fit items-center gap-1 rounded-2xl p-1"
         role="toolbar"
         aria-label="Lantai, tamu, dan alat kanvas"
       >
