@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { buildAlbumCoverPath, buildAlbumPhotoPaths } from '../../data/albumStorage'
+import { matchPublicRoute } from '../../lib/publicRoutes'
 import { mapAlbumError } from './albumApi'
 import {
   formatRevealCountdown,
+  formatRevealCountdownCompact,
+  getOrCreateAlbumDeviceToken,
   isAlbumRevealed,
   normalizeAlbumSlug,
   remainingQuota,
 } from './helpers'
+import {
+  isAcceptableAlbumImageFile,
+  selectFilesWithinQuota,
+} from './useAlbumUploadQueue'
 import {
   ALBUM_DISPLAY_MAX_EDGE,
   ALBUM_FILM_PRESETS,
@@ -232,5 +239,89 @@ describe('AlbumTableTentPrint (layout cetak A5, A6, & 2× A6 di A4)', () => {
     expect(a6Html).not.toContain('<script>')
     expect(a6Html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
     expect(a6Html.match(/class="tent-card"/g)).toHaveLength(1)
+  })
+})
+
+describe('matchPublicRoute untuk /a/:slug', () => {
+  it('mencocokkan rute /a/:slug beserta query ?invite=<token> opsional', () => {
+    expect(matchPublicRoute('/a/shefa-adel', '')).toEqual({
+      kind: 'album',
+      slug: 'shefa-adel',
+      inviteToken: null,
+    })
+    expect(matchPublicRoute('/a/shefa-adel/', '?invite=abc-123')).toEqual({
+      kind: 'album',
+      slug: 'shefa-adel',
+      inviteToken: 'abc-123',
+    })
+    expect(matchPublicRoute('/a/shefa%20adel', '?invite=%20tok99%20')).toEqual({
+      kind: 'album',
+      slug: 'shefa adel',
+      inviteToken: 'tok99',
+    })
+  })
+
+  it('tidak mengganggu rute /i/:token, /sapa, atau rute utama aplikasi', () => {
+    expect(matchPublicRoute('/i/tamu-01', '')).toEqual({
+      kind: 'invitation',
+      token: 'tamu-01',
+    })
+    expect(matchPublicRoute('/sapa', '?event=ev-1')).toEqual({
+      kind: 'sapa',
+      eventId: 'ev-1',
+    })
+    expect(matchPublicRoute('/', '')).toBeNull()
+    expect(matchPublicRoute('/a/shefa-adel/extra', '')).toBeNull()
+  })
+})
+
+describe('getOrCreateAlbumDeviceToken & formatRevealCountdownCompact', () => {
+  it('menghasilkan token stabil per slug dan berbeda antar slug', () => {
+    const a1 = getOrCreateAlbumDeviceToken('shefa-adel')
+    const a2 = getOrCreateAlbumDeviceToken('Shefa & Adel')
+    const b1 = getOrCreateAlbumDeviceToken('acara-lain')
+
+    expect(a1.length).toBeGreaterThanOrEqual(16)
+    expect(a1).toBe(a2)
+    expect(b1).not.toBe(a1)
+  })
+
+  it('memformat hitung mundur ringkas untuk bilah metrik', () => {
+    const now = Date.parse('2026-12-23T12:00:00Z')
+    expect(formatRevealCountdownCompact(null, now)).toBe('Terjadwal')
+    expect(formatRevealCountdownCompact('2026-12-23T11:59:00Z', now)).toBe('Terbuka')
+    expect(formatRevealCountdownCompact('2026-12-23T12:00:30Z', now)).toBe('< 1 mnt')
+    expect(formatRevealCountdownCompact('2026-12-23T12:45:00Z', now)).toBe('45 mnt')
+    expect(formatRevealCountdownCompact('2026-12-23T14:30:00Z', now)).toBe('2j 30m')
+    expect(formatRevealCountdownCompact('2026-12-24T15:00:00Z', now)).toBe('1h 3j')
+  })
+})
+
+describe('selectFilesWithinQuota & validasi berkas antrean unggah', () => {
+  it('menerima gambar berdasarkan MIME atau ekstensi dan menolak berkas non-gambar', () => {
+    expect(isAcceptableAlbumImageFile({ type: 'image/jpeg', name: 'foto.jpg' })).toBe(true)
+    expect(isAcceptableAlbumImageFile({ type: '', name: 'IMG_001.HEIC' })).toBe(true)
+    expect(isAcceptableAlbumImageFile({ type: 'application/pdf', name: 'undangan.pdf' })).toBe(false)
+    expect(isAcceptableAlbumImageFile({ type: '', name: 'catatan.txt' })).toBe(false)
+  })
+
+  it('menegakkan batas sisa kuota tamu saat memilih banyak berkas sekaligus', () => {
+    const files = [
+      { type: 'image/jpeg', name: '1.jpg' },
+      { type: 'application/pdf', name: 'doc.pdf' },
+      { type: 'image/png', name: '2.png' },
+      { type: 'image/webp', name: '3.webp' },
+      { type: '', name: '4.heic' },
+    ]
+
+    const limited = selectFilesWithinQuota(files, 2)
+    expect(limited.accepted.map((f) => f.name)).toEqual(['1.jpg', '2.png'])
+    expect(limited.skippedForQuota).toBe(2)
+    expect(limited.skippedInvalid).toBe(1)
+
+    const full = selectFilesWithinQuota(files, 0)
+    expect(full.accepted).toHaveLength(0)
+    expect(full.skippedForQuota).toBe(4)
+    expect(full.skippedInvalid).toBe(1)
   })
 })

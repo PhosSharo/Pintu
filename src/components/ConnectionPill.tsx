@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react'
 import { WifiOff } from 'lucide-react'
 import { useConnection } from '../lib/connection'
+import { matchPublicRoute } from '../lib/publicRoutes'
 import { useFullScreen } from './ui'
 
 /** Tunggu 3 detik sebelum menampilkan status menyambung ulang. */
@@ -18,6 +19,7 @@ const RECONNECT_DELAY_MS = 3000
 export default function ConnectionPill() {
   const connection = useConnection()
   const { isFullScreen } = useFullScreen()
+  const isAlbumRoute = matchPublicRoute()?.kind === 'album'
 
   const isOffline = connection.network === 'offline'
   const isReconnecting = !isOffline && connection.realtimeActive && connection.realtime !== 'subscribed'
@@ -32,6 +34,9 @@ export default function ConnectionPill() {
     const id = window.setTimeout(() => setShowReconnect(true), RECONNECT_DELAY_MS)
     return () => window.clearTimeout(id)
   }, [isReconnecting])
+
+  // Rute publik /a/:slug punya tampilan gelap & antrean retry mandiri.
+  if (isAlbumRoute) return null
 
   const visible = isOffline || showReconnect
   const bottomPos = isFullScreen

@@ -73,3 +73,86 @@ export function formatRevealCountdown(
   }
   return `${minutes} menit lagi`
 }
+
+/**
+ * Format singkat hitung mundur untuk bilah metrik kompak (mis. "2h 4j", "3j 15m", "< 1m").
+ */
+export function formatRevealCountdownCompact(
+  revealAt: string | null | undefined,
+  nowMs: number = Date.now(),
+): string {
+  if (!revealAt) return 'Terjadwal'
+  const targetMs = Date.parse(revealAt)
+  if (Number.isNaN(targetMs)) return 'Terjadwal'
+
+  const diffMs = targetMs - nowMs
+  if (diffMs <= 0) return 'Terbuka'
+  if (diffMs < 60_000) return '< 1 mnt'
+
+  const totalMinutes = Math.floor(diffMs / 60_000)
+  const days = Math.floor(totalMinutes / (60 * 24))
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60)
+  const minutes = totalMinutes % 60
+
+  if (days > 0) return hours > 0 ? `${days}h ${hours}j` : `${days} hari`
+  if (hours > 0) return minutes > 0 ? `${hours}j ${minutes}m` : `${hours} jam`
+  return `${minutes} mnt`
+}
+
+const memoryDeviceTokens = new Map<string, string>()
+
+function generateSafeUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  const bytes = new Uint8Array(16)
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < 16; i++) {
+      bytes[i] = Math.floor(Math.random() * 256)
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+/**
+ * Mengambil atau membuat `device_token` stabil per slug album pada `localStorage`
+ * dengan kunci `pintu_album_device_<slug>`, lengkap dengan fallback aman bila
+ * storage diblokir (mis. mode privat Safari).
+ */
+export function getOrCreateAlbumDeviceToken(slug: string): string {
+  const cleanSlug = normalizeAlbumSlug(slug) || 'default'
+  const storageKey = `pintu_album_device_${cleanSlug}`
+
+  if (typeof window !== 'undefined') {
+    try {
+      const existing = window.localStorage.getItem(storageKey)?.trim()
+      if (existing && existing.length <= 128) {
+        memoryDeviceTokens.set(storageKey, existing)
+        return existing
+      }
+    } catch {
+      // Abaikan jika localStorage tidak tersedia
+    }
+  }
+
+  const cached = memoryDeviceTokens.get(storageKey)
+  if (cached) return cached
+
+  const created = generateSafeUuid()
+  memoryDeviceTokens.set(storageKey, created)
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(storageKey, created)
+    } catch {
+      // Tetap gunakan token in-memory untuk sesi halaman aktif
+    }
+  }
+
+  return created
+}
