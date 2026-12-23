@@ -558,9 +558,52 @@ export async function upsertHostAlbumConfig(
   }
 }
 
+export interface HostAlbumPhotoCounts {
+  total: number
+  visible: number
+  hidden: number
+}
+
+export async function getHostAlbumPhotoCounts(
+  eventId: string,
+): Promise<AlbumResult<HostAlbumPhotoCounts>> {
+  try {
+    const supabase = getSupabase()
+    const [visibleRes, hiddenRes] = await Promise.all([
+      supabase
+        .from('album_photos')
+        .select('id', { count: 'exact', head: true })
+        .eq('event_id', eventId)
+        .eq('is_hidden', false),
+      supabase
+        .from('album_photos')
+        .select('id', { count: 'exact', head: true })
+        .eq('event_id', eventId)
+        .eq('is_hidden', true),
+    ])
+
+    if (visibleRes.error) return fail(visibleRes.error)
+    if (hiddenRes.error) return fail(hiddenRes.error)
+
+    const visible = Math.max(0, visibleRes.count ?? 0)
+    const hidden = Math.max(0, hiddenRes.count ?? 0)
+    return {
+      ok: true,
+      data: {
+        total: visible + hidden,
+        visible,
+        hidden,
+      },
+    }
+  } catch (err) {
+    return fail(err)
+  }
+}
+
 export async function listHostAlbumPhotos(params: {
   eventId: string
   includeHidden?: boolean
+  visibility?: 'all' | 'visible' | 'hidden'
   cursor?: string | null
   limit?: number
 }): Promise<AlbumResult<{ items: AlbumPhoto[]; nextCursor: string | null; hasMore: boolean }>> {
@@ -575,8 +618,12 @@ export async function listHostAlbumPhotos(params: {
       .order('id', { ascending: false })
       .limit(limit + 1)
 
-    if (params.includeHidden === false) {
+    const effectiveVisibility =
+      params.visibility ?? (params.includeHidden === false ? 'visible' : 'all')
+    if (effectiveVisibility === 'visible') {
       query = query.eq('is_hidden', false)
+    } else if (effectiveVisibility === 'hidden') {
+      query = query.eq('is_hidden', true)
     }
     if (params.cursor) {
       query = query.lt('created_at', params.cursor)

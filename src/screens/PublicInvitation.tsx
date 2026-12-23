@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Calendar,
+  Camera,
   Check,
   Copy,
   Download,
@@ -18,6 +19,7 @@ import {
   type PublicInvitationData,
   type RsvpStatus,
 } from '../data/repository'
+import { buildInvitationAlbumUrl } from '../features/album/helpers'
 import { downloadQrPassCard, drawQrToCanvas } from '../lib/qrPassCard'
 import { qrPassPayload } from '../lib/inviteToken'
 import { fullName } from '../lib/guests'
@@ -158,6 +160,7 @@ export default function PublicInvitation({ token }: { token: string }) {
   const welcomeNote = cfg.welcomeNote?.trim() || ''
   const giftBankInfo = cfg.giftBankInfo?.trim() || ''
   const guestLine = fullName(guest)
+  const albumHref = buildInvitationAlbumUrl(data.event.albumSlug, guest.inviteToken || token)
   const hasFooterInfo = Boolean(dressCode || giftBankInfo || welcomeNote || venueAddress)
 
   return (
@@ -289,6 +292,30 @@ export default function PublicInvitation({ token }: { token: string }) {
             onUpdated={(g) => setData((prev) => (prev ? { ...prev, guest: g } : prev))}
           />
         </article>
+
+        {/* Tautan opsional menuju Album Acara — hanya tampil bila modul aktif & slug tersedia */}
+        {albumHref && (
+          <section className="card mt-4 p-4" aria-label="Album Acara">
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-bg text-primary-text">
+                <Camera size={19} aria-hidden />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2 className="text-sm font-bold text-ink">Album Acara</h2>
+                <p className="mt-0.5 text-xs leading-relaxed text-mute">
+                  Abadikan &amp; lihat momen acara bersama tamu lain
+                </p>
+              </div>
+            </div>
+            <a
+              href={albumHref}
+              className="btn-tint mt-3 flex !min-h-[44px] w-full items-center justify-center gap-2 text-sm"
+            >
+              <Camera size={16} aria-hidden />
+              Buka Album Acara
+            </a>
+          </section>
+        )}
 
         {/* Footer info opsional — tidak dirender jika semuanya kosong */}
         {hasFooterInfo && (

@@ -22,6 +22,7 @@ export interface PublicInvitationData {
     name: string
     date: string | null
     invitationConfig: InvitationConfig
+    albumSlug: string | null
   }
 }
 
@@ -54,10 +55,14 @@ export async function fetchPublicInvitation(token: string): Promise<PublicInvita
     if (error) return { ok: false, reason: 'network' }
     if (!data || typeof data !== 'object') return { ok: false, reason: 'unavailable' }
 
-    const root = data as { guest?: RpcGuest; event?: Record<string, unknown> }
+    const root = data as { guest?: RpcGuest; event?: Record<string, unknown>; album_slug?: unknown }
     if (!root.guest || !root.event) return { ok: false, reason: 'unavailable' }
 
     const g = root.guest
+    const rawAlbumSlug = root.event.album_slug ?? root.album_slug
+    const albumSlug =
+      typeof rawAlbumSlug === 'string' && rawAlbumSlug.trim() ? rawAlbumSlug.trim() : null
+
     return {
       ok: true,
       data: {
@@ -78,6 +83,7 @@ export async function fetchPublicInvitation(token: string): Promise<PublicInvita
           name: String(root.event.name ?? ''),
           date: (root.event.date as string | null) ?? null,
           invitationConfig: mapInvitationConfig(root.event.invitation_config),
+          albumSlug,
         },
       },
     }

@@ -3,6 +3,7 @@ import { buildAlbumCoverPath, buildAlbumPhotoPaths } from '../../data/albumStora
 import { matchPublicRoute } from '../../lib/publicRoutes'
 import { mapAlbumError } from './albumApi'
 import {
+  buildInvitationAlbumUrl,
   buildSinglePhotoDownloadName,
   formatRevealCountdown,
   formatRevealCountdownCompact,
@@ -11,6 +12,15 @@ import {
   normalizeAlbumSlug,
   remainingQuota,
 } from './helpers'
+import {
+  applyOptimisticPhotoDeleted,
+  applyOptimisticPhotoHidden,
+  buildHostContributorOptions,
+  computeHostModerationCounts,
+  filterHostAlbumPhotos,
+  mergeHostAlbumPhotos,
+} from './AlbumHostModeration'
+import type { AlbumPhoto } from './types'
 import {
   buildStoreZipBytes,
   buildZipPhotoEntryName,
@@ -434,5 +444,193 @@ describe('albumZip (CRC32, header ZIP STORE, & sanitasi/deduplikasi nama berkas)
         storagePath: 'ev1/p4.webp',
       }),
     ).toBe('shefa-adel-andi-pratama-004.webp')
+  })
+})
+
+function makeHostPhoto(overrides: Partial<AlbumPhoto> & { id: string }): AlbumPhoto {
+  return {
+    eventId: 'ev-1',
+    participantId: 'part-1',
+    participantName: 'Andi Pratama',
+    storagePath: `ev-1/${overrides.id}.webp`,
+    thumbPath: `ev-1/thumbs/${overrides.id}.webp`,
+    filterUsed: 'warm',
+    width: 1200,
+    height: 1600,
+    sizeBytes: 240_000,
+    isHidden: false,
+    createdAt: '2026-12-23T12:00:00Z',
+    ...overrides,
+  }
+}
+
+describe('AlbumHostModeration (filter, kontributor, update optimis, & merge paginasi)', () => {
+  const samplePhotos: AlbumPhoto[] = [
+    makeHostPhoto({
+      id: 'p-3',
+      participantId: 'part-b',
+      participantName: 'Budi Santoso',
+      isHidden: false,
+      createdAt: '2026-12-23T13:00:00Z',
+    }),
+    makeHostPhoto({
+      id: 'p-2',
+      participantId: 'part-a',
+      participantName: 'Andi Pratama',
+      isHidden: true,
+      createdAt: '2026-12-23T12:30:00Z',
+    }),
+    makeHostPhoto({
+      id: 'p-1',
+      participantId: 'part-a',
+      participantName: 'Andi Pratama',
+      isHidden: false,
+      createdAt: '2026-12-23T12:00:00Z',
+    }),
+  ]
+
+  it('menghitung ringkasan foto dan menyusun daftar kontributor terurut rapi', () => {
+    expect(computeHostModerationCounts(samplePhotos)).toEqual({
+      total: 3,
+      visible: 2,
+      hidden: 1,
+    })
+
+    expect(buildHostContributorOptions(samplePhotos)).toEqual([
+      {
+        id: 'part-a',
+        name: 'Andi Pratama',
+        totalCount: 2,
+        visibleCount: 1,
+        hiddenCount: 1,
+      },
+      {
+        id: 'part-b',
+        name: 'Budi Santoso',
+        totalCount: 1,
+        visibleCount: 1,
+        hiddenCount: 0,
+      },
+    ])
+  })
+
+  it('menyaring foto berdasarkan visibilitas (Semua/Tampil/Tersembunyi) dan kontributor', () => {
+    expect(filterHostAlbumPhotos(samplePhotos, { visibility: 'all' }).map((p) => p.id)).toEqual([
+      'p-3',
+      'p-2',
+      'p-1',
+    ])
+    expect(
+      filterHostAlbumPhotos(samplePhotos, { visibility: 'visible' }).map((p) => p.id),
+    ).toEqual(['p-3', 'p-1'])
+    expect(filterHostAlbumPhotos(samplePhotos, { visibility: 'hidden' }).map((p) => p.id)).toEqual([
+      'p-2',
+    ])
+    expect(
+      filterHostAlbumPhotos(samplePhotos, {
+        visibility: 'visible',
+        contributorId: 'part-a',
+      }).map((p) => p.id),
+    ).toEqual(['p-1'])
+    expect(
+      filterHostAlbumPhotos(samplePhotos, {
+        visibility: 'hidden',
+        contributorId: 'part-b',
+      }),
+    ).toEqual([])
+  })
+
+  it('menerapkan sembunyikan/tampilkan optimis beserta rollback tanpa merusak aksi lain', () => {
+    const serverCounts = { total: 120, visible: 118, hidden: 2 }
+
+    // 1. Sembunyikan p-3 secara optimis
+    const hiddenRes = applyOptimisticPhotoHidden(samplePhotos, serverCounts, 'p-3', true)
+    expect(hiddenRes.changed).toBe(true)
+    expect(hiddenRes.photos.find((p) => p.id === 'p-3')?.isHidden).toBe(true)
+    expect(hiddenRes.counts).toEqual({ total: 120, visible: 117, hidden: 3 })
+
+    // 2. Sementara itu host juga menampilkan p-2 secara paralel
+    const shownRes = applyOptimisticPhotoHidden(hiddenRes.photos, hiddenRes.counts, 'p-2', false)
+    expect(shownRes.changed).toBe(true)
+    expect(shownRes.counts).toEqual({ total: 120, visible: 118, hidden: 2 })
+
+    // 3. Permintaan p-3 gagal -> rollback hanya p-3, perubahan p-2 tetap terjaga
+    const rolledBack = applyOptimisticPhotoHidden(shownRes.photos, shownRes.counts, 'p-3', false)
+    expect(rolledBack.changed).toBe(true)
+    expect(rolledBack.photos.find((p) => p.id === 'p-3')?.isHidden).toBe(false)
+    expect(rolledBack.photos.find((p) => p.id === 'p-2')?.isHidden).toBe(false)
+    expect(rolledBack.counts).toEqual({ total: 120, visible: 119, hidden: 1 })
+
+    // No-op untuk ID tidak ditemukan atau status sama
+    expect(applyOptimisticPhotoHidden(samplePhotos, serverCounts, 'p-1', false).changed).toBe(false)
+    expect(applyOptimisticPhotoHidden(samplePhotos, serverCounts, 'missing', true).changed).toBe(
+      false,
+    )
+  })
+
+  it('menghapus foto dari state lokal & memperbarui counter tampil/tersembunyi dengan tepat', () => {
+    const counts = { total: 10, visible: 8, hidden: 2 }
+
+    const delVisible = applyOptimisticPhotoDeleted(samplePhotos, counts, 'p-3')
+    expect(delVisible.removed?.id).toBe('p-3')
+    expect(delVisible.photos.map((p) => p.id)).toEqual(['p-2', 'p-1'])
+    expect(delVisible.counts).toEqual({ total: 9, visible: 7, hidden: 2 })
+
+    const delHidden = applyOptimisticPhotoDeleted(delVisible.photos, delVisible.counts, 'p-2')
+    expect(delHidden.removed?.id).toBe('p-2')
+    expect(delHidden.photos.map((p) => p.id)).toEqual(['p-1'])
+    expect(delHidden.counts).toEqual({ total: 8, visible: 7, hidden: 1 })
+
+    const delMissing = applyOptimisticPhotoDeleted(delHidden.photos, delHidden.counts, 'tidak-ada')
+    expect(delMissing.removed).toBeNull()
+    expect(delMissing.counts).toEqual({ total: 8, visible: 7, hidden: 1 })
+  })
+
+  it('menggabungkan halaman foto tanpa duplikasi dan tetap terurut terbaru dulu', () => {
+    const incoming: AlbumPhoto[] = [
+      makeHostPhoto({
+        id: 'p-2',
+        participantName: 'Andi Pratama (baru)',
+        isHidden: false,
+        createdAt: '2026-12-23T12:30:00Z',
+      }),
+      makeHostPhoto({
+        id: 'p-0',
+        participantName: 'Citra',
+        isHidden: true,
+        createdAt: '2026-12-23T11:00:00Z',
+      }),
+    ]
+
+    const merged = mergeHostAlbumPhotos(samplePhotos, incoming)
+    expect(merged.map((p) => p.id)).toEqual(['p-3', 'p-2', 'p-1', 'p-0'])
+    expect(merged.find((p) => p.id === 'p-2')?.isHidden).toBe(false)
+  })
+})
+
+describe('buildInvitationAlbumUrl (tautan /i/:token -> /a/:slug?invite=<token>)', () => {
+  it('menyusun URL album dengan parameter invite ter-encode dan dapat diparsing kembali oleh matchPublicRoute', () => {
+    const href = buildInvitationAlbumUrl('shefa-adel', 'Ab12Cd34')
+    expect(href).toBe('/a/shefa-adel?invite=Ab12Cd34')
+
+    const [pathname, rawQuery] = (href ?? '').split('?')
+    expect(matchPublicRoute(pathname, `?${rawQuery}`)).toEqual({
+      kind: 'album',
+      slug: 'shefa-adel',
+      inviteToken: 'Ab12Cd34',
+    })
+
+    expect(buildInvitationAlbumUrl('Shefa & Adel', '  tok+1/2&x  ')).toBe(
+      '/a/shefa-adel?invite=tok%2B1%2F2%26x',
+    )
+    expect(buildInvitationAlbumUrl('shefa-adel', '')).toBe('/a/shefa-adel')
+    expect(buildInvitationAlbumUrl('shefa-adel', null)).toBe('/a/shefa-adel')
+  })
+
+  it('mengembalikan null bila album_slug kosong atau tidak valid', () => {
+    expect(buildInvitationAlbumUrl(null, 'Ab12Cd34')).toBeNull()
+    expect(buildInvitationAlbumUrl(undefined, 'Ab12Cd34')).toBeNull()
+    expect(buildInvitationAlbumUrl('   ', 'Ab12Cd34')).toBeNull()
+    expect(buildInvitationAlbumUrl('!!!', 'Ab12Cd34')).toBeNull()
   })
 })

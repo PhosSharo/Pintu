@@ -187,3 +187,18 @@ export function buildSinglePhotoDownloadName(params: {
 
   return `${safeSlug}-${safeAuthor}-${padIndex}.${ext}`
 }
+
+/**
+ * Menyusun path relatif menuju Album Acara dari Kartu Akses Tamu (`/i/:token`)
+ * agar `PublicAlbumScreen` otomatis mengisi nama tamu dan menautkan `guest_id`.
+ */
+export function buildInvitationAlbumUrl(
+  albumSlug: string | null | undefined,
+  inviteToken?: string | null,
+): string | null {
+  const cleanSlug = albumSlug ? normalizeAlbumSlug(albumSlug) : ''
+  if (!cleanSlug) return null
+  const cleanToken = inviteToken?.trim() ?? ''
+  if (!cleanToken) return `/a/${cleanSlug}`
+  return `/a/${cleanSlug}?invite=${encodeURIComponent(cleanToken)}`
+}

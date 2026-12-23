@@ -14,8 +14,10 @@ import {
   Download,
   ExternalLink,
   ImagePlus,
+  Images,
   Printer,
   RefreshCw,
+  SlidersHorizontal,
   Trash2,
   Upload,
 } from 'lucide-react'
@@ -24,7 +26,13 @@ import type { EventRecord } from '../../data/types'
 import { useToast } from '../../components/ui'
 import { formatDate } from '../../lib/format'
 import { drawQrToCanvas } from '../../lib/qrPassCard'
-import { getHostAlbumConfig, upsertHostAlbumConfig } from './albumApi'
+import {
+  getHostAlbumConfig,
+  getHostAlbumPhotoCounts,
+  upsertHostAlbumConfig,
+  type HostAlbumPhotoCounts,
+} from './albumApi'
+import AlbumHostModeration from './AlbumHostModeration'
 import { formatRevealCountdown, normalizeAlbumSlug } from './helpers'
 import { ALBUM_FILM_PRESETS, getAlbumFilmPreset, processAlbumCover } from './imagePipeline'
 import AlbumTableTentPrint, { ALBUM_GUEST_GUIDE_TEXT } from './AlbumTableTentPrint'
@@ -196,6 +204,8 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
   const [loadError, setLoadError] = useState<string | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
   const [savedConfig, setSavedConfig] = useState<AlbumConfig | null>(null)
+  const [activeTab, setActiveTab] = useState<'settings' | 'moderation'>('settings')
+  const [photoCounts, setPhotoCounts] = useState<HostAlbumPhotoCounts | null>(null)
 
   const suggestedSlug = useMemo(() => {
     const preferred = event.invitationConfig.coupleNames?.trim() || event.name.trim()
@@ -255,6 +265,8 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
     let cancelled = false
     setLoading(true)
     setSavedConfig(null)
+    setPhotoCounts(null)
+    setActiveTab('settings')
     setLoadError(null)
     setSaveError(null)
     setSlugError(null)
@@ -263,37 +275,42 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
     setJustSaved(false)
     replaceLocalCoverUrl(null)
 
-    void getHostAlbumConfig(event.id).then((res) => {
-      if (cancelled) return
-      setLoading(false)
-      if (!res.ok) {
-        setLoadError(res.message)
-        return
-      }
-      const { suggestedSlug: fallbackSlug, eventDate: fallbackEventDate } = eventDefaultsRef.current
-      const cfg = res.data
-      setSavedConfig(cfg)
-      if (cfg) {
-        setSlugInput(cfg.slug)
-        setCoverPath(cfg.coverPath)
-        setRevealMode(cfg.revealMode)
-        const parts = isoToLocalParts(cfg.revealAt)
-        setRevealDate(parts.date || defaultScheduledDate(fallbackEventDate))
-        setRevealTime(parts.time || '21:00')
-        setGuestCanViewAll(cfg.guestCanViewAll)
-        setMaxPhotosInput(String(cfg.maxPhotosPerGuest))
-        setDefaultFilter(cfg.defaultFilter)
-      } else {
-        setSlugInput(fallbackSlug)
-        setCoverPath(null)
-        setRevealMode('live')
-        setRevealDate(defaultScheduledDate(fallbackEventDate))
-        setRevealTime('21:00')
-        setGuestCanViewAll(true)
-        setMaxPhotosInput('20')
-        setDefaultFilter('warm')
-      }
-    })
+    void Promise.all([getHostAlbumConfig(event.id), getHostAlbumPhotoCounts(event.id)]).then(
+      ([res, countsRes]) => {
+        if (cancelled) return
+        setLoading(false)
+        if (!res.ok) {
+          setLoadError(res.message)
+          return
+        }
+        if (countsRes.ok) {
+          setPhotoCounts(countsRes.data)
+        }
+        const { suggestedSlug: fallbackSlug, eventDate: fallbackEventDate } = eventDefaultsRef.current
+        const cfg = res.data
+        setSavedConfig(cfg)
+        if (cfg) {
+          setSlugInput(cfg.slug)
+          setCoverPath(cfg.coverPath)
+          setRevealMode(cfg.revealMode)
+          const parts = isoToLocalParts(cfg.revealAt)
+          setRevealDate(parts.date || defaultScheduledDate(fallbackEventDate))
+          setRevealTime(parts.time || '21:00')
+          setGuestCanViewAll(cfg.guestCanViewAll)
+          setMaxPhotosInput(String(cfg.maxPhotosPerGuest))
+          setDefaultFilter(cfg.defaultFilter)
+        } else {
+          setSlugInput(fallbackSlug)
+          setCoverPath(null)
+          setRevealMode('live')
+          setRevealDate(defaultScheduledDate(fallbackEventDate))
+          setRevealTime('21:00')
+          setGuestCanViewAll(true)
+          setMaxPhotosInput('20')
+          setDefaultFilter('warm')
+        }
+      },
+    )
 
     return () => {
       cancelled = true
@@ -358,7 +375,7 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
   const activeFilterPreset = useMemo(() => getAlbumFilmPreset(defaultFilter), [defaultFilter])
 
   useEffect(() => {
-    if (loading) return
+    if (loading || activeTab !== 'settings') return
     const canvas = previewQrCanvasRef.current
     if (!canvas || !albumUrl) return
     drawQrToCanvas(canvas, albumUrl, {
@@ -367,7 +384,15 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
       dark: '#1F1D1B',
       light: '#FFFFFF',
     })
-  }, [loading, albumUrl])
+  }, [loading, activeTab, albumUrl])
+
+  const handleModerationConfigUpdated = useCallback((nextConfig: AlbumConfig) => {
+    setSavedConfig(nextConfig)
+    setRevealMode(nextConfig.revealMode)
+    const parts = isoToLocalParts(nextConfig.revealAt)
+    if (parts.date) setRevealDate(parts.date)
+    if (parts.time) setRevealTime(parts.time)
+  }, [])
 
   const markEdited = () => {
     setJustSaved(false)
@@ -608,7 +633,84 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
 
   return (
     <>
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(19rem,0.85fr)]">
+      {/* Pemilih tab: Pengaturan & QR / Moderasi Galeri */}
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Kelola Album Acara"
+          className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-line bg-subtle/75 p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            id="album-host-tab-settings"
+            aria-selected={activeTab === 'settings'}
+            aria-controls="album-host-panel-settings"
+            onClick={() => setActiveTab('settings')}
+            className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 text-sm font-bold transition-[transform,background-color,color] duration-150 active:scale-[0.97] ${
+              activeTab === 'settings'
+                ? 'bg-surface text-ink shadow-soft'
+                : 'text-mute hover:text-ink'
+            }`}
+          >
+            <SlidersHorizontal size={15} className={activeTab === 'settings' ? 'text-primary-text' : ''} aria-hidden />
+            Pengaturan &amp; QR
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            id="album-host-tab-moderation"
+            aria-selected={activeTab === 'moderation'}
+            aria-controls="album-host-panel-moderation"
+            onClick={() => setActiveTab('moderation')}
+            className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 text-sm font-bold transition-[transform,background-color,color] duration-150 active:scale-[0.97] ${
+              activeTab === 'moderation'
+                ? 'bg-surface text-ink shadow-soft'
+                : 'text-mute hover:text-ink'
+            }`}
+          >
+            <Images size={15} className={activeTab === 'moderation' ? 'text-primary-text' : ''} aria-hidden />
+            <span>Moderasi Galeri</span>
+            {photoCounts !== null && (
+              <span
+                className={`inline-flex min-w-[22px] items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums leading-none ${
+                  activeTab === 'moderation'
+                    ? 'bg-primary-bg text-primary-text'
+                    : 'bg-surface/90 text-mute ring-1 ring-line/80'
+                }`}
+              >
+                {photoCounts.total}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {activeTab === 'moderation' ? (
+        <div
+          id="album-host-panel-moderation"
+          role="tabpanel"
+          aria-labelledby="album-host-tab-moderation"
+        >
+          <AlbumHostModeration
+            eventId={event.id}
+            eventName={eventTitle}
+            config={savedConfig}
+            canManageEvent={canManageEvent}
+            initialCounts={photoCounts}
+            onCountsChange={setPhotoCounts}
+            onConfigUpdated={handleModerationConfigUpdated}
+            onOpenSettingsTab={() => setActiveTab('settings')}
+          />
+        </div>
+      ) : (
+        <div
+          id="album-host-panel-settings"
+          role="tabpanel"
+          aria-labelledby="album-host-tab-settings"
+          className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(19rem,0.85fr)]"
+        >
         {/* ======================== KIRI: FORM KONFIGURASI ======================== */}
         <form
           className="min-w-0 space-y-6"
@@ -1201,7 +1303,8 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
             </button>
           </div>
         </aside>
-      </div>
+        </div>
+      )}
 
       <AlbumTableTentPrint
         open={printOpen}
