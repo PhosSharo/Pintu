@@ -14,6 +14,12 @@ import {
   computeScaledDimensions,
   getAlbumFilmPreset,
 } from './imagePipeline'
+import {
+  ALBUM_GUEST_GUIDE_TEXT,
+  ALBUM_TABLE_TENT_LAYOUTS,
+  buildAlbumQrSvg,
+  buildAlbumTableTentHtml,
+} from './AlbumTableTentPrint'
 
 describe('normalizeAlbumSlug', () => {
   it('menormalkan nama pasangan, spasi, huruf besar, dan simbol menjadi slug URL-safe', () => {
@@ -170,5 +176,61 @@ describe('mapAlbumError', () => {
     expect(mapAlbumError('album_nonaktif').code).toBe('ALBUM_INACTIVE')
     expect(mapAlbumError({ message: 'Failed to fetch' }).code).toBe('NETWORK_ERROR')
     expect(mapAlbumError({ code: '23505', message: 'duplicate key value' }).code).toBe('SLUG_TAKEN')
+  })
+})
+
+describe('AlbumTableTentPrint (layout cetak A5, A6, & 2× A6 di A4)', () => {
+  it('menyediakan 3 pilihan tata letak cetak termasuk 1 per halaman (A5) dan 2 per halaman (A6 di A4)', () => {
+    expect(ALBUM_TABLE_TENT_LAYOUTS.map((l) => l.id)).toEqual([
+      'a5-single',
+      'a4-a6-2up',
+      'a6-single',
+    ])
+  })
+
+  it('menghasilkan QR vektor SVG valid dan menyusun HTML cetak A5, A6, dan 2-up A6 di A4', async () => {
+    const qrSvg = await buildAlbumQrSvg('https://pintu.example/a/shefa-adel')
+    expect(qrSvg).toContain('<svg')
+    expect(qrSvg).toContain('shape-rendering="crispEdges"')
+    expect(qrSvg).toContain('<path d="')
+
+    const a5Html = buildAlbumTableTentHtml({
+      eventTitle: 'Shefa & Adel',
+      eventDateLabel: 'Sabtu, 24 Mei 2026',
+      albumUrl: 'https://pintu.example/a/shefa-adel',
+      displayUrl: 'pintu.example/a/shefa-adel',
+      layout: 'a5-single',
+      qrSvg,
+    })
+    expect(a5Html).toContain('@page { size: A5 portrait;')
+    expect(a5Html).toContain('Shefa &amp; Adel')
+    expect(a5Html).toContain('pintu.example/a/shefa-adel')
+    expect(a5Html).toContain(ALBUM_GUEST_GUIDE_TEXT)
+    expect(a5Html.match(/class="tent-card"/g)).toHaveLength(1)
+
+    const a4TwoUpHtml = buildAlbumTableTentHtml({
+      eventTitle: 'Shefa & Adel',
+      eventDateLabel: 'Sabtu, 24 Mei 2026',
+      albumUrl: 'https://pintu.example/a/shefa-adel',
+      displayUrl: 'pintu.example/a/shefa-adel',
+      layout: 'a4-a6-2up',
+      qrSvg,
+    })
+    expect(a4TwoUpHtml).toContain('@page { size: A4 landscape;')
+    expect(a4TwoUpHtml).toContain('Potong di sini')
+    expect(a4TwoUpHtml.match(/class="tent-card"/g)).toHaveLength(2)
+
+    const a6Html = buildAlbumTableTentHtml({
+      eventTitle: '<script>alert(1)</script>',
+      eventDateLabel: null,
+      albumUrl: 'https://pintu.example/a/uji',
+      displayUrl: 'pintu.example/a/uji',
+      layout: 'a6-single',
+      qrSvg,
+    })
+    expect(a6Html).toContain('@page { size: A6 portrait;')
+    expect(a6Html).not.toContain('<script>')
+    expect(a6Html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+    expect(a6Html.match(/class="tent-card"/g)).toHaveLength(1)
   })
 })

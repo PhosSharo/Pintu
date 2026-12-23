@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import {
+  Camera,
   Check,
   ChevronsUp,
   ChevronDown,
@@ -57,6 +58,28 @@ import {
   type QrPrintPreset,
 } from '../lib/qrPrint'
 import { ConfirmDialog, Modal, SelectDropdown, useToast } from '../components/ui'
+
+// Panel konfigurasi Album Acara (termasuk kanvas QR & alat cetak kartu meja)
+// dimuat malas hanya saat modul Album Acara diaktifkan agar bundel awal tetap ringan.
+const AlbumHostSettings = lazy(() => import('../features/album/AlbumHostSettings'))
+
+function AlbumSettingsFallback() {
+  return (
+    <div
+      className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(19rem,0.85fr)]"
+      role="status"
+      aria-label="Menyiapkan pengaturan Album Acara"
+      aria-busy="true"
+    >
+      <div className="space-y-4">
+        <div className="skeleton h-20 rounded-xl border border-line" />
+        <div className="skeleton h-32 rounded-xl border border-line" />
+        <div className="skeleton h-28 rounded-xl border border-line" />
+      </div>
+      <div className="skeleton h-[24rem] rounded-2xl border border-line" />
+    </div>
+  )
+}
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -316,6 +339,7 @@ export default function Settings() {
 
   if (!event) return null
   const invitationActive = Boolean(event.moduleFlags?.invitation)
+  const albumActive = Boolean(event.moduleFlags?.album)
   const invDirty = JSON.stringify(invNormalized) !== JSON.stringify(invBaseline)
   const dirty = name.trim() !== event.name || (date || null) !== (event.date ?? null) || type !== event.type
   const sapaUrl = `/sapa/${encodeURIComponent(event.id)}`
@@ -349,6 +373,26 @@ export default function Settings() {
         ? nextActive
           ? 'Kartu Akses QR & Layar Sapa diaktifkan'
           : 'Kartu Akses QR & Layar Sapa dinonaktifkan'
+        : res.message,
+    )
+  }
+
+  const toggleAlbumModule = async () => {
+    if (!eventId || flagBusy || !canManageEvent) return
+    const nextActive = !albumActive
+    setFlagBusy(true)
+    const res = await updateEvent(eventId, {
+      moduleFlags: {
+        ...event.moduleFlags,
+        album: nextActive,
+      },
+    })
+    setFlagBusy(false)
+    toast(
+      res.ok
+        ? nextActive
+          ? 'Album Acara diaktifkan'
+          : 'Album Acara dinonaktifkan'
         : res.message,
     )
   }
@@ -739,7 +783,67 @@ export default function Settings() {
             </p>
           </div>
         </section>
+      </div>
 
+      {/* Album Acara: kartu ringkas saat nonaktif; panel konfigurasi 2 kolom dimuat lazy saat aktif */}
+      <section className="card min-w-0 p-4 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            <span
+              className={`mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl transition-colors duration-150 ${
+                albumActive ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-mute'
+              }`}
+            >
+              <Camera size={21} aria-hidden />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-2xl font-semibold">Album Acara</h2>
+                <span
+                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                    albumActive ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-mute'
+                  }`}
+                >
+                  {albumActive ? 'Aktif' : 'Nonaktif'}
+                </span>
+              </div>
+              <p className="mt-1 text-sm text-mute">
+                Ruang foto bersama agar tamu dapat memotret dan mengunggah momen langsung lewat QR meja.
+              </p>
+            </div>
+          </div>
+
+          {canManageEvent && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={albumActive}
+              aria-label="Aktifkan Album Acara"
+              disabled={flagBusy}
+              onClick={() => void toggleAlbumModule()}
+              className={`relative mt-1 inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-[transform,background-color] duration-150 active:scale-[0.97] disabled:opacity-50 ${
+                albumActive ? 'bg-primary-solid' : 'bg-line'
+              }`}
+            >
+              <span
+                className={`h-6 w-6 rounded-full bg-surface shadow-soft transition-transform duration-150 ${
+                  albumActive ? 'translate-x-6' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          )}
+        </div>
+
+        {albumActive && (
+          <div className="mt-5 border-t border-line pt-5">
+            <Suspense fallback={<AlbumSettingsFallback />}>
+              <AlbumHostSettings event={event} canManageEvent={canManageEvent} />
+            </Suspense>
+          </div>
+        )}
+      </section>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <CategoryManager />
 
         <TierManager />
