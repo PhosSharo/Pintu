@@ -347,6 +347,64 @@
     0 6px 18px -4px rgb(31 29 27 / 0.10);
 }
 
+/* Bilah atas mengambang di kanvas Denah:
+   - Potret / kanvas sempit (< 60rem): kiri (FloorTopBar) dan kanan (Zoom) tetap di baris 1,
+     sedangkan Cari / status kanvas turun ke baris 2 rata kanan agar tidak menimpa panel kiri
+     (FloorTopBar maupun laci Daftar Tamu).
+   - Lanskap / kanvas lebar (>= 60rem): ketiga elemen duduk rapi dalam satu baris. */
+.floor-viewport {
+  container-type: inline-size;
+  container-name: floor;
+}
+
+.floor-top-bar {
+  order: 1;
+}
+
+.floor-top-zoom {
+  order: 2;
+}
+
+.floor-top-center {
+  order: 3;
+  flex: 1 0 100%;
+  min-width: 0;
+  align-items: flex-end;
+}
+
+.floor-top-search {
+  width: 100%;
+  max-width: 24rem;
+}
+
+.floor-top-avoid-drawer {
+  max-width: calc(100% - 20.25rem);
+}
+
+.floor-top-search.floor-top-avoid-drawer {
+  max-width: min(24rem, calc(100% - 20.25rem));
+}
+
+@container floor (min-width: 60rem) {
+  .floor-top-center {
+    order: 2;
+    flex: 1 1 0%;
+    align-items: center;
+  }
+
+  .floor-top-zoom {
+    order: 3;
+  }
+
+  .floor-top-avoid-drawer {
+    max-width: 100%;
+  }
+
+  .floor-top-search.floor-top-avoid-drawer {
+    max-width: 24rem;
+  }
+}
+
 /* Masuk popover & laci Denah: hanya transform + opacity (composite-only, origin-aware). */
 @keyframes floor-pop-up {
   from { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.96); }
@@ -477,6 +535,7 @@
   }
 
   .floor-viewport {
+    container-type: normal !important;
     overflow: visible !important;
     min-height: 640px !important;
     border: 1px solid #C8BFB5 !important;

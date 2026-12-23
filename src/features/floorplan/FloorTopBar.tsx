@@ -107,7 +107,7 @@ export default function FloorTopBar({
       data-floor-overlay
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
-      className="no-print absolute left-3 top-3 z-40 flex max-w-[min(100vw-1.5rem,28rem)] flex-col items-start gap-1.5"
+      className="floor-top-bar no-print pointer-events-auto flex max-w-[min(100%,28rem)] shrink-0 flex-col items-start gap-1.5"
     >
       <div
         className="floor-island flex w-fit items-center gap-1 rounded-2xl p-1"

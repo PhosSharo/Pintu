@@ -3560,109 +3560,278 @@ export default function FloorPlanScreen({
               : 'cursor-default'
         }`}
       >
-        {/* Pencarian & sorotan spasial: ketik nama tamu → kamera terbang ke kursinya. */}
-        {searchOpen && (
-          <div
-            onPointerDown={(e) => e.stopPropagation()}
-            className="no-print absolute left-1/2 top-3 z-40 w-[min(24rem,calc(100%-40rem))] min-w-[16rem] -translate-x-1/2 overflow-hidden rounded-2xl border border-line bg-surface shadow-soft"
-            role="dialog"
-            aria-label="Cari tamu atau meja di denah"
-          >
-            <div className="flex items-center gap-2 px-3 py-2">
-              <Search size={15} className="shrink-0 text-mute" aria-hidden />
-              <input
-                type="search"
-                autoFocus
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    e.stopPropagation()
-                    setSearchQuery('')
-                    setSearchOpen(false)
-                  }
-                  if (e.key === 'Enter') {
-                    const first = searchHits[0]
-                    if (first) {
-                      e.preventDefault()
-                      focusSearchHit(first)
-                    }
-                  }
+        {/* BARIS ATAS KANVAS: kiri (Lantai/Tamu/Alat), tengah (Cari/Status/Kunci), kanan (Zoom).
+            Di potret / kanvas sempit (< 60rem), slot tengah turun ke baris kedua rata kanan
+            agar tidak pernah menimpa panel kiri (FloorTopBar maupun laci Daftar Tamu). */}
+        {((!isEmptyDenah && !isLoadingSnapshot) || searchOpen || movingGuest || canvasFeedback || canvasLocked) && (
+          <div className="no-print pointer-events-none absolute inset-x-3 top-3 z-40 flex flex-wrap items-start justify-between gap-x-2 gap-y-2.5">
+            {/* BATANG KIRI-ATAS: Lantai, Tamu (Pantau), dan Alat kanvas. */}
+            {!isEmptyDenah && !isLoadingSnapshot && (
+              <FloorTopBar
+                pantauMode={pantauMode}
+                canvasLocked={canvasLocked}
+                onToggleCanvasLock={() => setCanvasLocked((v) => !v)}
+                rooms={rooms}
+                activeRoomId={activeRoomId}
+                activeRoomName={activeRoom?.name ?? 'Lantai 1'}
+                onSelectRoom={(rid) => {
+                  setSelectedRoomId(rid)
+                  setSelectedKeys(new Set())
                 }}
-                placeholder="Cari nama tamu, meja, atau kursi…"
-                className="h-8 min-w-0 flex-1 bg-transparent text-sm font-semibold text-ink outline-none [&::-webkit-search-cancel-button]:hidden"
+                onAddRoom={async (name) => {
+                  const id = await addFloorRoom(name || undefined)
+                  setSelectedRoomId(id ?? '')
+                  setSelectedKeys(new Set())
+                }}
+                onRenameRoom={async (rid, name) => {
+                  await renameFloorRoom(rid, name)
+                }}
+                onDeleteRoom={async (rid) => {
+                  const nextId = await deleteFloorRoom(rid)
+                  setSelectedRoomId(nextId ?? '')
+                  setSelectedKeys(new Set())
+                }}
+                guestPanelOpen={guestPanelOpen}
+                onToggleGuestPanel={() => setGuestPanelOpen((v) => !v)}
+                arrivedUnseatedCount={arrivedUnseatedGuestsCount}
+                seatedTrackingEnabled={seatedTrackingEnabled}
+                onToggleSeatedTracking={() => {
+                  if (eventId) void setSeatedTracking({ eventId, tenantId: '' }, !seatedTrackingEnabled)
+                }}
+                onAutoArrange={
+                  !pantauMode && tables.length > 1
+                    ? async () => {
+                        await pushUndoSnapshot()
+                        await autoArrangeTables(activeRoomId)
+                        requestAnimationFrame(() => fitToScreenRef.current(true))
+                        flashCanvasFeedback('Meja dirapikan ke grid')
+                      }
+                    : undefined
+                }
+                onMarkAllSeated={
+                  pantauMode
+                    ? async () => {
+                        if (!seatedTrackingEnabled && eventId) void setSeatedTracking({ eventId, tenantId: '' }, true)
+                        await markAllArrivedGuestsSeated({ chairs: allChairs, guests, tables: allTables }, stats.arrivedByGuest)
+                        flashCanvasFeedback('Semua tamu hadir ditandai sudah duduk')
+                      }
+                    : undefined
+                }
+                onPrint={() => window.print()}
               />
-              {searchQuery && (
-                <span className="shrink-0 rounded-full bg-subtle px-2 py-0.5 text-[11px] font-extrabold tabular-nums text-mute">
-                  {searchHits.length}
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('')
-                  setSearchOpen(false)
-                }}
-                aria-label="Tutup pencarian"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink"
-              >
-                <X size={15} aria-hidden />
-              </button>
-            </div>
-            {searchQuery.trim() && (
-              <ul className="max-h-[min(16rem,50dvh)] overflow-y-auto border-t border-line py-1 [overscroll-behavior:contain]">
-                {searchHits.length === 0 && (
-                  <li className="px-3.5 py-2.5 text-xs font-semibold text-mute">Tidak ada tamu atau meja yang cocok.</li>
+            )}
+
+            {/* SLOT TENGAH: Pencarian spasial, status pindah kursi, dan penanda kanvas terkunci. */}
+            {(searchOpen || movingGuest || canvasFeedback || canvasLocked) && (
+              <div className="floor-top-center pointer-events-none flex flex-col gap-2">
+                {/* Pencarian & sorotan spasial: ketik nama tamu → kamera terbang ke kursinya. */}
+                {searchOpen && (
+                  <div
+                    data-floor-overlay
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onWheel={(e) => e.stopPropagation()}
+                    className={`floor-top-search pointer-events-auto overflow-hidden rounded-2xl border border-line bg-surface shadow-soft ${
+                      guestPanelOpen ? 'floor-top-avoid-drawer' : ''
+                    }`}
+                    role="dialog"
+                    aria-label="Cari tamu atau meja di denah"
+                  >
+                    <div className="flex items-center gap-2 px-3 py-2">
+                      <Search size={15} className="shrink-0 text-mute" aria-hidden />
+                      <input
+                        type="search"
+                        autoFocus
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            e.stopPropagation()
+                            setSearchQuery('')
+                            setSearchOpen(false)
+                          }
+                          if (e.key === 'Enter') {
+                            const first = searchHits[0]
+                            if (first) {
+                              e.preventDefault()
+                              focusSearchHit(first)
+                            }
+                          }
+                        }}
+                        placeholder="Cari nama tamu, meja, atau kursi…"
+                        className="h-8 min-w-0 flex-1 bg-transparent text-sm font-semibold text-ink outline-none [&::-webkit-search-cancel-button]:hidden"
+                      />
+                      {searchQuery && (
+                        <span className="shrink-0 rounded-full bg-subtle px-2 py-0.5 text-[11px] font-extrabold tabular-nums text-mute">
+                          {searchHits.length}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('')
+                          setSearchOpen(false)
+                        }}
+                        aria-label="Tutup pencarian"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink"
+                      >
+                        <X size={15} aria-hidden />
+                      </button>
+                    </div>
+                    {searchQuery.trim() && (
+                      <ul className="max-h-[min(16rem,50dvh)] overflow-y-auto border-t border-line py-1 [overscroll-behavior:contain]">
+                        {searchHits.length === 0 && (
+                          <li className="px-3.5 py-2.5 text-xs font-semibold text-mute">Tidak ada tamu atau meja yang cocok.</li>
+                        )}
+                        {searchHits.map((hit) => (
+                          <li key={hit.key}>
+                            <button
+                              type="button"
+                              onClick={() => focusSearchHit(hit)}
+                              className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs hover:bg-subtle"
+                            >
+                              <span className="min-w-0">
+                                <span className="block truncate text-sm font-bold text-ink">{hit.label}</span>
+                                <span className="block truncate text-[11px] font-semibold text-mute">{hit.sub}</span>
+                              </span>
+                              <ChevronRight size={14} className="shrink-0 text-mute" aria-hidden />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 )}
-                {searchHits.map((hit) => (
-                  <li key={hit.key}>
+
+                {/* Pita Mode Pindah Kursi / Status Aksi Kanvas Tenang */}
+                {(movingGuest || canvasFeedback) && !searchOpen && (
+                  <div
+                    data-floor-overlay
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className={`pointer-events-auto flex max-w-full items-center gap-2 rounded-2xl border border-primary-solid bg-surface px-4 py-2 text-xs font-bold text-ink shadow-soft ${
+                      guestPanelOpen ? 'floor-top-avoid-drawer' : ''
+                    }`}
+                  >
+                    {movingGuest ? (
+                      <>
+                        <span>
+                          {movingGuest.scope === 'single_seat' ? (
+                            <>
+                              Pindah kursi <strong className="text-primary-text">{fullName(movingGuest.guest)} #{movingGuest.seatIndex}/{movingGuest.seatTotal}</strong> — ketuk kursi tujuan
+                            </>
+                          ) : (
+                            <>
+                              Pindah rombongan <strong className="text-primary-text">{fullName(movingGuest.guest)}</strong> — ketuk meja atau kursi tujuan
+                            </>
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setMovingGuest(null)}
+                          className="rounded-lg bg-subtle px-2 py-0.5 text-xs font-extrabold text-ink hover:bg-line"
+                        >
+                          Batal
+                        </button>
+                      </>
+                    ) : (
+                      <span className="text-primary-text">{canvasFeedback}</span>
+                    )}
+                  </div>
+                )}
+
+                {canvasLocked && (
+                  <div
+                    data-floor-overlay
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className="pointer-events-auto flex items-center gap-2 whitespace-nowrap rounded-2xl border border-warn-text/45 bg-warn-bg px-3.5 py-2 text-xs font-bold text-warn-text shadow-soft"
+                  >
+                    <Lock size={14} aria-hidden /> Kanvas terkunci
                     <button
                       type="button"
-                      onClick={() => focusSearchHit(hit)}
-                      className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs hover:bg-subtle"
+                      onClick={() => setCanvasLocked(false)}
+                      className="min-h-[32px] rounded-lg bg-warn-text px-2.5 text-xs font-bold text-white"
                     >
-                      <span className="min-w-0">
-                        <span className="block truncate text-sm font-bold text-ink">{hit.label}</span>
-                        <span className="block truncate text-[11px] font-semibold text-mute">{hit.sub}</span>
-                      </span>
-                      <ChevronRight size={14} className="shrink-0 text-mute" aria-hidden />
+                      Buka kunci
                     </button>
-                  </li>
-                ))}
-              </ul>
+                  </div>
+                )}
+              </div>
             )}
-          </div>
-        )}
 
-        {/* Pita Mode Pindah Kursi / Status Aksi Kanvas Tenang */}
-        {(movingGuest || canvasFeedback) && !searchOpen && (
-          <div
-            onPointerDown={(e) => e.stopPropagation()}
-            className="no-print absolute left-1/2 top-3 z-40 flex max-w-[calc(100%-40rem)] -translate-x-1/2 items-center gap-2 rounded-2xl border border-primary-solid bg-surface px-4 py-2 text-xs font-bold text-ink shadow-soft"
-          >
-            {movingGuest ? (
-              <>
-                <span>
-                  {movingGuest.scope === 'single_seat' ? (
-                    <>
-                      Pindah kursi <strong className="text-primary-text">{fullName(movingGuest.guest)} #{movingGuest.seatIndex}/{movingGuest.seatTotal}</strong> — ketuk kursi tujuan
-                    </>
-                  ) : (
-                    <>
-                      Pindah rombongan <strong className="text-primary-text">{fullName(movingGuest.guest)}</strong> — ketuk meja atau kursi tujuan
-                    </>
-                  )}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setMovingGuest(null)}
-                  className="rounded-lg bg-subtle px-2 py-0.5 text-xs font-extrabold text-ink hover:bg-line"
-                >
-                  Batal
-                </button>
-              </>
-            ) : (
-              <span className="text-primary-text">{canvasFeedback}</span>
+            {/* PULAU KANAN ATAS: Zoom + Paskan Layar + Layar Penuh (ikon saja, solid). */}
+            {!isEmptyDenah && !isLoadingSnapshot && (
+              <div
+                data-zoom-cluster
+                onPointerDown={(e) => e.stopPropagation()}
+                onWheel={(e) => e.stopPropagation()}
+                className="floor-top-zoom pointer-events-auto ml-auto shrink-0"
+              >
+                <div className="floor-island flex items-center gap-0.5 rounded-2xl p-1">
+                  <button
+                    type="button"
+                    onClick={() => stepZoom(-0.15)}
+                    disabled={canvasLocked || zoom <= MIN_ZOOM}
+                    aria-label="Perkecil denah"
+                    title="Perkecil"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl text-ink transition-[transform,background-color] duration-[120ms] ease-out hover:bg-subtle active:scale-[0.97] disabled:opacity-35"
+                  >
+                    <ZoomOut size={16} strokeWidth={1.9} aria-hidden />
+                  </button>
+                  <button
+                    ref={zoomReadoutRef}
+                    type="button"
+                    disabled={canvasLocked}
+                    onClick={() => {
+                      const el = canvasRef.current
+                      if (!el) return
+                      const rect = el.getBoundingClientRect()
+                      zoomAroundPoint(1, rect.left + rect.width / 2, rect.top + rect.height / 2, true)
+                    }}
+                    title="Kembalikan pembesaran ke 100%"
+                    aria-label="Kembalikan ke 100 persen"
+                    className="h-9 min-w-[2.75rem] rounded-xl px-1.5 text-[11px] font-extrabold tabular-nums text-ink transition-[transform,background-color] duration-[120ms] ease-out hover:bg-subtle active:scale-[0.97] disabled:opacity-35"
+                  >
+                    {Math.round(zoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => stepZoom(0.15)}
+                    disabled={canvasLocked || zoom >= MAX_ZOOM}
+                    aria-label="Perbesar denah"
+                    title="Perbesar"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl text-ink transition-[transform,background-color] duration-[120ms] ease-out hover:bg-subtle active:scale-[0.97] disabled:opacity-35"
+                  >
+                    <ZoomIn size={16} strokeWidth={1.9} aria-hidden />
+                  </button>
+                  <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />
+                  <button
+                    type="button"
+                    disabled={canvasLocked}
+                    onClick={() => fitToScreen()}
+                    title="Paskan seluruh ruangan ke layar (0)"
+                    aria-label="Paskan seluruh ruangan ke layar"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl text-ink transition-[transform,background-color,color] duration-[120ms] ease-out hover:bg-subtle hover:text-primary-text active:scale-[0.97] disabled:opacity-35"
+                  >
+                    <Scan size={16} strokeWidth={1.9} aria-hidden />
+                  </button>
+                  <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />
+                  <button
+                    type="button"
+                    onClick={toggleFullScreen}
+                    aria-pressed={isFullScreen}
+                    title={isFullScreen ? 'Keluar layar penuh' : 'Layar penuh'}
+                    aria-label={isFullScreen ? 'Keluar layar penuh' : 'Layar penuh'}
+                    className={`flex h-9 w-9 items-center justify-center rounded-xl transition-[transform,background-color,color] duration-[120ms] ease-out active:scale-[0.97] ${
+                      isFullScreen ? 'bg-primary-bg text-primary-text' : 'text-ink hover:bg-subtle'
+                    }`}
+                  >
+                    {isFullScreen ? (
+                      <Minimize2 size={16} strokeWidth={1.9} aria-hidden />
+                    ) : (
+                      <Maximize2 size={16} strokeWidth={1.9} aria-hidden />
+                    )}
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -3696,62 +3865,6 @@ export default function FloorPlanScreen({
               if (eventId) await setSeatedTracking({ eventId, tenantId: '' }, true)
             }}
           />
-        )}
-
-        {/* BATANG KIRI-ATAS: Lantai, Tamu (Pantau), dan Alat kanvas. */}
-        {!isEmptyDenah && !isLoadingSnapshot && (
-        <FloorTopBar
-          pantauMode={pantauMode}
-          canvasLocked={canvasLocked}
-          onToggleCanvasLock={() => setCanvasLocked((v) => !v)}
-          rooms={rooms}
-          activeRoomId={activeRoomId}
-          activeRoomName={activeRoom?.name ?? 'Lantai 1'}
-          onSelectRoom={(rid) => {
-            setSelectedRoomId(rid)
-            setSelectedKeys(new Set())
-          }}
-          onAddRoom={async (name) => {
-            const id = await addFloorRoom(name || undefined)
-            setSelectedRoomId(id ?? '')
-            setSelectedKeys(new Set())
-          }}
-          onRenameRoom={async (rid, name) => {
-            await renameFloorRoom(rid, name)
-          }}
-          onDeleteRoom={async (rid) => {
-            const nextId = await deleteFloorRoom(rid)
-            setSelectedRoomId(nextId ?? '')
-            setSelectedKeys(new Set())
-          }}
-          guestPanelOpen={guestPanelOpen}
-          onToggleGuestPanel={() => setGuestPanelOpen((v) => !v)}
-          arrivedUnseatedCount={arrivedUnseatedGuestsCount}
-          seatedTrackingEnabled={seatedTrackingEnabled}
-          onToggleSeatedTracking={() => {
-            if (eventId) void setSeatedTracking({ eventId, tenantId: '' }, !seatedTrackingEnabled)
-          }}
-          onAutoArrange={
-            !pantauMode && tables.length > 1
-              ? async () => {
-                  await pushUndoSnapshot()
-                  await autoArrangeTables(activeRoomId)
-                  requestAnimationFrame(() => fitToScreenRef.current(true))
-                  flashCanvasFeedback('Meja dirapikan ke grid')
-                }
-              : undefined
-          }
-          onMarkAllSeated={
-            pantauMode
-              ? async () => {
-                  if (!seatedTrackingEnabled && eventId) void setSeatedTracking({ eventId, tenantId: '' }, true)
-                  await markAllArrivedGuestsSeated({ chairs: allChairs, guests, tables: allTables }, stats.arrivedByGuest)
-                  flashCanvasFeedback('Semua tamu hadir ditandai sudah duduk')
-                }
-              : undefined
-          }
-          onPrint={() => window.print()}
-        />
         )}
 
         {/* Dok melayang bawah hanya untuk Atur Denah — tidak muncul di Pantau Acara. */}
@@ -3819,99 +3932,6 @@ export default function FloorPlanScreen({
             >
               <Info size={15} strokeWidth={1.9} className="text-primary-text" aria-hidden />
               <span>Legenda</span>
-            </button>
-          </div>
-        )}
-
-        {/* PULAU KANAN ATAS: Zoom + Paskan Layar + Layar Penuh (ikon saja, solid). */}
-        {!isEmptyDenah && !isLoadingSnapshot && (
-          <div
-            data-zoom-cluster
-            onPointerDown={(e) => e.stopPropagation()}
-            onWheel={(e) => e.stopPropagation()}
-            className="no-print absolute right-3 top-3 z-20"
-          >
-            <div className="floor-island flex items-center gap-0.5 rounded-2xl p-1">
-              <button
-                type="button"
-                onClick={() => stepZoom(-0.15)}
-                disabled={canvasLocked || zoom <= MIN_ZOOM}
-                aria-label="Perkecil denah"
-                title="Perkecil"
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-ink transition-[transform,background-color] duration-[120ms] ease-out hover:bg-subtle active:scale-[0.97] disabled:opacity-35"
-              >
-                <ZoomOut size={16} strokeWidth={1.9} aria-hidden />
-              </button>
-              <button
-                ref={zoomReadoutRef}
-                type="button"
-                disabled={canvasLocked}
-                onClick={() => {
-                  const el = canvasRef.current
-                  if (!el) return
-                  const rect = el.getBoundingClientRect()
-                  zoomAroundPoint(1, rect.left + rect.width / 2, rect.top + rect.height / 2, true)
-                }}
-                title="Kembalikan pembesaran ke 100%"
-                aria-label="Kembalikan ke 100 persen"
-                className="h-9 min-w-[2.75rem] rounded-xl px-1.5 text-[11px] font-extrabold tabular-nums text-ink transition-[transform,background-color] duration-[120ms] ease-out hover:bg-subtle active:scale-[0.97] disabled:opacity-35"
-              >
-                {Math.round(zoom * 100)}%
-              </button>
-              <button
-                type="button"
-                onClick={() => stepZoom(0.15)}
-                disabled={canvasLocked || zoom >= MAX_ZOOM}
-                aria-label="Perbesar denah"
-                title="Perbesar"
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-ink transition-[transform,background-color] duration-[120ms] ease-out hover:bg-subtle active:scale-[0.97] disabled:opacity-35"
-              >
-                <ZoomIn size={16} strokeWidth={1.9} aria-hidden />
-              </button>
-              <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />
-              <button
-                type="button"
-                disabled={canvasLocked}
-                onClick={() => fitToScreen()}
-                title="Paskan seluruh ruangan ke layar (0)"
-                aria-label="Paskan seluruh ruangan ke layar"
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-ink transition-[transform,background-color,color] duration-[120ms] ease-out hover:bg-subtle hover:text-primary-text active:scale-[0.97] disabled:opacity-35"
-              >
-                <Scan size={16} strokeWidth={1.9} aria-hidden />
-              </button>
-              <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />
-              <button
-                type="button"
-                onClick={toggleFullScreen}
-                aria-pressed={isFullScreen}
-                title={isFullScreen ? 'Keluar layar penuh' : 'Layar penuh'}
-                aria-label={isFullScreen ? 'Keluar layar penuh' : 'Layar penuh'}
-                className={`flex h-9 w-9 items-center justify-center rounded-xl transition-[transform,background-color,color] duration-[120ms] ease-out active:scale-[0.97] ${
-                  isFullScreen ? 'bg-primary-bg text-primary-text' : 'text-ink hover:bg-subtle'
-                }`}
-              >
-                {isFullScreen ? (
-                  <Minimize2 size={16} strokeWidth={1.9} aria-hidden />
-                ) : (
-                  <Maximize2 size={16} strokeWidth={1.9} aria-hidden />
-                )}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {canvasLocked && (
-          <div
-            onPointerDown={(e) => e.stopPropagation()}
-            className="no-print absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-2xl border border-warn-text/45 bg-warn-bg px-3.5 py-2 text-xs font-bold text-warn-text shadow-soft"
-          >
-            <Lock size={14} aria-hidden /> Kanvas terkunci
-            <button
-              type="button"
-              onClick={() => setCanvasLocked(false)}
-              className="min-h-[32px] rounded-lg bg-warn-text px-2.5 text-xs font-bold text-white"
-            >
-              Buka kunci
             </button>
           </div>
         )}
