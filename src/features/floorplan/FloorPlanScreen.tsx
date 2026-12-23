@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Armchair,
+  ArrowLeftRight,
   ChevronRight,
   Clock as ClockIcon,
   Info,
@@ -3342,12 +3343,79 @@ export default function FloorPlanScreen({
         </div>
       </div>
 
-      {/* BILAH MODE DENAH — dua pekerjaan, dua wajah.
-          Usher biasa hanya melihat Pantau Acara; penjelas "Terkunci untuk Usher
-          Utama" muncul sekali agar mereka tahu ke siapa harus bertanya. */}
-      <div className="no-print flex shrink-0 flex-wrap items-center gap-2">
+      {/* BILAH MODE DENAH — potret: satu tombol alih mode yang lega agar tidak berdesakan dengan filter;
+          lanskap: dua tab penuh Atur Denah / Pantau Acara. */}
+      <div className="no-print flex shrink-0 flex-nowrap items-center justify-between gap-2 md:landscape:flex-wrap lg:flex-wrap">
+        {/* Potret: tombol tunggal alih mode */}
+        <div className="flex shrink-0 items-center md:landscape:hidden lg:hidden">
+          {canEditLayout ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (denahMode === 'pantau') {
+                  setUserModeOverride('atur')
+                  setMovingGuest(null)
+                } else {
+                  setUserModeOverride('pantau')
+                  setSelectedKeys((prev) =>
+                    prev.size > 1 || [...prev].some((k) => k.startsWith('block:')) ? new Set() : prev,
+                  )
+                }
+              }}
+              aria-label={
+                denahMode === 'pantau'
+                  ? 'Mode Pantau Acara — ketuk untuk pindah ke Atur Denah'
+                  : 'Mode Atur Denah — ketuk untuk pindah ke Pantau Acara'
+              }
+              title={
+                denahMode === 'pantau'
+                  ? 'Sedang di Pantau Acara — ketuk untuk pindah ke Atur Denah'
+                  : 'Sedang di Atur Denah — ketuk untuk pindah ke Pantau Acara'
+              }
+              className={`inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3.5 text-xs font-bold shadow-soft transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
+                modeTabPending
+                  ? 'border border-line bg-surface text-mute'
+                  : denahMode === 'pantau'
+                    ? 'bg-primary-text text-white'
+                    : 'border border-line bg-surface text-ink hover:bg-subtle'
+              }`}
+            >
+              {denahMode === 'pantau' ? (
+                <>
+                  <Radio size={15} className="shrink-0" aria-hidden />
+                  <span>Pantau</span>
+                </>
+              ) : (
+                <>
+                  <PencilRuler size={15} className="shrink-0" aria-hidden />
+                  <span>Atur Denah</span>
+                  {arrivedUnseatedGuestsCount > 0 && (
+                    <span className="rounded-full bg-warn-bg px-1.5 py-0.5 text-[10px] font-extrabold leading-none tabular-nums text-warn-text">
+                      {arrivedUnseatedGuestsCount}
+                    </span>
+                  )}
+                </>
+              )}
+              <ArrowLeftRight
+                size={13}
+                className={denahMode === 'pantau' ? 'shrink-0 opacity-75' : 'shrink-0 text-mute'}
+                aria-hidden
+              />
+            </button>
+          ) : (
+            <span
+              className="inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-primary-text px-3.5 text-xs font-bold text-white shadow-soft"
+              title="Tata letak dijaga Usher Utama. Anda tetap dapat menempatkan dan memindahkan tamu di Pantau Acara."
+            >
+              <Radio size={15} aria-hidden />
+              <span>Pantau</span>
+            </span>
+          )}
+        </div>
+
+        {/* Lanskap / lebar: bilah dua tab penuh */}
         <div
-          className="flex flex-1 items-stretch gap-1 self-stretch rounded-2xl bg-subtle p-1 sm:self-auto"
+          className="hidden flex-1 items-stretch gap-1 rounded-2xl bg-subtle p-1 md:landscape:flex lg:flex"
           role="tablist"
           aria-label="Mode denah"
         >
@@ -3409,14 +3477,14 @@ export default function FloorPlanScreen({
 
         {/* Pencarian & sorotan hanya hidup di Pantau Acara: alat lantai, bukan alat gambar. */}
         {pantauMode && !isEmptyDenah && !isLoadingSnapshot && (
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="ml-auto flex min-w-0 shrink items-center gap-1.5 overflow-x-auto [overscroll-behavior-x:contain] [scrollbar-width:none] md:landscape:shrink-0 md:landscape:overflow-visible lg:shrink-0 lg:overflow-visible [&::-webkit-scrollbar]:hidden">
             <button
               type="button"
               onClick={() => setSearchOpen((v) => !v)}
               aria-pressed={searchOpen}
               aria-label="Cari tamu atau meja di denah"
               title="Cari tamu atau meja (F)"
-              className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold shadow-soft transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
+              className={`flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-bold shadow-soft transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
                 searchOpen
                   ? 'border-primary-solid bg-primary-bg text-primary-text'
                   : 'border-line bg-surface text-ink hover:bg-subtle'
@@ -3430,7 +3498,7 @@ export default function FloorPlanScreen({
               onClick={() => setFocusFilter((v) => (v === 'arrived' ? 'none' : 'arrived'))}
               aria-pressed={focusFilter === 'arrived'}
               title="Sorot tamu yang sudah hadir tetapi belum duduk"
-              className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold shadow-soft transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
+              className={`flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-bold shadow-soft transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
                 focusFilter === 'arrived'
                   ? 'border-warn-text/50 bg-warn-bg text-warn-text'
                   : 'border-line bg-surface text-ink hover:bg-subtle'
@@ -3449,7 +3517,7 @@ export default function FloorPlanScreen({
               onClick={() => setFocusFilter((v) => (v === 'empty' ? 'none' : 'empty'))}
               aria-pressed={focusFilter === 'empty'}
               title="Sorot semua kursi kosong"
-              className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold shadow-soft transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
+              className={`flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-bold shadow-soft transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
                 focusFilter === 'empty'
                   ? 'border-primary-solid bg-primary-bg text-primary-text'
                   : 'border-line bg-surface text-ink hover:bg-subtle'
@@ -3463,7 +3531,7 @@ export default function FloorPlanScreen({
               onClick={() => setShowPartyRelations((v) => !v)}
               aria-pressed={showPartyRelations}
               title="Tampilkan garis dan nomor urut kursi milik tamu yang sama"
-              className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold shadow-soft transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
+              className={`flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-bold shadow-soft transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
                 showPartyRelations
                   ? 'border-vip-text/60 bg-vip-bg text-vip-text'
                   : 'border-line bg-surface text-ink hover:bg-subtle'

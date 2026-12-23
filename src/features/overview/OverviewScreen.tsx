@@ -29,7 +29,7 @@ import {
 } from '../../data/repository'
 import { useCan } from '../../lib/permissions'
 import { computeSeatedStats, computeStats, formatDate, matchesQuery } from '../../lib/guests'
-import { SelectDropdown } from '../../components/ui'
+import { EventStatsStrip, SelectDropdown, type StatStripItem } from '../../components/ui'
 import TableBoardView from './TableBoardView'
 import GuestDirectoryView, { type DirectoryLayout, type GroupBy } from './GuestDirectoryView'
 import type { BoardMode } from './SeatDots'
@@ -199,6 +199,61 @@ export default function OverviewScreen({
       .filter((entry) => entry.areas.length > 0 || entry.facilities.length > 0)
   }, [rooms, roomFilter, allBlocks])
 
+  const statsPct = stats.totalInvited ? Math.min(1, stats.totalArrived / stats.totalInvited) : 0
+  const metricItems = useMemo<StatStripItem[]>(
+    () => [
+      {
+        id: 'hadir',
+        label: 'Hadir',
+        title: 'Total tamu hadir dari total undangan',
+        value: stats.totalArrived,
+        sub: `/${stats.totalInvited}`,
+        tone: 'primary',
+        progress: statsPct,
+      },
+      {
+        id: 'tidak_hadir',
+        label: 'Tidak Hadir',
+        title: 'Jumlah undangan dan orang tidak hadir',
+        value: stats.tidakHadirGuests,
+        sub: `(${stats.tidakHadirPeople} org)`,
+        tone: 'absent',
+      },
+      {
+        id: 'kapasitas',
+        label: 'Kapasitas',
+        title: 'Kapasitas kursi terisi',
+        value: seatedPeople,
+        sub: `/${totalCapacity}`,
+      },
+      ...(seatedTrackingEnabled
+        ? [
+            {
+              id: 'duduk',
+              label: 'Duduk',
+              title: 'Pelacakan Kursi Aktif — jumlah tamu hadir yang sudah duduk',
+              value: seatedStats.seatedCount,
+              sub: `/${seatedStats.arrivedPeople}`,
+              tone: 'primary' as const,
+              highlightBg: true,
+            },
+          ]
+        : []),
+    ],
+    [
+      stats.totalArrived,
+      stats.totalInvited,
+      stats.tidakHadirGuests,
+      stats.tidakHadirPeople,
+      statsPct,
+      seatedPeople,
+      totalCapacity,
+      seatedTrackingEnabled,
+      seatedStats.seatedCount,
+      seatedStats.arrivedPeople,
+    ],
+  )
+
   return (
     <div className="print-unlock flex h-full min-h-0 flex-col gap-3">
       {/* Tajuk khusus cetak (@media print) */}
@@ -221,71 +276,8 @@ export default function OverviewScreen({
         </p>
       </div>
 
-      {/* Kartu Metrik Ringkasan Cepat — satu baris (potret & lanskap) agar hemat tinggi layar */}
-      <div
-        className={`no-print card grid overflow-hidden divide-x divide-line ${
-          seatedTrackingEnabled ? 'grid-cols-4' : 'grid-cols-3'
-        }`}
-      >
-        <div className="min-w-0 px-2 py-2 md:landscape:px-4 md:landscape:py-2.5 lg:px-4 lg:py-2.5">
-          <p className="truncate text-[10px] font-semibold leading-tight text-mute md:landscape:text-xs lg:text-xs">
-            Hadir
-          </p>
-          <p className="mt-0.5 font-display text-lg font-semibold leading-none tabular-nums text-primary-text md:landscape:mt-1 md:landscape:text-2xl lg:mt-1 lg:text-2xl">
-            {stats.totalArrived}
-            <span className="ml-0.5 text-[10px] font-normal leading-none text-mute md:landscape:ml-1 md:landscape:text-sm lg:ml-1 lg:text-sm">
-              /{stats.totalInvited}
-            </span>
-          </p>
-        </div>
-
-        <div className="min-w-0 px-2 py-2 md:landscape:px-4 md:landscape:py-2.5 lg:px-4 lg:py-2.5">
-          <p
-            className="truncate text-[10px] font-semibold leading-tight text-mute md:landscape:text-xs lg:text-xs"
-            title="Tidak Hadir"
-          >
-            Tidak Hadir
-          </p>
-          <p className="mt-0.5 font-display text-lg font-semibold leading-none tabular-nums text-absent-text md:landscape:mt-1 md:landscape:text-2xl lg:mt-1 lg:text-2xl">
-            {stats.tidakHadirGuests}
-            <span className="ml-0.5 text-[10px] font-normal leading-none text-mute md:landscape:ml-1 md:landscape:text-sm lg:ml-1 lg:text-sm">
-              /{stats.tidakHadirPeople}
-            </span>
-          </p>
-        </div>
-
-        <div className="min-w-0 px-2 py-2 md:landscape:px-4 md:landscape:py-2.5 lg:px-4 lg:py-2.5">
-          <p
-            className="truncate text-[10px] font-semibold leading-tight text-mute md:landscape:text-xs lg:text-xs"
-            title="Kapasitas Kursi"
-          >
-            Kapasitas
-          </p>
-          <p className="mt-0.5 font-display text-lg font-semibold leading-none tabular-nums text-ink md:landscape:mt-1 md:landscape:text-2xl lg:mt-1 lg:text-2xl">
-            {seatedPeople}
-            <span className="ml-0.5 text-[10px] font-normal leading-none text-mute md:landscape:ml-1 md:landscape:text-sm lg:ml-1 lg:text-sm">
-              /{totalCapacity}
-            </span>
-          </p>
-        </div>
-
-        {seatedTrackingEnabled && (
-          <div className="min-w-0 bg-primary-bg/45 px-2 py-2 md:landscape:px-4 md:landscape:py-2.5 lg:px-4 lg:py-2.5">
-            <p
-              className="truncate text-[10px] font-bold leading-tight text-primary-text md:landscape:text-xs lg:text-xs"
-              title="Pelacakan Kursi Aktif — jumlah tamu hadir yang sudah duduk"
-            >
-              Duduk
-            </p>
-            <p className="mt-0.5 font-display text-lg font-semibold leading-none tabular-nums text-primary-text md:landscape:mt-1 md:landscape:text-2xl lg:mt-1 lg:text-2xl">
-              {seatedStats.seatedCount}
-              <span className="ml-0.5 text-[10px] font-semibold leading-none md:landscape:ml-1 md:landscape:text-sm lg:ml-1 lg:text-sm">
-                /{seatedStats.arrivedPeople}
-              </span>
-            </p>
-          </div>
-        )}
-      </div>
+      {/* Kartu Metrik Ringkasan Cepat — seragam dengan bilah atas Pintu */}
+      <EventStatsStrip items={metricItems} />
 
       {/* Bilah kontrol atas — potret: satu baris (scroll horizontal jika perlu) */}
       <div className="no-print card flex flex-col gap-3 p-3.5">

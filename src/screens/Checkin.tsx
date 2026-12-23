@@ -64,10 +64,12 @@ const CameraQrScanner = lazy(() => import('../components/CameraQrScanner'))
 import { CategoryBadge, MetaText, TierBadge, AttendanceBadge, PaxCountBadge } from '../components/badges'
 import {
   EmptyState,
+  EventStatsStrip,
   SearchBar,
   SelectDropdown,
   Stepper,
   TableBadge,
+  type StatStripItem,
 } from '../components/ui'
 import { SeatIcon } from '../icons'
 import type { Tab } from '../components/AppChrome'
@@ -157,6 +159,7 @@ export default function Checkin({
   const [scanBanner, setScanBanner] = useState<ScanBanner | null>(null)
   const [scanActionBusy, setScanActionBusy] = useState(false)
   const [inlineFeedback, setInlineFeedback] = useState<{ text: string; undo?: () => Promise<void> } | null>(null)
+  const [lastBarHidden, setLastBarHidden] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(false)
   /** Setelah staf mengetuk kosong / kartu aktif lagi, jangan paksa pilih satu-satunya hasil cari. */
   const [selectionDismissed, setSelectionDismissed] = useState(false)
@@ -888,6 +891,51 @@ export default function Checkin({
   }, [canCheckIn, handleScan])
 
   const pct = stats.totalInvited ? Math.min(1, stats.totalArrived / stats.totalInvited) : 0
+  const portraitMetricItems = useMemo<StatStripItem[]>(
+    () => [
+      {
+        id: 'hadir',
+        label: 'Hadir',
+        title: 'Total tamu hadir dari total undangan',
+        value: stats.totalArrived,
+        sub: `/${stats.totalInvited}`,
+        tone: 'primary',
+        progress: pct,
+      },
+      {
+        id: 'undangan',
+        label: 'Undangan',
+        title: 'Undangan hadir dari total undangan',
+        value: stats.invitedGuestsArrived,
+        sub: `/${stats.invitedGuests}`,
+      },
+      {
+        id: 'walkin',
+        label: 'Walk-in',
+        title: 'Tamu tanpa undangan yang dicatat hadir',
+        value: stats.walkInPeople,
+        sub: 'org',
+      },
+      {
+        id: 'tidak_hadir',
+        label: 'Tidak Hadir',
+        title: 'Jumlah undangan dan orang tidak hadir',
+        value: stats.tidakHadirGuests,
+        sub: `(${stats.tidakHadirPeople} org)`,
+        tone: 'absent',
+      },
+    ],
+    [
+      stats.totalArrived,
+      stats.totalInvited,
+      stats.invitedGuestsArrived,
+      stats.invitedGuests,
+      stats.walkInPeople,
+      stats.tidakHadirGuests,
+      stats.tidakHadirPeople,
+      pct,
+    ],
+  )
   const activeArea = areaFilter ? areaById.get(areaFilter) : undefined
   const hasAnyData = guests.length > 0 || tables.length > 0
 
@@ -978,7 +1026,7 @@ export default function Checkin({
   if (isPortraitTablet) {
     const inDetail = walkIn !== null || selected !== null
     return (
-      <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
+      <div className="relative flex h-full min-h-0 flex-col gap-3 overflow-hidden">
         {portraitNotice && (
           <PortraitCheckinToast
             key={portraitNotice.id}
@@ -989,6 +1037,8 @@ export default function Checkin({
             onUndo={undoPortraitNotice}
           />
         )}
+
+        {!inDetail && <EventStatsStrip items={portraitMetricItems} />}
 
         {inDetail ? (
           <section
@@ -1084,7 +1134,7 @@ export default function Checkin({
             ) : null}
           </section>
         ) : (
-          <section className="card flex min-h-0 flex-1 flex-col overflow-hidden" aria-label="Cari tamu">
+          <section className="card relative flex min-h-0 flex-1 flex-col overflow-hidden" aria-label="Cari tamu">
             <div className="shrink-0 space-y-2.5 border-b border-line/70 p-3 sm:p-3.5">
               <div className="flex min-w-0 items-center gap-2">
                 <SearchBar
@@ -1266,14 +1316,11 @@ export default function Checkin({
               )}
             </div>
 
-            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 [overscroll-behavior:contain] sm:p-3.5">
-              <CheckinStats
-                pct={pct}
-                stats={stats}
-                compact
-                className="grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-xl border border-line/80 bg-canvas/70 px-3.5 py-2.5 sm:grid-cols-4"
-              />
-
+            <div
+              className={`min-h-0 flex-1 space-y-2 overflow-y-auto p-3 [overscroll-behavior:contain] sm:p-3.5 ${
+                lastBarHidden ? 'pb-14 sm:pb-14' : ''
+              }`}
+            >
               {list.map((g) => {
                 const isAbsent = g.attendanceStatus === 'tidak_hadir'
                 const a = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
@@ -1363,51 +1410,15 @@ export default function Checkin({
               )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-3 border-t border-line bg-subtle px-4 py-2.5">
-              <History size={18} className="shrink-0 text-mute" aria-hidden />
-              <div className="min-w-0 flex-1">
-                {inlineFeedback ? (
-                  <>
-                    <p className="text-[11px] font-bold text-primary-text">Pembaruan terbaru</p>
-                    <p className="truncate text-sm font-semibold text-ink">{inlineFeedback.text}</p>
-                  </>
-                ) : (
-                  <>
-                    <p className="text-[11px] font-semibold text-mute">Check-in terakhir</p>
-                    {lastArrival ? (
-                      <p className="truncate text-sm font-semibold">
-                        {lastGuest ? fullName(lastGuest) : 'Tamu dihapus'}, {lastArrival.peopleArrived} orang,{' '}
-                        {formatTime(lastArrival.arrivedAt)} · {relativeTime(lastArrival.arrivedAt)}
-                      </p>
-                    ) : (
-                      <p className="text-sm text-mute">Belum ada check-in</p>
-                    )}
-                  </>
-                )}
-              </div>
-              {inlineFeedback?.undo ? (
-                <button
-                  type="button"
-                  className="btn-soft !min-h-[42px] shrink-0 !px-3.5 text-sm"
-                  onClick={async () => {
-                    const fn = inlineFeedback.undo
-                    setInlineFeedback(null)
-                    await fn?.()
-                  }}
-                >
-                  <Undo2 size={16} aria-hidden /> Batalkan
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn-soft !min-h-[42px] shrink-0 !px-3.5 text-sm"
-                  onClick={() => void doUndoLast()}
-                  disabled={!lastArrival}
-                >
-                  <Undo2 size={16} aria-hidden /> Undo
-                </button>
-              )}
-            </div>
+            <LastCheckinBar
+              hidden={lastBarHidden}
+              onHiddenChange={setLastBarHidden}
+              inlineFeedback={inlineFeedback}
+              onClearFeedback={() => setInlineFeedback(null)}
+              lastArrival={lastArrival}
+              lastGuest={lastGuest}
+              onUndoLast={doUndoLast}
+            />
           </section>
         )}
       </div>
@@ -1416,19 +1427,14 @@ export default function Checkin({
 
   return (
     <div
-      className="flex h-full min-h-0 flex-col gap-2 overflow-hidden max-md:gap-2 md:landscape:gap-3 md:landscape:overflow-visible"
+      className="flex h-full min-h-0 flex-col gap-3 overflow-hidden md:landscape:gap-3 md:landscape:overflow-visible"
       // Sentuhan pertama di mana pun — termasuk pada kartu sapaannya sendiri —
       // menutup sapaan lebih dulu. Capture-phase membuatnya berjalan sebelum tombol
       // di dalamnya bereaksi, jadi staf tidak perlu mengetuk dua kali.
       onPointerDownCapture={dismissGreeting}
     >
       <div className="shrink-0 md:landscape:hidden">
-        <CheckinStats
-          pct={pct}
-          stats={stats}
-          compact
-          className="card grid shrink-0 grid-cols-2 gap-x-3 gap-y-1 px-3 py-1.5 sm:grid-cols-4 portrait:gap-y-1 portrait:py-1.5"
-        />
+        <EventStatsStrip items={portraitMetricItems} />
       </div>
 
       {scanBanner && !cameraOpen && (
@@ -1739,10 +1745,14 @@ export default function Checkin({
 
             {/* Rincian tamu / walk-in + check-in terbaru */}
             <section
-              className="card flex min-h-0 flex-1 flex-col overflow-hidden max-md:min-h-0 md:landscape:min-h-0 lg:min-h-0"
+              className="card relative flex min-h-0 flex-1 flex-col overflow-hidden max-md:min-h-0 md:landscape:min-h-0 lg:min-h-0"
               aria-label="Panel check-in"
             >
-              <div className="min-h-0 flex-1 overflow-y-auto p-3 [overscroll-behavior:contain] max-md:p-2.5 portrait:p-2.5 md:landscape:p-4">
+              <div
+                className={`min-h-0 flex-1 overflow-y-auto p-3 [overscroll-behavior:contain] max-md:p-2.5 portrait:p-2.5 md:landscape:p-4 ${
+                  lastBarHidden ? 'pb-14 md:landscape:pb-14' : ''
+                }`}
+              >
                 {walkIn !== null && eventId ? (
                   <WalkInForm
                     key={walkIn}
@@ -1853,52 +1863,17 @@ export default function Checkin({
                 )}
               </div>
 
-              {/* Bilah status tenang: pembaruan terbaru + batalkan. */}
-              <div className="flex shrink-0 items-center gap-2 border-t border-line bg-subtle px-3 py-2 max-md:gap-2 max-md:px-2.5 max-md:py-2 md:landscape:gap-3 md:landscape:px-4 md:landscape:py-2.5">
-                <History size={18} className="shrink-0 text-mute" aria-hidden />
-                <div className="min-w-0 flex-1">
-                  {inlineFeedback ? (
-                    <>
-                      <p className="text-[11px] font-bold text-primary-text">Pembaruan terbaru</p>
-                      <p className="truncate text-sm font-semibold text-ink">{inlineFeedback.text}</p>
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-[11px] font-semibold text-mute">Check-in terakhir</p>
-                      {lastArrival ? (
-                        <p className="truncate text-sm font-semibold">
-                          {lastGuest ? fullName(lastGuest) : 'Tamu dihapus'}, {lastArrival.peopleArrived} orang,{' '}
-                          {formatTime(lastArrival.arrivedAt)} · {relativeTime(lastArrival.arrivedAt)}
-                        </p>
-                      ) : (
-                        <p className="text-sm text-mute">Belum ada check-in</p>
-                      )}
-                    </>
-                  )}
-                </div>
-                {inlineFeedback?.undo ? (
-                  <button
-                    type="button"
-                    className="btn-soft !min-h-[40px] shrink-0 !px-3 text-sm"
-                    onClick={async () => {
-                      const fn = inlineFeedback.undo
-                      setInlineFeedback(null)
-                      await fn?.()
-                    }}
-                  >
-                    <Undo2 size={16} aria-hidden /> Batalkan
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn-soft !min-h-[40px] shrink-0 !px-3 text-sm"
-                    onClick={() => void doUndoLast()}
-                    disabled={!lastArrival}
-                  >
-                    <Undo2 size={16} aria-hidden /> Undo
-                  </button>
-                )}
-              </div>
+              {/* Bilah status tenang: pembaruan terbaru + batalkan (dapat diseret ke bawah atau disembunyikan). */}
+              <LastCheckinBar
+                compact
+                hidden={lastBarHidden}
+                onHiddenChange={setLastBarHidden}
+                inlineFeedback={inlineFeedback}
+                onClearFeedback={() => setInlineFeedback(null)}
+                lastArrival={lastArrival}
+                lastGuest={lastGuest}
+                onUndoLast={doUndoLast}
+              />
             </section>
           </div>
         </div>
@@ -2044,6 +2019,314 @@ function ScanBannerStrip({
 /* --------------------------- Potongan daftar --------------------------- */
 
 type CheckinStatsData = ReturnType<typeof computeStats>
+
+function rubberband(overshoot: number, dimension: number, constant = 0.28): number {
+  return (overshoot * dimension * constant) / (dimension + constant * Math.abs(overshoot))
+}
+
+/**
+ * Bilah "Check-in terakhir" dengan gestur seret-ke-bawah 1:1 (tanpa re-render
+ * per frame) + tombol sembunyikan/tampilkan agar daftar tamu tetap lega.
+ */
+function LastCheckinBar({
+  hidden,
+  onHiddenChange,
+  inlineFeedback,
+  onClearFeedback,
+  lastArrival,
+  lastGuest,
+  onUndoLast,
+  compact = false,
+}: {
+  hidden: boolean
+  onHiddenChange: (hidden: boolean) => void
+  inlineFeedback: { text: string; undo?: () => Promise<void> } | null
+  onClearFeedback: () => void
+  lastArrival?: { id: string; peopleArrived: number; arrivedAt: string }
+  lastGuest?: Guest
+  onUndoLast: () => Promise<void>
+  compact?: boolean
+}) {
+  const barRef = useRef<HTMLDivElement>(null)
+  const dismissTimerRef = useRef<number | null>(null)
+  const settleTimerRef = useRef<number | null>(null)
+  const wasHiddenRef = useRef(hidden)
+  const dragRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    barHeight: number
+    dragging: boolean
+    lastY: number
+    samples: { y: number; t: number }[]
+  } | null>(null)
+  const pillSwipeRef = useRef<{ pointerId: number; startY: number } | null>(null)
+
+  const clearTimers = useCallback(() => {
+    if (dismissTimerRef.current !== null) {
+      window.clearTimeout(dismissTimerRef.current)
+      dismissTimerRef.current = null
+    }
+    if (settleTimerRef.current !== null) {
+      window.clearTimeout(settleTimerRef.current)
+      settleTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => clearTimers, [clearTimers])
+
+  // Transisi masuk halus saat dibuka kembali dari keadaan tersembunyi (bukan keyframe agar bisa diinterupsi).
+  useEffect(() => {
+    const wasHidden = wasHiddenRef.current
+    wasHiddenRef.current = hidden
+    if (hidden || !wasHidden) return
+    const el = barRef.current
+    if (!el) return
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    el.style.transition = 'none'
+    el.style.transform = reduce ? 'translate3d(0, 0, 0)' : 'translate3d(0, 100%, 0)'
+    el.style.opacity = '0'
+    void el.offsetHeight
+    el.style.transition = reduce
+      ? 'opacity 160ms var(--ease-out)'
+      : 'transform 220ms var(--ease-drawer), opacity 180ms var(--ease-out)'
+    el.style.transform = 'translate3d(0, 0, 0)'
+    el.style.opacity = '1'
+    settleTimerRef.current = window.setTimeout(() => {
+      settleTimerRef.current = null
+      if (barRef.current && !dragRef.current) {
+        barRef.current.style.transition = ''
+        barRef.current.style.transform = ''
+        barRef.current.style.opacity = ''
+      }
+    }, 240)
+  }, [hidden])
+
+  const animateHide = useCallback(() => {
+    clearTimers()
+    const el = barRef.current
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (!el || reduce) {
+      onHiddenChange(true)
+      return
+    }
+    el.style.willChange = 'transform, opacity'
+    el.style.transition = 'transform 190ms var(--ease-drawer), opacity 150ms var(--ease-out)'
+    el.style.transform = 'translate3d(0, 100%, 0)'
+    el.style.opacity = '0'
+    dismissTimerRef.current = window.setTimeout(() => {
+      dismissTimerRef.current = null
+      onHiddenChange(true)
+    }, 185)
+  }, [clearTimers, onHiddenChange])
+
+  const onBarPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    if ((e.target as HTMLElement).closest('button')) return
+    const el = barRef.current
+    if (!el) return
+    clearTimers()
+    // Baca posisi visual terkini agar bar dapat ditangkap di tengah animasi tanpa melompat.
+    const liveMatrix = typeof DOMMatrixReadOnly !== 'undefined' ? new DOMMatrixReadOnly(getComputedStyle(el).transform) : null
+    const liveY = liveMatrix && Number.isFinite(liveMatrix.m42) ? liveMatrix.m42 : 0
+    if (Math.abs(liveY) > 0.5) {
+      el.style.transition = 'none'
+      el.style.transform = `translate3d(0, ${liveY}px, 0)`
+    }
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY - liveY,
+      barHeight: Math.max(56, el.offsetHeight),
+      dragging: Math.abs(liveY) > 0.5,
+      lastY: liveY,
+      samples: [{ y: liveY, t: performance.now() }],
+    }
+  }
+
+  const onBarPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current
+    const el = barRef.current
+    if (!d || !el || e.pointerId !== d.pointerId) return
+    const dx = e.clientX - d.startX
+    const dy = e.clientY - d.startY
+    if (!d.dragging) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+        dragRef.current = null
+        return
+      }
+      if (Math.abs(dy) < 6) return
+      d.dragging = true
+      try {
+        el.setPointerCapture(e.pointerId)
+      } catch {
+        /* abaikan */
+      }
+      el.style.transition = 'none'
+      el.style.willChange = 'transform, opacity'
+    }
+    const offsetY = dy >= 0 ? dy : -rubberband(-dy, d.barHeight, 0.25)
+    const opacity = dy > 0 ? Math.max(0.35, 1 - (dy / (d.barHeight * 1.45)) * 0.65) : 1
+    d.lastY = dy
+    el.style.transform = `translate3d(0, ${offsetY}px, 0)`
+    el.style.opacity = String(opacity)
+    const now = performance.now()
+    d.samples.push({ y: dy, t: now })
+    while (d.samples.length > 5 && now - d.samples[0].t > 120) d.samples.shift()
+  }
+
+  const finishBarDrag = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const d = dragRef.current
+    const el = barRef.current
+    if (!d || !el || e.pointerId !== d.pointerId) return
+    dragRef.current = null
+    try {
+      if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId)
+    } catch {
+      /* abaikan */
+    }
+    if (!d.dragging) return
+
+    const first = d.samples[0]
+    const last = d.samples[d.samples.length - 1]
+    const dt = Math.max(1, last.t - first.t)
+    const vy = (last.y - first.y) / dt // px/ms
+    const projectedY = d.lastY + vy * 95
+    const shouldDismiss =
+      !cancelled && (d.lastY >= Math.max(30, d.barHeight * 0.36) || vy > 0.32 || projectedY >= d.barHeight * 0.65)
+
+    if (shouldDismiss) {
+      animateHide()
+      return
+    }
+    el.style.transition = 'transform 220ms var(--ease-out), opacity 180ms var(--ease-out)'
+    el.style.transform = 'translate3d(0, 0, 0)'
+    el.style.opacity = '1'
+    settleTimerRef.current = window.setTimeout(() => {
+      settleTimerRef.current = null
+      if (barRef.current && !dragRef.current) {
+        barRef.current.style.willChange = ''
+        barRef.current.style.transition = ''
+        barRef.current.style.transform = ''
+        barRef.current.style.opacity = ''
+      }
+    }, 230)
+  }
+
+  if (hidden) {
+    return (
+      <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-20 flex justify-center px-3">
+        <button
+          type="button"
+          onClick={() => onHiddenChange(false)}
+          onPointerDown={(e) => {
+            pillSwipeRef.current = { pointerId: e.pointerId, startY: e.clientY }
+          }}
+          onPointerMove={(e) => {
+            const p = pillSwipeRef.current
+            if (!p || p.pointerId !== e.pointerId) return
+            if (p.startY - e.clientY >= 20) {
+              pillSwipeRef.current = null
+              onHiddenChange(false)
+            }
+          }}
+          onPointerUp={() => {
+            pillSwipeRef.current = null
+          }}
+          onPointerCancel={() => {
+            pillSwipeRef.current = null
+          }}
+          aria-label="Tampilkan check-in terakhir"
+          title="Tampilkan check-in terakhir (ketuk atau geser ke atas)"
+          className="floor-island pointer-events-auto inline-flex min-h-[38px] select-none items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-bold text-ink transition-[transform,background-color] duration-[120ms] hover:bg-subtle active:scale-[0.97] [touch-action:pan-x]"
+        >
+          <ChevronUp size={15} className="text-primary-text" aria-hidden />
+          <span>Check-in terakhir</span>
+          {(inlineFeedback || lastArrival) && (
+            <span className="h-1.5 w-1.5 rounded-full bg-primary-solid" aria-hidden />
+          )}
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="relative shrink-0 overflow-hidden">
+      <div
+        ref={barRef}
+        onPointerDown={onBarPointerDown}
+        onPointerMove={onBarPointerMove}
+        onPointerUp={(e) => finishBarDrag(e, false)}
+        onPointerCancel={(e) => finishBarDrag(e, true)}
+        className={`select-none border-t border-line bg-subtle [touch-action:pan-x] ${
+          compact ? 'px-3 pb-2 pt-1 md:landscape:px-4 md:landscape:pb-2.5' : 'px-4 pb-2.5 pt-1'
+        }`}
+      >
+        <div
+          className="mx-auto mb-1 flex w-20 cursor-grab items-center justify-center py-0.5 active:cursor-grabbing"
+          title="Seret ke bawah untuk menyembunyikan"
+          aria-hidden
+        >
+          <span className="h-1 w-9 rounded-full bg-[#C4B9AD]" />
+        </div>
+        <div className="flex items-center gap-2.5">
+          <History size={18} className="shrink-0 text-mute" aria-hidden />
+          <div className="min-w-0 flex-1">
+            {inlineFeedback ? (
+              <>
+                <p className="text-[11px] font-bold text-primary-text">Pembaruan terbaru</p>
+                <p className="truncate text-sm font-semibold text-ink">{inlineFeedback.text}</p>
+              </>
+            ) : (
+              <>
+                <p className="text-[11px] font-semibold text-mute">Check-in terakhir</p>
+                {lastArrival ? (
+                  <p className="truncate text-sm font-semibold">
+                    {lastGuest ? fullName(lastGuest) : 'Tamu dihapus'}, {lastArrival.peopleArrived} orang,{' '}
+                    {formatTime(lastArrival.arrivedAt)} · {relativeTime(lastArrival.arrivedAt)}
+                  </p>
+                ) : (
+                  <p className="text-sm text-mute">Belum ada check-in</p>
+                )}
+              </>
+            )}
+          </div>
+          {inlineFeedback?.undo ? (
+            <button
+              type="button"
+              className="btn-soft !min-h-[40px] shrink-0 !px-3 text-sm"
+              onClick={async () => {
+                const fn = inlineFeedback.undo
+                onClearFeedback()
+                await fn?.()
+              }}
+            >
+              <Undo2 size={16} aria-hidden /> Batalkan
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-soft !min-h-[40px] shrink-0 !px-3 text-sm"
+              onClick={() => void onUndoLast()}
+              disabled={!lastArrival}
+            >
+              <Undo2 size={16} aria-hidden /> Undo
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={animateHide}
+            aria-label="Sembunyikan check-in terakhir"
+            title="Sembunyikan (atau seret ke bawah)"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-mute transition-[transform,background-color,color] duration-[120ms] hover:bg-canvas hover:text-ink active:scale-[0.97]"
+          >
+            <ChevronDown size={17} aria-hidden />
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 function CheckinStats({
   stats,

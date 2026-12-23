@@ -16,6 +16,91 @@ import { relativeTime } from '../lib/format'
 import { AttendanceBadge, CategoryBadge, GuestSignals } from './badges'
 import { SeatIcon } from '../icons'
 
+/* ------------------------------- Stats strip ------------------------------- */
+
+export interface StatStripItem {
+  id: string
+  label: string
+  title?: string
+  value: number | string
+  sub?: string
+  tone?: 'primary' | 'absent' | 'default'
+  highlightBg?: boolean
+  /** Progres opsional 0..1 pada tepi bawah sel (0px tinggi tambahan). */
+  progress?: number
+}
+
+/**
+ * Bilah metrik atas seragam untuk layar Pintu (potret) dan Ringkasan.
+ * Menjaga tinggi, garis pemisah, dan tipografi identik saat berpindah tab.
+ */
+export function EventStatsStrip({
+  items,
+  className = '',
+}: {
+  items: StatStripItem[]
+  className?: string
+}) {
+  const colsClass =
+    items.length === 2
+      ? 'grid-cols-2'
+      : items.length === 3
+        ? 'grid-cols-3'
+        : 'grid-cols-4'
+
+  return (
+    <div className={`no-print card grid shrink-0 overflow-hidden divide-x divide-line ${colsClass} ${className}`}>
+      {items.map((item) => {
+        const valueTone =
+          item.tone === 'primary'
+            ? 'text-primary-text'
+            : item.tone === 'absent'
+              ? 'text-absent-text'
+              : 'text-ink'
+        return (
+          <div
+            key={item.id}
+            className={`relative min-w-0 px-2.5 py-2 md:landscape:px-4 md:landscape:py-2.5 lg:px-4 lg:py-2.5 ${
+              item.highlightBg ? 'bg-primary-bg/45' : ''
+            }`}
+          >
+            <p
+              title={item.title ?? item.label}
+              className={`truncate text-[10px] leading-tight md:landscape:text-xs lg:text-xs ${
+                item.highlightBg ? 'font-bold text-primary-text' : 'font-semibold text-mute'
+              }`}
+            >
+              {item.label}
+            </p>
+            <p
+              className={`mt-0.5 truncate font-display text-lg font-semibold leading-none tabular-nums md:landscape:mt-1 md:landscape:text-2xl lg:mt-1 lg:text-2xl ${valueTone}`}
+            >
+              {item.value}
+              {item.sub ? (
+                <span
+                  className={`ml-0.5 text-[10px] leading-none md:landscape:ml-1 md:landscape:text-sm lg:ml-1 lg:text-sm ${
+                    item.highlightBg ? 'font-semibold text-primary-text/85' : 'font-normal text-mute'
+                  }`}
+                >
+                  {item.sub}
+                </span>
+              ) : null}
+            </p>
+            {typeof item.progress === 'number' && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2.5px] bg-subtle/80" aria-hidden>
+                <div
+                  className="h-full origin-left bg-primary-solid transition-transform duration-300"
+                  style={{ transform: `scaleX(${Math.max(0, Math.min(1, item.progress))})` }}
+                />
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 /* ------------------------------- Stepper ------------------------------- */
 
 export function Stepper({

@@ -498,23 +498,22 @@ export default function Tables({
     [filteredLoads, portraitSelectedId],
   )
 
+  const isShowingAllPortrait = portraitShowAll || portraitSelectedId === null
+
   const allCollapsed = useMemo(() => {
     const ids = [
       ...(looseSummary.showCard ? [LOOSE_TARGET_ID] : []),
       ...filteredLoads.map((l) => l.table.id),
     ]
     if (ids.length === 0) return false
-    const candidates = ids.length > 1 && activeId ? ids.filter((id) => id !== activeId) : ids
-    return candidates.every((id) => collapsedIds.has(id))
-  }, [looseSummary.showCard, filteredLoads, collapsedIds, activeId])
+    return ids.every((id) => collapsedIds.has(id))
+  }, [looseSummary.showCard, filteredLoads, collapsedIds])
 
   const toggleAllCollapsed = () => {
     if (allCollapsed) {
       setCollapsedIds(new Set())
     } else {
-      const next = new Set([LOOSE_TARGET_ID, ...loads.map((l) => l.table.id)])
-      if (activeId && loads.length + (looseSummary.showCard ? 1 : 0) > 1) next.delete(activeId)
-      setCollapsedIds(next)
+      setCollapsedIds(new Set([LOOSE_TARGET_ID, ...loads.map((l) => l.table.id)]))
     }
   }
 
@@ -932,14 +931,15 @@ export default function Tables({
 
       {/* Kanan: Pencarian & Daftar Meja */}
       <section
-        className={`min-w-0 flex-col gap-2.5 md:landscape:flex md:landscape:min-h-0 md:landscape:gap-3 lg:flex lg:min-h-0 lg:gap-3 ${
+        className={`relative min-w-0 flex-col gap-2.5 md:landscape:flex md:landscape:min-h-0 md:landscape:gap-3 lg:flex lg:min-h-0 lg:gap-3 ${
           portraitSection === 'meja' ? 'flex min-h-0 flex-1' : 'hidden'
         }`}
         aria-label="Daftar meja"
       >
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+        {/* Tajuk & kontrol lanskap (disembunyikan di potret agar tombol Ringkas Semua tidak mendorong tata letak ke bawah) */}
+        <div className="hidden shrink-0 flex-wrap items-center justify-between gap-2 md:landscape:flex lg:flex">
           <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
-            <h2 className="hidden font-display text-xl font-semibold text-ink md:landscape:block sm:text-2xl lg:block">
+            <h2 className="font-display text-xl font-semibold text-ink sm:text-2xl">
               Daftar Meja{' '}
               {tables.length > 0 && (
                 <span className="text-sm font-normal text-mute tabular-nums sm:text-base">
@@ -972,9 +972,7 @@ export default function Tables({
             {(tables.length > 0 || looseSummary.showCard) && (
               <button
                 type="button"
-                className={`btn-soft !min-h-[42px] !px-3.5 text-sm ${
-                  portraitShowAll ? '' : 'hidden md:landscape:inline-flex lg:inline-flex'
-                }`}
+                className="btn-soft !min-h-[42px] !px-3.5 text-sm"
                 onClick={toggleAllCollapsed}
               >
                 {allCollapsed ? (
@@ -991,7 +989,7 @@ export default function Tables({
 
             <button
               type="button"
-              className="btn-primary hidden !min-h-[42px] !px-4 text-sm md:landscape:inline-flex lg:inline-flex"
+              className="btn-primary !min-h-[42px] !px-4 text-sm"
               onClick={() => setEditing('new')}
             >
               <Plus size={18} aria-hidden /> Tambah Meja
@@ -1103,50 +1101,47 @@ export default function Tables({
           </div>
         </div>
 
-        {/* Potret: Pemilih Daftar Meja horizontal cepat + judul Daftar Kursi */}
+        {/* Potret: Pemilih Daftar Meja lega + baris subjudul tinggi tetap (nol pergeseran tata letak) */}
         {(filteredLoads.length > 0 || looseSummary.showCard) && (
-          <div className="shrink-0 space-y-1.5 md:landscape:hidden lg:hidden">
-            <div className="flex items-center justify-end gap-2 px-0.5">
-              <span className="min-w-0 truncate text-xs font-semibold text-primary-text tabular-nums">
-                {portraitShowAll
-                  ? `Daftar Kursi · Semua (${filteredLoads.length})`
-                  : portraitSelectedTable
-                    ? `Daftar Kursi · ${portraitSelectedTable.table.name}`
-                    : looseSummary.showCard && portraitSelectedId === LOOSE_TARGET_ID
-                      ? 'Daftar Kursi · Kursi Tanpa Meja'
-                      : ''}
-              </span>
-            </div>
+          <div className="shrink-0 space-y-2 md:landscape:hidden lg:hidden">
             <div
               ref={portraitRailRef}
-              className="flex w-full min-w-0 max-w-full snap-x snap-mandatory gap-2 overflow-x-auto scroll-pl-1 px-1 pb-1.5 pt-1 [overscroll-behavior-x:contain] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              className="flex w-full min-w-0 max-w-full snap-x snap-mandatory gap-2.5 overflow-x-auto scroll-pl-1 px-1 py-1.5 [overscroll-behavior-x:contain] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               role="tablist"
               aria-label="Pemilih cepat daftar meja"
             >
-              {filteredLoads.length > 1 && (
+              {(filteredLoads.length > 1 || (filteredLoads.length >= 1 && looseSummary.showCard)) && (
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={portraitShowAll}
-                  aria-label={`Tampilkan daftar kursi semua meja (${filteredLoads.length})`}
+                  aria-selected={isShowingAllPortrait}
+                  aria-label={`Tampilkan semua meja (${filteredLoads.length})`}
                   onClick={() => {
                     setPortraitShowAll(true)
+                    setActiveId(null)
                     portraitRailRef.current?.scrollTo({ left: 0, behavior: 'smooth' })
                   }}
-                  className={`inline-flex min-h-[48px] shrink-0 snap-start items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
-                    portraitShowAll
+                  className={`inline-flex min-h-[48px] shrink-0 snap-start items-center gap-2 rounded-xl border px-4 py-2 text-sm font-bold transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
+                    isShowingAllPortrait
                       ? 'border-primary-solid bg-primary-solid text-white ring-2 ring-primary-solid'
                       : 'border-line bg-surface text-ink hover:bg-subtle'
                   }`}
                 >
-                  <span className="whitespace-nowrap">Semua ({filteredLoads.length})</span>
+                  <span className="whitespace-nowrap">Semua</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-xs font-extrabold tabular-nums ${
+                      isShowingAllPortrait ? 'bg-white/20 text-white' : 'bg-subtle text-mute'
+                    }`}
+                  >
+                    {filteredLoads.length}
+                  </span>
                 </button>
               )}
               {looseSummary.showCard && (
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={!portraitShowAll && portraitSelectedId === LOOSE_TARGET_ID}
+                  aria-selected={!isShowingAllPortrait && portraitSelectedId === LOOSE_TARGET_ID}
                   onClick={() => {
                     setPortraitShowAll(false)
                     setActiveId(LOOSE_TARGET_ID)
@@ -1157,21 +1152,21 @@ export default function Tables({
                       return next
                     })
                   }}
-                  className={`inline-flex min-h-[48px] shrink-0 snap-start items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-xs font-bold transition-colors ${
-                    !portraitShowAll && portraitSelectedId === LOOSE_TARGET_ID
+                  className={`inline-flex min-h-[48px] shrink-0 snap-start items-center gap-2.5 rounded-xl border px-4 py-2 text-left text-sm font-bold transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
+                    !isShowingAllPortrait && portraitSelectedId === LOOSE_TARGET_ID
                       ? 'border-primary-solid bg-primary-bg text-primary-text ring-2 ring-primary-solid'
                       : 'border-dashed border-primary-solid/50 bg-surface text-ink hover:bg-subtle'
                   }`}
                 >
-                  <Armchair size={15} className="shrink-0 text-primary-text" aria-hidden />
-                  <span className="max-w-[9rem] truncate">Kursi Tanpa Meja</span>
-                  <span className="rounded-full bg-canvas px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums text-mute">
+                  <Armchair size={16} className="shrink-0 text-primary-text" aria-hidden />
+                  <span className="max-w-[10rem] truncate">Kursi Tanpa Meja</span>
+                  <span className="rounded-full bg-canvas px-2 py-0.5 text-xs font-bold tabular-nums text-mute">
                     {looseSummary.occupiedSeats}/{looseSummary.totalSeats}
                   </span>
                 </button>
               )}
               {filteredLoads.map((l) => {
-                const selectedPortrait = !portraitShowAll && portraitSelectedId === l.table.id
+                const selectedPortrait = !isShowingAllPortrait && portraitSelectedId === l.table.id
                 return (
                   <button
                     key={l.table.id}
@@ -1188,15 +1183,15 @@ export default function Tables({
                         return next
                       })
                     }}
-                    className={`inline-flex min-h-[48px] shrink-0 snap-start items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-xs font-bold transition-colors ${
+                    className={`inline-flex min-h-[48px] shrink-0 snap-start items-center gap-2.5 rounded-xl border px-4 py-2 text-left text-sm font-bold transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
                       selectedPortrait
                         ? 'border-primary-solid bg-primary-bg text-primary-text ring-2 ring-primary-solid'
                         : 'border-line bg-surface text-ink hover:bg-subtle'
                     }`}
                   >
-                    <span className="max-w-[9.5rem] truncate">{l.table.name}</span>
+                    <span className="max-w-[10.5rem] truncate">{l.table.name}</span>
                     <span
-                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                      className={`rounded-full px-2 py-0.5 text-xs font-bold tabular-nums ${
                         l.remaining < 0
                           ? 'bg-warn-bg text-warn-text'
                           : selectedPortrait
@@ -1209,6 +1204,78 @@ export default function Tables({
                   </button>
                 )
               })}
+            </div>
+
+            {/* Baris konteks tinggi tetap (h-9): Ringkas Semua hidup di sini tanpa pernah menggeser bar pencarian/rail */}
+            <div className="flex h-9 items-center justify-between gap-2 px-1">
+              <span className="min-w-0 truncate text-xs font-semibold text-mute tabular-nums">
+                {isShowingAllPortrait
+                  ? `Menampilkan semua meja (${filteredLoads.length})`
+                  : portraitSelectedTable
+                    ? `${portraitSelectedTable.table.name} · ${portraitSelectedTable.people}/${portraitSelectedTable.table.capacity} kursi`
+                    : 'Kursi Tanpa Meja'}
+              </span>
+              {isShowingAllPortrait ? (
+                <button
+                  type="button"
+                  onClick={toggleAllCollapsed}
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-xs font-bold text-ink transition-[transform,background-color] duration-[120ms] hover:bg-subtle active:scale-[0.97]"
+                >
+                  {allCollapsed ? (
+                    <>
+                      <ChevronsUpDown size={15} aria-hidden /> Buka Semua
+                    </>
+                  ) : (
+                    <>
+                      <ChevronsDownUp size={15} aria-hidden /> Ringkas Semua
+                    </>
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPortraitShowAll(true)
+                    setActiveId(null)
+                  }}
+                  className="inline-flex h-9 shrink-0 items-center rounded-xl px-2.5 text-xs font-bold text-primary-text transition-colors hover:bg-primary-bg/50"
+                >
+                  Lihat semua
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Umpan balik potret melayang agar tidak pernah mendorong daftar ke bawah */}
+        {inlineNotice && (
+          <div className="pointer-events-none absolute inset-x-2 top-2 z-30 flex justify-center md:landscape:hidden lg:hidden">
+            <div
+              role="status"
+              className="floor-island pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-full bg-surface px-3.5 py-1.5 text-xs font-bold text-primary-text"
+            >
+              <span className="truncate">{inlineNotice.text}</span>
+              {inlineNotice.undo && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const fn = inlineNotice.undo
+                    setInlineNotice(null)
+                    await fn?.()
+                  }}
+                  className="shrink-0 underline underline-offset-2"
+                >
+                  Batalkan
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Tutup pemberitahuan"
+                onClick={() => setInlineNotice(null)}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-mute hover:bg-subtle hover:text-ink"
+              >
+                <X size={13} aria-hidden />
+              </button>
             </div>
           </div>
         )}
@@ -1567,7 +1634,7 @@ export default function Tables({
           })()}
 
           {looseSummary.showCard && filteredLoads.length > 0 && (
-            <div className={`items-center gap-2 pt-1 ${portraitShowAll ? 'flex' : 'hidden md:landscape:flex lg:flex'}`}>
+            <div className={`items-center gap-2 pt-1 ${isShowingAllPortrait ? 'flex' : 'hidden md:landscape:flex lg:flex'}`}>
               <span className="text-[11px] font-extrabold text-mute">
                 Daftar Meja ({filteredLoads.length})
               </span>

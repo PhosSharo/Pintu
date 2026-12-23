@@ -49,7 +49,6 @@ import {
   getQrPrintPreset,
   printQrCard,
   QR_PRINT_PRESETS,
-  setQrPrintPreset,
   subscribeQrPrintPreset,
   type QrPrintPreset,
 } from '../lib/qrPrint'
@@ -397,9 +396,9 @@ export default function Guests({
       ] satisfies { value: SeatFilter; label: string }[],
     [seatedTrackingEnabled],
   )
-  const printPresetOptions = useMemo(
-    () => QR_PRINT_PRESETS.map((p) => ({ value: p.id, label: `Cetak: ${p.shortLabel}`, badge: p.label })),
-    [],
+  const printPresetLabel = useMemo(
+    () => QR_PRINT_PRESETS.find((p) => p.id === printPreset)?.label ?? printPreset,
+    [printPreset],
   )
   const activeFilterCount = useMemo(() => {
     let n = 0
@@ -413,7 +412,7 @@ export default function Guests({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="flex min-w-0 shrink-0 flex-nowrap items-center justify-between gap-2">
+      <div className="flex min-w-0 shrink-0 flex-nowrap items-center justify-between gap-2.5">
         <div className="min-w-0">
           <h2 className="truncate font-display text-lg font-semibold leading-tight text-ink sm:text-xl">
             Tamu
@@ -424,68 +423,58 @@ export default function Guests({
           </p>
         </div>
 
-        <div className="flex shrink-0 flex-nowrap items-center gap-1.5 sm:gap-2">
-          {canEditGuests && (
-            <div className="hidden w-[9.25rem] sm:block" title="Ukuran kertas cetak cepat Kartu QR di perangkat ini">
-              <SelectDropdown<QrPrintPreset>
-                compact
-                fitTrigger
-                ariaLabel="Ukuran cetak QR"
-                value={printPreset}
-                options={printPresetOptions}
-                onChange={(next) => {
-                  setPrintPresetState(next)
-                  setQrPrintPreset(next)
-                }}
-              />
-            </div>
-          )}
+        <div className="flex shrink-0 flex-nowrap items-center gap-2">
           {canSeatedTracking && eventId && (
-            <>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={seatedTrackingEnabled}
-                aria-label="Pelacakan status duduk di kursi"
-                onClick={() => void updateEvent(eventId, { seatedTrackingEnabled: !seatedTrackingEnabled })}
-                title="Pelacakan status duduk di kursi"
-                className={`inline-flex min-h-[44px] w-[8.75rem] shrink-0 items-center justify-between gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs font-bold tabular-nums transition-colors sm:w-[9.25rem] sm:px-3 ${
-                  seatedTrackingEnabled
-                    ? 'border-primary-solid bg-primary-bg text-primary-text'
-                    : 'border-line bg-surface text-mute hover:text-ink'
-                }`}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Armchair size={14} className="shrink-0" aria-hidden />
-                  <span>Duduk</span>
-                </span>
-                <span className="inline-block min-w-[6ch] text-right tabular-nums">
-                  {seatedTrackingEnabled ? `${seatedStats.seatedCount}/${seatedStats.arrivedPeople}` : 'Mati'}
-                </span>
-              </button>
-            </>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={seatedTrackingEnabled}
+              aria-label="Pelacakan status duduk di kursi"
+              onClick={() => void updateEvent(eventId, { seatedTrackingEnabled: !seatedTrackingEnabled })}
+              title="Pelacakan status duduk di kursi"
+              className={`inline-flex min-h-[44px] shrink-0 items-center justify-between gap-2 whitespace-nowrap rounded-xl border px-3 text-xs font-bold tabular-nums transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] md:landscape:w-[9.25rem] lg:w-[9.25rem] ${
+                seatedTrackingEnabled
+                  ? 'border-primary-solid bg-primary-bg text-primary-text'
+                  : 'border-line bg-surface text-mute hover:text-ink'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Armchair size={14} className="shrink-0" aria-hidden />
+                <span>Duduk</span>
+              </span>
+              <span className="tabular-nums">
+                {seatedTrackingEnabled ? `${seatedStats.seatedCount}/${seatedStats.arrivedPeople}` : 'Mati'}
+              </span>
+            </button>
           )}
           {canEditGuests && (
             <>
               <button
                 type="button"
-                className="btn-soft !min-h-[44px] shrink-0 whitespace-nowrap !px-2.5 text-xs sm:!px-3.5 sm:text-sm"
+                aria-label="Impor Excel atau CSV"
+                title="Impor daftar tamu dari Excel / CSV"
+                className="btn-soft !min-h-[44px] shrink-0 whitespace-nowrap !px-3.5 text-xs sm:text-sm"
                 onClick={() => {
                   setEditing(null)
                   setImporting(true)
                 }}
               >
-                <FileUp size={16} /> Impor Excel / CSV
+                <FileUp size={16} aria-hidden />
+                <span className="md:landscape:hidden lg:hidden">Impor</span>
+                <span className="hidden md:landscape:inline lg:inline">Impor Excel / CSV</span>
               </button>
               <button
                 type="button"
-                className="btn-primary !min-h-[44px] shrink-0 whitespace-nowrap !px-3 text-xs sm:!px-4 sm:text-sm"
+                aria-label="Tambah tamu baru"
+                className="btn-primary !min-h-[44px] shrink-0 whitespace-nowrap !px-3.5 text-xs sm:text-sm md:landscape:!px-4 lg:!px-4"
                 onClick={() => {
                   setImporting(false)
                   setEditing('new')
                 }}
               >
-                <Plus size={17} /> Tambah tamu
+                <Plus size={17} aria-hidden />
+                <span className="md:landscape:hidden lg:hidden">Tambah</span>
+                <span className="hidden md:landscape:inline lg:inline">Tambah tamu</span>
               </button>
             </>
           )}
@@ -493,9 +482,9 @@ export default function Guests({
       </div>
 
       {/* Bilah Pencarian & Filter */}
-      <div className="card space-y-2 p-3.5">
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {activeArea && (
+      <div className="card space-y-2.5 p-3.5">
+        {activeArea && (
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
               onClick={() => setAreaFilter(null)}
@@ -504,8 +493,8 @@ export default function Guests({
               <MapPin size={14} aria-hidden /> Area: {activeArea.label}
               <X size={14} aria-hidden />
             </button>
-          )}
-        </div>
+          </div>
+        )}
 
         <div className="flex items-center gap-2 lg:hidden">
           <SearchBar
@@ -520,7 +509,7 @@ export default function Guests({
             onClick={() => setFiltersOpen((o) => !o)}
             aria-expanded={filtersOpen}
             aria-label="Filter tamu"
-            className={`btn-soft relative !min-h-[42px] shrink-0 !px-3 text-xs font-bold ${
+            className={`btn-soft relative !min-h-[42px] shrink-0 !px-3.5 text-xs font-bold ${
               activeFilterCount > 0 ? '!border-primary-solid/45 !bg-primary-bg/50 !text-primary-text' : ''
             }`}
           >
@@ -533,7 +522,7 @@ export default function Guests({
           </button>
         </div>
         {filtersOpen && (
-          <div className="grid grid-cols-4 gap-2 lg:hidden">
+          <div className="grid grid-cols-2 gap-2 md:landscape:grid-cols-4 lg:hidden">
             <SelectDropdown
               value={tierFilter}
               onChange={setTierFilter}
@@ -884,8 +873,8 @@ export default function Guests({
                             <button
                               type="button"
                               className="btn-soft h-10 w-10 !min-h-[40px] !min-w-[40px] !px-0"
-                              aria-label="Cetak kartu QR"
-                              title="Cetak kartu QR"
+                              aria-label={`Cetak kartu QR (${printPresetLabel})`}
+                              title={`Cetak kartu QR (${printPresetLabel} · atur ukuran di Panel Admin)`}
                               onClick={() => void quickPrintGuestQr(g, primaryTableName)}
                             >
                               <Printer size={17} aria-hidden />
