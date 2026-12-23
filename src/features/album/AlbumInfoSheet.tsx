@@ -1,12 +1,24 @@
 /**
- * Lembar Info Acara ringkas (mobile) untuk Album Acara (`/a/:slug`).
+ * Lembar & Modal Info Kenangan (Keepsake Colophon) untuk Album Acara (`/a/:slug`).
  *
- * Menampilkan judul acara lengkap, tanggal, status/hitung mundur reveal,
- * sisa kuota tamu, dan aksi `Unduh ZIP` lengkap dengan pagar memori 30 foto
- * untuk peramban ponsel (Safari iOS).
+ * - Mobile (`< 768px`): bottom sheet slide-up dengan kurva iOS (`--ease-drawer`).
+ * - Desktop (`>= 768px`): modal ringkas di tengah layar agar info & arsip tetap satu pintu.
+ * - Menampilkan monogram, judul pasangan, tanggal acara, status/hitung mundur buka galeri,
+ *   sisa kuota tamu, dan tombol `Unduh Arsip Foto (ZIP)` beserta pagar memori 30 foto
+ *   untuk peramban ponsel (Safari iOS).
  */
 import { useEffect } from 'react'
-import { AlertTriangle, Archive, Calendar, Clock, Download, Loader2, Lock, User, X } from 'lucide-react'
+import {
+  AlertTriangle,
+  Archive,
+  Calendar,
+  Clock,
+  Download,
+  Loader2,
+  Lock,
+  User,
+  X,
+} from 'lucide-react'
 
 export const MOBILE_ZIP_PHOTO_LIMIT = 30
 
@@ -90,36 +102,36 @@ export default function AlbumInfoSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center md:hidden"
+      className="fixed inset-0 z-50 flex items-end justify-center md:items-center md:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="album-info-sheet-title"
     >
       <button
         type="button"
-        aria-label="Tutup info acara"
+        aria-label="Tutup info album"
         onClick={onClose}
         className="album-sheet-backdrop absolute inset-0 bg-ink/45"
       />
 
       <div
-        className="album-sheet-panel relative z-10 max-h-[85dvh] w-full overflow-y-auto rounded-t-2xl border-t border-line bg-surface shadow-soft"
-        style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}
+        className="album-sheet-panel album-modal-panel relative z-10 max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-t-[24px] border-t border-line bg-surface shadow-soft md:rounded-[24px] md:border"
+        style={{ paddingBottom: 'max(1.35rem, env(safe-area-inset-bottom))' }}
       >
-        <div className="flex justify-center pt-2.5" aria-hidden>
+        <div className="flex justify-center pt-2.5 md:hidden" aria-hidden>
           <span className="h-1 w-9 rounded-full bg-line" />
         </div>
 
-        {/* Identitas acara lengkap */}
-        <div className="flex items-start justify-between gap-3 px-5 pb-4 pt-3">
+        {/* Kolofon Identitas Acara */}
+        <div className="flex items-start justify-between gap-3 px-5 pb-4 pt-3.5 md:pt-5">
           <div className="flex min-w-0 items-start gap-3">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary-bg font-display text-sm font-semibold text-primary-text">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-primary-solid/25 bg-primary-bg/65 font-display text-base italic font-normal text-primary-text">
               {monogram}
             </span>
             <div className="min-w-0">
               <h2
                 id="album-info-sheet-title"
-                className="font-display text-xl font-medium leading-snug text-ink [overflow-wrap:anywhere]"
+                className="font-display text-[22px] font-normal leading-snug text-ink [overflow-wrap:anywhere]"
               >
                 {eventTitle}
               </h2>
@@ -136,21 +148,22 @@ export default function AlbumInfoSheet({
             type="button"
             onClick={onClose}
             aria-label="Tutup"
-            className="album-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-mute transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink"
+            className="album-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line/90 bg-canvas text-mute transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink"
           >
-            <X size={17} aria-hidden />
+            <X size={16} aria-hidden />
           </button>
         </div>
 
-        <div className="space-y-3 px-5">
-          {/* Status reveal & jumlah foto */}
-          <div className="rounded-xl border border-line bg-canvas p-3.5">
-            <div className="flex items-start gap-2.5">
-              <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-bg text-primary-text">
-                {isRevealed ? <Clock size={15} aria-hidden /> : <Lock size={15} aria-hidden />}
+        <div className="space-y-3.5 px-5">
+          {/* Ringkasan galeri & roll tamu dipisah garis tipis tenang */}
+          <div className="divide-y divide-line/75 rounded-2xl border border-line/80 bg-canvas/70 px-4">
+            {/* Baris 1: Status galeri & jumlah momen */}
+            <div className="flex items-start gap-3 py-3.5">
+              <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-bg/80 text-primary-text">
+                {isRevealed ? <Clock size={14} aria-hidden /> : <Lock size={14} aria-hidden />}
               </span>
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-bold text-ink">
+                <p className="text-xs font-semibold text-ink">
                   {isRevealed
                     ? guestCanViewAll
                       ? 'Galeri bersama sudah terbuka'
@@ -158,44 +171,48 @@ export default function AlbumInfoSheet({
                     : countdownHeadline}
                 </p>
                 <p className="mt-0.5 text-xs tabular-nums text-mute">
-                  {totalPhotos} foto dari {participantCount} tamu
+                  {totalPhotos} momen dari {participantCount} tamu
                   {!isRevealed && revealScheduleLabel ? ` · ${revealScheduleLabel}` : ''}
                 </p>
               </div>
             </div>
+
+            {/* Baris 2: Identitas tamu & meteran kuota */}
+            <div className="py-3.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-ink">
+                  <User size={13} className="shrink-0 text-primary-text" aria-hidden />
+                  <span className="truncate">{participantName}</span>
+                </span>
+                <span className="shrink-0 font-semibold tabular-nums text-mute">
+                  {usedCount}/{maxPhotos} foto
+                </span>
+              </div>
+              <div className="mt-2.5 h-[3px] overflow-hidden rounded-full bg-subtle">
+                <div
+                  className={`album-progress-fill h-full w-full rounded-full ${
+                    isQuotaFull ? 'bg-warn-text' : 'bg-primary-solid'
+                  }`}
+                  style={{ transform: `scaleX(${Math.max(0.02, progressRatio)})` }}
+                />
+              </div>
+              <p className="mt-2 text-[11px] tabular-nums text-mute">
+                {isQuotaFull
+                  ? 'Roll kamu sudah penuh. Hapus foto di Rollmu jika ingin mengganti.'
+                  : `Sisa ${remaining} dari ${maxPhotos} foto untuk dibagikan`}
+              </p>
+            </div>
           </div>
 
-          {/* Identitas tamu & meteran kuota */}
-          <div className="rounded-xl border border-line bg-canvas p-3.5">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-ink">
-                <User size={13} className="shrink-0 text-primary-text" aria-hidden />
-                <span className="truncate">{participantName}</span>
-              </span>
-              <span className="shrink-0 font-semibold tabular-nums text-mute">
-                {usedCount}/{maxPhotos} foto
-              </span>
-            </div>
-            <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-subtle">
-              <div
-                className={`album-progress-fill h-full w-full rounded-full ${
-                  isQuotaFull ? 'bg-warn-text' : 'bg-primary-solid'
-                }`}
-                style={{ transform: `scaleX(${Math.max(0.02, progressRatio)})` }}
-              />
-            </div>
-            <p className="mt-1.5 text-[11px] tabular-nums text-mute">
-              {isQuotaFull
-                ? 'Roll kamu sudah penuh. Hapus foto di Rollmu jika ingin mengganti.'
-                : `Sisa ${remaining} dari ${maxPhotos} foto untuk dibagikan`}
-            </p>
-          </div>
-
-          {/* Unduh ZIP dengan pagar memori 30 foto di ponsel */}
+          {/* Unduh Arsip Foto (ZIP) dengan pagar memori 30 foto di ponsel */}
           {downloadableCount > 0 && (
-            <div className="rounded-xl border border-line bg-canvas p-3.5">
+            <div>
               {zipProgress ? (
-                <div role="status" aria-live="polite" className="space-y-2.5">
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="space-y-2.5 rounded-2xl border border-line/80 bg-canvas/70 p-3.5"
+                >
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex min-w-0 items-center gap-2 text-xs font-semibold tabular-nums text-ink">
                       <Loader2
@@ -214,12 +231,12 @@ export default function AlbumInfoSheet({
                     <button
                       type="button"
                       onClick={onCancelZip}
-                      className="album-press rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-ink"
+                      className="album-press rounded-full border border-line bg-surface px-3 py-1 text-xs font-semibold text-ink"
                     >
                       Batal
                     </button>
                   </div>
-                  <div className="h-1.5 overflow-hidden rounded-full bg-subtle">
+                  <div className="h-[3px] overflow-hidden rounded-full bg-subtle">
                     <div
                       className="album-progress-fill h-full w-full rounded-full bg-primary-solid"
                       style={{
@@ -231,15 +248,15 @@ export default function AlbumInfoSheet({
                   </div>
                 </div>
               ) : mobileZipWarningOpen ? (
-                <div className="space-y-2.5">
-                  <div className="flex items-start gap-2">
+                <div className="space-y-3 rounded-2xl border border-warn-text/25 bg-warn-bg/65 p-4">
+                  <div className="flex items-start gap-2.5">
                     <AlertTriangle
                       size={16}
                       className="mt-0.5 shrink-0 text-warn-text"
                       aria-hidden
                     />
                     <div className="min-w-0 text-xs">
-                      <p className="font-bold text-ink">
+                      <p className="font-semibold text-ink">
                         Album memiliki {downloadableCount} foto
                       </p>
                       <p className="mt-1 leading-relaxed text-mute">
@@ -253,7 +270,7 @@ export default function AlbumInfoSheet({
                     <button
                       type="button"
                       onClick={onConfirmMobileCappedZip}
-                      className="album-press inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary-solid px-3 text-xs font-semibold text-white"
+                      className="album-press inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full bg-primary-solid px-3.5 text-xs font-semibold text-white"
                     >
                       <Download size={14} aria-hidden />
                       Unduh {MOBILE_ZIP_PHOTO_LIMIT} terbaru
@@ -261,7 +278,7 @@ export default function AlbumInfoSheet({
                     <button
                       type="button"
                       onClick={onDismissMobileZipWarning}
-                      className="album-press inline-flex min-h-[40px] items-center justify-center rounded-xl border border-line bg-surface px-3.5 text-xs font-semibold text-ink"
+                      className="album-press inline-flex min-h-[40px] items-center justify-center rounded-full border border-line bg-surface px-4 text-xs font-semibold text-ink"
                     >
                       Batal
                     </button>
@@ -272,12 +289,10 @@ export default function AlbumInfoSheet({
                   type="button"
                   disabled={isZipBusy}
                   onClick={onTriggerMobileZip}
-                  className="album-press flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 text-sm font-semibold text-ink transition-[transform,background-color,opacity] duration-150 hover:bg-subtle disabled:opacity-45"
+                  className="album-press flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full border border-primary-solid/25 bg-primary-bg/70 px-4 text-xs font-semibold text-primary-text transition-[transform,background-color,opacity] duration-150 hover:bg-primary-bg disabled:opacity-45"
                 >
-                  <Archive size={16} className="text-primary-text" aria-hidden />
-                  <span>
-                    Unduh ZIP ({downloadableCount} foto)
-                  </span>
+                  <Archive size={15} aria-hidden />
+                  <span>Unduh Arsip Foto (ZIP · {downloadableCount} foto)</span>
                 </button>
               )}
             </div>

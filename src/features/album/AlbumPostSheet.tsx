@@ -4,7 +4,7 @@
  * - Mobile (`< 768px`): bottom sheet slide-up dengan kurva iOS (`--ease-drawer`).
  * - Desktop (`>= 768px`): modal ringkas di tengah layar dengan dukungan drag-and-drop.
  * - Urutan aksi jelas: Kamera HP (utama, tajam di ruangan redup) -> Pilih dari Galeri
- *   (multi-foto) -> Pratinjau Filter (Kamera Browser), plus pemilih 4 tone warna inline.
+ *   (multi-foto) -> Pratinjau Filter (Kamera Browser), plus pemilih 4 tone film taktil.
  */
 import { useEffect, useState, type DragEvent } from 'react'
 import { Camera, Images, SlidersHorizontal, X } from 'lucide-react'
@@ -23,6 +23,13 @@ export interface AlbumPostSheetProps {
   onOpenBrowserCamera: () => void
   onDropFiles: (files: FileList) => void
   onClose: () => void
+}
+
+const TONE_SWATCH_COLOR: Record<AlbumFilterId, string> = {
+  original: '#DFD5C9',
+  warm: '#D8A366',
+  mono: '#4A4744',
+  night: '#364958',
 }
 
 export default function AlbumPostSheet({
@@ -102,29 +109,29 @@ export default function AlbumPostSheet({
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`album-sheet-panel album-modal-panel relative z-10 w-full max-w-md overflow-hidden rounded-t-2xl border-t border-line bg-surface shadow-soft md:rounded-2xl md:border ${
+        className={`album-sheet-panel album-modal-panel relative z-10 w-full max-w-md overflow-hidden rounded-t-[24px] border-t border-line bg-surface shadow-soft md:rounded-[24px] md:border ${
           dropActive ? 'ring-2 ring-primary-solid' : ''
         }`}
-        style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}
+        style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}
       >
         {/* Pegangan visual mobile */}
         <div className="flex justify-center pt-2.5 md:hidden" aria-hidden>
           <span className="h-1 w-9 rounded-full bg-line" />
         </div>
 
-        {/* Kepala + indikator sisa kuota */}
-        <div className="flex items-start justify-between gap-3 px-5 pb-3 pt-3 md:pt-4">
+        {/* Kepala editorial + indikator sisa kuota */}
+        <div className="flex items-start justify-between gap-3 px-5 pb-3 pt-3.5 md:pt-5">
           <div className="min-w-0 flex-1">
             <h2
               id="album-post-sheet-title"
-              className="text-base font-bold leading-snug text-ink"
+              className="font-display text-xl font-normal leading-snug text-ink"
             >
-              Tambah Foto
+              Bagikan Momen
             </h2>
             <p className="mt-0.5 text-xs font-medium tabular-nums text-mute">
               {isQuotaFull
                 ? `Roll penuh (${usedCount}/${maxPhotos} foto)`
-                : `Sisa ${remaining} dari ${maxPhotos} foto`}
+                : `Sisa ${remaining} dari ${maxPhotos} foto di Rollmu`}
             </p>
           </div>
 
@@ -132,15 +139,15 @@ export default function AlbumPostSheet({
             type="button"
             onClick={onClose}
             aria-label="Tutup"
-            className="album-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-mute transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink"
+            className="album-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line/90 bg-canvas text-mute transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink"
           >
-            <X size={17} aria-hidden />
+            <X size={16} aria-hidden />
           </button>
         </div>
 
-        {/* Batang kuota ramping */}
+        {/* Batang kuota ramping 3px */}
         <div className="px-5">
-          <div className="h-1.5 overflow-hidden rounded-full bg-subtle">
+          <div className="h-[3px] overflow-hidden rounded-full bg-subtle">
             <div
               className={`album-progress-fill h-full w-full rounded-full ${
                 isQuotaFull ? 'bg-warn-text' : 'bg-primary-solid'
@@ -149,7 +156,7 @@ export default function AlbumPostSheet({
             />
           </div>
           {isQuotaFull && (
-            <p className="mt-2 rounded-xl bg-warn-bg px-3 py-2 text-xs font-medium text-warn-text">
+            <p className="mt-2.5 rounded-xl bg-warn-bg px-3.5 py-2 text-xs font-medium text-warn-text">
               Kuota roll kamu sudah penuh. Hapus salah satu foto di Rollmu bila ingin mengganti.
             </p>
           )}
@@ -164,15 +171,15 @@ export default function AlbumPostSheet({
               onClose()
               onPickNativeCamera()
             }}
-            className="album-press flex w-full items-center gap-3.5 rounded-xl bg-primary-solid px-4 py-3.5 text-left text-white transition-[transform,opacity] duration-150 hover:brightness-95 disabled:opacity-40"
+            className="album-press flex w-full items-center gap-3.5 rounded-2xl bg-primary-solid px-4 py-3.5 text-left text-white transition-[transform,opacity] duration-150 hover:brightness-95 disabled:opacity-40"
           >
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/15">
-              <Camera size={20} aria-hidden />
+              <Camera size={19} aria-hidden />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block text-sm font-bold leading-snug">Kamera HP</span>
+              <span className="block text-sm font-semibold leading-snug">Kamera HP</span>
               <span className="block text-xs text-white/85">
-                Hasil paling tajam di ruangan redup
+                Hasil paling tajam di cahaya ruangan maupun malam
               </span>
             </span>
           </button>
@@ -184,21 +191,21 @@ export default function AlbumPostSheet({
               onClose()
               onPickGallery()
             }}
-            className={`album-press flex w-full items-center gap-3.5 rounded-xl border px-4 py-3.5 text-left transition-[transform,background-color,border-color,opacity] duration-150 disabled:opacity-40 ${
+            className={`album-press flex w-full items-center gap-3.5 rounded-2xl border px-4 py-3.5 text-left transition-[transform,background-color,border-color,opacity] duration-150 disabled:opacity-40 ${
               dropActive
                 ? 'border-primary-solid bg-primary-bg/50 text-ink'
-                : 'border-line bg-surface text-ink hover:bg-subtle'
+                : 'border-line bg-canvas/70 text-ink hover:bg-subtle'
             }`}
           >
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary-bg text-primary-text">
-              <Images size={19} aria-hidden />
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary-bg/85 text-primary-text">
+              <Images size={18} aria-hidden />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block text-sm font-bold leading-snug">
+              <span className="block text-sm font-semibold leading-snug">
                 {dropActive ? 'Lepaskan foto di sini' : 'Pilih dari Galeri'}
               </span>
               <span className="block text-xs text-mute">
-                Unggah beberapa foto sekaligus
+                Unggah beberapa foto sekaligus dari perangkatmu
               </span>
             </span>
           </button>
@@ -211,24 +218,24 @@ export default function AlbumPostSheet({
                 onClose()
                 onOpenBrowserCamera()
               }}
-              className="album-press inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-mute transition-[transform,color] duration-150 hover:text-ink disabled:opacity-40"
+              className="album-press inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-medium text-mute transition-[transform,color] duration-150 hover:text-ink disabled:opacity-40"
             >
-              <SlidersHorizontal size={14} aria-hidden />
+              <SlidersHorizontal size={13} aria-hidden />
               Pratinjau Filter (Kamera Browser)
             </button>
           </div>
         </div>
 
-        {/* Pemilih 4 tone warna inline */}
-        <div className="mt-3 border-t border-line px-5 pt-3.5">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-ink">Tone foto</span>
+        {/* Pemilih 4 tone film dengan penanda warna lembut */}
+        <div className="mt-3.5 border-t border-line/80 px-5 pt-4">
+          <div className="mb-2.5 flex items-baseline justify-between gap-2">
+            <span className="text-xs font-semibold text-ink">Tone film</span>
             <span className="truncate text-[11px] text-mute">{activePreset.description}</span>
           </div>
           <div
             className="grid grid-cols-4 gap-1.5"
             role="radiogroup"
-            aria-label="Pilih tone foto"
+            aria-label="Pilih tone film"
           >
             {ALBUM_FILM_PRESETS.map((preset) => {
               const active = preset.id === selectedFilter
@@ -239,13 +246,18 @@ export default function AlbumPostSheet({
                   role="radio"
                   aria-checked={active}
                   onClick={() => onSelectFilter(preset.id)}
-                  className={`album-press min-h-[40px] rounded-xl border px-2 text-xs font-semibold transition-[transform,background-color,border-color,color] duration-150 ${
+                  className={`album-press flex min-h-[40px] items-center justify-center gap-1.5 rounded-full border px-2 text-xs transition-[transform,background-color,border-color,color] duration-150 ${
                     active
-                      ? 'border-primary-solid bg-primary-solid text-white'
-                      : 'border-line bg-canvas text-ink hover:bg-subtle'
+                      ? 'border-primary-solid bg-primary-bg/75 font-semibold text-primary-text'
+                      : 'border-line bg-canvas text-ink/85 hover:bg-subtle'
                   }`}
                 >
-                  {preset.label}
+                  <span
+                    aria-hidden
+                    className="h-2 w-2 shrink-0 rounded-full ring-1 ring-ink/15"
+                    style={{ backgroundColor: TONE_SWATCH_COLOR[preset.id] }}
+                  />
+                  <span className="truncate">{preset.label}</span>
                 </button>
               )
             })}

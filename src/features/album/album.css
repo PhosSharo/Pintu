@@ -1,5 +1,5 @@
 /* ============================================================================
-   Album Acara (/a/:slug) — Social Photo Album (Warm Ivory + Sage Green)
+   Album Acara (/a/:slug) — Quiet-Luxury Wedding Album (Warm Ivory + Deep Sage)
    Aturan ketat: tanpa backdrop-filter: blur(), tanpa transition: all,
    semua animasi composite-only (transform & opacity) dan aman reduced-motion.
    ============================================================================ */
@@ -7,6 +7,8 @@
 .album-theme {
   --album-ease-out: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   --album-ease-drawer: var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
+  --album-dock-bg: #1f2a24;
+  --album-dock-border: rgba(250, 247, 244, 0.13);
 
   background-color: var(--bg-canvas, #faf7f4);
   color: var(--text-primary, #1f1d1b);
@@ -31,12 +33,7 @@
   transform: scale(0.97);
 }
 
-/* Indikator geser untuk toggle Feed / Grid (composite-only, interruptible) */
-.album-view-thumb {
-  transition: transform 180ms var(--album-ease-out);
-}
-
-/* Strip horizontal kontributor ("Stories") dengan gulir sentuh mulus tanpa scrollbar kasar */
+/* Strip horizontal kontributor dengan gulir sentuh mulus tanpa scrollbar kasar */
 .album-stories-strip {
   display: flex;
   align-items: flex-start;
@@ -48,6 +45,57 @@
 }
 .album-stories-strip::-webkit-scrollbar {
   display: none;
+}
+
+/* Titik indikator tab aktif (mulai dari 0.65, bukan 0) */
+@keyframes album-dot-in {
+  from {
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.album-tab-dot {
+  animation: album-dot-in 160ms var(--album-ease-out);
+}
+
+/* Pill melayang bawah bergaya Pintu Deep Forest-Sage (solid, tanpa blur) */
+@keyframes album-dock-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.album-floating-dock {
+  background-color: var(--album-dock-bg);
+  border: 1px solid var(--album-dock-border);
+  box-shadow:
+    0 14px 34px -8px rgba(20, 28, 23, 0.36),
+    0 3px 10px -2px rgba(20, 28, 23, 0.18);
+  animation: album-dock-rise 220ms var(--album-ease-out);
+}
+
+.album-dock-plus {
+  background-color: #faf7f4;
+  color: #1f2a24;
+  transition: transform 140ms var(--album-ease-out), opacity 150ms var(--album-ease-out);
+}
+.album-dock-plus:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+/* Bingkai halus foto masonry & stream agar foto cerah tetap tegas di atas kanvas gading */
+.album-masonry-card {
+  box-shadow: inset 0 0 0 1px rgba(31, 29, 27, 0.055);
 }
 
 /* Tombol rana & kilatan kamera browser (AlbumCameraView) */
@@ -126,7 +174,7 @@
   animation: album-sheet-up 240ms var(--album-ease-drawer);
 }
 
-/* Masuk Modal Post Desktop (origin tengah, mulai dari scale 0.96 bukan 0) */
+/* Masuk Modal Post & Info Desktop (origin tengah, mulai dari scale 0.96 bukan 0) */
 @keyframes album-modal-in {
   from {
     opacity: 0;
@@ -168,11 +216,11 @@
 
 /* Hover halus khusus perangkat berkursor (tidak lengket di sentuh) */
 @media (hover: hover) and (pointer: fine) {
-  .album-grid-tile img {
-    transition: transform 220ms var(--album-ease-out);
+  .album-masonry-card .album-masonry-img {
+    transition: transform 240ms var(--album-ease-out);
   }
-  .album-grid-tile:hover img {
-    transform: scale(1.025);
+  .album-masonry-card:hover .album-masonry-img {
+    transform: scale(1.022);
   }
 }
 
@@ -189,7 +237,9 @@
   .album-enter,
   .album-viewfinder-enter,
   .album-sheet-panel,
-  .album-modal-panel {
+  .album-modal-panel,
+  .album-floating-dock,
+  .album-tab-dot {
     animation-name: album-fade-only;
     animation-duration: 160ms;
   }
@@ -197,13 +247,14 @@
     animation: none;
   }
   .album-press:active:not(:disabled),
+  .album-dock-plus:active:not(:disabled),
   .album-shutter-btn:active:not(:disabled) {
     transform: none;
   }
   .album-shutter-flash.is-flashing {
     opacity: 0.25;
   }
-  .album-grid-tile:hover img {
+  .album-masonry-card:hover .album-masonry-img {
     transform: none;
   }
 }

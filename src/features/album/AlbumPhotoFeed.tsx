@@ -1,14 +1,15 @@
 /**
- * Aliran foto sosial bergaya Instagram / Facebook untuk Album Acara (`/a/:slug`).
+ * Galeri Pinterest Masonry & Aliran Foto Editorial untuk Album Acara (`/a/:slug`).
  *
- * Mendukung dua mode tampilan yang bisa diganti kapan saja:
- * 1. `feed` (default ponsel): kartu posting sosial bersih — avatar kecil + satu nama
- *    tebal + waktu singkat + chip tone halus, foto penuh berasio alami (dijepit 4:5..16:9),
- *    dan footer minimal (`Unduh` satuan + `Hapus` 2-ketukan khusus milik sendiri).
- * 2. `grid` (Instagram 3 kolom rapat di ponsel / 4–5 kolom di desktop): thumbnail murni
- *    tanpa bingkai Polaroid dan tanpa label teks menumpuk; metadata tampil bersih di Lightbox.
+ * Mendukung dua mode tampilan yang bisa diganti kapan saja lewat dot-indicator tabs:
+ * 1. `grid` (default di ponsel & desktop): Pinterest-style staggered masonry — 2 kolom di ponsel,
+ *    3 kolom di tablet, 4 kolom di desktop (`max-w-5xl`), menjaga rasio asli tiap foto, sudut
+ *    `rounded-2xl`, dan nol teks menumpuk di atas foto.
+ * 2. `feed` (aliran foto editorial): foto `rounded-2xl` langsung di atas kanvas gading hangat
+ *    (`max-w-[460px]`), header kontributor ringkas di atas foto, dan aksi `Unduh` / `Hapus`
+ *    yang tenang di bawah foto.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Camera,
   Check,
@@ -23,7 +24,9 @@ import { albumStorage } from '../../data/albumStorage'
 import { initials } from '../../lib/format'
 import {
   buildSinglePhotoDownloadName,
+  clampMasonryAspectRatio,
   clampPhotoAspectRatio,
+  distributeMasonryColumns,
   formatSocialPostTime,
   type AlbumViewMode,
 } from './helpers'
@@ -59,6 +62,12 @@ export interface AlbumPhotoFeedProps {
   onNotify: (text: string, tone?: 'neutral' | 'warn' | 'success') => void
 }
 
+type MasonryEntry =
+  | { kind: 'upload'; item: AlbumUploadQueueItem; aspectRatio: number }
+  | { kind: 'photo'; photo: AlbumPhoto; photoIndex: number; aspectRatio: number }
+
+const SKELETON_MASONRY_RATIOS = [0.76, 1.0, 0.72, 1.22, 0.82, 0.68, 1.08, 0.78] as const
+
 function safeAssetUrl(relativePath: string | null | undefined): string {
   if (!relativePath) return ''
   try {
@@ -66,6 +75,40 @@ function safeAssetUrl(relativePath: string | null | undefined): string {
   } catch {
     return ''
   }
+}
+
+function readMasonryColumnCount(): number {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return 2
+  }
+  if (window.matchMedia('(min-width: 1024px)').matches) return 4
+  if (window.matchMedia('(min-width: 768px)').matches) return 3
+  return 2
+}
+
+function useMasonryColumnCount(): number {
+  const [cols, setCols] = useState<number>(() => readMasonryColumnCount())
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const lgQuery = window.matchMedia('(min-width: 1024px)')
+    const mdQuery = window.matchMedia('(min-width: 768px)')
+
+    const sync = () => {
+      const next = lgQuery.matches ? 4 : mdQuery.matches ? 3 : 2
+      setCols((prev) => (prev === next ? prev : next))
+    }
+
+    sync()
+    lgQuery.addEventListener('change', sync)
+    mdQuery.addEventListener('change', sync)
+    return () => {
+      lgQuery.removeEventListener('change', sync)
+      mdQuery.removeEventListener('change', sync)
+    }
+  }, [])
+
+  return cols
 }
 
 export default function AlbumPhotoFeed({
@@ -100,6 +143,7 @@ export default function AlbumPhotoFeed({
   const [downloadingId, setDownloadingId] = useState<string | null>(null)
   const [downloadedId, setDownloadedId] = useState<string | null>(null)
 
+  const columnCount = useMasonryColumnCount()
   const sentinelRef = useRef<HTMLDivElement>(null)
   const downloadTimerRef = useRef<number | null>(null)
   const onLoadMoreRef = useRef(onLoadMore)
@@ -111,7 +155,7 @@ export default function AlbumPhotoFeed({
     }
   }, [])
 
-  // Sentinel IntersectionObserver untuk paginasi mulus di Feed maupun Grid.
+  // Sentinel IntersectionObserver untuk paginasi mulus di Masonry maupun Feed.
   useEffect(() => {
     const node = sentinelRef.current
     if (!node || !hasMore || loading || loadingMore) return
@@ -128,6 +172,29 @@ export default function AlbumPhotoFeed({
     observer.observe(node)
     return () => observer.disconnect()
   }, [hasMore, loading, loadingMore, photos.length, viewMode])
+
+  const masonryColumns = useMemo(() => {
+    if (viewMode !== 'grid') return []
+    const entries: MasonryEntry[] = []
+    for (const item of queuedItems) {
+      entries.push({ kind: 'upload', item, aspectRatio: 0.8 })
+    }
+    for (let i = 0; i < photos.length; i++) {
+      const photo = photos[i]
+      entries.push({
+        kind: 'photo',
+        photo,
+        photoIndex: i,
+        aspectRatio: clampMasonryAspectRatio(photo.width, photo.height),
+      })
+    }
+    return distributeMasonryColumns(entries, columnCount, (entry) => entry.aspectRatio)
+  }, [columnCount, photos, queuedItems, viewMode])
+
+  const skeletonColumns = useMemo(
+    () => distributeMasonryColumns(SKELETON_MASONRY_RATIOS, columnCount, (ratio) => ratio),
+    [columnCount],
+  )
 
   const handleDownloadPhoto = async (photo: AlbumPhoto, index: number) => {
     const fullUrl = safeAssetUrl(photo.storagePath)
@@ -194,13 +261,13 @@ export default function AlbumPhotoFeed({
 
   if (error && !hasAnyContent) {
     return (
-      <div className="mx-auto max-w-[540px] px-4 py-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-absent-text/25 bg-absent-bg px-4 py-3.5 text-xs text-absent-text">
+      <div className="mx-auto max-w-md px-4 py-10">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-absent-text/20 bg-absent-bg/85 px-4 py-3.5 text-xs text-absent-text">
           <span className="font-medium">{error}</span>
           <button
             type="button"
             onClick={onRetry}
-            className="album-press inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-absent-text/20 bg-surface px-3 font-semibold text-ink"
+            className="album-press inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-absent-text/20 bg-surface px-3.5 font-semibold text-ink"
           >
             <RefreshCw size={13} aria-hidden />
             Muat Ulang
@@ -210,77 +277,80 @@ export default function AlbumPhotoFeed({
     )
   }
 
-  // Kerangka muat awal
+  // Kerangka muat awal — langsung memberi ritme lookbook pernikahan
   if (loading && !hasAnyContent) {
     if (viewMode === 'grid') {
       return (
-        <div
-          className="mx-auto grid max-w-[960px] grid-cols-3 gap-0.5 md:grid-cols-4 md:gap-1.5 md:px-4 lg:grid-cols-5"
-          aria-label="Memuat galeri foto"
-        >
-          {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((idx) => (
-            <div key={idx} className="album-skeleton aspect-square md:rounded-md" />
-          ))}
+        <div className="mx-auto max-w-5xl px-3.5 md:px-6" aria-label="Memuat galeri foto">
+          <div className="flex items-start gap-2.5 md:gap-3.5 lg:gap-4">
+            {skeletonColumns.map((column, colIdx) => (
+              <div
+                key={colIdx}
+                className="flex min-w-0 flex-1 flex-col gap-2.5 md:gap-3.5 lg:gap-4"
+              >
+                {column.map(({ item: ratio, originalIndex }) => (
+                  <div
+                    key={originalIndex}
+                    className="album-skeleton w-full rounded-2xl"
+                    style={{ aspectRatio: String(ratio) }}
+                  />
+                ))}
+              </div>
+            ))}
+          </div>
         </div>
       )
     }
 
     return (
       <div
-        className="mx-auto max-w-[540px] space-y-2.5 md:space-y-5 md:px-4"
+        className="mx-auto max-w-[460px] space-y-7 px-3.5 md:space-y-9 md:px-0"
         aria-label="Memuat linimasa foto"
       >
         {[0, 1].map((idx) => (
-          <div
-            key={idx}
-            className="overflow-hidden border-y border-line bg-surface md:rounded-2xl md:border"
-          >
-            <div className="flex items-center gap-2.5 px-3.5 py-2.5">
+          <div key={idx}>
+            <div className="mb-2.5 flex items-center gap-2.5 px-0.5">
               <div className="album-skeleton h-8 w-8 rounded-full" />
               <div className="space-y-1.5">
                 <div className="album-skeleton h-3 w-28 rounded-full" />
+                <div className="album-skeleton h-2.5 w-20 rounded-full" />
               </div>
             </div>
-            <div className="album-skeleton aspect-[4/5] w-full" />
-            <div className="flex items-center gap-3 px-3.5 py-3">
-              <div className="album-skeleton h-4 w-16 rounded-full" />
-            </div>
+            <div className="album-skeleton aspect-[4/5] w-full rounded-2xl" />
           </div>
         ))}
       </div>
     )
   }
 
-  // Keadaan kosong ramah — mengundang tindakan tanpa CTA duplikat
+  // Keadaan kosong tenang — undangan hangat tanpa bingkai berlebih
   if (!hasAnyContent) {
     return (
-      <div className="mx-auto max-w-[540px] px-4 py-12 text-center">
-        <div className="rounded-2xl border border-line bg-surface px-6 py-10">
-          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-primary-bg text-primary-text">
-            <Camera size={22} aria-hidden />
-          </span>
-          <p className="mt-3.5 text-base font-semibold text-ink">{emptyTitle}</p>
-          <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-mute">{emptyHint}</p>
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-            {canResetFilter && onResetFilter ? (
-              <button
-                type="button"
-                onClick={onResetFilter}
-                className="album-press inline-flex min-h-[42px] items-center justify-center rounded-full border border-line bg-canvas px-4 text-xs font-semibold text-ink hover:bg-subtle"
-              >
-                Tampilkan semua foto
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onOpenPostSheet}
-                className="album-press inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full bg-primary-solid px-5 text-xs font-semibold text-white"
-              >
-                <Camera size={15} aria-hidden />
-                Tambah Foto Pertama
-              </button>
-            )}
-          </div>
+      <div className="album-enter mx-auto max-w-sm px-4 py-14 text-center">
+        <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-primary-solid/20 bg-primary-bg/70 text-primary-text">
+          <Camera size={20} strokeWidth={1.8} aria-hidden />
+        </span>
+        <p className="mt-4 font-display text-xl font-normal leading-snug text-ink">{emptyTitle}</p>
+        <p className="mx-auto mt-1.5 max-w-xs text-xs leading-relaxed text-mute">{emptyHint}</p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          {canResetFilter && onResetFilter ? (
+            <button
+              type="button"
+              onClick={onResetFilter}
+              className="album-press inline-flex min-h-[42px] items-center justify-center rounded-full border border-line bg-surface px-5 text-xs font-semibold text-ink transition-[transform,background-color] duration-150 hover:bg-subtle"
+            >
+              Tampilkan semua foto
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenPostSheet}
+              className="album-press inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full bg-primary-solid px-5 text-xs font-semibold text-white transition-[transform,opacity] duration-150"
+            >
+              <Camera size={14} aria-hidden />
+              Tambah Foto Pertama
+            </button>
+          )}
         </div>
       </div>
     )
@@ -290,13 +360,13 @@ export default function AlbumPhotoFeed({
     <div>
       {/* Peringatan galat inline bila sebagian data sudah tampil */}
       {error && (
-        <div className="mx-auto mb-3 max-w-[540px] px-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-absent-text/25 bg-absent-bg px-3.5 py-2.5 text-xs text-absent-text">
+        <div className="mx-auto mb-3 max-w-5xl px-3.5 md:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-absent-text/20 bg-absent-bg/85 px-4 py-2.5 text-xs text-absent-text">
             <span>{error}</span>
             <button
               type="button"
               onClick={onRetry}
-              className="album-press inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1 font-semibold text-ink"
+              className="album-press inline-flex items-center gap-1 rounded-full bg-surface px-3 py-1 font-semibold text-ink"
             >
               <RefreshCw size={12} aria-hidden />
               Ulangi
@@ -305,9 +375,95 @@ export default function AlbumPhotoFeed({
         </div>
       )}
 
-      {viewMode === 'feed' ? (
-        /* ============================ MODE FEED ============================ */
-        <div className="mx-auto max-w-[540px] space-y-2.5 md:space-y-5 md:px-4">
+      {viewMode === 'grid' ? (
+        /* =================== MODE MASONRY (DEFAULT PINTEREST) =================== */
+        <div className="mx-auto max-w-5xl px-3.5 md:px-6">
+          <div className="flex items-start gap-2.5 md:gap-3.5 lg:gap-4">
+            {masonryColumns.map((column, colIdx) => (
+              <div
+                key={colIdx}
+                className="flex min-w-0 flex-1 flex-col gap-2.5 md:gap-3.5 lg:gap-4"
+              >
+                {column.map(({ item: entry }) => {
+                  if (entry.kind === 'upload') {
+                    return (
+                      <MasonryUploadTile
+                        key={entry.item.localId}
+                        item={entry.item}
+                        onRetry={onRetryUpload}
+                        onDismiss={onDismissUpload}
+                      />
+                    )
+                  }
+
+                  const { photo, photoIndex, aspectRatio } = entry
+                  const thumbUrl =
+                    safeAssetUrl(photo.thumbPath) || safeAssetUrl(photo.storagePath)
+                  const isSelected = selectedIds.has(photo.id)
+
+                  return (
+                    <button
+                      key={photo.id}
+                      type="button"
+                      onClick={() => {
+                        if (selectMode) {
+                          onToggleSelect(photo.id)
+                        } else {
+                          onOpenLightbox(photos, photoIndex)
+                        }
+                      }}
+                      aria-label={
+                        selectMode
+                          ? `${isSelected ? 'Batalkan pilihan' : 'Pilih'} foto oleh ${photo.participantName}`
+                          : `Lihat foto oleh ${photo.participantName}`
+                      }
+                      aria-pressed={selectMode ? isSelected : undefined}
+                      style={{ aspectRatio: String(aspectRatio) }}
+                      className={`album-masonry-card album-press relative block w-full overflow-hidden rounded-2xl bg-subtle focus:outline-none ${
+                        selectMode && isSelected
+                          ? 'ring-2 ring-primary-solid ring-offset-2 ring-offset-canvas'
+                          : ''
+                      }`}
+                    >
+                      {thumbUrl ? (
+                        <img
+                          src={thumbUrl}
+                          alt={`Foto oleh ${photo.participantName}`}
+                          width={photo.width}
+                          height={photo.height}
+                          loading="lazy"
+                          decoding="async"
+                          className="album-masonry-img h-full w-full object-cover"
+                        />
+                      ) : (
+                        <span className="flex h-full w-full items-center justify-center text-xs text-mute">
+                          Foto
+                        </span>
+                      )}
+
+                      {/* Lingkaran centang halus khusus saat multi-pilih desktop aktif */}
+                      {selectMode && (
+                        <span
+                          aria-hidden
+                          className={`pointer-events-none absolute right-2.5 top-2.5 hidden h-6 w-6 items-center justify-center rounded-full border transition-[background-color,border-color] duration-150 md:flex ${
+                            isSelected
+                              ? 'border-primary-solid bg-primary-solid text-white'
+                              : 'border-white/85 bg-ink/35 text-transparent'
+                          }`}
+                        >
+                          <Check size={13} strokeWidth={2.75} />
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        /* =================== MODE FEED (ALIRAN EDITORIAL) =================== */
+        <div className="mx-auto max-w-[460px] space-y-7 px-3.5 md:space-y-9 md:px-0">
           {/* Postingan optimis yang sedang diunggah */}
           {queuedItems.map((item) => (
             <FeedUploadCard
@@ -319,7 +475,7 @@ export default function AlbumPhotoFeed({
             />
           ))}
 
-          {/* Aliran postingan foto */}
+          {/* Aliran postingan foto langsung di atas kanvas gading hangat */}
           {photos.map((photo, index) => {
             const fullUrl = safeAssetUrl(photo.storagePath)
             const thumbUrl = safeAssetUrl(photo.thumbPath)
@@ -338,60 +494,48 @@ export default function AlbumPhotoFeed({
             const avatarLetters = initials(photo.participantName) || 'T'
 
             return (
-              <article
-                key={photo.id}
-                className={`overflow-hidden border-y bg-surface md:rounded-2xl md:border ${
-                  selectMode && isSelected ? 'border-primary-solid' : 'border-line'
-                }`}
-              >
-                {/* Header Post: avatar kecil + satu nama kontributor tebal + waktu + chip tone */}
-                <header className="flex items-center justify-between gap-2.5 px-3.5 py-2.5">
+              <article key={photo.id}>
+                {/* Header kontributor ringkas ala editorial Instagram */}
+                <header className="mb-2.5 flex items-center justify-between gap-2.5 px-0.5">
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span
                       aria-hidden
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-bg text-[11px] font-bold text-primary-text"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-bg/85 text-[11px] font-semibold text-primary-text ring-1 ring-primary-solid/15"
                     >
                       {avatarLetters}
                     </span>
-                    <div className="flex min-w-0 items-baseline gap-1.5">
-                      <span className="truncate text-[13.5px] font-semibold text-ink">
+                    <div className="min-w-0">
+                      <p className="truncate text-[13.5px] font-semibold leading-tight text-ink">
                         {photo.participantName}
-                      </span>
-                      {timeLabel && (
-                        <span className="shrink-0 text-xs tabular-nums text-mute">
-                          · {timeLabel}
-                        </span>
-                      )}
+                      </p>
+                      <p className="mt-0.5 truncate text-[11.5px] leading-tight text-mute tabular-nums">
+                        {timeLabel ? `${timeLabel} · ${preset.label}` : preset.label}
+                      </p>
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span className="rounded-full bg-subtle px-2.5 py-0.5 text-[11px] font-medium text-mute">
-                      {preset.label}
-                    </span>
-                    {selectMode && (
-                      <button
-                        type="button"
-                        onClick={() => onToggleSelect(photo.id)}
-                        aria-label={
-                          isSelected
-                            ? `Batalkan pilihan foto oleh ${photo.participantName}`
-                            : `Pilih foto oleh ${photo.participantName}`
-                        }
-                        aria-pressed={isSelected}
-                        className={`hidden h-6 w-6 items-center justify-center rounded-full border transition-[background-color,border-color] duration-150 md:flex ${
-                          isSelected
-                            ? 'border-primary-solid bg-primary-solid text-white'
-                            : 'border-line bg-canvas text-transparent hover:border-primary-solid/60'
-                        }`}
-                      >
-                        <Check size={13} strokeWidth={2.75} aria-hidden />
-                      </button>
-                    )}
-                  </div>
+                  {selectMode && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleSelect(photo.id)}
+                      aria-label={
+                        isSelected
+                          ? `Batalkan pilihan foto oleh ${photo.participantName}`
+                          : `Pilih foto oleh ${photo.participantName}`
+                      }
+                      aria-pressed={isSelected}
+                      className={`hidden h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-[background-color,border-color] duration-150 md:flex ${
+                        isSelected
+                          ? 'border-primary-solid bg-primary-solid text-white'
+                          : 'border-line bg-surface text-transparent hover:border-primary-solid/60'
+                      }`}
+                    >
+                      <Check size={13} strokeWidth={2.75} aria-hidden />
+                    </button>
+                  )}
                 </header>
 
-                {/* Media foto penuh edge-to-edge dengan rasio dijepit aman (tanpa CLS) */}
+                {/* Foto rounded-2xl lembut langsung di atas kanvas kertas hangat */}
                 <button
                   type="button"
                   onClick={() => {
@@ -406,51 +550,51 @@ export default function AlbumPhotoFeed({
                       ? `${isSelected ? 'Batalkan pilihan' : 'Pilih'} foto oleh ${photo.participantName}`
                       : `Buka foto oleh ${photo.participantName}`
                   }
-                  className="block w-full bg-subtle focus:outline-none"
+                  style={{ aspectRatio: String(aspectRatio) }}
+                  className={`album-masonry-card relative block w-full overflow-hidden rounded-2xl bg-subtle shadow-soft focus:outline-none ${
+                    selectMode && isSelected
+                      ? 'ring-2 ring-primary-solid ring-offset-2 ring-offset-canvas'
+                      : ''
+                  }`}
                 >
-                  <div
-                    className="relative w-full overflow-hidden bg-subtle"
-                    style={{ aspectRatio: String(aspectRatio) }}
-                  >
-                    {mediaUrl ? (
-                      <img
-                        src={mediaUrl}
-                        alt={`Foto oleh ${photo.participantName}`}
-                        width={photo.width}
-                        height={photo.height}
-                        loading="lazy"
-                        decoding="async"
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-xs text-mute">
-                        Foto tidak tersedia
-                      </div>
-                    )}
-                  </div>
+                  {mediaUrl ? (
+                    <img
+                      src={mediaUrl}
+                      alt={`Foto oleh ${photo.participantName}`}
+                      width={photo.width}
+                      height={photo.height}
+                      loading="lazy"
+                      decoding="async"
+                      className="album-masonry-img h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-full w-full items-center justify-center text-xs text-mute">
+                      Foto tidak tersedia
+                    </span>
+                  )}
                 </button>
 
-                {/* Footer minimal: Unduh satuan + Hapus inline 2-ketukan (khusus foto sendiri) */}
-                <footer className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                {/* Aksi tenang di bawah foto */}
+                <footer className="mt-2 flex items-center justify-between gap-2 px-0.5">
                   <button
                     type="button"
                     disabled={isDownloading || !fullUrl}
                     onClick={() => void handleDownloadPhoto(photo, index)}
-                    className="album-press inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-mute transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink disabled:opacity-45"
+                    className="album-press inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-mute transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink disabled:opacity-45"
                   >
                     {isDownloading ? (
                       <>
-                        <Loader2 size={14} className="animate-spin text-primary-text" aria-hidden />
+                        <Loader2 size={13} className="animate-spin text-primary-text" aria-hidden />
                         <span>Mengunduh…</span>
                       </>
                     ) : isDownloaded ? (
                       <>
-                        <Check size={14} className="text-primary-text" aria-hidden />
+                        <Check size={13} className="text-primary-text" aria-hidden />
                         <span className="text-primary-text">Tersimpan</span>
                       </>
                     ) : (
                       <>
-                        <Download size={14} aria-hidden />
+                        <Download size={13} aria-hidden />
                         <span>Unduh</span>
                       </>
                     )}
@@ -463,12 +607,12 @@ export default function AlbumPhotoFeed({
                         aria-label="Konfirmasi hapus foto"
                         className="flex items-center gap-1.5"
                       >
-                        <span className="text-xs font-medium text-mute">Hapus?</span>
+                        <span className="text-xs font-medium text-mute">Hapus foto ini?</span>
                         <button
                           type="button"
                           disabled={isDeleting}
                           onClick={() => setConfirmDeleteId(null)}
-                          className="album-press min-h-[34px] rounded-lg border border-line bg-canvas px-2.5 text-xs font-semibold text-ink disabled:opacity-50"
+                          className="album-press min-h-[32px] rounded-full border border-line bg-surface px-3 text-xs font-semibold text-ink disabled:opacity-50"
                         >
                           Batal
                         </button>
@@ -476,7 +620,7 @@ export default function AlbumPhotoFeed({
                           type="button"
                           disabled={isDeleting}
                           onClick={() => void handleConfirmDelete(photo)}
-                          className="album-press inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-absent-solid px-3 text-xs font-semibold text-white disabled:opacity-50"
+                          className="album-press inline-flex min-h-[32px] items-center gap-1 rounded-full bg-absent-solid px-3 text-xs font-semibold text-white disabled:opacity-50"
                         >
                           {isDeleting && <Loader2 size={12} className="animate-spin" aria-hidden />}
                           Hapus
@@ -487,9 +631,9 @@ export default function AlbumPhotoFeed({
                         type="button"
                         onClick={() => setConfirmDeleteId(photo.id)}
                         aria-label="Hapus foto ini"
-                        className="album-press inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-mute transition-[transform,background-color,color] duration-150 hover:bg-absent-bg hover:text-absent-text"
+                        className="album-press inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-mute transition-[transform,background-color,color] duration-150 hover:bg-absent-bg hover:text-absent-text"
                       >
-                        <Trash2 size={14} aria-hidden />
+                        <Trash2 size={13} aria-hidden />
                         <span>Hapus</span>
                       </button>
                     ))}
@@ -498,91 +642,21 @@ export default function AlbumPhotoFeed({
             )
           })}
         </div>
-      ) : (
-        /* ============================ MODE GRID ============================ */
-        <div className="mx-auto grid max-w-[960px] grid-cols-3 gap-0.5 md:grid-cols-4 md:gap-1.5 md:px-4 lg:grid-cols-5">
-          {queuedItems.map((item) => (
-            <GridUploadTile
-              key={item.localId}
-              item={item}
-              onRetry={onRetryUpload}
-              onDismiss={onDismissUpload}
-            />
-          ))}
-
-          {photos.map((photo, index) => {
-            const thumbUrl = safeAssetUrl(photo.thumbPath) || safeAssetUrl(photo.storagePath)
-            const isSelected = selectedIds.has(photo.id)
-
-            return (
-              <button
-                key={photo.id}
-                type="button"
-                onClick={() => {
-                  if (selectMode) {
-                    onToggleSelect(photo.id)
-                  } else {
-                    onOpenLightbox(photos, index)
-                  }
-                }}
-                aria-label={
-                  selectMode
-                    ? `${isSelected ? 'Batalkan pilihan' : 'Pilih'} foto oleh ${photo.participantName}`
-                    : `Lihat foto oleh ${photo.participantName}`
-                }
-                aria-pressed={selectMode ? isSelected : undefined}
-                className={`album-grid-tile relative aspect-square overflow-hidden bg-subtle focus:outline-none md:rounded-md ${
-                  selectMode && isSelected ? 'ring-2 ring-inset ring-primary-solid' : ''
-                }`}
-              >
-                {thumbUrl ? (
-                  <img
-                    src={thumbUrl}
-                    alt={`Foto oleh ${photo.participantName}`}
-                    width={photo.width}
-                    height={photo.height}
-                    loading="lazy"
-                    decoding="async"
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <span className="flex h-full w-full items-center justify-center text-xs text-mute">
-                    Foto
-                  </span>
-                )}
-
-                {/* Lingkaran centang halus khusus saat multi-pilih desktop aktif */}
-                {selectMode && (
-                  <span
-                    aria-hidden
-                    className={`pointer-events-none absolute right-2 top-2 hidden h-6 w-6 items-center justify-center rounded-full border transition-[background-color,border-color] duration-150 md:flex ${
-                      isSelected
-                        ? 'border-primary-solid bg-primary-solid text-white'
-                        : 'border-white/80 bg-ink/30 text-transparent'
-                    }`}
-                  >
-                    <Check size={13} strokeWidth={2.75} />
-                  </span>
-                )}
-              </button>
-            )
-          })}
-        </div>
       )}
 
       {/* Sentinel IntersectionObserver + tombol fallback Muat lebih banyak */}
       {hasMore && (
-        <div className="mx-auto mt-6 flex max-w-[540px] flex-col items-center gap-3 px-4">
+        <div className="mx-auto mt-7 flex max-w-md flex-col items-center gap-3 px-4">
           <div ref={sentinelRef} className="h-1 w-full" aria-hidden />
           <button
             type="button"
             disabled={loadingMore}
             onClick={onLoadMore}
-            className="album-press inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full border border-line bg-surface px-5 text-xs font-semibold text-ink transition-[transform,background-color,opacity] duration-150 hover:bg-subtle disabled:opacity-50"
+            className="album-press inline-flex min-h-[40px] items-center justify-center gap-2 rounded-full border border-line bg-surface px-5 text-xs font-semibold text-ink transition-[transform,background-color,opacity] duration-150 hover:bg-subtle disabled:opacity-50"
           >
             {loadingMore ? (
               <>
-                <Loader2 size={14} className="animate-spin text-primary-text" aria-hidden />
+                <Loader2 size={13} className="animate-spin text-primary-text" aria-hidden />
                 Memuat foto lainnya…
               </>
             ) : (
@@ -618,44 +692,45 @@ function FeedUploadCard({
         : 'Menunggu…'
 
   return (
-    <article
-      className={`overflow-hidden border-y bg-surface md:rounded-2xl md:border ${
-        isError ? 'border-absent-text/35' : 'border-primary-solid/35'
-      }`}
-    >
-      <header className="flex items-center justify-between gap-2.5 px-3.5 py-2.5">
+    <article>
+      <header className="mb-2.5 flex items-center justify-between gap-2.5 px-0.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <span
             aria-hidden
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-bg text-[11px] font-bold text-primary-text"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-bg/85 text-[11px] font-semibold text-primary-text"
           >
             {initials(authorName) || 'T'}
           </span>
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-[13.5px] font-semibold text-ink">{authorName}</span>
-            <span
-              className={`inline-flex shrink-0 items-center gap-1 text-xs font-medium ${
+          <div className="min-w-0">
+            <p className="truncate text-[13.5px] font-semibold leading-tight text-ink">
+              {authorName}
+            </p>
+            <p
+              className={`mt-0.5 inline-flex items-center gap-1 text-[11.5px] font-medium leading-tight ${
                 isError ? 'text-absent-text' : 'text-primary-text'
               }`}
             >
-              {!isError && <Loader2 size={12} className="animate-spin" aria-hidden />}
-              {statusLabel}
-            </span>
+              {!isError && <Loader2 size={11} className="animate-spin" aria-hidden />}
+              <span>
+                {statusLabel} · {preset.label}
+              </span>
+            </p>
           </div>
         </div>
-        <span className="shrink-0 rounded-full bg-subtle px-2.5 py-0.5 text-[11px] font-medium text-mute">
-          {preset.label}
-        </span>
       </header>
 
-      <div className="relative aspect-[4/5] w-full overflow-hidden bg-subtle">
+      <div
+        className={`album-masonry-card relative aspect-[4/5] w-full overflow-hidden rounded-2xl bg-subtle ${
+          isError ? 'ring-1 ring-absent-text/35' : ''
+        }`}
+      >
         <img
           src={item.previewUrl}
           alt="Pratinjau foto yang sedang diunggah"
-          className={`h-full w-full object-cover ${isError ? 'opacity-50' : 'opacity-85'}`}
+          className={`h-full w-full object-cover ${isError ? 'opacity-45' : 'opacity-85'}`}
         />
         {!isError && (
-          <div className="absolute inset-x-0 bottom-0 h-1 bg-surface/70">
+          <div className="absolute inset-x-0 bottom-0 h-1 bg-surface/75">
             <div
               className="album-progress-fill h-full w-full bg-primary-solid"
               style={{ transform: `scaleX(${Math.max(0.12, item.progress / 100)})` }}
@@ -665,7 +740,7 @@ function FeedUploadCard({
       </div>
 
       {isError && (
-        <footer className="flex flex-wrap items-center justify-between gap-2 bg-absent-bg/50 px-3.5 py-2.5">
+        <footer className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-absent-bg/70 px-3.5 py-2.5">
           <p className="min-w-0 flex-1 text-xs font-medium text-absent-text">
             {item.errorMessage ?? 'Gagal mengunggah foto.'}
           </p>
@@ -674,7 +749,7 @@ function FeedUploadCard({
               <button
                 type="button"
                 onClick={() => onRetry(item.localId)}
-                className="album-press inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-primary-solid px-3 text-xs font-semibold text-white"
+                className="album-press inline-flex min-h-[32px] items-center gap-1 rounded-full bg-primary-solid px-3 text-xs font-semibold text-white"
               >
                 <RotateCcw size={12} aria-hidden />
                 Coba lagi
@@ -684,9 +759,9 @@ function FeedUploadCard({
               type="button"
               onClick={() => onDismiss(item.localId)}
               aria-label="Hapus dari antrean"
-              className="album-press flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-line bg-surface text-ink"
+              className="album-press flex h-[32px] w-[32px] items-center justify-center rounded-full border border-line bg-surface text-ink"
             >
-              <X size={14} aria-hidden />
+              <X size={13} aria-hidden />
             </button>
           </div>
         </footer>
@@ -695,7 +770,7 @@ function FeedUploadCard({
   )
 }
 
-function GridUploadTile({
+function MasonryUploadTile({
   item,
   onRetry,
   onDismiss,
@@ -708,20 +783,20 @@ function GridUploadTile({
   const isQuotaError = item.errorCode === 'QUOTA_FULL'
 
   return (
-    <div className="relative aspect-square overflow-hidden bg-subtle md:rounded-md">
+    <div className="album-masonry-card relative aspect-[4/5] w-full overflow-hidden rounded-2xl bg-subtle">
       <img
         src={item.previewUrl}
         alt="Foto sedang diunggah"
-        className={`h-full w-full object-cover ${isError ? 'opacity-40' : 'opacity-75'}`}
+        className={`h-full w-full object-cover ${isError ? 'opacity-40' : 'opacity-80'}`}
       />
 
       {isError ? (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-surface/90 p-2 text-center">
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-surface/92 p-3 text-center">
           {!isQuotaError && (
             <button
               type="button"
               onClick={() => onRetry(item.localId)}
-              className="album-press inline-flex min-h-[30px] items-center gap-1 rounded-full bg-primary-solid px-2.5 text-[11px] font-semibold text-white"
+              className="album-press inline-flex min-h-[32px] items-center gap-1 rounded-full bg-primary-solid px-3 text-[11px] font-semibold text-white"
             >
               <RotateCcw size={11} aria-hidden />
               Ulangi
@@ -737,10 +812,10 @@ function GridUploadTile({
         </div>
       ) : (
         <>
-          <span className="absolute left-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full bg-surface/95 text-primary-text">
+          <span className="absolute left-2.5 top-2.5 inline-flex h-7 w-7 items-center justify-center rounded-full bg-surface/95 text-primary-text shadow-soft">
             <Loader2 size={13} className="animate-spin" aria-hidden />
           </span>
-          <div className="absolute inset-x-0 bottom-0 h-1 bg-surface/70">
+          <div className="absolute inset-x-0 bottom-0 h-1 bg-surface/75">
             <div
               className="album-progress-fill h-full w-full bg-primary-solid"
               style={{ transform: `scaleX(${Math.max(0.12, item.progress / 100)})` }}

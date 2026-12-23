@@ -147,9 +147,9 @@ export function getOrCreateAlbumDeviceToken(slug: string): string {
 
 export type AlbumViewMode = 'feed' | 'grid'
 
-const VIEW_MODE_STORAGE_KEY = 'pintu_album_view_mode'
+const VIEW_MODE_STORAGE_KEY = 'pintu_album_view_mode_v2'
 
-/** Membaca mode tampilan Feed/Grid tersimpan (default Feed di ponsel, Grid di desktop). */
+/** Membaca mode tampilan Masonry/Feed tersimpan (default Masonry `'grid'` di ponsel & desktop). */
 export function readAlbumViewMode(): AlbumViewMode {
   if (typeof window !== 'undefined') {
     try {
@@ -158,14 +158,11 @@ export function readAlbumViewMode(): AlbumViewMode {
     } catch {
       // Abaikan jika localStorage diblokir
     }
-    if (typeof window.matchMedia === 'function') {
-      return window.matchMedia('(min-width: 768px)').matches ? 'grid' : 'feed'
-    }
   }
-  return 'feed'
+  return 'grid'
 }
 
-/** Menyimpan pilihan mode tampilan Feed/Grid secara persisten. */
+/** Menyimpan pilihan mode tampilan Masonry/Feed secara persisten. */
 export function writeAlbumViewMode(mode: AlbumViewMode): void {
   if (typeof window === 'undefined') return
   try {
@@ -184,6 +181,54 @@ export function clampPhotoAspectRatio(width: number, height: number): number {
   const safeH = Number.isFinite(height) && height > 0 ? height : 5
   const raw = safeW / safeH
   return Math.max(4 / 5, Math.min(16 / 9, raw))
+}
+
+/**
+ * Menjepit rasio aspek foto pada galeri Masonry Pinterest agar potret vertikal
+ * maupun lanskap lebar tetap mengekspresikan proporsi aslinya tanpa dimensi ekstrem.
+ */
+export function clampMasonryAspectRatio(width: number, height: number): number {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return 4 / 5
+  }
+  const raw = width / height
+  return Math.max(0.56, Math.min(1.85, raw))
+}
+
+export interface MasonryColumnItem<T> {
+  item: T
+  originalIndex: number
+}
+
+/**
+ * Membagi item secara deterministik ke kolom terpendek (greedy shortest-column)
+ * agar foto terbaru selalu tampil dari kiri ke kanan di baris atas, tinggi kolom
+ * seimbang, dan paginasi tambahan tidak pernah mengacak posisi foto yang sudah tampil.
+ */
+export function distributeMasonryColumns<T>(
+  items: readonly T[],
+  columnCount: number,
+  getAspectRatio: (item: T) => number,
+): MasonryColumnItem<T>[][] {
+  const safeCols = Math.max(1, Math.floor(Number.isFinite(columnCount) ? columnCount : 1))
+  const columns: MasonryColumnItem<T>[][] = Array.from({ length: safeCols }, () => [])
+  const heights = new Array<number>(safeCols).fill(0)
+
+  for (let originalIndex = 0; originalIndex < items.length; originalIndex++) {
+    const item = items[originalIndex]
+    let targetCol = 0
+    for (let col = 1; col < safeCols; col++) {
+      if (heights[col] < heights[targetCol]) {
+        targetCol = col
+      }
+    }
+    const rawRatio = getAspectRatio(item)
+    const safeRatio = Number.isFinite(rawRatio) && rawRatio > 0 ? Math.max(0.2, rawRatio) : 0.8
+    columns[targetCol].push({ item, originalIndex })
+    heights[targetCol] += 1 / safeRatio + 0.08
+  }
+
+  return columns
 }
 
 /** Mengambil nama panggilan singkat (kata pertama bermakna) untuk bubble cerita. */

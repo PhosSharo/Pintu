@@ -5,7 +5,9 @@ import { mapAlbumError } from './albumApi'
 import {
   buildInvitationAlbumUrl,
   buildSinglePhotoDownloadName,
+  clampMasonryAspectRatio,
   clampPhotoAspectRatio,
+  distributeMasonryColumns,
   extractEventMonogram,
   formatRevealCountdown,
   formatRevealCountdownCompact,
@@ -14,6 +16,7 @@ import {
   getOrCreateAlbumDeviceToken,
   isAlbumRevealed,
   normalizeAlbumSlug,
+  readAlbumViewMode,
   remainingQuota,
 } from './helpers'
 import {
@@ -710,5 +713,47 @@ describe('extractEventMonogram (monogram sampul dua huruf)', () => {
     expect(extractEventMonogram('')).toBe('AA')
     expect(extractEventMonogram('   --- & ---   ')).toBe('AA')
     expect(extractEventMonogram('!!')).toBe('AA')
+  })
+})
+
+describe('masonry Pinterest & default mode tampilan', () => {
+  it('menjepit rasio aspek masonry antara 0.56 dan 1.85 dengan fallback 4:5', () => {
+    expect(clampMasonryAspectRatio(1000, 3000)).toBeCloseTo(0.56, 5)
+    expect(clampMasonryAspectRatio(4000, 1000)).toBeCloseTo(1.85, 5)
+    expect(clampMasonryAspectRatio(900, 1200)).toBeCloseTo(0.75, 5)
+    expect(clampMasonryAspectRatio(1600, 1200)).toBeCloseTo(4 / 3, 5)
+    expect(clampMasonryAspectRatio(0, 1000)).toBeCloseTo(0.8, 5)
+    expect(clampMasonryAspectRatio(Number.NaN, 500)).toBeCloseTo(0.8, 5)
+  })
+
+  it('membagi item masonry ke kolom terpendek secara deterministik dan stabil saat paginasi', () => {
+    const page1 = [
+      { id: 'p1', ratio: 0.6 }, // tinggi (1/0.6 = 1.67) -> col 0
+      { id: 'p2', ratio: 1.5 }, // lebar (1/1.5 = 0.67) -> col 1
+      { id: 'p3', ratio: 1.0 }, // persegi -> col 1 (lebih pendek dari col 0)
+      { id: 'p4', ratio: 0.8 }, // -> col 0
+    ]
+
+    const colsPage1 = distributeMasonryColumns(page1, 2, (x) => x.ratio)
+    expect(colsPage1).toHaveLength(2)
+    // Baris paling atas selalu kiri-ke-kanan kronologis
+    expect(colsPage1[0][0]).toEqual({ item: page1[0], originalIndex: 0 })
+    expect(colsPage1[1][0]).toEqual({ item: page1[1], originalIndex: 1 })
+    // Item ke-3 masuk kolom 1 yang jauh lebih pendek
+    expect(colsPage1[1][1]).toEqual({ item: page1[2], originalIndex: 2 })
+    expect(colsPage1[0][1]).toEqual({ item: page1[3], originalIndex: 3 })
+
+    // Saat halaman 2 ditambahkan di belakang, seluruh item halaman 1 tetap di kolom semula
+    const page2 = [...page1, { id: 'p5', ratio: 1.2 }, { id: 'p6', ratio: 0.75 }]
+    const colsPage2 = distributeMasonryColumns(page2, 2, (x) => x.ratio)
+    expect(colsPage2[0].slice(0, 2)).toEqual(colsPage1[0])
+    expect(colsPage2[1].slice(0, 2)).toEqual(colsPage1[1])
+    expect(colsPage2.flat().map((e) => e.originalIndex).sort((a, b) => a - b)).toEqual([
+      0, 1, 2, 3, 4, 5,
+    ])
+  })
+
+  it('menjadikan galeri Masonry (grid) sebagai mode bawaan saat belum ada preferensi tersimpan', () => {
+    expect(readAlbumViewMode()).toBe('grid')
   })
 })
