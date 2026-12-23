@@ -773,14 +773,14 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  disabled={!albumUrl}
+                  disabled={!albumUrl || hasUnsavedSlug}
                   onClick={() => void handleCopyUrl()}
                   className="btn-soft !min-h-[36px] !rounded-lg !px-2.5 text-xs font-bold"
                 >
                   {copied ? <Check size={14} className="text-primary-text" aria-hidden /> : <Copy size={14} aria-hidden />}
                   {copied ? 'Tersalin' : 'Salin Tautan'}
                 </button>
-                {normalizedSlug ? (
+                {normalizedSlug && !hasUnsavedSlug ? (
                   <a
                     href={albumPath}
                     target="_blank"
@@ -1280,14 +1280,14 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
 
           {hasUnsavedSlug && (
             <p className="rounded-xl bg-warn-bg px-3.5 py-2 text-xs font-semibold text-warn-text">
-              Simpan pengaturan terlebih dahulu agar tautan QR di atas langsung aktif saat dipindai tamu.
+              Simpan pengaturan dulu agar tautan &amp; QR aktif.
             </p>
           )}
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
             <button
               type="button"
-              disabled={!albumUrl}
+              disabled={!albumUrl || hasUnsavedSlug}
               onClick={handleDownloadQrPng}
               className="btn-soft !min-h-[46px] !px-3.5 text-sm font-bold"
             >
@@ -1295,7 +1295,7 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
             </button>
             <button
               type="button"
-              disabled={!albumUrl}
+              disabled={!albumUrl || hasUnsavedSlug}
               onClick={() => setPrintOpen(true)}
               className="btn-tint !min-h-[46px] !px-3.5 text-sm font-bold"
             >

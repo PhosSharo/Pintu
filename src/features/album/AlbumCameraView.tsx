@@ -38,6 +38,8 @@ export interface AlbumCameraViewProps {
     filterId: AlbumFilterId,
   ) => Promise<CaptureVideoFrameResult>
   onPickFiles: (files: FileList, filterId: AlbumFilterId) => void
+  /** Tutup bidik langsung dan buka kamera bawaan perangkat (kualitas lebih tajam). */
+  onOpenNativeCapture?: () => void
   onClose: () => void
 }
 
@@ -69,6 +71,7 @@ export default function AlbumCameraView({
   recentThumbUrl,
   onCaptureVideoFrame,
   onPickFiles,
+  onOpenNativeCapture,
   onClose,
 }: AlbumCameraViewProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -315,6 +318,12 @@ export default function AlbumCameraView({
     if (inputEl) inputEl.value = ''
   }
 
+  const handleOpenNativeCapture = () => {
+    sessionSeqRef.current += 1
+    stopTracks()
+    onOpenNativeCapture?.()
+  }
+
   if (!open) return null
 
   const activePreset = getAlbumFilmPreset(selectedFilter)
@@ -498,6 +507,25 @@ export default function AlbumCameraView({
 
       {/* ======================== STRIP FILM & KONTROL BAWAH ======================== */}
       <footer className="relative z-20 shrink-0 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
+        {/* Catatan kualitas 1 baris + 1 ketuk ke kamera bawaan */}
+        {onOpenNativeCapture && (
+          <div className="mx-auto mb-3 flex max-w-md flex-wrap items-center justify-between gap-2 border-t border-[rgba(245,240,232,0.1)] pt-3">
+            <p className="min-w-0 flex-1 text-[11px] font-medium leading-snug text-[#A89F94]">
+              Kamera browser bagus untuk cepat; untuk hasil paling tajam di ruangan redup, pakai
+              kamera HP.
+            </p>
+            <button
+              type="button"
+              disabled={isQuotaFull}
+              onClick={handleOpenNativeCapture}
+              className="album-press inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-[#D8A866]/35 bg-[#2B2217] px-3 text-[11px] font-semibold text-[#F2D3A2] transition-[transform,opacity] duration-150 disabled:opacity-40"
+            >
+              <Camera size={13} aria-hidden />
+              Kamera HP
+            </button>
+          </div>
+        )}
+
         {/* Pemilih 4 preset film horizontal */}
         <div
           className="mx-auto mb-4 flex max-w-md items-center justify-center gap-2 overflow-x-auto pb-0.5"

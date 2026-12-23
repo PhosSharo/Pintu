@@ -5,6 +5,7 @@ import { mapAlbumError } from './albumApi'
 import {
   buildInvitationAlbumUrl,
   buildSinglePhotoDownloadName,
+  extractEventMonogram,
   formatRevealCountdown,
   formatRevealCountdownCompact,
   getOrCreateAlbumDeviceToken,
@@ -632,5 +633,26 @@ describe('buildInvitationAlbumUrl (tautan /i/:token -> /a/:slug?invite=<token>)'
     expect(buildInvitationAlbumUrl(undefined, 'Ab12Cd34')).toBeNull()
     expect(buildInvitationAlbumUrl('   ', 'Ab12Cd34')).toBeNull()
     expect(buildInvitationAlbumUrl('!!!', 'Ab12Cd34')).toBeNull()
+  })
+})
+
+describe('extractEventMonogram (monogram sampul dua huruf)', () => {
+  it('membuang awalan acara dan mengambil huruf awal tiap nama pasangan', () => {
+    expect(extractEventMonogram('Pernikahan Armando & Saputra')).toBe('AS')
+    expect(extractEventMonogram('Resepsi Shefa & Adel')).toBe('SA')
+    expect(extractEventMonogram('Akad Nikah Budi & Rani')).toBe('BR')
+    expect(extractEventMonogram('The Wedding of Maya + Dimas')).toBe('MD')
+    expect(extractEventMonogram('Walimatul Ursy Ninda dan Raka')).toBe('NR')
+  })
+
+  it('mengambil dua huruf awal untuk nama tunggal tanpa pasangan', () => {
+    expect(extractEventMonogram('Rahmawati')).toBe('RA')
+    expect(extractEventMonogram('Agnes')).toBe('AG')
+  })
+
+  it('mengembalikan AA untuk judul kosong atau tanpa huruf', () => {
+    expect(extractEventMonogram('')).toBe('AA')
+    expect(extractEventMonogram('   --- & ---   ')).toBe('AA')
+    expect(extractEventMonogram('!!')).toBe('AA')
   })
 })

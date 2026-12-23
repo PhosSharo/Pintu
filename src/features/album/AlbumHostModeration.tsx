@@ -760,52 +760,41 @@ export default function AlbumHostModeration({
     <div className="space-y-4">
       {/* ======================== BAR STATUS & AKSI CEPAT ======================== */}
       <div className="rounded-2xl border border-line bg-subtle/40 p-3.5 sm:p-4">
-        {/* Statistik ringkas 4 kolom */}
-        <dl className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5">
-            <dt className="text-xs font-semibold text-mute">Total foto</dt>
-            <dd className="mt-1 font-display text-2xl font-semibold leading-none tabular-nums text-ink">
-              {counts.total}
-            </dd>
-          </div>
-          <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5">
-            <dt className="text-xs font-semibold text-mute">Tampil</dt>
-            <dd className="mt-1 font-display text-2xl font-semibold leading-none tabular-nums text-primary-text">
-              {counts.visible}
-            </dd>
-          </div>
-          <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5">
-            <dt className="text-xs font-semibold text-mute">Tersembunyi</dt>
-            <dd
-              className={`mt-1 font-display text-2xl font-semibold leading-none tabular-nums ${
-                counts.hidden > 0 ? 'text-warn-text' : 'text-ink'
-              }`}
-            >
-              {counts.hidden}
-            </dd>
-          </div>
-          <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5">
-            <dt className="text-xs font-semibold text-mute">Status Reveal</dt>
-            <dd className="mt-1 flex items-center gap-1.5 text-sm font-bold leading-snug text-ink">
+        {/* Ringkasan status satu baris rambut */}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums">
+            <span className="text-mute">
+              <span className="font-bold text-ink">{counts.total}</span> foto
+            </span>
+            <span className="text-mute">
+              <span className="font-bold text-primary-text">{counts.visible}</span> tampil
+            </span>
+            <span className="text-mute">
+              <span className={counts.hidden > 0 ? 'font-bold text-warn-text' : 'font-bold text-ink'}>
+                {counts.hidden}
+              </span>{' '}
+              tersembunyi
+            </span>
+            <span className="inline-flex items-center gap-1.5 border-l border-line/80 pl-4">
               {config ? (
                 isRevealed ? (
-                  <span className="inline-flex items-center gap-1.5 text-primary-text">
-                    <span className="h-2 w-2 shrink-0 rounded-full bg-primary-solid" aria-hidden />
-                    <span className="truncate">{revealStatusLabel}</span>
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-primary-text">
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary-solid" aria-hidden />
+                    {revealStatusLabel}
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1.5 text-warn-text">
-                    <Lock size={14} className="shrink-0" aria-hidden />
-                    <span className="truncate tabular-nums">{revealStatusLabel}</span>
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-warn-text">
+                    <Lock size={13} className="shrink-0" aria-hidden />
+                    {revealStatusLabel}
                   </span>
                 )
               ) : (
-                <span className="truncate text-mute">{revealStatusLabel}</span>
+                <span className="font-semibold text-mute">{revealStatusLabel}</span>
               )}
-            </dd>
-            <p className="mt-0.5 truncate text-[11px] font-medium text-mute">{revealStatusSub}</p>
+            </span>
           </div>
-        </dl>
+          <span className="hidden text-[11px] font-medium text-mute sm:inline">{revealStatusSub}</span>
+        </div>
 
         {/* Tombol Aksi Cepat */}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5">
@@ -1245,7 +1234,7 @@ export default function AlbumHostModeration({
                                 <EyeOff size={13} className="shrink-0" aria-hidden />
                               )}
                               <span className="truncate">
-                                {photo.isHidden ? 'Tampilkan' : 'Sembunyikan'}
+                                {photo.isHidden ? 'Tampil' : 'Sembunyi'}
                               </span>
                             </button>
 
@@ -1650,7 +1639,7 @@ function HostPhotoPreviewModal({
                       ) : (
                         <EyeOff size={14} aria-hidden />
                       )}
-                      {activePhoto.isHidden ? 'Tampilkan' : 'Sembunyikan'}
+                      {activePhoto.isHidden ? 'Tampil' : 'Sembunyi'}
                     </button>
 
                     <button

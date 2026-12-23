@@ -1,45 +1,40 @@
 /* ============================================================================
-   Album Acara (/a/:slug) — Estetika Dark-Editorial Warm Obsidian & Contact Sheet
-   Dimuat secara lazy bersama PublicAlbumScreen agar bundel utama Pintu tetap nol.
-   Seluruh gerak memakai properti composite-only (transform, opacity).
+   Album Acara (/a/:slug) — Warm ivory editorial (Pintu sage) + dark lightbox only
    ============================================================================ */
 
 .album-theme {
-  --album-bg: #11100F;
-  --album-surface: #191715;
-  --album-elevated: #23201D;
-  --album-ink: #F5F0E8;
-  --album-mute: #A89F94;
-  --album-amber: #D8A866;
-  --album-amber-deep: #2B2217;
-  --album-border: rgba(245, 240, 232, 0.10);
-  --album-border-strong: rgba(245, 240, 232, 0.18);
-  --album-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --album-ease-out: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 
-  background-color: var(--album-bg);
-  color: var(--album-ink);
-  color-scheme: dark;
-  scrollbar-color: rgba(245, 240, 232, 0.22) transparent;
+  background-color: var(--bg-canvas, #faf7f4);
+  color: var(--text-primary, #1f1d1b);
+  color-scheme: light;
+  scrollbar-color: rgba(31, 29, 27, 0.22) transparent;
 }
 
 .album-theme :focus-visible {
-  outline: 2px solid var(--album-amber);
+  outline: 2px solid var(--accent-primary-solid, #4e8a6e);
   outline-offset: 2px;
 }
 
 .album-theme::-webkit-scrollbar-thumb {
-  background-color: rgba(245, 240, 232, 0.22);
+  background-color: rgba(31, 29, 27, 0.18);
 }
 
-/* Umpan balik tekan tombol yang responsif (transform-only) */
 .album-press {
   transition-timing-function: var(--album-ease-out);
 }
 .album-press:active:not(:disabled) {
-  transform: scale(0.97);
+  transform: scale(0.985);
 }
 
-/* Tombol rana kamera analog: umpan balik tekan sedikit lebih dalam */
+.album-tone-cell:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.album-segment-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
 .album-shutter-btn {
   transition: transform 140ms var(--album-ease-out), opacity 160ms var(--album-ease-out);
 }
@@ -47,7 +42,6 @@
   transform: scale(0.92);
 }
 
-/* Kilatan rana kamera: hanya opacity, bebas layout/paint */
 .album-shutter-flash {
   opacity: 0;
   transition: opacity 180ms var(--album-ease-out);
@@ -57,7 +51,6 @@
   transition-duration: 45ms;
 }
 
-/* Masuk halus layar pembuka & viewfinder (tidak pernah dari scale(0)) */
 @keyframes album-fade-rise {
   from {
     opacity: 0;
@@ -88,29 +81,94 @@
   animation: album-viewfinder-in 200ms var(--album-ease-out);
 }
 
-/* Denyut halus kerangka muat gelap */
 @keyframes album-skeleton-breathe {
   0%,
   100% {
     opacity: 1;
   }
   50% {
-    opacity: 0.52;
+    opacity: 0.55;
   }
 }
 
 .album-skeleton {
-  background-color: #1B1917;
+  background-color: var(--bg-subtle, #f4ede8);
   animation: album-skeleton-breathe 1.6s cubic-bezier(0.77, 0, 0.175, 1) infinite;
 }
 
-/* Bilah kemajuan roll / unggah berbasis transform: scaleX() agar composite-only */
 .album-progress-fill {
   transform-origin: left center;
   transition: transform 240ms var(--album-ease-out);
 }
 
-/* Hover halus kartu foto hanya pada perangkat berkursor halus */
+/* Staggered print settle pada tumpukan hero */
+@keyframes album-fan-card-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) rotate(0deg);
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.album-hero-fan:not(.album-fan-settled) .album-fan-card {
+  animation: album-fan-card-in 360ms var(--album-ease-out) backwards;
+}
+.album-hero-fan:not(.album-fan-settled) .album-fan-card:nth-child(1) {
+  animation-delay: 0ms;
+}
+.album-hero-fan:not(.album-fan-settled) .album-fan-card:nth-child(2) {
+  animation-delay: 45ms;
+}
+.album-hero-fan:not(.album-fan-settled) .album-fan-card:nth-child(3) {
+  animation-delay: 90ms;
+}
+.album-hero-fan:not(.album-fan-settled) .album-fan-card:nth-child(4) {
+  animation-delay: 135ms;
+}
+.album-hero-fan:not(.album-fan-settled) .album-fan-card:nth-child(5) {
+  animation-delay: 180ms;
+}
+
+/* Rollmu: strip film horizontal */
+.album-rollmu-strip {
+  display: flex;
+  gap: 0.65rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  padding-bottom: 2px;
+}
+
+.album-rollmu-frame {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+  width: 112px;
+}
+
+.album-arch-cell {
+  border-right: 1px solid var(--border-soft, #eae2da);
+}
+.album-arch-cell:last-child {
+  border-right: none;
+}
+
+.album-rail-active {
+  position: relative;
+}
+.album-rail-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.35rem;
+  bottom: 0.35rem;
+  width: 3px;
+  border-radius: 2px;
+  background-color: var(--accent-primary-solid, #4e8a6e);
+}
+
 @media (hover: hover) and (pointer: fine) {
   .album-photo-tile img {
     transition: transform 260ms var(--album-ease-out);
@@ -123,7 +181,7 @@
   }
   .album-gallery-tile:hover {
     transform: translate3d(0, -2px, 0);
-    border-color: rgba(245, 240, 232, 0.22);
+    border-color: var(--border-soft, #eae2da);
   }
   .album-gallery-scrim {
     opacity: 0;
@@ -135,23 +193,28 @@
   }
 }
 
-/* Pilihan kontributor gelap di dalam tema album (timpa gaya select terang global) */
 .album-theme .album-select {
-  background-color: #191715;
-  color: #F5F0E8;
-  border-color: rgba(245, 240, 232, 0.14);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23A89F94' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-color: var(--bg-surface, #fff);
+  color: var(--text-primary, #1f1d1b);
+  border-color: var(--border-soft, #eae2da);
 }
-.album-theme .album-select:hover:not(:disabled) {
-  border-color: rgba(245, 240, 232, 0.26);
-  background-color: #201D1A;
+
+@keyframes album-sheet-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
-.album-theme .album-select:focus {
-  border-color: var(--album-amber);
+
+.album-sheet-enter {
+  animation: album-sheet-in 220ms var(--album-ease-out);
 }
-.album-theme .album-select option {
-  background-color: #191715;
-  color: #F5F0E8;
+.album-segment-btn {
+  transition-timing-function: var(--album-ease-out);
 }
 
 @keyframes album-fade-only {
@@ -163,10 +226,11 @@
   }
 }
 
-/* Hormati preferensi gerak dikurangi */
 @media (prefers-reduced-motion: reduce) {
   .album-enter,
-  .album-viewfinder-enter {
+  .album-viewfinder-enter,
+  .album-sheet-enter,
+  .album-hero-fan .album-fan-card {
     animation-name: album-fade-only;
     animation-duration: 160ms;
   }
@@ -174,6 +238,8 @@
     animation: none;
   }
   .album-press:active:not(:disabled),
+  .album-tone-cell:active:not(:disabled),
+  .album-segment-btn:active:not(:disabled),
   .album-shutter-btn:active:not(:disabled) {
     transform: none;
   }
