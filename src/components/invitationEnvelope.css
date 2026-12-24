@@ -212,7 +212,7 @@
   }
 }
 
-/* Lapisan 2: tutup V-flap atas mencapai tengah (50%) dengan perspektif 3D */
+/* Lapisan 2: tutup V-flap atas mencapai tengah (50%) membuka maju (rotateX +176deg) */
 .env-flap-scene {
   position: absolute;
   left: 0;
@@ -220,7 +220,7 @@
   top: 0;
   height: 50%;
   z-index: 4;
-  perspective: 1100px;
+  perspective: 1400px;
   pointer-events: none;
 }
 
@@ -247,7 +247,7 @@
     transform: rotateX(0deg);
   }
   to {
-    transform: rotateX(-176deg);
+    transform: rotateX(176deg);
   }
 }
 

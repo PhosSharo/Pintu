@@ -7,39 +7,17 @@ export const ENVELOPE_AUTO_OPEN_DELAY_MS = 750
 export const ENVELOPE_FLAP_CROSS_90_MS = 935
 export const ENVELOPE_UNMOUNT_MS = 2550
 
-export function invitationOpenedStorageKey(token: string): string {
-  return `pintu_invite_opened_${token.trim()}`
-}
-
-export function shouldSkipInvitationEnvelope(token: string): boolean {
+/**
+ * Amplop selalu diputar ulang setiap layar dimuat/di-refresh;
+ * hanya dilewati saat pengguna mengaktifkan `prefers-reduced-motion: reduce`.
+ */
+export function shouldSkipInvitationEnvelope(): boolean {
   if (typeof window === 'undefined') return false
 
   try {
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      return true
-    }
-  } catch {
-    /* abaikan jika matchMedia tidak tersedia */
-  }
-
-  const clean = token.trim()
-  if (!clean) return false
-
-  try {
-    return window.sessionStorage.getItem(invitationOpenedStorageKey(clean)) === '1'
+    return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
   } catch {
     return false
-  }
-}
-
-export function markInvitationEnvelopeOpened(token: string): void {
-  if (typeof window === 'undefined') return
-  const clean = token.trim()
-  if (!clean) return
-  try {
-    window.sessionStorage.setItem(invitationOpenedStorageKey(clean), '1')
-  } catch {
-    /* abaikan pada mode privat ketat */
   }
 }
 
@@ -178,7 +156,6 @@ function EmbossedPair({
 }
 
 export interface InvitationEnvelopeProps {
-  token: string
   /** Bernilai true saat data tamu & kartu QR selesai dimuat dan siap ditampilkan. */
   ready?: boolean
   /** Bernilai true saat muat undangan gagal agar amplop langsung dibuka ke tampilan galat. */
@@ -187,13 +164,12 @@ export interface InvitationEnvelopeProps {
 }
 
 export default function InvitationEnvelope({
-  token,
   ready = true,
   failed = false,
   children,
 }: InvitationEnvelopeProps) {
   const [phase, setPhase] = useState<EnvelopePhase>(() =>
-    shouldSkipInvitationEnvelope(token) ? 'open' : 'closed',
+    shouldSkipInvitationEnvelope() ? 'open' : 'closed',
   )
   const [minHoldDone, setMinHoldDone] = useState(false)
   const [flapBehind, setFlapBehind] = useState(false)
@@ -221,7 +197,6 @@ export default function InvitationEnvelope({
     if (startedRef.current) return
     startedRef.current = true
     clearTimers()
-    markInvitationEnvelopeOpened(token)
 
     if (
       typeof window !== 'undefined' &&
@@ -238,7 +213,7 @@ export default function InvitationEnvelope({
     doneTimerRef.current = window.setTimeout(() => {
       setPhase('open')
     }, ENVELOPE_UNMOUNT_MS)
-  }, [token, clearTimers])
+  }, [clearTimers])
 
   useEffect(() => clearTimers, [clearTimers])
 
@@ -424,7 +399,7 @@ export default function InvitationEnvelope({
                 </svg>
               </div>
 
-              {/* Lapisan 2: Tutup V-Flap Atas (mencapai 50% tengah, rotateX -176deg) */}
+              {/* Lapisan 2: Tutup V-Flap Atas (mencapai 50% tengah, membuka maju rotateX +176deg) */}
               <div
                 className="env-flap-scene"
                 data-behind={flapBehind ? 'true' : undefined}

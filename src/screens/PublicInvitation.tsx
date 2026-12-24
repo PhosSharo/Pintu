@@ -98,7 +98,7 @@ export default function PublicInvitation({ token }: { token: string }) {
     data && guest ? buildInvitationAlbumUrl(data.event.albumSlug, guest.inviteToken || token) : null
 
   return (
-    <InvitationEnvelope token={token} ready={isReady} failed={isFailed}>
+    <InvitationEnvelope ready={isReady} failed={isFailed}>
       {data && guest ? (
         <main className="mx-auto flex min-h-full w-full max-w-[420px] flex-col justify-center px-4 py-6 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
           {/* Satu Kartu Tiket Terpadu: Kartu Akses QR + Perforasi + Stub Album Acara (opsional) */}
