@@ -4,11 +4,14 @@
    - Nol backdrop-filter: blur(), nol transition: all, nol filter: drop-shadow()
    - Hanya menganimasikan transform (translate3d, scale, rotateX) & opacity
    - will-change hanya aktif selama fase membuka, lalu dilepas & DOM di-unmount
+   - Mobile (< 768px): amplop memenuhi seluruh layar viewport (edge-to-edge)
+   - Desktop (>= 768px): amplop lanskap proporsional terpusat (540px, 16:10)
    - Fokus papan ketik ketat :focus-visible
    ============================================================================ */
 
 .invite-page {
-  --env-ease: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  --env-ease: var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
+  --env-ease-flap: var(--ease-in-out, cubic-bezier(0.77, 0, 0.175, 1));
   --env-paper: #f5f3ec;
   --env-paper-flap: #efece3;
   --env-paper-inner: #e7e4d9;
@@ -29,14 +32,14 @@
 .invite-pass[data-phase='closed'] {
   opacity: 0;
   pointer-events: none;
-  transform: translate3d(0, 30px, 0) scale(0.96);
+  transform: translate3d(0, 34px, 0) scale(0.96);
 }
 
 .invite-pass[data-phase='opening'] {
   opacity: 0;
-  transform: translate3d(0, 30px, 0) scale(0.96);
+  transform: translate3d(0, 34px, 0) scale(0.96);
   will-change: transform, opacity;
-  animation: env-pass-rise 580ms var(--env-ease) 340ms forwards;
+  animation: env-pass-rise 840ms var(--env-ease) 960ms forwards;
 }
 
 .invite-pass[data-phase='open'] {
@@ -47,7 +50,7 @@
 @keyframes env-pass-rise {
   from {
     opacity: 0;
-    transform: translate3d(0, 30px, 0) scale(0.96);
+    transform: translate3d(0, 34px, 0) scale(0.96);
   }
   to {
     opacity: 1;
@@ -55,7 +58,7 @@
   }
 }
 
-/* --- Overlay Amplop (di-unmount penuh begitu fase 'open') --- */
+/* --- Overlay Amplop (penuh layar di mobile, terpusat di desktop; unmount penuh saat 'open') --- */
 .env-overlay {
   position: fixed;
   inset: 0;
@@ -65,13 +68,13 @@
   justify-content: center;
   overflow: hidden;
   background-color: var(--bg-canvas, #faf7f4);
-  padding: max(1.25rem, env(safe-area-inset-top)) 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+  padding: 0;
 }
 
 .env-overlay[data-phase='opening'] {
   pointer-events: none;
   will-change: opacity;
-  animation: env-backdrop-fade 520ms var(--env-ease) 360ms forwards;
+  animation: env-backdrop-fade 780ms var(--env-ease) 940ms forwards;
 }
 
 @keyframes env-backdrop-fade {
@@ -83,18 +86,20 @@
   }
 }
 
-/* Wadah utama amplop (tanpa tombol/kursor paksa — terbuka otomatis) */
+/* Wadah utama amplop: memenuhi 100% viewport di mobile */
 .env-stage {
   position: relative;
   display: block;
-  border-radius: 24px;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
 
 .env-overlay[data-phase='opening'] .env-stage {
   will-change: transform, opacity;
-  animation: env-settle-out 560ms var(--env-ease) 340ms forwards;
+  animation: env-settle-out 820ms var(--env-ease) 920ms forwards;
 }
 
 @keyframes env-settle-out {
@@ -104,20 +109,16 @@
   }
   to {
     opacity: 0;
-    transform: translate3d(0, 20px, 0) scale(0.985);
+    transform: translate3d(0, 24px, 0) scale(0.985);
   }
 }
 
-/* Cangkang kertas katun dengan elevasi statis (tidak pernah dianimasikan) */
+/* Cangkang kertas katun */
 .env-body {
   position: relative;
   width: 100%;
   height: 100%;
-  border-radius: 24px;
-  box-shadow:
-    0 24px 48px -22px rgba(31, 42, 36, 0.2),
-    0 8px 18px -6px rgba(31, 42, 36, 0.09),
-    0 0 0 1px rgba(210, 206, 194, 0.8);
+  border-radius: 0;
 }
 
 /* Lapisan 0: interior dalam amplop */
@@ -125,9 +126,9 @@
   position: absolute;
   inset: 0;
   z-index: 1;
-  border-radius: 24px;
+  border-radius: 0;
   overflow: hidden;
-  background: linear-gradient(180deg, #e0ddd2 0%, #eae7dc 40%, #f3f0e7 100%);
+  background: linear-gradient(180deg, #dedbd0 0%, #eae7dc 40%, #f3f0e7 100%);
 }
 
 /* Intipan kartu tiket putih yang meluncur keluar dari saku saat tutup terbuka */
@@ -135,11 +136,10 @@
   position: absolute;
   left: 0;
   right: 0;
-  top: -26%;
+  top: -24%;
   bottom: 0;
   z-index: 2;
-  border-bottom-left-radius: 24px;
-  border-bottom-right-radius: 24px;
+  border-radius: 0;
   overflow: hidden;
   pointer-events: none;
 }
@@ -148,7 +148,7 @@
   position: absolute;
   left: 7%;
   right: 7%;
-  top: 38%;
+  top: 40%;
   bottom: 10%;
   border-radius: 18px;
   border: 1px solid var(--border-soft, #eae2da);
@@ -160,7 +160,7 @@
 
 .env-overlay[data-phase='opening'] .env-peek-card {
   will-change: transform, opacity;
-  animation: env-peek-glide 460ms var(--env-ease) 210ms forwards;
+  animation: env-peek-glide 740ms var(--env-ease) 680ms forwards;
 }
 
 @keyframes env-peek-glide {
@@ -173,7 +173,7 @@
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, -26%, 0);
+    transform: translate3d(0, -28%, 0);
   }
 }
 
@@ -182,7 +182,7 @@
   position: absolute;
   inset: 0;
   z-index: 3;
-  border-radius: 24px;
+  border-radius: 0;
   overflow: hidden;
   pointer-events: none;
 }
@@ -194,7 +194,7 @@
 
 .env-overlay[data-phase='opening'] .env-seam-shadow {
   will-change: opacity;
-  animation: env-seam-fade 140ms var(--env-ease) 120ms forwards;
+  animation: env-seam-fade 280ms var(--env-ease) 340ms forwards;
 }
 
 @keyframes env-seam-fade {
@@ -233,7 +233,7 @@
 
 .env-overlay[data-phase='opening'] .env-flap {
   will-change: transform;
-  animation: env-flap-unfold 440ms var(--env-ease) 120ms forwards;
+  animation: env-flap-unfold 860ms var(--env-ease-flap) 260ms forwards;
 }
 
 @keyframes env-flap-unfold {
@@ -248,8 +248,7 @@
 .env-flap-face {
   position: absolute;
   inset: 0;
-  border-top-left-radius: 24px;
-  border-top-right-radius: 24px;
+  border-radius: 0;
   overflow: hidden;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
@@ -298,12 +297,12 @@
 
 .env-overlay[data-phase='opening'] .env-seal-disc {
   will-change: transform, opacity;
-  animation: env-seal-lift 220ms var(--env-ease) forwards;
+  animation: env-seal-lift 460ms var(--env-ease) forwards;
 }
 
 .env-overlay[data-phase='opening'] .env-seal-shadow {
   will-change: transform, opacity;
-  animation: env-shadow-fade 180ms var(--env-ease) forwards;
+  animation: env-shadow-fade 380ms var(--env-ease) forwards;
 }
 
 @keyframes env-seal-lift {
@@ -313,7 +312,7 @@
   }
   to {
     opacity: 0;
-    transform: translate3d(0, -10px, 0) scale(1.08);
+    transform: translate3d(0, -14px, 0) scale(1.09);
   }
 }
 
@@ -325,6 +324,43 @@
   to {
     opacity: 0;
     transform: translate3d(-50%, -40%, 0) scale(0.9);
+  }
+}
+
+/* Desktop (>= 768px): amplop lanskap proporsional terpusat dengan sudut membulat & bayangan kertas */
+@media (min-width: 768px) {
+  .env-overlay {
+    padding: max(1.25rem, env(safe-area-inset-top)) 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+  }
+
+  .env-stage {
+    width: min(540px, calc(82dvh * 16 / 10));
+    height: auto;
+    aspect-ratio: 16 / 10;
+    border-radius: 24px;
+  }
+
+  .env-body {
+    border-radius: 24px;
+    box-shadow:
+      0 24px 48px -22px rgba(31, 42, 36, 0.2),
+      0 8px 18px -6px rgba(31, 42, 36, 0.09),
+      0 0 0 1px rgba(210, 206, 194, 0.8);
+  }
+
+  .env-back,
+  .env-pocket {
+    border-radius: 24px;
+  }
+
+  .env-peek-clip {
+    border-bottom-left-radius: 24px;
+    border-bottom-right-radius: 24px;
+  }
+
+  .env-flap-face {
+    border-top-left-radius: 24px;
+    border-top-right-radius: 24px;
   }
 }
 

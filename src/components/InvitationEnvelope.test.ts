@@ -78,7 +78,7 @@ describe('InvitationEnvelope automatic opening & venue-proof guards', () => {
     expect(invitationOpenedStorageKey('  Ab12Cd34  ')).toBe('pintu_invite_opened_Ab12Cd34')
   })
 
-  it('membuka amplop secara otomatis setelah frame pertama + jeda ~280ms tanpa perlu klik', () => {
+  it('membuka amplop secara otomatis setelah frame pertama + jeda ~550ms tanpa perlu klik', () => {
     vi.useFakeTimers()
     const { flushRaf } = mockBrowserWindow({ reducedMotion: false, withRaf: true })
     const onOpen = vi.fn()
@@ -119,12 +119,13 @@ describe('InvitationEnvelope automatic opening & venue-proof guards', () => {
     expect(onOpen).not.toHaveBeenCalled()
   })
 
-  it('menjaga urutan durasi pembukaan cepat (~950ms) dengan pergantian z-index tutup melewati 90°', () => {
-    expect(ENVELOPE_AUTO_OPEN_DELAY_MS).toBeGreaterThanOrEqual(240)
-    expect(ENVELOPE_AUTO_OPEN_DELAY_MS).toBeLessThanOrEqual(320)
-    expect(ENVELOPE_FLAP_CROSS_90_MS).toBeGreaterThan(120)
+  it('menjaga urutan durasi pembukaan tenang & anggun (~1.84s setelah jeda ~550ms) dengan pergantian z-index tutup melewati 90°', () => {
+    expect(ENVELOPE_AUTO_OPEN_DELAY_MS).toBeGreaterThanOrEqual(450)
+    expect(ENVELOPE_AUTO_OPEN_DELAY_MS).toBeLessThanOrEqual(650)
+    expect(ENVELOPE_FLAP_CROSS_90_MS).toBeGreaterThan(260)
     expect(ENVELOPE_FLAP_CROSS_90_MS).toBeLessThan(ENVELOPE_UNMOUNT_MS)
-    expect(ENVELOPE_UNMOUNT_MS).toBeLessThanOrEqual(1000)
+    expect(ENVELOPE_UNMOUNT_MS).toBeGreaterThanOrEqual(1600)
+    expect(ENVELOPE_UNMOUNT_MS).toBeLessThanOrEqual(2200)
   })
 
   it('melewati animasi amplop pada kunjungan berikutnya di sesi sama (sessionStorage)', () => {
