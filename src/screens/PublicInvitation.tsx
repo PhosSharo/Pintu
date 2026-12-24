@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Calendar, Camera, Download, RefreshCw, Users } from 'lucide-react'
 import { fetchPublicInvitation, type PublicInvitationData } from '../data/repository'
-import { buildInvitationAlbumUrl, extractEventMonogram } from '../features/album/inviteMeta'
+import { buildInvitationAlbumUrl } from '../features/album/inviteMeta'
 import InvitationEnvelope from '../components/InvitationEnvelope'
 import { downloadQrPassCard, drawQrToCanvas } from '../lib/qrPassCard'
 import { qrPassPayload } from '../lib/inviteToken'
@@ -98,7 +98,6 @@ export default function PublicInvitation({ token }: { token: string }) {
   }
 
   const couple = cfg.coupleNames?.trim() || data.event.name?.trim() || 'Kartu Akses Tamu'
-  const monogram = extractEventMonogram(couple)
   const displayDate = cfg.eventDate?.trim() || (data.event.date ? formatDate(data.event.date) : '')
   const displayTime = cfg.eventTime?.trim() || ''
   const venueName = cfg.venueName?.trim() || ''
@@ -106,18 +105,13 @@ export default function PublicInvitation({ token }: { token: string }) {
   const albumHref = buildInvitationAlbumUrl(data.event.albumSlug, guest.inviteToken || token)
 
   return (
-    <InvitationEnvelope
-      token={token}
-      coupleTitle={couple}
-      monogram={monogram}
-      guestName={guestLine}
-    >
+    <InvitationEnvelope token={token}>
       <main className="mx-auto flex min-h-full w-full max-w-[420px] flex-col justify-center px-4 py-6 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
-        {/* Kartu Akses QR Tamu */}
+        {/* Satu Kartu Tiket Terpadu: Kartu Akses QR + Perforasi + Stub Album Acara (opsional) */}
         <article className="overflow-hidden rounded-3xl border border-line bg-surface shadow-soft">
           <div className="h-1.5 bg-primary-solid" aria-hidden />
 
-          <div className="px-5 pb-6 pt-6 text-center sm:px-6">
+          <div className={`px-5 pt-6 text-center sm:px-6 ${albumHref ? 'pb-5' : 'pb-6'}`}>
             <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-primary-text">
               Kartu Akses Tamu
             </p>
@@ -208,34 +202,39 @@ export default function PublicInvitation({ token }: { token: string }) {
               </div>
             </div>
           </div>
-        </article>
 
-        {/* Kartu pendamping Album Acara terhubung — hanya tampil bila event.albumSlug tersedia */}
-        {albumHref && (
-          <section
-            className="mt-4 rounded-3xl border border-line bg-surface p-5 shadow-soft"
-            aria-label="Album Acara"
-          >
-            <div className="flex items-start gap-3.5">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-                <Camera size={20} aria-hidden />
-              </span>
-              <div className="min-w-0 flex-1">
-                <h2 className="font-display text-base font-semibold text-[#1F2A24]">Album Acara</h2>
-                <p className="mt-0.5 text-xs leading-relaxed text-mute">
-                  Abadikan &amp; lihat momen acara bersama tamu lain
-                </p>
+          {/* Perforasi tiket & stub Album Acara — hanya tampil bila event.albumSlug tersedia */}
+          {albumHref && (
+            <>
+              <div className="relative flex items-center" aria-hidden>
+                <span className="-ml-3 h-6 w-6 shrink-0 rounded-full border border-line bg-canvas" />
+                <div className="mx-1.5 flex-1 border-t border-dashed border-line" />
+                <span className="-mr-3 h-6 w-6 shrink-0 rounded-full border border-line bg-canvas" />
               </div>
-            </div>
-            <a
-              href={albumHref}
-              className="btn-tint mt-3.5 flex !min-h-[44px] w-full items-center justify-center gap-2 text-sm"
-            >
-              <Camera size={16} aria-hidden />
-              Buka Album Acara
-            </a>
-          </section>
-        )}
+
+              <section className="px-5 pb-5 pt-4 sm:px-6" aria-label="Album Acara">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-bg text-primary-text">
+                    <Camera size={19} aria-hidden />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="font-display text-sm font-semibold text-[#1F2A24]">Album Acara</h2>
+                    <p className="mt-0.5 text-xs leading-relaxed text-mute">
+                      Abadikan &amp; lihat momen acara bersama tamu lain
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href={albumHref}
+                  className="btn-tint mt-3.5 flex !min-h-[44px] w-full items-center justify-center gap-2 text-sm"
+                >
+                  <Camera size={16} aria-hidden />
+                  Buka Album Acara
+                </a>
+              </section>
+            </>
+          )}
+        </article>
       </main>
     </InvitationEnvelope>
   )

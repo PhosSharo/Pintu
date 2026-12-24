@@ -1,5 +1,5 @@
 /* ============================================================================
-   Amplop Segel Lilin 3-Lapis (/i/:token) — Ringan & GPU-Composited
+   Amplop Segel Lilin 3-Lapis (/i/:token) — Referensi Stationery + Auto-Open
    Aturan ketat:
    - Nol backdrop-filter: blur(), nol transition: all, nol filter: drop-shadow()
    - Hanya menganimasikan transform (translate3d, scale, rotateX) & opacity
@@ -9,11 +9,9 @@
 
 .invite-page {
   --env-ease: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
-  --env-paper: #f4f0e8;
-  --env-paper-mid: #efeae0;
-  --env-paper-inner: #e7e1d5;
-  --env-crease: #d8cfc0;
-  --env-forest: #1f2a24;
+  --env-paper: #f5f3ec;
+  --env-paper-flap: #efece3;
+  --env-paper-inner: #e7e4d9;
   --env-sage: #4e7a61;
   color-scheme: light;
 }
@@ -27,18 +25,18 @@
   outline-offset: 3px;
 }
 
-/* --- Kartu QR yang muncul dari dalam amplop --- */
+/* --- Kartu Tiket QR + Album yang meluncur masuk dari amplop --- */
 .invite-pass[data-phase='closed'] {
   opacity: 0;
   pointer-events: none;
-  transform: translate3d(0, 32px, 0) scale(0.96);
+  transform: translate3d(0, 30px, 0) scale(0.96);
 }
 
 .invite-pass[data-phase='opening'] {
   opacity: 0;
-  transform: translate3d(0, 32px, 0) scale(0.96);
+  transform: translate3d(0, 30px, 0) scale(0.96);
   will-change: transform, opacity;
-  animation: env-pass-rise 530ms var(--env-ease) 320ms forwards;
+  animation: env-pass-rise 580ms var(--env-ease) 340ms forwards;
 }
 
 .invite-pass[data-phase='open'] {
@@ -49,7 +47,7 @@
 @keyframes env-pass-rise {
   from {
     opacity: 0;
-    transform: translate3d(0, 32px, 0) scale(0.96);
+    transform: translate3d(0, 30px, 0) scale(0.96);
   }
   to {
     opacity: 1;
@@ -57,7 +55,7 @@
   }
 }
 
-/* --- Lapisan Overlay Amplop (di-unmount penuh setelah fase 'open') --- */
+/* --- Overlay Amplop (di-unmount penuh begitu fase 'open') --- */
 .env-overlay {
   position: fixed;
   inset: 0;
@@ -73,7 +71,7 @@
 .env-overlay[data-phase='opening'] {
   pointer-events: none;
   will-change: opacity;
-  animation: env-backdrop-fade 460ms var(--env-ease) 320ms forwards;
+  animation: env-backdrop-fade 520ms var(--env-ease) 360ms forwards;
 }
 
 @keyframes env-backdrop-fade {
@@ -85,28 +83,18 @@
   }
 }
 
-/* Tombol interaktif seluruh amplop (tap/klik/Enter/Space) */
-.env-trigger {
+/* Wadah utama amplop (tanpa tombol/kursor paksa — terbuka otomatis) */
+.env-stage {
   position: relative;
   display: block;
-  cursor: pointer;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  text-align: center;
-  border-radius: 22px;
+  border-radius: 24px;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
-  transition: transform 150ms var(--env-ease);
 }
 
-.env-overlay[data-phase='closed'] .env-trigger:active {
-  transform: scale(0.988);
-}
-
-.env-overlay[data-phase='opening'] .env-trigger {
+.env-overlay[data-phase='opening'] .env-stage {
   will-change: transform, opacity;
-  animation: env-settle-out 460ms var(--env-ease) 320ms forwards;
+  animation: env-settle-out 560ms var(--env-ease) 340ms forwards;
 }
 
 @keyframes env-settle-out {
@@ -125,33 +113,33 @@
   position: relative;
   width: 100%;
   height: 100%;
-  border-radius: 22px;
+  border-radius: 24px;
   box-shadow:
-    0 22px 46px -22px rgba(31, 42, 36, 0.22),
-    0 6px 16px -6px rgba(31, 42, 36, 0.1),
-    0 0 0 1px rgba(214, 204, 190, 0.85);
+    0 24px 48px -22px rgba(31, 42, 36, 0.2),
+    0 8px 18px -6px rgba(31, 42, 36, 0.09),
+    0 0 0 1px rgba(210, 206, 194, 0.8);
 }
 
-/* Lapisan 0: dinding belakang interior amplop */
+/* Lapisan 0: interior dalam amplop */
 .env-back {
   position: absolute;
   inset: 0;
   z-index: 1;
-  border-radius: 22px;
+  border-radius: 24px;
   overflow: hidden;
-  background: linear-gradient(180deg, #ded7c9 0%, #eae4d8 38%, #f2ede4 100%);
+  background: linear-gradient(180deg, #e0ddd2 0%, #eae7dc 40%, #f3f0e7 100%);
 }
 
-/* Intipan kartu QR di dalam saku amplop (boleh menyembul ke atas saat tutup terbuka) */
+/* Intipan kartu tiket putih yang meluncur keluar dari saku saat tutup terbuka */
 .env-peek-clip {
   position: absolute;
   left: 0;
   right: 0;
-  top: -28%;
+  top: -26%;
   bottom: 0;
   z-index: 2;
-  border-bottom-left-radius: 22px;
-  border-bottom-right-radius: 22px;
+  border-bottom-left-radius: 24px;
+  border-bottom-right-radius: 24px;
   overflow: hidden;
   pointer-events: none;
 }
@@ -160,52 +148,71 @@
   position: absolute;
   left: 7%;
   right: 7%;
-  top: 36%;
+  top: 38%;
   bottom: 10%;
-  border-radius: 16px;
+  border-radius: 18px;
   border: 1px solid var(--border-soft, #eae2da);
   background-color: var(--bg-surface, #ffffff);
   box-shadow: 0 2px 10px rgba(31, 42, 36, 0.08);
-  transform: translate3d(0, 12%, 0);
+  transform: translate3d(0, 14%, 0);
   opacity: 0;
 }
 
 .env-overlay[data-phase='opening'] .env-peek-card {
   will-change: transform, opacity;
-  animation: env-peek-glide 460ms var(--env-ease) 190ms forwards;
+  animation: env-peek-glide 460ms var(--env-ease) 210ms forwards;
 }
 
 @keyframes env-peek-glide {
   0% {
     opacity: 0;
-    transform: translate3d(0, 12%, 0);
+    transform: translate3d(0, 14%, 0);
   }
-  25% {
+  24% {
     opacity: 1;
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, -28%, 0);
+    transform: translate3d(0, -26%, 0);
   }
 }
 
-/* Lapisan 1: saku depan amplop & cap alamat */
+/* Lapisan 1: badan & saku depan mulus (#F5F3EC) + motif emboss sudut bawah */
 .env-pocket {
   position: absolute;
   inset: 0;
   z-index: 3;
-  border-radius: 22px;
+  border-radius: 24px;
   overflow: hidden;
   pointer-events: none;
 }
 
-/* Lapisan 2: tutup segitiga atas dengan perspektif 3D */
+/* Bayangan lipatan V statis pada saku — memudar halus begitu tutup terangkat */
+.env-seam-shadow {
+  opacity: 1;
+}
+
+.env-overlay[data-phase='opening'] .env-seam-shadow {
+  will-change: opacity;
+  animation: env-seam-fade 140ms var(--env-ease) 120ms forwards;
+}
+
+@keyframes env-seam-fade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* Lapisan 2: tutup V-flap atas mencapai tengah (50%) dengan perspektif 3D */
 .env-flap-scene {
   position: absolute;
   left: 0;
   right: 0;
   top: 0;
-  height: 30%;
+  height: 50%;
   z-index: 4;
   perspective: 1100px;
   pointer-events: none;
@@ -226,7 +233,7 @@
 
 .env-overlay[data-phase='opening'] .env-flap {
   will-change: transform;
-  animation: env-flap-unfold 400ms var(--env-ease) 100ms forwards;
+  animation: env-flap-unfold 440ms var(--env-ease) 120ms forwards;
 }
 
 @keyframes env-flap-unfold {
@@ -241,8 +248,8 @@
 .env-flap-face {
   position: absolute;
   inset: 0;
-  border-top-left-radius: 22px;
-  border-top-right-radius: 22px;
+  border-top-left-radius: 24px;
+  border-top-right-radius: 24px;
   overflow: hidden;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
@@ -252,11 +259,11 @@
   transform: rotateY(180deg);
 }
 
-/* Lapisan 3: segel lilin 3D (/wax.webp) & monogram pasangan */
+/* Lapisan 3: segel lilin 3D (/wax.webp) murni di pusat amplop (50%) */
 .env-seal-anchor {
   position: absolute;
   left: 50%;
-  top: 30%;
+  top: 50%;
   z-index: 5;
   transform: translate3d(-50%, -50%, 0);
   pointer-events: none;
@@ -267,18 +274,17 @@
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 108%;
-  height: 108%;
+  width: 110%;
+  height: 110%;
   border-radius: 9999px;
   background: radial-gradient(
     circle,
-    rgba(31, 42, 36, 0.28) 0%,
-    rgba(31, 42, 36, 0.14) 50%,
+    rgba(31, 42, 36, 0.26) 0%,
+    rgba(31, 42, 36, 0.13) 50%,
     rgba(31, 42, 36, 0) 72%
   );
-  transform: translate3d(-50%, -45%, 0) scale(1);
+  transform: translate3d(-50%, -44%, 0) scale(1);
   opacity: 1;
-  transition: transform 150ms var(--env-ease), opacity 150ms var(--env-ease);
 }
 
 .env-seal-disc {
@@ -286,124 +292,39 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  transform: scale(1);
+  transform: translate3d(0, 0, 0) scale(1);
   opacity: 1;
-  transition: transform 140ms var(--env-ease), opacity 140ms var(--env-ease);
-}
-
-.env-overlay[data-phase='closed'] .env-trigger:active .env-seal-disc {
-  transform: scale(0.94);
-}
-
-.env-overlay[data-phase='closed'] .env-trigger:active .env-seal-shadow {
-  transform: translate3d(-50%, -47%, 0) scale(0.95);
-  opacity: 0.78;
 }
 
 .env-overlay[data-phase='opening'] .env-seal-disc {
   will-change: transform, opacity;
-  animation: env-seal-lift 180ms var(--env-ease) forwards;
+  animation: env-seal-lift 220ms var(--env-ease) forwards;
 }
 
 .env-overlay[data-phase='opening'] .env-seal-shadow {
   will-change: transform, opacity;
-  animation: env-shadow-fade 150ms var(--env-ease) forwards;
+  animation: env-shadow-fade 180ms var(--env-ease) forwards;
 }
 
 @keyframes env-seal-lift {
-  0% {
+  from {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(0.94);
+    transform: translate3d(0, 0, 0) scale(1);
   }
-  30% {
-    opacity: 0.96;
-    transform: translate3d(0, -2px, 0) scale(1.03);
-  }
-  100% {
+  to {
     opacity: 0;
-    transform: translate3d(0, -8px, 0) scale(1.1);
+    transform: translate3d(0, -10px, 0) scale(1.08);
   }
 }
 
 @keyframes env-shadow-fade {
   from {
     opacity: 1;
-    transform: translate3d(-50%, -45%, 0) scale(1);
+    transform: translate3d(-50%, -44%, 0) scale(1);
   }
   to {
     opacity: 0;
-    transform: translate3d(-50%, -42%, 0) scale(0.9);
-  }
-}
-
-/* Monogram tekan-lilin di tengah cekungan halus /wax.webp */
-.env-monogram {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding-right: 0.06em;
-  color: rgba(245, 240, 232, 0.88);
-  text-shadow:
-    0 -1px 1px rgba(20, 36, 27, 0.48),
-    0 1px 0 rgba(255, 250, 242, 0.22);
-  user-select: none;
-  pointer-events: none;
-}
-
-/* Bisikan halus di bawah segel */
-.env-whisper {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(30% + 56px);
-  z-index: 5;
-  pointer-events: none;
-  opacity: 0.85;
-  transform: translate3d(0, 0, 0);
-}
-
-.env-overlay[data-phase='opening'] .env-whisper {
-  will-change: transform, opacity;
-  animation: env-whisper-out 130ms var(--env-ease) forwards;
-}
-
-@keyframes env-whisper-out {
-  from {
-    opacity: 0.85;
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, 4px, 0);
-  }
-}
-
-/* Proporsi amplop lanskap khusus Desktop (>= 768px) */
-@media (min-width: 768px) {
-  .env-flap-scene {
-    height: 40%;
-  }
-
-  .env-seal-anchor {
-    top: 40%;
-  }
-
-  .env-whisper {
-    top: calc(40% + 62px);
-  }
-}
-
-/* Hover halus hanya untuk kursor desktop (tidak lengket di sentuh) */
-@media (hover: hover) and (pointer: fine) {
-  .env-overlay[data-phase='closed'] .env-trigger:hover .env-seal-disc {
-    transform: scale(1.035);
-  }
-
-  .env-overlay[data-phase='closed'] .env-trigger:hover .env-seal-shadow {
-    transform: translate3d(-50%, -43%, 0) scale(1.04);
-    opacity: 0.9;
+    transform: translate3d(-50%, -40%, 0) scale(0.9);
   }
 }
 
