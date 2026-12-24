@@ -123,7 +123,7 @@ export {
   updateGuestGift,
 } from './mutations'
 
-export { fetchPublicInvitation, submitPublicRsvp } from './public-invitation'
+export { fetchPublicInvitation } from './public-invitation'
 export type {
   PublicInvitationData,
   PublicInvitationGuest,

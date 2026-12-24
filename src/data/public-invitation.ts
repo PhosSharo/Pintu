@@ -91,32 +91,3 @@ export async function fetchPublicInvitation(token: string): Promise<PublicInvita
     return { ok: false, reason: 'network' }
   }
 }
-
-export async function submitPublicRsvp(
-  token: string,
-  input: { status: 'attending' | 'declined'; pax?: number; note?: string },
-): Promise<
-  | { ok: true; rsvpStatus: RsvpStatus; rsvpPax: number | null; rsvpNote: string | null; rsvpAt: string }
-  | { ok: false; code: string }
-> {
-  try {
-    const { data, error } = await getSupabase().rpc('submit_public_rsvp', {
-      p_token: token.trim(),
-      p_status: input.status,
-      p_pax: input.status === 'attending' ? Math.max(1, input.pax ?? 1) : null,
-      p_note: input.note?.trim() || null,
-    })
-    if (error || !data || typeof data !== 'object') return { ok: false, code: 'network' }
-    const row = data as Record<string, unknown>
-    if (!row.ok) return { ok: false, code: String(row.error ?? 'gagal') }
-    return {
-      ok: true,
-      rsvpStatus: mapRsvp(row.rsvp_status),
-      rsvpPax: row.rsvp_pax == null ? null : Math.max(1, Number(row.rsvp_pax) || 1),
-      rsvpNote: typeof row.rsvp_note === 'string' && row.rsvp_note.trim() ? row.rsvp_note.trim() : null,
-      rsvpAt: String(row.rsvp_at ?? new Date().toISOString()),
-    }
-  } catch {
-    return { ok: false, code: 'network' }
-  }
-}
