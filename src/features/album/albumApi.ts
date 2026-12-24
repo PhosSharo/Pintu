@@ -252,26 +252,38 @@ export async function fetchPublicAlbum(params: {
     const rawEvent = root.event as Raw | undefined
     if (!rawConfig || !rawEvent) return fail('album_tidak_ditemukan')
 
+    const mappedConfig = mapConfigRow(rawConfig)
+    // Penjaga isolasi slug: tolak respons bila slug dari server tidak cocok persis dengan slug yang diminta.
+    if (normalizeAlbumSlug(mappedConfig.slug) !== cleanSlug) {
+      return fail('album_tidak_ditemukan')
+    }
+
+    const mappedEvent = {
+      id: str(rawEvent.id),
+      name: str(rawEvent.name),
+      date: typeof rawEvent.date === 'string' && rawEvent.date.trim() ? rawEvent.date : null,
+      coupleNames:
+        typeof rawEvent.couple_names === 'string' && rawEvent.couple_names.trim()
+          ? rawEvent.couple_names.trim()
+          : null,
+    }
+
     const rawParticipant =
       root.participant && typeof root.participant === 'object' ? (root.participant as Raw) : null
+    const mappedParticipant = rawParticipant ? mapParticipantRow(rawParticipant) : null
+    // Penjaga isolasi acara: jangan pernah terima peserta yang event_id-nya berbeda dari acara slug ini.
+    const verifiedParticipant =
+      mappedParticipant && mappedParticipant.eventId === mappedEvent.id ? mappedParticipant : null
 
     return {
       ok: true,
       data: {
-        config: mapConfigRow(rawConfig),
-        event: {
-          id: str(rawEvent.id),
-          name: str(rawEvent.name),
-          date: typeof rawEvent.date === 'string' && rawEvent.date.trim() ? rawEvent.date : null,
-          coupleNames:
-            typeof rawEvent.couple_names === 'string' && rawEvent.couple_names.trim()
-              ? rawEvent.couple_names.trim()
-              : null,
-        },
+        config: mappedConfig,
+        event: mappedEvent,
         isRevealed: Boolean(root.is_revealed),
         totalPhotos: Math.max(0, Math.floor(num(root.total_photos, 0))),
         participantCount: Math.max(0, Math.floor(num(root.participant_count, 0))),
-        participant: rawParticipant ? mapParticipantRow(rawParticipant) : null,
+        participant: verifiedParticipant,
         prefillGuestName:
           typeof root.prefill_guest_name === 'string' && root.prefill_guest_name.trim()
             ? root.prefill_guest_name.trim()

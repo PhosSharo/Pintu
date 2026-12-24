@@ -116,25 +116,31 @@ export function getOrCreateAlbumDeviceToken(slug: string): string {
   if (!cleanSlug) return ''
   const storageKey = `pintu_album_device_${cleanSlug}`
 
+  let storageAvailable = false
   if (typeof window !== 'undefined') {
     try {
       const existing = window.localStorage.getItem(storageKey)?.trim()
+      storageAvailable = true
       if (existing && existing.length <= 128) {
         memoryDeviceTokens.set(storageKey, existing)
         return existing
       }
     } catch {
-      // Abaikan jika localStorage tidak tersedia
+      // Abaikan jika localStorage tidak tersedia (mis. mode privat ketat)
     }
   }
 
-  const cached = memoryDeviceTokens.get(storageKey)
-  if (cached) return cached
+  // Hanya gunakan cache in-memory saat localStorage benar-benar tidak dapat diakses;
+  // jika localStorage terbaca namun kosong/dibersihkan, selalu cetak token baru.
+  if (!storageAvailable) {
+    const cached = memoryDeviceTokens.get(storageKey)
+    if (cached) return cached
+  }
 
   const created = generateSafeUuid()
   memoryDeviceTokens.set(storageKey, created)
 
-  if (typeof window !== 'undefined') {
+  if (storageAvailable && typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(storageKey, created)
     } catch {

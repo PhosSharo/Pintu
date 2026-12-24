@@ -22,20 +22,20 @@ export default defineConfig({
           /^\/a(\/|$)/i,
         ],
         runtimeCaching: [
-          // RPC publik & mutasi Supabase tidak boleh pernah dilayani dari cache SW.
+          // RPC publik & mutasi Supabase (termasuk host cross-origin) tidak boleh pernah dilayani dari cache SW.
           {
-            urlPattern: /\/rest\/v1\/rpc\//i,
+            urlPattern: ({ url }) => /\/rest\/v1\/rpc\//i.test(url.pathname),
             method: 'POST',
             handler: 'NetworkOnly',
           },
           {
-            urlPattern: /\/rest\/v1\/rpc\//i,
+            urlPattern: ({ url }) => /\/rest\/v1\/rpc\//i.test(url.pathname),
             method: 'GET',
             handler: 'NetworkOnly',
           },
-          // Pembacaan tabel REST Supabase selalu segar dari jaringan.
+          // Pembacaan tabel REST Supabase (same-origin maupun cross-origin) selalu segar dari jaringan.
           {
-            urlPattern: /\/rest\/v1\//i,
+            urlPattern: ({ url }) => /\/rest\/v1\//i.test(url.pathname),
             method: 'GET',
             handler: 'NetworkOnly',
           },

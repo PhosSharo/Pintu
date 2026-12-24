@@ -1,5 +1,5 @@
 /* ============================================================================
-   Album Acara (/a/:slug) — Quiet-Luxury Wedding Album (Warm Ivory + Deep Sage)
+   Album Acara (/a/:slug) — Glimpse × SatuAlbum Warm-Ivory Wedding Social UI
    Aturan ketat: tanpa backdrop-filter: blur(), tanpa transition: all,
    semua animasi composite-only (transform & opacity) dan aman reduced-motion.
    ============================================================================ */
@@ -7,8 +7,9 @@
 .album-theme {
   --album-ease-out: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   --album-ease-drawer: var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
-  --album-cta-bg: #1e2d26;
-  --album-cta-border: rgba(250, 247, 244, 0.14);
+  --album-forest: #1f2a24;
+  --album-stone: #eae4dc;
+  --album-sage-soft: #dce7df;
 
   background-color: var(--bg-canvas, #faf7f4);
   color: var(--text-primary, #1f1d1b);
@@ -16,7 +17,7 @@
   scrollbar-color: rgba(31, 29, 27, 0.22) transparent;
 }
 
-/* Fokus murni untuk navigasi papan ketik (:focus-visible), tanpa kotak hijau saat klik/sentuh */
+/* Fokus murni untuk navigasi papan ketik (:focus-visible), tanpa kotak fokus saat klik/sentuh */
 .album-theme :focus {
   outline: none;
 }
@@ -25,7 +26,7 @@
   outline: none;
   box-shadow:
     0 0 0 2px var(--bg-canvas, #faf7f4),
-    0 0 0 4px rgba(78, 138, 110, 0.4);
+    0 0 0 4px rgba(78, 138, 110, 0.42);
 }
 
 .album-theme::-webkit-scrollbar-thumb {
@@ -38,6 +39,26 @@
 }
 .album-press:active:not(:disabled) {
   transform: scale(0.97);
+}
+
+/* Sampul atmosferik mobile: fade halus ke kanvas gading hangat (#FAF7F4) */
+.album-cover-fade {
+  background: linear-gradient(
+    to bottom,
+    rgba(250, 247, 244, 0.04) 0%,
+    rgba(250, 247, 244, 0.18) 46%,
+    rgba(250, 247, 244, 0.84) 78%,
+    #faf7f4 100%
+  );
+}
+
+/* Latar editorial hangat saat sampul belum diunggah */
+.album-botanical-cover {
+  background-color: #efe8df;
+  background-image:
+    radial-gradient(circle at 18% 22%, rgba(220, 231, 223, 0.92) 0%, transparent 56%),
+    radial-gradient(circle at 82% 26%, rgba(234, 228, 220, 0.95) 0%, transparent 52%),
+    radial-gradient(circle at 52% 76%, rgba(78, 138, 110, 0.14) 0%, transparent 58%);
 }
 
 /* Strip horizontal kontributor: padding vertikal & horizontal di dalam container gulir
@@ -56,11 +77,11 @@
   display: none;
 }
 
-/* Pill aksi melayang mobile (+ Bagikan Foto) — solid hijau hutan gelap, tanpa blur */
+/* Dock pill putih 3-ikon khusus mobile (ala Glimpse, solid tanpa blur) */
 @keyframes album-dock-rise {
   from {
     opacity: 0;
-    transform: translate3d(0, 10px, 0) scale(0.97);
+    transform: translate3d(0, 10px, 0) scale(0.96);
   }
   to {
     opacity: 1;
@@ -68,17 +89,13 @@
   }
 }
 
-.album-floating-cta {
-  background-color: var(--album-cta-bg);
-  border: 1px solid var(--album-cta-border);
+.album-pill-dock {
+  background-color: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border-soft, #eae2da);
   box-shadow:
-    0 14px 32px -8px rgba(20, 28, 23, 0.36),
-    0 3px 10px -2px rgba(20, 28, 23, 0.18);
-  transition: transform 140ms var(--album-ease-out), opacity 150ms var(--album-ease-out);
+    0 12px 30px -8px rgba(31, 42, 36, 0.16),
+    0 3px 10px -2px rgba(31, 42, 36, 0.08);
   animation: album-dock-rise 220ms var(--album-ease-out);
-}
-.album-floating-cta:active:not(:disabled) {
-  transform: scale(0.96);
 }
 
 /* Bingkai halus foto masonry & stream agar foto cerah tetap tegas di atas kanvas gading */
@@ -86,10 +103,29 @@
   box-shadow: inset 0 0 0 1px rgba(31, 29, 27, 0.055);
 }
 
-/* Scrim hover desktop pada kartu Masonry (composite-only opacity, tanpa pergeseran layout) */
-.album-masonry-scrim {
+/* Aksi unduh cepat di sudut kanan bawah kartu Masonry khusus kursor halus desktop */
+.album-masonry-action {
   opacity: 0;
   transition: opacity 180ms var(--album-ease-out);
+}
+
+/* Latar ruang gelap editorial khusus AlbumLightbox (tanpa backdrop-blur) */
+.album-lightbox-backdrop {
+  background-color: #0f1210;
+  background-image: radial-gradient(
+    ellipse 72% 58% at 50% 45%,
+    rgba(220, 231, 223, 0.07) 0%,
+    rgba(15, 18, 16, 0) 70%
+  );
+}
+
+.album-lightbox-filmstrip {
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+.album-lightbox-filmstrip::-webkit-scrollbar {
+  display: none;
 }
 
 /* Tombol rana & kilatan kamera browser (AlbumCameraView) */
@@ -109,7 +145,7 @@
   transition-duration: 45ms;
 }
 
-/* Masuk ringan untuk kartu onboarding & keadaan kosong */
+/* Masuk ringan untuk layar onboarding & keadaan kosong */
 @keyframes album-fade-rise {
   from {
     opacity: 0;
@@ -122,7 +158,29 @@
 }
 
 .album-enter {
-  animation: album-fade-rise 200ms var(--album-ease-out);
+  animation: album-fade-rise 220ms var(--album-ease-out);
+}
+
+/* Mosaik kapsul onboarding (composite-only, halus & cepat) */
+@keyframes album-capsule-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.album-mosaic-row {
+  animation: album-capsule-in 260ms var(--album-ease-out) both;
+}
+.album-mosaic-row:nth-child(2) {
+  animation-delay: 55ms;
+}
+.album-mosaic-row:nth-child(3) {
+  animation-delay: 105ms;
 }
 
 /* Masuk Lightbox & Kamera Browser */
@@ -214,10 +272,10 @@
     transition: transform 240ms var(--album-ease-out);
   }
   .album-masonry-card:hover .album-masonry-img {
-    transform: scale(1.022);
+    transform: scale(1.024);
   }
-  .album-masonry-card:hover .album-masonry-scrim,
-  .album-masonry-card:focus-within .album-masonry-scrim {
+  .album-masonry-card:hover .album-masonry-action,
+  .album-masonry-card:focus-within .album-masonry-action {
     opacity: 1;
   }
 }
@@ -233,18 +291,19 @@
 
 @media (prefers-reduced-motion: reduce) {
   .album-enter,
+  .album-mosaic-row,
   .album-viewfinder-enter,
   .album-sheet-panel,
   .album-modal-panel,
-  .album-floating-cta {
+  .album-pill-dock {
     animation-name: album-fade-only;
     animation-duration: 160ms;
+    animation-delay: 0ms;
   }
   .album-skeleton {
     animation: none;
   }
   .album-press:active:not(:disabled),
-  .album-floating-cta:active:not(:disabled),
   .album-shutter-btn:active:not(:disabled) {
     transform: none;
   }

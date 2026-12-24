@@ -1,7 +1,28 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { buildAlbumCoverPath, buildAlbumPhotoPaths } from '../../data/albumStorage'
 import { matchPublicRoute, parsePublicRoute } from '../../lib/publicRoutes'
-import { mapAlbumError } from './albumApi'
+import { fetchPublicAlbum, joinPublicAlbum, mapAlbumError } from './albumApi'
+
+type RpcHandler = (
+  fnName: string,
+  args: Record<string, unknown>,
+) => Promise<{ data: unknown; error: null | { message: string; code?: string } }>
+
+let activeRpcHandler: RpcHandler | null = null
+
+vi.mock('../../lib/supabase', () => ({
+  SUPABASE_URL: 'https://test.supabase.local',
+  SUPABASE_ANON_KEY: 'test-anon-key',
+  isSupabaseConfigured: true,
+  getSupabase: () => ({
+    rpc: (fnName: string, args: Record<string, unknown>) => {
+      if (!activeRpcHandler) {
+        return Promise.resolve({ data: null, error: { message: 'RPC mock belum disetel' } })
+      }
+      return activeRpcHandler(fnName, args)
+    },
+  }),
+}))
 import {
   buildInvitationAlbumUrl,
   buildSinglePhotoDownloadName,
@@ -755,5 +776,301 @@ describe('masonry Pinterest & default mode tampilan', () => {
 
   it('menjadikan galeri Masonry (grid) sebagai mode bawaan saat belum ada preferensi tersimpan', () => {
     expect(readAlbumViewMode()).toBe('grid')
+  })
+})
+
+describe('isolasi slug lintas album (tidak pernah auto-login ke slug sebelumnya)', () => {
+  it('membuka slug-a, bergabung sebagai Andi, lalu membuka slug-b di browser yang sama menghasilkan token baru & tidak auto-login sebagai Andi', async () => {
+    const store = new Map<string, string>()
+    const prevWindow = (globalThis as { window?: unknown }).window
+    ;(globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v)
+        },
+        removeItem: (k: string) => {
+          store.delete(k)
+        },
+        clear: () => {
+          store.clear()
+        },
+      },
+    }
+
+    const albumsBySlug: Record<
+      string,
+      { eventId: string; eventName: string; coupleNames: string; slug: string }
+    > = {
+      'slug-a': {
+        eventId: '11111111-1111-4111-8111-111111111111',
+        eventName: 'Pernikahan Armando & Saputra',
+        coupleNames: 'Armando & Saputra',
+        slug: 'slug-a',
+      },
+      'slug-b': {
+        eventId: '22222222-2222-4222-8222-222222222222',
+        eventName: 'Pernikahan Shefa & Adel',
+        coupleNames: 'Shefa & Adel',
+        slug: 'slug-b',
+      },
+    }
+
+    const participants: Array<{
+      id: string
+      event_id: string
+      device_token: string
+      display_name: string
+      guest_id: string | null
+      created_at: string
+    }> = []
+
+    const rpcCalls: Array<{ fnName: string; args: Record<string, unknown> }> = []
+
+    activeRpcHandler = async (fnName, args) => {
+      rpcCalls.push({ fnName, args })
+      const slug = String(args.p_slug ?? '')
+        .trim()
+        .toLowerCase()
+      const device = String(args.p_device_token ?? '').trim() || null
+      const entry = albumsBySlug[slug]
+      if (!entry) {
+        return { data: { ok: false, error: 'album_tidak_ditemukan' }, error: null }
+      }
+
+      if (fnName === 'fetch_public_album') {
+        const found = device
+          ? participants.find((p) => p.event_id === entry.eventId && p.device_token === device) ??
+            null
+          : null
+        return {
+          data: {
+            ok: true,
+            config: {
+              event_id: entry.eventId,
+              slug: entry.slug,
+              cover_path: null,
+              reveal_mode: 'live',
+              reveal_at: null,
+              max_photos_per_guest: 20,
+              default_filter: 'warm',
+              guest_can_view_all: true,
+              created_at: '2026-12-23T00:00:00Z',
+              updated_at: '2026-12-23T00:00:00Z',
+            },
+            event: {
+              id: entry.eventId,
+              name: entry.eventName,
+              date: '2026-12-15',
+              couple_names: entry.coupleNames,
+            },
+            is_revealed: true,
+            total_photos: 0,
+            participant_count: participants.filter((p) => p.event_id === entry.eventId).length,
+            participant: found ? { ...found, photo_count: 0 } : null,
+            prefill_guest_name: null,
+          },
+          error: null,
+        }
+      }
+
+      if (fnName === 'join_public_album') {
+        const name = String(args.p_display_name ?? '').trim()
+        if (!device) return { data: { ok: false, error: 'perangkat_tidak_valid' }, error: null }
+        let existing = participants.find(
+          (p) => p.event_id === entry.eventId && p.device_token === device,
+        )
+        if (!existing) {
+          existing = {
+            id: `part-${participants.length + 1}`,
+            event_id: entry.eventId,
+            device_token: device,
+            display_name: name,
+            guest_id: null,
+            created_at: '2026-12-23T01:00:00Z',
+          }
+          participants.push(existing)
+        } else {
+          existing.display_name = name
+        }
+        return {
+          data: {
+            ok: true,
+            participant: { ...existing, photo_count: 0 },
+            photo_count: 0,
+          },
+          error: null,
+        }
+      }
+
+      return { data: null, error: { message: `Unexpected RPC ${fnName}` } }
+    }
+
+    try {
+      // 1. Buka /a/slug-a dan bergabung sebagai "Andi"
+      const routeA = parsePublicRoute('/a/slug-a', '')
+      expect(routeA).toEqual({ kind: 'album', slug: 'slug-a', inviteToken: null })
+      const slugA = routeA?.kind === 'album' ? routeA.slug : ''
+      const tokenA = getOrCreateAlbumDeviceToken(slugA)
+
+      const initialA = await fetchPublicAlbum({ slug: slugA, deviceToken: tokenA })
+      expect(initialA.ok).toBe(true)
+      if (!initialA.ok) return
+      expect(initialA.data.config.slug).toBe('slug-a')
+      expect(initialA.data.participant).toBeNull()
+
+      const joinedA = await joinPublicAlbum({
+        slug: slugA,
+        displayName: 'Andi',
+        deviceToken: tokenA,
+      })
+      expect(joinedA.ok).toBe(true)
+      if (!joinedA.ok) return
+      expect(joinedA.data.participant.displayName).toBe('Andi')
+
+      // 2. Beralih ke /a/slug-b di browser & localStorage yang sama
+      const routeB = parsePublicRoute('/a/slug-b', '')
+      expect(routeB).toEqual({ kind: 'album', slug: 'slug-b', inviteToken: null })
+      const slugB = routeB?.kind === 'album' ? routeB.slug : ''
+      const tokenB = getOrCreateAlbumDeviceToken(slugB)
+
+      expect(tokenB).not.toBe('')
+      expect(tokenB).not.toBe(tokenA)
+      expect(store.get('pintu_album_device_slug-a')).toBe(tokenA)
+      expect(store.get('pintu_album_device_slug-b')).toBe(tokenB)
+
+      const loadedB = await fetchPublicAlbum({ slug: slugB, deviceToken: tokenB })
+      expect(loadedB.ok).toBe(true)
+      if (!loadedB.ok) return
+
+      expect(rpcCalls[rpcCalls.length - 1]).toEqual({
+        fnName: 'fetch_public_album',
+        args: {
+          p_slug: 'slug-b',
+          p_device_token: tokenB,
+          p_invite_token: null,
+        },
+      })
+      expect(loadedB.data.config.slug).toBe('slug-b')
+      expect(loadedB.data.event.coupleNames).toBe('Shefa & Adel')
+      expect(loadedB.data.participant).toBeNull()
+
+      // 3. Kembali ke /a/slug-a tetap mengenali "Andi" tanpa memengaruhi slug-b
+      const reloadedA = await fetchPublicAlbum({
+        slug: slugA,
+        deviceToken: getOrCreateAlbumDeviceToken(slugA),
+      })
+      expect(reloadedA.ok).toBe(true)
+      if (!reloadedA.ok) return
+      expect(reloadedA.data.config.slug).toBe('slug-a')
+      expect(reloadedA.data.participant?.displayName).toBe('Andi')
+
+      // 4. Menghapus localStorage harus mencetak token baru (tidak menghidupkan ulang token RAM lama)
+      store.clear()
+      const freshTokenAfterClear = getOrCreateAlbumDeviceToken('slug-a')
+      expect(freshTokenAfterClear).not.toBe(tokenA)
+      expect(store.get('pintu_album_device_slug-a')).toBe(freshTokenAfterClear)
+    } finally {
+      activeRpcHandler = null
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window
+      } else {
+        ;(globalThis as { window?: unknown }).window = prevWindow
+      }
+    }
+  })
+
+  it('menolak respons RPC jika config.slug tidak cocok atau membuang peserta dari event_id berbeda', async () => {
+    activeRpcHandler = async () => ({
+      data: {
+        ok: true,
+        config: {
+          event_id: '11111111-1111-4111-8111-111111111111',
+          slug: 'slug-a',
+          cover_path: null,
+          reveal_mode: 'live',
+          reveal_at: null,
+          max_photos_per_guest: 20,
+          default_filter: 'warm',
+          guest_can_view_all: true,
+          created_at: '2026-12-23T00:00:00Z',
+          updated_at: '2026-12-23T00:00:00Z',
+        },
+        event: {
+          id: '11111111-1111-4111-8111-111111111111',
+          name: 'Acara A',
+          date: '2026-12-15',
+          couple_names: 'Armando & Saputra',
+        },
+        is_revealed: true,
+        total_photos: 0,
+        participant_count: 1,
+        participant: {
+          id: 'part-1',
+          event_id: '11111111-1111-4111-8111-111111111111',
+          display_name: 'Andi',
+          guest_id: null,
+          photo_count: 0,
+          created_at: '2026-12-23T01:00:00Z',
+        },
+        prefill_guest_name: null,
+      },
+      error: null,
+    })
+
+    try {
+      const mismatchedSlugRes = await fetchPublicAlbum({ slug: 'slug-b', deviceToken: 'tok-b' })
+      expect(mismatchedSlugRes.ok).toBe(false)
+      if (!mismatchedSlugRes.ok) {
+        expect(mismatchedSlugRes.code).toBe('ALBUM_NOT_FOUND')
+      }
+
+      // Simulasikan peserta lintas event meski slug cocok
+      activeRpcHandler = async () => ({
+        data: {
+          ok: true,
+          config: {
+            event_id: '22222222-2222-4222-8222-222222222222',
+            slug: 'slug-b',
+            cover_path: null,
+            reveal_mode: 'live',
+            reveal_at: null,
+            max_photos_per_guest: 20,
+            default_filter: 'warm',
+            guest_can_view_all: true,
+            created_at: '2026-12-23T00:00:00Z',
+            updated_at: '2026-12-23T00:00:00Z',
+          },
+          event: {
+            id: '22222222-2222-4222-8222-222222222222',
+            name: 'Acara B',
+            date: '2026-12-16',
+            couple_names: 'Shefa & Adel',
+          },
+          is_revealed: true,
+          total_photos: 0,
+          participant_count: 0,
+          participant: {
+            id: 'part-leaked',
+            event_id: '11111111-1111-4111-8111-111111111111',
+            display_name: 'Andi',
+            guest_id: null,
+            photo_count: 2,
+            created_at: '2026-12-23T01:00:00Z',
+          },
+          prefill_guest_name: null,
+        },
+        error: null,
+      })
+
+      const crossEventRes = await fetchPublicAlbum({ slug: 'slug-b', deviceToken: 'tok-b' })
+      expect(crossEventRes.ok).toBe(true)
+      if (crossEventRes.ok) {
+        expect(crossEventRes.data.config.slug).toBe('slug-b')
+        expect(crossEventRes.data.participant).toBeNull()
+      }
+    } finally {
+      activeRpcHandler = null
+    }
   })
 })

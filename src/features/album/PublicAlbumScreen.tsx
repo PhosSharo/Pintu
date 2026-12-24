@@ -1,16 +1,15 @@
 /**
- * Layar tamu publik Album Acara (`/a/:slug`) — Pinterest × Instagram Quiet-Luxury Wedding Album.
+ * Layar tamu publik Album Acara (`/a/:slug`) — Glimpse × SatuAlbum Warm-Ivory Wedding Social UI.
  *
- * - Arsitektur informasi bersih tanpa duplikasi navigasi:
- *   1. Header editorial (`Fraunces` italic + 1 baris tanggal/status; desktop memuat grup aksi
- *      tunggal `Pilih Foto`, `Unduh ZIP`, `Info`, `+ Bagikan Foto`).
- *   2. People Strip sebagai satu-satunya penyaring kontributor (`Semua` · `Foto Saya` + kuota ·
- *      para tamu), dengan padding internal agar cincin aktif tidak pernah terpotong.
- *   3. Sub-Bar Galeri ringkas: jumlah momen / kontrol multi-pilih di kiri, dan toggle ikon
- *      2-opsi (`Galeri` Masonry / `Feed` Stream) di kanan.
- * - Mobile (`< 768px`): satu pill melayang solid hijau hutan gelap `+ Bagikan Foto` di bawah.
- * - Desktop (`>= 768px`): tanpa dock melayang; Masonry 3–4 kolom rata `max-w-6xl`, dan mode Feed
- *   2-kolom dengan sidebar kenangan sticky di sebelah kanan.
+ * - Palet Pintu gading hangat (`#FAF7F4`) + putih bersih (`#FFFFFF`) + hijau hutan-sage
+ *   (`#1F2A24` / `#4E8A6E`), tanpa `backdrop-filter: blur()`, tanpa `transition: all`,
+ *   gerak composite-only (`transform`, `opacity`), dan fokus khusus `:focus-visible`.
+ * - Onboarding editorial 1 langkah dengan mosaik kapsul ala Glimpse.
+ * - Mobile (`< 768px`): sampul atmosferik dengan fade halus ke kanvas, judul `Fraunces` italic,
+ *   statistik 3 kolom berbatas garis rambut, 1 baris aksi (`Ambil Foto` + 3 ikon), strip tamu
+ *   dengan `+` di kiri, 2 tab ikon (`Galeri` / `Feed`), dan dock pill putih 3 ikon melayang.
+ * - Desktop (`>= 768px`): banner split editorial terpusat `max-w-5xl`, galeri 3–4 kolom atau
+ *   Feed 2 kolom dengan sidebar kenangan sticky di kanan, tanpa dock melayang.
  */
 import {
   useCallback,
@@ -39,6 +38,7 @@ import {
   RefreshCw,
   RotateCcw,
   Rows3,
+  SlidersHorizontal,
   Square,
   User,
   WifiOff,
@@ -95,6 +95,13 @@ type ActiveFilter =
   | { kind: 'mine' }
   | { kind: 'contributor'; participantId: string }
 
+const TONE_DOT_COLOR: Record<AlbumFilterId, string> = {
+  original: '#CFC5B9',
+  warm: '#D8A366',
+  mono: '#4A4744',
+  night: '#364958',
+}
+
 function safePublicAssetUrl(relativePath: string | null | undefined): string | null {
   if (!relativePath) return null
   try {
@@ -141,10 +148,11 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   const [album, setAlbum] = useState<PublicAlbumInfo | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
 
-  // Onboarding 1 langkah
+  // Onboarding 1 langkah + pratinjau aman opsional (bila album sudah terbuka & tanpa sampul)
   const [guestNameInput, setGuestNameInput] = useState('')
   const [joinBusy, setJoinBusy] = useState(false)
   const [joinError, setJoinError] = useState<string | null>(null)
+  const [onboardingPreviews, setOnboardingPreviews] = useState<string[]>([])
 
   // Foto milik sendiri (`scope = 'mine'`)
   const [myPhotos, setMyPhotos] = useState<AlbumPhoto[]>([])
@@ -162,7 +170,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   const [sharedPhotosHasMore, setSharedPhotosHasMore] = useState(false)
   const [loadingMoreShared, setLoadingMoreShared] = useState(false)
 
-  // Mode tampilan (Galeri Masonry default / Feed editorial) & filter aktif
+  // Mode tampilan (`grid` Galeri default / `feed` Feed) & filter aktif
   const [viewMode, setViewMode] = useState<AlbumViewMode>(() => readAlbumViewMode())
   const [activeFilter, setActiveFilter] = useState<ActiveFilter>({ kind: 'all' })
 
@@ -285,7 +293,6 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
     const reqSeq = ++albumReqSeqRef.current
     const targetSlug = normalizedSlug
 
-    // Batalkan permintaan foto & ZIP yang tersisa dari slug sebelumnya.
     myPhotosReqSeqRef.current += 1
     sharedPhotosReqSeqRef.current += 1
     zipAbortRef.current?.abort()
@@ -297,6 +304,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
     setLoadError(null)
     setAlbum(null)
     setGuestNameInput('')
+    setOnboardingPreviews([])
     setMyPhotos([])
     setMyPhotosCursor(null)
     setMyPhotosHasMore(false)
@@ -343,6 +351,35 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   const revealAt = album?.config.revealAt ?? null
   const serverRevealed = album?.isRevealed ?? false
   const guestCanViewAll = album?.config.guestCanViewAll ?? false
+  const totalPhotosCount = album?.totalPhotos ?? 0
+  const hasCoverPath = Boolean(album?.config.coverPath)
+
+  // Ambil maksimal 3 thumbnail aman untuk mosaik kapsul onboarding bila album sudah terbuka.
+  useEffect(() => {
+    if (!resolvedSlug || participantId || !serverRevealed || !guestCanViewAll || totalPhotosCount <= 0) {
+      return
+    }
+    let cancelled = false
+    const targetSlug = resolvedSlug
+
+    void fetchPublicAlbumPhotos({
+      slug: targetSlug,
+      deviceToken,
+      scope: 'all',
+      limit: 3,
+    }).then((res) => {
+      if (cancelled || !mountedRef.current || activeSlugRef.current !== targetSlug) return
+      if (!res.ok) return
+      const urls = res.data.items
+        .map((item) => safePublicAssetUrl(item.thumbPath))
+        .filter((url): url is string => Boolean(url))
+      setOnboardingPreviews(urls)
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [deviceToken, guestCanViewAll, hasCoverPath, participantId, resolvedSlug, serverRevealed, totalPhotosCount])
 
   // Muat Foto Saya (`scope = 'mine'`, terjaga oleh reqSeq).
   const loadMyPhotos = useCallback(async () => {
@@ -567,7 +604,10 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
 
       if (summary.accepted === 0) {
         if (summary.skippedForQuota > 0) {
-          pushBanner('Kuota fotomu sudah penuh. Hapus salah satu foto di Foto Saya jika ingin menggantinya.', 'warn')
+          pushBanner(
+            'Kuota fotomu sudah penuh. Hapus salah satu foto di Foto Saya jika ingin menggantinya.',
+            'warn',
+          )
         } else if (summary.skippedInvalid > 0) {
           pushBanner('Pilih berkas foto (JPG, PNG, WebP, atau HEIC).', 'warn')
         }
@@ -696,7 +736,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
     writeAlbumViewMode(next)
   }
 
-  // Daftar tamu kontributor lain untuk People Strip (tanpa menduplikasi diri sendiri di sebelah "Foto Saya").
+  // Daftar tamu kontributor lain untuk Stories Strip (tanpa menduplikasi diri sendiri).
   const storyContributors = useMemo(() => {
     const map = new Map<
       string,
@@ -720,7 +760,6 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
     return Array.from(map.values())
   }, [participantId, sharedPhotos])
 
-  // Reset filter kontributor jika kontributor tidak ada lagi di daftar foto.
   useEffect(() => {
     if (activeFilter.kind !== 'contributor') return
     if (!storyContributors.some((c) => c.id === activeFilter.participantId)) {
@@ -730,7 +769,6 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
 
   const canViewShared = Boolean(album?.isRevealed && album.config.guestCanViewAll)
 
-  // Foto yang sedang ditampilkan sesuai filter aktif dan status reveal.
   const displayedPhotos = useMemo(() => {
     if (!canViewShared || activeFilter.kind === 'mine') {
       return myPhotos
@@ -741,7 +779,6 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
     return sharedPhotos
   }, [activeFilter, canViewShared, myPhotos, sharedPhotos])
 
-  // Bersihkan ID terpilih yang tidak ada lagi di daftar tampil.
   useEffect(() => {
     setSelectedIds((prev) => {
       if (prev.size === 0) return prev
@@ -1026,43 +1063,66 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   )
 
   // =========================================================================
-  //  1. STATUS MEMUAT (KERANGKA MASONRY RATA max-w-6xl)
+  //  1. STATUS MEMUAT (KERANGKA SATUALBUM × GLIMPSE GADING HANGAT)
   // =========================================================================
   if (loading) {
     return (
       <div className="album-theme h-dvh overflow-y-auto [overscroll-behavior-y:contain]">
-        <div className="border-b border-line/70 bg-canvas">
-          <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 md:px-6 md:py-4">
-            <div className="space-y-2">
-              <div className="album-skeleton h-5 w-40 rounded-full" />
-              <div className="album-skeleton h-3 w-28 rounded-full" />
-            </div>
-            <div className="album-skeleton h-9 w-9 rounded-full md:w-28" />
-          </div>
-        </div>
         <main
-          className="mx-auto max-w-6xl space-y-4 px-4 py-4 md:px-6"
+          className="mx-auto max-w-5xl"
           role="status"
           aria-label="Memuat album acara"
           aria-busy="true"
         >
-          <div className="flex gap-3.5 py-2.5">
-            {[0, 1, 2, 3].map((idx) => (
-              <div key={idx} className="flex flex-col items-center gap-1.5">
-                <div className="album-skeleton h-[52px] w-[52px] rounded-full" />
-                <div className="album-skeleton h-2.5 w-11 rounded-full" />
+          {/* Kerangka hero mobile */}
+          <div className="md:hidden">
+            <div className="album-skeleton h-48 w-full" />
+            <div className="px-5 pt-4">
+              <div className="mx-auto album-skeleton h-7 w-48 rounded-full" />
+              <div className="mt-4 grid grid-cols-3 gap-4 px-4">
+                <div className="album-skeleton mx-auto h-9 w-16 rounded-xl" />
+                <div className="album-skeleton mx-auto h-9 w-16 rounded-xl" />
+                <div className="album-skeleton mx-auto h-9 w-16 rounded-xl" />
               </div>
-            ))}
+              <div className="mt-4 flex gap-2">
+                <div className="album-skeleton h-11 flex-1 rounded-full" />
+                <div className="album-skeleton h-11 w-11 rounded-xl" />
+                <div className="album-skeleton h-11 w-11 rounded-xl" />
+                <div className="album-skeleton h-11 w-11 rounded-xl" />
+              </div>
+            </div>
           </div>
-          <div className="flex items-center justify-between">
-            <div className="album-skeleton h-3.5 w-24 rounded-full" />
-            <div className="album-skeleton h-8 w-20 rounded-full" />
+
+          {/* Kerangka split editorial desktop */}
+          <div className="hidden px-6 pt-6 md:grid md:grid-cols-[320px_1fr] md:items-center md:gap-8">
+            <div className="album-skeleton aspect-[16/10] w-full rounded-2xl" />
+            <div className="space-y-3">
+              <div className="album-skeleton h-3.5 w-32 rounded-full" />
+              <div className="album-skeleton h-9 w-64 rounded-full" />
+              <div className="album-skeleton h-10 w-72 rounded-xl" />
+              <div className="flex gap-2 pt-1">
+                <div className="album-skeleton h-10 w-36 rounded-full" />
+                <div className="album-skeleton h-10 w-24 rounded-full" />
+                <div className="album-skeleton h-10 w-24 rounded-full" />
+              </div>
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 md:gap-4 lg:grid-cols-4">
-            <div className="album-skeleton aspect-[3/4] rounded-xl" />
-            <div className="album-skeleton aspect-square rounded-xl" />
-            <div className="album-skeleton hidden aspect-[4/5] rounded-xl md:block" />
-            <div className="album-skeleton hidden aspect-[4/3] rounded-xl lg:block" />
+
+          <div className="space-y-4 px-4 py-5 md:px-6">
+            <div className="flex gap-3.5 py-2">
+              {[0, 1, 2, 3, 4].map((idx) => (
+                <div key={idx} className="flex flex-col items-center gap-1.5">
+                  <div className="album-skeleton h-[52px] w-[52px] rounded-full" />
+                  <div className="album-skeleton h-2.5 w-11 rounded-full" />
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 md:gap-3.5 lg:grid-cols-4">
+              <div className="album-skeleton aspect-[3/4] rounded-2xl" />
+              <div className="album-skeleton aspect-square rounded-2xl" />
+              <div className="album-skeleton hidden aspect-[4/5] rounded-2xl md:block" />
+              <div className="album-skeleton hidden aspect-[4/3] rounded-2xl lg:block" />
+            </div>
           </div>
         </main>
       </div>
@@ -1110,7 +1170,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
               <button
                 type="button"
                 onClick={() => setReloadNonce((n) => n + 1)}
-                className="album-press mt-6 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-primary-solid px-5 text-sm font-semibold text-white transition-[transform,opacity] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2"
+                className="album-press mt-6 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-[#1F2A24] px-5 text-sm font-semibold text-[#FAF7F4] transition-[transform,opacity] duration-150"
               >
                 <RefreshCw size={15} aria-hidden />
                 {isNetwork ? 'Coba Lagi' : 'Periksa Ulang'}
@@ -1123,114 +1183,112 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   }
 
   // =========================================================================
-  //  3. ONBOARDING 1 LANGKAH (KARTU KENANGAN PERNIKAHAN EDITORIAL)
+  //  3. ONBOARDING EDITORIAL MOSAIK KAPSUL (ALA GLIMPSE — WARM IVORY)
   // =========================================================================
   if (!album.participant) {
     const monogram = extractEventMonogram(eventTitle)
+    const eyebrowDate = shortDateLabel ? `ALBUM ACARA · ${shortDateLabel.toUpperCase()}` : 'ALBUM ACARA'
+    const mosaicImages = coverUrl
+      ? [coverUrl, onboardingPreviews[0] ?? coverUrl, onboardingPreviews[1] ?? coverUrl]
+      : onboardingPreviews
+
     return (
       <div className="album-theme h-dvh overflow-y-auto [overscroll-behavior-y:contain]">
-        <main className="album-enter flex min-h-full items-center justify-center px-4 py-8">
-          <section className="w-full max-w-[420px] overflow-hidden rounded-[24px] border border-line/90 bg-surface shadow-soft">
-            {coverUrl ? (
-              <div className="p-2.5 pb-0">
-                <div className="album-masonry-card aspect-[16/10] w-full overflow-hidden rounded-2xl bg-subtle">
-                  <img
-                    src={coverUrl}
-                    alt={`Sampul ${eventTitle}`}
-                    className="h-full w-full object-cover"
-                  />
-                </div>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center justify-center px-6 pb-2 pt-8 text-center">
-                <span className="flex h-14 w-14 items-center justify-center rounded-full border border-primary-solid/25 bg-primary-bg/60 font-display text-xl italic font-normal text-primary-text">
-                  {monogram}
-                </span>
-              </div>
-            )}
+        <main
+          className="album-enter mx-auto flex min-h-full w-full max-w-md flex-col justify-between px-5 py-8 sm:py-10"
+          style={{
+            paddingTop: 'max(2rem, env(safe-area-inset-top))',
+            paddingBottom: 'max(2rem, env(safe-area-inset-bottom))',
+          }}
+        >
+          {/* Atas: Eyebrow tanggal & judul pasangan Fraunces italic */}
+          <header className="text-center">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-mute tabular-nums">
+              {eyebrowDate}
+            </p>
+            <h1 className="mt-2 font-display text-[32px] italic font-normal leading-[1.12] tracking-[-0.02em] text-ink [overflow-wrap:anywhere] sm:text-[36px]">
+              {conciseTitle}
+            </h1>
+            <p className="mt-2 text-xs font-medium tabular-nums text-mute">
+              {album.totalPhotos} momen · {album.participantCount} tamu
+            </p>
+          </header>
 
-            <div className="p-6 pt-5">
-              <p className="text-xs font-medium tabular-nums text-mute">
-                {eventDateLabel ? `${eventDateLabel} · ` : ''}
-                {album.totalPhotos} momen · {album.participantCount} tamu
-              </p>
+          {/* Tengah: Mosaik kapsul horizontal ala Glimpse (pure CSS, ringan & tajam) */}
+          <OnboardingCapsuleMosaic
+            images={mosaicImages}
+            monogram={monogram}
+            eventTitle={conciseTitle}
+          />
 
-              <h1 className="mt-1.5 font-display text-[26px] font-normal leading-[1.18] tracking-[-0.02em] text-ink [overflow-wrap:anywhere]">
-                {eventTitle}
-              </h1>
-              <p className="mt-2 text-sm leading-relaxed text-mute">
-                Abadikan momen hangat acara ini dari sudut pandangmu—bagikan hingga{' '}
-                <span className="font-semibold tabular-nums text-ink">
-                  {album.config.maxPhotosPerGuest} foto
-                </span>{' '}
-                ke dalam album kenangan bersama.
-              </p>
-
-              <form className="mt-5 space-y-3.5" onSubmit={(e) => void handleJoinSubmit(e)}>
-                <div>
-                  <label
-                    htmlFor="album-guest-name"
-                    className="mb-1.5 block text-xs font-semibold text-ink"
-                  >
-                    Nama kamu
-                  </label>
-                  <input
-                    id="album-guest-name"
-                    name="displayName"
-                    type="text"
-                    autoComplete="name"
-                    maxLength={60}
-                    value={guestNameInput}
-                    disabled={joinBusy}
-                    onChange={(e) => {
-                      setGuestNameInput(e.target.value)
-                      if (joinError) setJoinError(null)
-                    }}
-                    placeholder="Tulis nama panggilan atau nama lengkap"
-                    className="min-h-[48px] w-full rounded-xl border border-line bg-canvas px-4 text-base text-ink placeholder:text-mute/70 transition-[border-color] duration-150 focus:border-primary-solid focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/30 disabled:opacity-55"
-                  />
-                  {album.prefillGuestName && (
-                    <p className="mt-1.5 text-xs text-mute">
-                      Nama dari undanganmu sudah terisi otomatis — ubah bila perlu.
-                    </p>
-                  )}
-                </div>
-
-                {joinError && (
-                  <p
-                    role="alert"
-                    className="flex items-start gap-2 rounded-xl border border-absent-text/30 bg-absent-bg px-3.5 py-2.5 text-xs font-medium text-absent-text"
-                  >
-                    <AlertCircle size={15} className="mt-0.5 shrink-0" aria-hidden />
-                    <span>{joinError}</span>
+          {/* Bawah: Satu input nama bersih + tombol penuh bulat deep-sage Masuk Album */}
+          <section aria-label="Masuk ke album acara" className="w-full">
+            <form className="space-y-3" onSubmit={(e) => void handleJoinSubmit(e)}>
+              <div>
+                <label
+                  htmlFor="album-guest-name"
+                  className="mb-1.5 block text-xs font-semibold text-ink"
+                >
+                  Nama kamu
+                </label>
+                <input
+                  id="album-guest-name"
+                  name="displayName"
+                  type="text"
+                  autoComplete="name"
+                  maxLength={60}
+                  value={guestNameInput}
+                  disabled={joinBusy}
+                  onChange={(e) => {
+                    setGuestNameInput(e.target.value)
+                    if (joinError) setJoinError(null)
+                  }}
+                  placeholder="Tulis nama panggilan atau nama lengkap"
+                  className="min-h-[50px] w-full rounded-2xl border border-line bg-surface px-4 text-base text-ink placeholder:text-mute/70 transition-[border-color] duration-150 focus:border-primary-solid focus-visible:ring-2 focus-visible:ring-primary-solid/30 disabled:opacity-55"
+                />
+                {album.prefillGuestName && (
+                  <p className="mt-1.5 text-xs text-mute">
+                    Nama dari undanganmu sudah terisi — ubah bila perlu.
                   </p>
                 )}
+              </div>
 
-                <button
-                  type="submit"
-                  disabled={joinBusy}
-                  className="album-press flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-primary-solid px-5 text-sm font-semibold text-white transition-[transform,opacity] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 disabled:opacity-50"
+              {joinError && (
+                <p
+                  role="alert"
+                  className="flex items-start gap-2 rounded-2xl border border-absent-text/30 bg-absent-bg px-3.5 py-2.5 text-xs font-medium text-absent-text"
                 >
-                  {joinBusy ? (
-                    <>
-                      <Loader2 size={16} className="animate-spin" aria-hidden />
-                      Membuka album…
-                    </>
-                  ) : (
-                    <>
-                      <Camera size={17} aria-hidden />
-                      Masuk ke Album
-                    </>
-                  )}
-                </button>
-              </form>
+                  <AlertCircle size={15} className="mt-0.5 shrink-0" aria-hidden />
+                  <span>{joinError}</span>
+                </p>
+              )}
 
-              <p className="mt-4 text-center text-xs text-mute">
-                {effectiveRevealed
-                  ? 'Galeri bersama sudah terbuka.'
-                  : formatCountdownPhrase(album.config.revealAt, nowMs)}
-              </p>
-            </div>
+              <button
+                type="submit"
+                disabled={joinBusy}
+                className="album-press flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-[#1F2A24] px-6 text-sm font-semibold text-[#FAF7F4] transition-[transform,opacity] duration-150 hover:opacity-95 disabled:opacity-50"
+              >
+                {joinBusy ? (
+                  <>
+                    <Loader2 size={16} className="animate-spin" aria-hidden />
+                    Membuka album…
+                  </>
+                ) : (
+                  'Masuk Album'
+                )}
+              </button>
+            </form>
+
+            <p className="mt-3.5 text-center text-xs text-mute">
+              Bagikan hingga{' '}
+              <span className="font-semibold tabular-nums text-ink">
+                {album.config.maxPhotosPerGuest} foto
+              </span>{' '}
+              ·{' '}
+              {effectiveRevealed
+                ? 'Galeri bersama sudah terbuka'
+                : formatCountdownPhrase(album.config.revealAt, nowMs)}
+            </p>
           </section>
         </main>
       </div>
@@ -1238,7 +1296,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   }
 
   // =========================================================================
-  //  4. ALBUM KENANGAN (ARSITEKTUR BERSIH — MOBILE & DESKTOP TERARAH)
+  //  4. ALBUM KENANGAN (SATUALBUM HERO + GLIMPSE SOCIAL STRIP & FEED)
   // =========================================================================
   const maxPhotos = album.config.maxPhotosPerGuest
   const usedCount = Math.min(
@@ -1293,12 +1351,6 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
     ? safePublicAssetUrl(myPhotos[0].thumbPath)
     : uploadQueue.items[0]?.previewUrl ?? null
 
-  const statusEyebrowWord = effectiveRevealed
-    ? album.config.guestCanViewAll
-      ? 'Terbuka'
-      : 'Foto Saya'
-    : `Terbuka dlm ${compactCountdown}`
-
   const handleInfoSheetZipClick = () => {
     const isNarrowMobile =
       typeof window !== 'undefined' &&
@@ -1313,10 +1365,24 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   }
 
   const openNativeCamera = () => {
+    if (isQuotaFull) {
+      pushBanner(
+        'Kuota fotomu sudah penuh. Hapus salah satu foto di Foto Saya jika ingin menggantinya.',
+        'warn',
+      )
+      return
+    }
     nativeCameraRef.current?.click()
   }
 
   const openGalleryPicker = () => {
+    if (isQuotaFull) {
+      pushBanner(
+        'Kuota fotomu sudah penuh. Hapus salah satu foto di Foto Saya jika ingin menggantinya.',
+        'warn',
+      )
+      return
+    }
     fileInputRef.current?.click()
   }
 
@@ -1335,6 +1401,13 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
     activeFilter.kind === 'all' && canViewShared
       ? Math.max(album.totalPhotos, displayedPhotos.length)
       : displayedPhotos.length
+
+  const middleStatValue = effectiveRevealed
+    ? album.config.guestCanViewAll
+      ? 'Terbuka'
+      : 'Pribadi'
+    : compactCountdown
+  const middleStatLabel = effectiveRevealed ? 'Galeri' : 'Tersisa'
 
   const emptyCopy = isViewingMineOnly
     ? {
@@ -1419,102 +1492,299 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
         }}
       />
 
-      {/* ==================== A. HEADER MASTHEAD (RUANG NAPAS NYAMAN) ==================== */}
-      <header className="sticky top-0 z-20 border-b border-line/70 bg-canvas">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 md:px-6 md:py-4">
-          {/* Kiri: Wordmark pasangan Fraunces italic + 1 baris tanggal & status */}
-          <button
-            type="button"
-            onClick={scrollToTop}
-            className="min-w-0 flex-1 rounded-lg text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
-          >
-            <span className="block truncate font-display text-[22px] italic font-normal leading-[1.15] tracking-[-0.015em] text-ink md:text-[26px]">
-              {conciseTitle}
-            </span>
-            <span className="mt-1 flex items-center gap-1.5 truncate text-xs font-medium text-mute">
-              {!effectiveRevealed && (
-                <Lock size={11} className="shrink-0 text-primary-text" aria-hidden />
-              )}
-              <span className="truncate tabular-nums">
-                {shortDateLabel ? `${shortDateLabel} · ${statusEyebrowWord}` : statusEyebrowWord}
-              </span>
-            </span>
-          </button>
+      {/* ===================================================================== */}
+      {/* A1. HERO SAMPUL ATMOSFERIK + STATISTIK + AKSI (KHUSUS MOBILE < 768px) */}
+      {/* ===================================================================== */}
+      <header className="md:hidden">
+        <div className="relative h-48 w-full overflow-hidden">
+          {coverUrl ? (
+            <img
+              src={coverUrl}
+              alt={`Sampul ${conciseTitle}`}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <EditorialCoverArtwork monogram={monogram} />
+          )}
 
-          {/* Kanan: Mobile (1 tombol Info/ZIP) | Desktop (Pilih Foto, Unduh ZIP, Info, + Bagikan Foto) */}
-          <div className="flex shrink-0 items-center gap-2">
-            {uploadQueue.activeUploadCount > 0 && (
+          {/* Fade lembut menyatu ke kanvas gading hangat (#FAF7F4) */}
+          <div className="album-cover-fade pointer-events-none absolute inset-0" aria-hidden />
+
+          {/* Status unggah aktif melayang ringan di pojok kanan atas saat mengunggah */}
+          {uploadQueue.activeUploadCount > 0 && (
+            <div
+              className="absolute right-3.5 top-3 z-10"
+              style={{ marginTop: 'env(safe-area-inset-top)' }}
+            >
               <span
                 role="status"
                 aria-live="polite"
-                className="inline-flex items-center gap-1.5 rounded-full bg-primary-bg/85 px-2.5 py-1 text-[11px] font-semibold tabular-nums text-primary-text"
+                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-[11px] font-semibold tabular-nums text-primary-text shadow-soft"
               >
                 <Loader2 size={11} className="animate-spin" aria-hidden />
                 <span>Mengunggah {uploadQueue.activeUploadCount}</span>
               </span>
-            )}
+            </div>
+          )}
 
-            {displayedPhotos.length > 0 && (
-              <button
-                type="button"
-                disabled={isZipBusy}
-                onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
-                aria-pressed={selectMode}
-                className={`album-press hidden h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-[transform,background-color,border-color,color,opacity] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:opacity-40 md:inline-flex ${
-                  selectMode
-                    ? 'border-primary-solid bg-primary-bg/80 text-primary-text'
-                    : 'border-line bg-surface text-ink hover:bg-subtle'
-                }`}
-              >
-                <CheckSquare size={14} className="text-primary-text" aria-hidden />
-                <span>{selectMode ? 'Batal Pilih' : 'Pilih Foto'}</span>
-              </button>
+          {/* Judul Fraunces serif terpusat bersandar di tepi bawah fade */}
+          <div className="absolute inset-x-4 bottom-1.5 text-center">
+            {shortDateLabel && (
+              <p className="mb-0.5 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-mute/90">
+                {shortDateLabel}
+              </p>
             )}
+            <h1 className="font-display text-[28px] italic font-normal leading-[1.12] tracking-[-0.02em] text-ink [overflow-wrap:anywhere]">
+              {conciseTitle}
+            </h1>
+          </div>
+        </div>
 
-            {downloadableCount > 0 && (
-              <button
-                type="button"
-                disabled={isZipBusy}
-                onClick={() => void runZipExport('all')}
-                className="album-press hidden h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-semibold text-ink transition-[transform,background-color,opacity] duration-150 hover:bg-subtle focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:opacity-45 md:inline-flex"
-              >
-                {isZipBusy ? (
-                  <Loader2 size={14} className="animate-spin text-primary-text" aria-hidden />
-                ) : (
-                  <Archive size={14} className="text-primary-text" aria-hidden />
+        {/* Statistik 3 kolom dengan pembatas hairline vertikal 1px (tanpa kotak kartu) */}
+        <div className="mx-auto grid max-w-sm grid-cols-[1fr_auto_1fr_auto_1fr] items-center px-5 pb-1 pt-2.5 text-center">
+          <div>
+            <span className="block text-[20px] font-semibold leading-tight tabular-nums text-ink">
+              {album.totalPhotos}
+            </span>
+            <span className="mt-0.5 block text-[11px] font-medium text-mute">Momen</span>
+          </div>
+          <span className="h-7 w-px bg-line" aria-hidden />
+          <div>
+            <span
+              className={`block text-[18px] font-semibold leading-tight tabular-nums ${
+                effectiveRevealed && album.config.guestCanViewAll ? 'text-primary-text' : 'text-ink'
+              }`}
+            >
+              {middleStatValue}
+            </span>
+            <span className="mt-0.5 block text-[11px] font-medium text-mute">
+              {middleStatLabel}
+            </span>
+          </div>
+          <span className="h-7 w-px bg-line" aria-hidden />
+          <div>
+            <span className="block text-[20px] font-semibold leading-tight tabular-nums text-ink">
+              {album.participantCount}
+            </span>
+            <span className="mt-0.5 block text-[11px] font-medium text-mute">Tamu</span>
+          </div>
+        </div>
+
+        {/* Bilah Aksi Signature 1 Baris: Pill Ambil Foto lebar + 3 tombol ikon kompak */}
+        <div className="flex items-center gap-2 px-4 pb-2 pt-3.5">
+          <button
+            type="button"
+            onClick={openNativeCamera}
+            aria-disabled={isQuotaFull}
+            className={`album-press inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-full px-4 text-sm font-semibold transition-[transform,opacity] duration-150 ${
+              isQuotaFull
+                ? 'bg-[#1F2A24]/45 text-[#FAF7F4]'
+                : 'bg-[#1F2A24] text-[#FAF7F4] hover:opacity-95'
+            }`}
+          >
+            <Camera size={17} strokeWidth={2} aria-hidden />
+            <span>{isQuotaFull ? 'Kuota Penuh' : 'Ambil Foto'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openGalleryPicker}
+            aria-label="Unggah dari galeri"
+            title="Unggah Galeri"
+            className="album-press flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-ink transition-[transform,background-color] duration-150 hover:bg-subtle"
+          >
+            <Images size={18} strokeWidth={1.85} aria-hidden />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPostSheetOpen(true)}
+            aria-label={`Pilih tone film (${activePreset.label}) dan pratinjau filter`}
+            title={`Tone · ${activePreset.label}`}
+            className="album-press relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-ink transition-[transform,background-color] duration-150 hover:bg-subtle"
+          >
+            <SlidersHorizontal size={17} strokeWidth={1.85} aria-hidden />
+            <span
+              aria-hidden
+              className="absolute right-2 top-2 h-2 w-2 rounded-full ring-1 ring-surface"
+              style={{ backgroundColor: TONE_DOT_COLOR[selectedFilter] }}
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setInfoSheetOpen(true)}
+            aria-label="Info album dan unduh ZIP"
+            aria-expanded={infoSheetOpen}
+            title="Info & Unduh ZIP"
+            className="album-press flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-ink transition-[transform,background-color] duration-150 hover:bg-subtle"
+          >
+            <Info size={18} strokeWidth={1.85} aria-hidden />
+          </button>
+        </div>
+      </header>
+
+      {/* ===================================================================== */}
+      {/* A2. BANNER SPLIT EDITORIAL TERPUSAT (DESKTOP / TABLET >= 768px)       */}
+      {/* ===================================================================== */}
+      <header className="hidden md:block">
+        <div className="mx-auto max-w-5xl px-6 pb-3 pt-6">
+          <div className="grid grid-cols-[minmax(0,264px)_minmax(0,1fr)] items-center gap-7 lg:grid-cols-[336px_minmax(0,1fr)] lg:gap-9">
+            {/* Kiri: Sampul berbingkai rounded-2xl */}
+            <div className="album-masonry-card aspect-[16/10] w-full overflow-hidden rounded-2xl border border-line/85 bg-subtle shadow-soft">
+              {coverUrl ? (
+                <img
+                  src={coverUrl}
+                  alt={`Sampul ${conciseTitle}`}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <EditorialCoverArtwork monogram={monogram} compact />
+              )}
+            </div>
+
+            {/* Kanan: Judul Fraunces + Statistik Hairline 3 Kolom + Aksi Bersih */}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-mute">
+                  {eventDateLabel ? `Album Acara · ${eventDateLabel}` : 'Album Acara'}
+                </p>
+                {uploadQueue.activeUploadCount > 0 && (
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-primary-bg/85 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-primary-text"
+                  >
+                    <Loader2 size={11} className="animate-spin" aria-hidden />
+                    <span>Mengunggah {uploadQueue.activeUploadCount}</span>
+                  </span>
                 )}
-                <span>Unduh ZIP</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={scrollToTop}
+                className="mt-1.5 block max-w-full rounded-lg text-left"
+              >
+                <h1 className="font-display text-[32px] italic font-normal leading-[1.12] tracking-[-0.02em] text-ink [overflow-wrap:anywhere] lg:text-[36px]">
+                  {conciseTitle}
+                </h1>
               </button>
-            )}
 
-            <button
-              type="button"
-              onClick={() => setInfoSheetOpen(true)}
-              aria-label="Info album dan unduh arsip"
-              aria-expanded={infoSheetOpen}
-              title="Info album & unduh ZIP"
-              className="album-press relative flex h-9 w-9 items-center justify-center rounded-full border border-line/80 bg-surface text-ink/80 transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
-            >
-              <Info size={17} strokeWidth={1.85} aria-hidden />
-            </button>
+              {/* Statistik 3 kolom berbatas garis rambut */}
+              <div className="mt-3.5 inline-flex items-center gap-6">
+                <div>
+                  <span className="block text-[20px] font-semibold leading-tight tabular-nums text-ink">
+                    {album.totalPhotos}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] font-medium text-mute">Momen</span>
+                </div>
+                <span className="h-7 w-px bg-line" aria-hidden />
+                <div>
+                  <span
+                    className={`block text-[18px] font-semibold leading-tight tabular-nums ${
+                      effectiveRevealed && album.config.guestCanViewAll
+                        ? 'text-primary-text'
+                        : 'text-ink'
+                    }`}
+                  >
+                    {middleStatValue}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] font-medium text-mute">
+                    {middleStatLabel}
+                  </span>
+                </div>
+                <span className="h-7 w-px bg-line" aria-hidden />
+                <div>
+                  <span className="block text-[20px] font-semibold leading-tight tabular-nums text-ink">
+                    {album.participantCount}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] font-medium text-mute">Tamu</span>
+                </div>
+              </div>
 
-            <button
-              type="button"
-              onClick={() => setPostSheetOpen(true)}
-              className="album-press hidden h-9 items-center gap-1.5 rounded-full bg-primary-solid px-4 text-xs font-semibold text-white transition-[transform,opacity] duration-150 hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas md:inline-flex"
-            >
-              <Plus size={15} strokeWidth={2.4} aria-hidden />
-              <span>Bagikan Foto</span>
-            </button>
+              {/* Bilah Aksi Desktop */}
+              <div className="mt-5 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPostSheetOpen(true)}
+                  className="album-press inline-flex h-10 items-center gap-1.5 rounded-full bg-[#1F2A24] px-5 text-xs font-semibold text-[#FAF7F4] transition-[transform,opacity] duration-150 hover:opacity-95"
+                >
+                  <Plus size={15} strokeWidth={2.4} aria-hidden />
+                  <span>Bagikan Foto</span>
+                </button>
+
+                {displayedPhotos.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={isZipBusy}
+                    onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+                    aria-pressed={selectMode}
+                    className={`album-press inline-flex h-10 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-[transform,background-color,border-color,color,opacity] duration-150 disabled:opacity-40 ${
+                      selectMode
+                        ? 'border-primary-solid bg-primary-bg/80 text-primary-text'
+                        : 'border-line bg-surface text-ink hover:bg-subtle'
+                    }`}
+                  >
+                    <CheckSquare size={14} className="text-primary-text" aria-hidden />
+                    <span>{selectMode ? 'Batal Pilih' : 'Pilih Foto'}</span>
+                  </button>
+                )}
+
+                {downloadableCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={isZipBusy}
+                    onClick={() => void runZipExport('all')}
+                    className="album-press inline-flex h-10 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-semibold text-ink transition-[transform,background-color,opacity] duration-150 hover:bg-subtle disabled:opacity-45"
+                  >
+                    {isZipBusy ? (
+                      <Loader2 size={14} className="animate-spin text-primary-text" aria-hidden />
+                    ) : (
+                      <Archive size={14} className="text-primary-text" aria-hidden />
+                    )}
+                    <span>Unduh ZIP</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setInfoSheetOpen(true)}
+                  aria-label="Info album"
+                  aria-expanded={infoSheetOpen}
+                  className="album-press inline-flex h-10 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-semibold text-ink transition-[transform,background-color] duration-150 hover:bg-subtle"
+                >
+                  <Info size={14} className="text-primary-text" aria-hidden />
+                  <span>Info</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </header>
 
-      {/* ==================== B. PEOPLE STRIP (SATU-SATUNYA FILTER KONTRIBUTOR) ==================== */}
-      {canViewShared && (
-        <section aria-label="Saring berdasarkan kontributor">
-          <div className="mx-auto max-w-6xl px-4 pt-1.5 md:px-6 md:pt-2.5">
-            <div className="album-stories-strip">
+      {/* ===================================================================== */}
+      {/* B. GLIMPSE-STYLE CONTRIBUTOR STORIES STRIP (+ DI KIRI, RING TAK TERPOTONG) */}
+      {/* ===================================================================== */}
+      <section aria-label="Kontributor dan unggah cepat">
+        <div className="mx-auto max-w-5xl px-4 pt-1 md:px-6 md:pt-2">
+          <div className="album-stories-strip">
+            {/* Tombol + bulat tajam di paling kiri (ala Glimpse) */}
+            <button
+              type="button"
+              onClick={() => setPostSheetOpen(true)}
+              aria-label="Tambah atau bagikan foto"
+              className="album-press flex w-[62px] shrink-0 flex-col items-center rounded-xl text-center"
+            >
+              <span className="flex h-[52px] w-[52px] items-center justify-center rounded-full border border-dashed border-ink/30 bg-surface text-ink transition-[background-color,border-color,color] duration-150 hover:border-primary-solid hover:bg-primary-bg/45 hover:text-primary-text">
+                <Plus size={20} strokeWidth={1.85} aria-hidden />
+              </span>
+              <span className="mt-1.5 w-full truncate text-[11.5px] font-medium leading-tight text-mute">
+                Tambah
+              </span>
+            </button>
+
+            {canViewShared && (
               <StoryBubble
                 label="Semua"
                 thumbUrl={null}
@@ -1522,19 +1792,21 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
                 fallbackIcon={<Images size={18} aria-hidden />}
                 onClick={() => setActiveFilter({ kind: 'all' })}
               />
+            )}
 
-              <StoryBubble
-                label="Foto Saya"
-                subLabel={`${usedCount}/${maxPhotos}`}
-                fullName={`${album.participant.displayName} (${usedCount}/${maxPhotos})`}
-                thumbUrl={latestMineThumb}
-                fallbackInitials={initials(album.participant.displayName) || undefined}
-                fallbackIcon={<User size={18} aria-hidden />}
-                active={activeFilter.kind === 'mine'}
-                onClick={() => setActiveFilter({ kind: 'mine' })}
-              />
+            <StoryBubble
+              label="Foto Saya"
+              subLabel={`${usedCount}/${maxPhotos}`}
+              fullName={`${album.participant.displayName} (${usedCount}/${maxPhotos})`}
+              thumbUrl={latestMineThumb}
+              fallbackInitials={initials(album.participant.displayName) || undefined}
+              fallbackIcon={<User size={18} aria-hidden />}
+              active={!canViewShared || activeFilter.kind === 'mine'}
+              onClick={() => setActiveFilter({ kind: 'mine' })}
+            />
 
-              {storyContributors.map((c) => {
+            {canViewShared &&
+              storyContributors.map((c) => {
                 const isActive =
                   activeFilter.kind === 'contributor' && activeFilter.participantId === c.id
                 return (
@@ -1555,130 +1827,146 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
                   />
                 )
               })}
-            </div>
           </div>
-        </section>
-      )}
-
-      {/* ==================== C. SUB-BAR GALERI RINGKAS (JUMLAH MOMEN + TOGGLE 2-OPSI) ==================== */}
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 pb-3 pt-1.5 md:px-6 md:pb-4 md:pt-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {selectMode ? (
-            <>
-              <span className="text-xs font-semibold tabular-nums text-ink">
-                {selectedIds.size} dipilih
-              </span>
-              <button
-                type="button"
-                onClick={handleToggleSelectAll}
-                className="album-press inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-semibold text-ink transition-[transform,background-color] duration-150 hover:bg-subtle focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
-              >
-                {allDisplayedSelected ? (
-                  <>
-                    <Square size={12} aria-hidden />
-                    <span>Batal Semua</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckSquare size={12} aria-hidden />
-                    <span>Pilih Semua</span>
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                disabled={selectedIds.size === 0 || isZipBusy}
-                onClick={() => void runZipExport('selected')}
-                className="album-press inline-flex h-8 items-center gap-1.5 rounded-full bg-primary-solid px-3.5 text-xs font-semibold text-white transition-[transform,opacity] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:opacity-40"
-              >
-                <Download size={13} aria-hidden />
-                <span>Unduh Terpilih ({selectedIds.size})</span>
-              </button>
-              <button
-                type="button"
-                onClick={exitSelectMode}
-                className="album-press inline-flex h-8 items-center rounded-full px-2.5 text-xs font-medium text-mute transition-[transform,color] duration-150 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
-              >
-                Selesai
-              </button>
-            </>
-          ) : (
-            <>
-              <span className="truncate text-xs font-medium tabular-nums text-mute">
-                {activeContributor
-                  ? `Foto ${activeContributor.shortName} · ${totalVisibleCount} momen`
-                  : activeFilter.kind === 'mine' || !canViewShared
-                    ? `Foto Saya · ${totalVisibleCount} momen`
-                    : `${totalVisibleCount} momen`}
-              </span>
-
-              {activeContributor && (
-                <button
-                  type="button"
-                  onClick={() => setActiveFilter({ kind: 'all' })}
-                  className="album-press inline-flex h-6 items-center gap-1 rounded-full bg-primary-bg/75 px-2.5 text-[11px] font-semibold text-primary-text transition-[transform,background-color] duration-150 hover:bg-primary-bg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
-                >
-                  <span>Semua</span>
-                  <X size={11} aria-hidden />
-                </button>
-              )}
-
-              {uploadQueue.failedCount > 0 && (
-                <button
-                  type="button"
-                  onClick={uploadQueue.retryAllFailed}
-                  className="album-press inline-flex h-7 items-center gap-1 rounded-full bg-absent-bg px-2.5 text-[11px] font-semibold text-absent-text focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
-                >
-                  <RotateCcw size={11} aria-hidden />
-                  <span>Coba ulang ({uploadQueue.failedCount})</span>
-                </button>
-              )}
-            </>
-          )}
         </div>
+      </section>
 
-        {/* Toggle 2-opsi bersih: Galeri (Masonry) vs Feed (Stream) */}
-        <div
-          role="group"
-          aria-label="Mode tampilan galeri"
-          className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-line bg-surface p-0.5"
-        >
-          <button
-            type="button"
-            onClick={() => handleSwitchViewMode('grid')}
-            aria-label="Tampilan Galeri Masonry"
-            aria-pressed={viewMode === 'grid'}
-            title="Galeri (Masonry)"
-            className={`album-press flex h-8 w-9 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 ${
-              viewMode === 'grid'
-                ? 'bg-primary-bg/90 text-primary-text'
-                : 'text-mute hover:text-ink'
-            }`}
-          >
-            <LayoutGrid size={15} strokeWidth={viewMode === 'grid' ? 2.15 : 1.8} aria-hidden />
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSwitchViewMode('feed')}
-            aria-label="Tampilan Feed"
-            aria-pressed={viewMode === 'feed'}
-            title="Feed"
-            className={`album-press flex h-8 w-9 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 ${
-              viewMode === 'feed'
-                ? 'bg-primary-bg/90 text-primary-text'
-                : 'text-mute hover:text-ink'
-            }`}
-          >
-            <Rows3 size={15} strokeWidth={viewMode === 'feed' ? 2.15 : 1.8} aria-hidden />
-          </button>
+      {/* ===================================================================== */}
+      {/* C. CRISP VIEW TABS (GLIMPSE UNDERLINE/ICON TABS: GALERI + FEED SAJA)  */}
+      {/* ===================================================================== */}
+      <div className="mx-auto max-w-5xl px-4 pb-3 pt-1 md:px-6 md:pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/85">
+          {/* 2 tab ikon bersih dengan indikator garis bawah tipis */}
+          <div role="tablist" aria-label="Mode tampilan album" className="flex items-center gap-5">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'grid'}
+              onClick={() => handleSwitchViewMode('grid')}
+              className={`album-press relative inline-flex items-center gap-1.5 pb-2.5 pt-1.5 text-xs transition-colors duration-150 ${
+                viewMode === 'grid'
+                  ? 'font-semibold text-ink'
+                  : 'font-medium text-mute hover:text-ink'
+              }`}
+            >
+              <LayoutGrid
+                size={15}
+                strokeWidth={viewMode === 'grid' ? 2.1 : 1.75}
+                aria-hidden
+              />
+              <span>Galeri</span>
+              <span className="tabular-nums text-[11px] text-mute">{totalVisibleCount}</span>
+              {viewMode === 'grid' && (
+                <span
+                  aria-hidden
+                  className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-[#1F2A24]"
+                />
+              )}
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'feed'}
+              onClick={() => handleSwitchViewMode('feed')}
+              className={`album-press relative inline-flex items-center gap-1.5 pb-2.5 pt-1.5 text-xs transition-colors duration-150 ${
+                viewMode === 'feed'
+                  ? 'font-semibold text-ink'
+                  : 'font-medium text-mute hover:text-ink'
+              }`}
+            >
+              <Rows3
+                size={15}
+                strokeWidth={viewMode === 'feed' ? 2.1 : 1.75}
+                aria-hidden
+              />
+              <span>Feed</span>
+              {viewMode === 'feed' && (
+                <span
+                  aria-hidden
+                  className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-[#1F2A24]"
+                />
+              )}
+            </button>
+          </div>
+
+          {/* Kanan: Kontrol multi-pilih desktop atau chip filter kontributor/retry */}
+          <div className="flex flex-wrap items-center gap-2 pb-2">
+            {selectMode ? (
+              <>
+                <span className="text-xs font-semibold tabular-nums text-ink">
+                  {selectedIds.size} dipilih
+                </span>
+                <button
+                  type="button"
+                  onClick={handleToggleSelectAll}
+                  className="album-press inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-semibold text-ink transition-[transform,background-color] duration-150 hover:bg-subtle"
+                >
+                  {allDisplayedSelected ? (
+                    <>
+                      <Square size={12} aria-hidden />
+                      <span>Batal Semua</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckSquare size={12} aria-hidden />
+                      <span>Pilih Semua</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedIds.size === 0 || isZipBusy}
+                  onClick={() => void runZipExport('selected')}
+                  className="album-press inline-flex h-8 items-center gap-1.5 rounded-full bg-[#1F2A24] px-3.5 text-xs font-semibold text-[#FAF7F4] transition-[transform,opacity] duration-150 disabled:opacity-40"
+                >
+                  <Download size={13} aria-hidden />
+                  <span>Unduh Terpilih ({selectedIds.size})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={exitSelectMode}
+                  className="album-press inline-flex h-8 items-center rounded-full px-2.5 text-xs font-medium text-mute transition-[transform,color] duration-150 hover:text-ink"
+                >
+                  Selesai
+                </button>
+              </>
+            ) : (
+              <>
+                {activeContributor && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveFilter({ kind: 'all' })}
+                    className="album-press inline-flex h-7 items-center gap-1 rounded-full bg-primary-bg/75 px-2.5 text-[11px] font-semibold text-primary-text transition-[transform,background-color] duration-150 hover:bg-primary-bg"
+                  >
+                    <span>Foto {activeContributor.shortName}</span>
+                    <X size={11} aria-hidden />
+                  </button>
+                )}
+
+                {uploadQueue.failedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={uploadQueue.retryAllFailed}
+                    className="album-press inline-flex h-7 items-center gap-1 rounded-full bg-absent-bg px-2.5 text-[11px] font-semibold text-absent-text"
+                  >
+                    <RotateCcw size={11} aria-hidden />
+                    <span>Coba ulang ({uploadQueue.failedCount})</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* ==================== KONTEN UTAMA (RATA max-w-6xl, PADDING BAWAH AMAN) ==================== */}
+      {/* ===================================================================== */}
+      {/* KONTEN UTAMA (RATA max-w-5xl, pb-24 AMAN DARI FLOATING PILL DOCK)     */}
+      {/* ===================================================================== */}
       <main className="pb-24 md:pb-16">
         {/* Pemberitahuan singkat */}
         {bannerNotice && (
-          <div className="mx-auto mb-3.5 max-w-6xl px-4 md:px-6">
+          <div className="mx-auto mb-3.5 max-w-5xl px-4 md:px-6">
             <div
               role="status"
               aria-live="polite"
@@ -1695,7 +1983,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
                 type="button"
                 onClick={() => setBannerNotice(null)}
                 aria-label="Tutup pemberitahuan"
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-current opacity-70 hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-current opacity-70 hover:opacity-100"
               >
                 <X size={14} aria-hidden />
               </button>
@@ -1705,7 +1993,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
 
         {/* Progres unduhan ZIP (non-blocking) */}
         {zipProgress && (
-          <div className="mx-auto mb-3.5 max-w-6xl px-4 md:px-6">
+          <div className="mx-auto mb-3.5 max-w-5xl px-4 md:px-6">
             <div
               role="status"
               aria-live="polite"
@@ -1729,7 +2017,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
                 <button
                   type="button"
                   onClick={handleCancelZip}
-                  className="album-press shrink-0 rounded-full border border-line bg-canvas px-3 py-1 text-xs font-semibold text-ink hover:bg-subtle focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2"
+                  className="album-press shrink-0 rounded-full border border-line bg-canvas px-3 py-1 text-xs font-semibold text-ink hover:bg-subtle"
                 >
                   Batal
                 </button>
@@ -1750,7 +2038,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
 
         {/* Catatan pra-reveal hangat / galeri pribadi penyelenggara */}
         {!album.isRevealed ? (
-          <div className="mx-auto mb-4 max-w-6xl px-4 md:px-6">
+          <div className="mx-auto mb-4 max-w-5xl px-4 md:px-6">
             <div className="flex items-start gap-3 rounded-2xl border border-line/85 bg-surface px-4 py-3.5">
               <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-bg/80 text-primary-text">
                 <Lock size={14} aria-hidden />
@@ -1765,7 +2053,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
             </div>
           </div>
         ) : !album.config.guestCanViewAll ? (
-          <div className="mx-auto mb-4 max-w-6xl px-4 md:px-6">
+          <div className="mx-auto mb-4 max-w-5xl px-4 md:px-6">
             <div className="flex items-center gap-2.5 rounded-2xl border border-line/85 bg-surface px-4 py-3 text-xs text-mute">
               <Film size={14} className="shrink-0 text-primary-text" aria-hidden />
               <span>
@@ -1776,7 +2064,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
           </div>
         ) : null}
 
-        {/* Galeri Foto (Masonry rata max-w-6xl | Feed dengan Sidebar Kenangan sticky di desktop) */}
+        {/* Galeri Foto (Masonry SatuAlbum × Pinterest | Feed Glimpse + Sidebar Desktop) */}
         <AlbumPhotoFeed
           slug={album.config.slug}
           viewMode={viewMode}
@@ -1807,26 +2095,68 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
         />
       </main>
 
-      {/* ==================== D. PILL AKSI MELAYANG TUNGGAL (KHUSUS MOBILE < 768px) ==================== */}
-      <div
+      {/* ===================================================================== */}
+      {/* D. MINIMAL FLOATING PILL DOCK 3-IKON (KHUSUS MOBILE < 768px, GLIMPSE) */}
+      {/* ===================================================================== */}
+      <nav
+        aria-label="Navigasi cepat album"
         className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex justify-center px-4 md:hidden"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
-        <button
-          type="button"
-          onClick={() => setPostSheetOpen(true)}
-          className="album-floating-cta pointer-events-auto inline-flex h-12 items-center gap-2 rounded-full px-5 text-[13.5px] font-semibold text-[#FAF7F4] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/50 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
-        >
-          <Plus size={17} strokeWidth={2.4} aria-hidden />
-          <span>Bagikan Foto</span>
-        </button>
-      </div>
+        <div className="album-pill-dock pointer-events-auto inline-flex items-center gap-2 rounded-full px-3 py-1.5">
+          {/* 1. Galeri */}
+          <button
+            type="button"
+            onClick={() => {
+              if (canViewShared) setActiveFilter({ kind: 'all' })
+              scrollToTop()
+            }}
+            aria-label="Galeri semua momen"
+            aria-current={canViewShared && activeFilter.kind === 'all' ? 'page' : undefined}
+            className={`album-press flex h-10 w-10 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 ${
+              canViewShared && activeFilter.kind === 'all'
+                ? 'bg-[#1F2A24] text-[#FAF7F4]'
+                : 'text-mute hover:bg-subtle hover:text-ink'
+            }`}
+          >
+            <LayoutGrid size={18} strokeWidth={1.95} aria-hidden />
+          </button>
+
+          {/* 2. Tengah: + (Buka Post Sheet) */}
+          <button
+            type="button"
+            onClick={() => setPostSheetOpen(true)}
+            aria-label="Bagikan foto"
+            className="album-press flex h-10 w-10 items-center justify-center rounded-full border border-line bg-canvas text-[#1F2A24] transition-[transform,background-color] duration-150 hover:bg-subtle"
+          >
+            <Plus size={19} strokeWidth={2.2} aria-hidden />
+          </button>
+
+          {/* 3. Foto Saya */}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveFilter({ kind: 'mine' })
+              scrollToTop()
+            }}
+            aria-label={`Foto Saya (${usedCount}/${maxPhotos})`}
+            aria-current={isViewingMineOnly ? 'page' : undefined}
+            className={`album-press flex h-10 w-10 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 ${
+              isViewingMineOnly
+                ? 'bg-[#1F2A24] text-[#FAF7F4]'
+                : 'text-mute hover:bg-subtle hover:text-ink'
+            }`}
+          >
+            <User size={18} strokeWidth={1.95} aria-hidden />
+          </button>
+        </div>
+      </nav>
 
       {/* ==================== OVERLAY DRAG-OVER DESKTOP ==================== */}
       {windowDragActive && (
         <div
           aria-hidden
-          className="pointer-events-none fixed inset-0 z-40 hidden items-center justify-center bg-canvas/92 p-6 md:flex"
+          className="pointer-events-none fixed inset-0 z-40 hidden items-center justify-center bg-canvas/95 p-6 md:flex"
         >
           <div className="flex max-w-sm flex-col items-center gap-3 rounded-[24px] border-2 border-dashed border-primary-solid bg-surface px-8 py-10 text-center shadow-soft">
             <span className="flex h-12 w-12 items-center justify-center rounded-full bg-primary-bg text-primary-text">
@@ -1920,6 +2250,124 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   )
 }
 
+/**
+ * Mosaik kapsul horizontal bergaya Glimpse untuk layar pembuka (onboarding).
+ * Menggunakan murni CSS flex/grid dengan kapsul `rounded-full` memadukan sampul /
+ * pratinjau aman (bila tersedia) dengan batu hangat (`#EAE4DC`), sage lembut (`#DCE7DF`),
+ * dan hijau hutan dalam (`#1F2A24`).
+ */
+function OnboardingCapsuleMosaic({
+  images,
+  monogram,
+  eventTitle,
+}: {
+  images: readonly string[]
+  monogram: string
+  eventTitle: string
+}) {
+  const img0 = images[0] ?? null
+  const img1 = images[1] ?? img0
+  const img2 = images[2] ?? img0
+
+  return (
+    <div className="my-6 space-y-2.5 select-none" aria-hidden>
+      {/* Baris 1 */}
+      <div className="album-mosaic-row flex h-[74px] items-stretch gap-2 sm:h-[82px]">
+        <span className="w-8 shrink-0 rounded-full bg-[#1F2A24]" />
+        <span className="w-8 shrink-0 rounded-full bg-[#EAE4DC]" />
+        <span className="w-8 shrink-0 rounded-full bg-[#EAE4DC]" />
+        <div className="album-masonry-card relative min-w-0 flex-1 overflow-hidden rounded-full bg-[#DCE7DF]">
+          {img0 ? (
+            <img
+              src={img0}
+              alt={eventTitle}
+              className="h-full w-full object-cover object-[50%_28%]"
+            />
+          ) : (
+            <div className="album-botanical-cover flex h-full w-full items-center justify-center">
+              <span className="h-10 w-10 rounded-full border border-primary-solid/20 bg-surface/65" />
+            </div>
+          )}
+        </div>
+        <span className="w-8 shrink-0 rounded-full bg-[#DCE7DF]" />
+      </div>
+
+      {/* Baris 2 */}
+      <div className="album-mosaic-row flex h-[74px] items-stretch gap-2 sm:h-[82px]">
+        <div className="album-masonry-card relative w-[46%] shrink-0 overflow-hidden rounded-full bg-[#EAE4DC]">
+          {img1 ? (
+            <img
+              src={img1}
+              alt=""
+              className="h-full w-full object-cover object-center"
+            />
+          ) : (
+            <div className="album-botanical-cover flex h-full w-full items-center justify-center">
+              <span className="font-display text-2xl italic font-normal tracking-tight text-[#1F2A24]/85">
+                {monogram}
+              </span>
+            </div>
+          )}
+        </div>
+        <span className="flex-1 rounded-full bg-[#EAE4DC]" />
+        <span className="flex-1 rounded-full bg-[#DCE7DF]" />
+        <span className="flex-1 rounded-full bg-[#EAE4DC]" />
+        <span className="w-8 shrink-0 rounded-full bg-[#1F2A24]" />
+      </div>
+
+      {/* Baris 3 */}
+      <div className="album-mosaic-row flex h-[74px] items-stretch gap-2 sm:h-[82px]">
+        <span className="w-8 shrink-0 rounded-full bg-[#EAE4DC]" />
+        <span className="w-9 shrink-0 rounded-full bg-[#DCE7DF]" />
+        <div className="album-masonry-card relative min-w-0 flex-1 overflow-hidden rounded-full bg-[#EAE4DC]">
+          {img2 ? (
+            <img
+              src={img2}
+              alt=""
+              className="h-full w-full object-cover object-[50%_72%]"
+            />
+          ) : (
+            <div className="album-botanical-cover flex h-full w-full items-center justify-center">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-primary-text/80">
+                Kenangan
+              </span>
+            </div>
+          )}
+        </div>
+        <span className="w-8 shrink-0 rounded-full bg-[#EAE4DC]" />
+        <span className="w-7 shrink-0 rounded-full bg-[#1F2A24]/90" />
+      </div>
+    </div>
+  )
+}
+
+/** Sampul botani-monogram hangat saat penyelenggara belum mengunggah foto sampul. */
+function EditorialCoverArtwork({
+  monogram,
+  compact = false,
+}: {
+  monogram: string
+  compact?: boolean
+}) {
+  return (
+    <div
+      className="album-botanical-cover relative flex h-full w-full items-center justify-center overflow-hidden"
+      aria-hidden
+    >
+      {/* Lengkung tipis botani gading-sage */}
+      <span className="pointer-events-none absolute -left-8 -top-10 h-40 w-40 rounded-full border border-primary-solid/15" />
+      <span className="pointer-events-none absolute -bottom-12 -right-8 h-44 w-44 rounded-full border border-ink/10" />
+      <span
+        className={`flex items-center justify-center rounded-full border border-primary-solid/20 bg-surface/65 font-display italic font-normal text-primary-text/85 ${
+          compact ? 'h-16 w-16 text-2xl' : 'mb-7 h-16 w-16 text-2xl'
+        }`}
+      >
+        {monogram}
+      </span>
+    </div>
+  )
+}
+
 function DesktopFeedSidebar({
   monogram,
   conciseTitle,
@@ -1986,23 +2434,17 @@ function DesktopFeedSidebar({
   }
 
   return (
-    <aside
-      aria-label="Ringkasan album acara"
-      className="sticky top-24 hidden self-start md:block"
-    >
+    <aside aria-label="Ringkasan album acara" className="sticky top-6 hidden self-start md:block">
       <div className="rounded-2xl border border-line bg-surface p-5 shadow-soft">
-        {/* Monogram pasangan + tanggal + status reveal */}
         <div className="flex items-start gap-3">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-primary-solid/25 bg-primary-bg/65 font-display text-base italic font-normal text-primary-text">
             {monogram}
           </span>
           <div className="min-w-0">
-            <h2 className="font-display text-lg font-normal leading-snug text-ink [overflow-wrap:anywhere]">
+            <h2 className="font-display text-lg italic font-normal leading-snug text-ink [overflow-wrap:anywhere]">
               {conciseTitle}
             </h2>
-            {eventDateLabel && (
-              <p className="mt-0.5 text-xs text-mute">{eventDateLabel}</p>
-            )}
+            {eventDateLabel && <p className="mt-0.5 text-xs text-mute">{eventDateLabel}</p>}
           </div>
         </div>
 
@@ -2043,7 +2485,7 @@ function DesktopFeedSidebar({
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          className={`album-press mt-4 flex w-full flex-col items-center gap-1.5 rounded-xl border border-dashed px-3.5 py-4 text-center transition-[transform,background-color,border-color,opacity] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 disabled:opacity-45 ${
+          className={`album-press mt-4 flex w-full flex-col items-center gap-1.5 rounded-xl border border-dashed px-3.5 py-4 text-center transition-[transform,background-color,border-color,opacity] duration-150 disabled:opacity-45 ${
             sidebarDropActive
               ? 'border-primary-solid bg-primary-bg/55 text-ink'
               : 'border-line bg-canvas/80 text-ink hover:border-primary-solid/55 hover:bg-subtle/60'
@@ -2070,7 +2512,7 @@ function DesktopFeedSidebar({
             type="button"
             disabled={isZipBusy}
             onClick={onDownloadZip}
-            className="album-press mt-3 flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-primary-solid/25 bg-primary-bg/65 px-3.5 text-xs font-semibold text-primary-text transition-[transform,background-color,opacity] duration-150 hover:bg-primary-bg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 disabled:opacity-45"
+            className="album-press mt-3 flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-primary-solid/25 bg-primary-bg/65 px-3.5 text-xs font-semibold text-primary-text transition-[transform,background-color,opacity] duration-150 hover:bg-primary-bg disabled:opacity-45"
           >
             {isZipBusy ? (
               <Loader2 size={14} className="animate-spin" aria-hidden />
@@ -2110,7 +2552,7 @@ function StoryBubble({
       onClick={onClick}
       aria-pressed={active}
       title={fullName ?? label}
-      className="album-press flex w-[64px] shrink-0 flex-col items-center rounded-xl text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+      className="album-press flex w-[62px] shrink-0 flex-col items-center rounded-xl text-center"
     >
       <span
         className={`relative flex h-[52px] w-[52px] items-center justify-center rounded-full p-[2px] transition-colors duration-150 ${

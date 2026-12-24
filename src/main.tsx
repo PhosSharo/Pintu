@@ -19,7 +19,20 @@ import SetupNotice from './components/SetupNotice'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import ConnectionPill from './components/ConnectionPill'
 
-registerSW({ immediate: true })
+registerSW({
+  immediate: true,
+  onRegisteredSW(_swUrl, registration) {
+    if (!registration) return
+    void registration.update()
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          void registration.update()
+        }
+      })
+    }
+  },
+})
 
 // PWA shell tetap di-cache agar aplikasi dapat dibuka cepat di tablet, namun
 // data acara selalu berasal dari Postgres — tidak ada basis data lokal.
