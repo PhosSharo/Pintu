@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  canAutoOpenEnvelope,
   ENVELOPE_AUTO_OPEN_DELAY_MS,
   ENVELOPE_FLAP_CROSS_90_MS,
   ENVELOPE_UNMOUNT_MS,
@@ -73,29 +74,41 @@ afterEach(() => {
   }
 })
 
-describe('InvitationEnvelope automatic opening & venue-proof guards', () => {
+describe('InvitationEnvelope ready-gated automatic opening & venue-proof guards', () => {
   it('menyusun kunci sessionStorage pintu_invite_opened_<token> per token', () => {
     expect(invitationOpenedStorageKey('  Ab12Cd34  ')).toBe('pintu_invite_opened_Ab12Cd34')
   })
 
-  it('membuka amplop secara otomatis setelah frame pertama + jeda ~550ms tanpa perlu klik', () => {
+  it('menahan amplop tetap tertutup sampai data undangan siap (ready) dan jeda tenang minimum selesai', () => {
+    expect(canAutoOpenEnvelope({ phase: 'closed', ready: false, minHoldDone: false })).toBe(false)
+    expect(canAutoOpenEnvelope({ phase: 'closed', ready: false, minHoldDone: true })).toBe(false)
+    expect(canAutoOpenEnvelope({ phase: 'closed', ready: true, minHoldDone: false })).toBe(false)
+    expect(canAutoOpenEnvelope({ phase: 'closed', ready: true, minHoldDone: true })).toBe(true)
+    expect(
+      canAutoOpenEnvelope({ phase: 'closed', ready: true, minHoldDone: true, failed: true }),
+    ).toBe(false)
+    expect(canAutoOpenEnvelope({ phase: 'opening', ready: true, minHoldDone: true })).toBe(false)
+    expect(canAutoOpenEnvelope({ phase: 'open', ready: true, minHoldDone: true })).toBe(false)
+  })
+
+  it('menjadwalkan jeda tenang (~750ms) setelah frame pertama terlukis tanpa perlu klik', () => {
     vi.useFakeTimers()
     const { flushRaf } = mockBrowserWindow({ reducedMotion: false, withRaf: true })
-    const onOpen = vi.fn()
+    const onHoldDone = vi.fn()
 
-    const cancel = scheduleAutoOpenEnvelope(onOpen)
+    const cancel = scheduleAutoOpenEnvelope(onHoldDone)
 
-    // Sebelum rAF selesai, belum terbuka
+    // Sebelum rAF selesai, jeda belum mulai
     vi.advanceTimersByTime(ENVELOPE_AUTO_OPEN_DELAY_MS + 100)
-    expect(onOpen).not.toHaveBeenCalled()
+    expect(onHoldDone).not.toHaveBeenCalled()
 
-    // Setelah frame pertama terlukis, menunggu tepat jeda singkat (~280ms)
+    // Setelah frame pertama terlukis, menunggu tepat jeda tenang (~750ms)
     flushRaf()
     vi.advanceTimersByTime(ENVELOPE_AUTO_OPEN_DELAY_MS - 1)
-    expect(onOpen).not.toHaveBeenCalled()
+    expect(onHoldDone).not.toHaveBeenCalled()
 
     vi.advanceTimersByTime(1)
-    expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(onHoldDone).toHaveBeenCalledTimes(1)
 
     cancel()
   })
@@ -103,29 +116,29 @@ describe('InvitationEnvelope automatic opening & venue-proof guards', () => {
   it('membatalkan jadwal pembukaan otomatis dengan bersih saat di-cancel atau di-unmount', () => {
     vi.useFakeTimers()
     const { flushRaf } = mockBrowserWindow({ reducedMotion: false, withRaf: true })
-    const onOpen = vi.fn()
+    const onHoldDone = vi.fn()
 
-    const cancelBeforeRaf = scheduleAutoOpenEnvelope(onOpen)
+    const cancelBeforeRaf = scheduleAutoOpenEnvelope(onHoldDone)
     cancelBeforeRaf()
     flushRaf()
     vi.advanceTimersByTime(ENVELOPE_AUTO_OPEN_DELAY_MS + 100)
-    expect(onOpen).not.toHaveBeenCalled()
+    expect(onHoldDone).not.toHaveBeenCalled()
 
-    const cancelDuringPause = scheduleAutoOpenEnvelope(onOpen)
+    const cancelDuringHold = scheduleAutoOpenEnvelope(onHoldDone)
     flushRaf()
-    vi.advanceTimersByTime(100)
-    cancelDuringPause()
+    vi.advanceTimersByTime(200)
+    cancelDuringHold()
     vi.advanceTimersByTime(ENVELOPE_AUTO_OPEN_DELAY_MS)
-    expect(onOpen).not.toHaveBeenCalled()
+    expect(onHoldDone).not.toHaveBeenCalled()
   })
 
-  it('menjaga urutan durasi pembukaan tenang & anggun (~1.84s setelah jeda ~550ms) dengan pergantian z-index tutup melewati 90°', () => {
-    expect(ENVELOPE_AUTO_OPEN_DELAY_MS).toBeGreaterThanOrEqual(450)
-    expect(ENVELOPE_AUTO_OPEN_DELAY_MS).toBeLessThanOrEqual(650)
-    expect(ENVELOPE_FLAP_CROSS_90_MS).toBeGreaterThan(260)
+  it('menjaga urutan durasi pembukaan lebih tenang & elegan (~2.55s setelah jeda ~750ms) dengan pergantian z-index tutup melewati 90°', () => {
+    expect(ENVELOPE_AUTO_OPEN_DELAY_MS).toBeGreaterThanOrEqual(650)
+    expect(ENVELOPE_AUTO_OPEN_DELAY_MS).toBeLessThanOrEqual(900)
+    expect(ENVELOPE_FLAP_CROSS_90_MS).toBeGreaterThan(360)
     expect(ENVELOPE_FLAP_CROSS_90_MS).toBeLessThan(ENVELOPE_UNMOUNT_MS)
-    expect(ENVELOPE_UNMOUNT_MS).toBeGreaterThanOrEqual(1600)
-    expect(ENVELOPE_UNMOUNT_MS).toBeLessThanOrEqual(2200)
+    expect(ENVELOPE_UNMOUNT_MS).toBeGreaterThanOrEqual(2200)
+    expect(ENVELOPE_UNMOUNT_MS).toBeLessThanOrEqual(3000)
   })
 
   it('melewati animasi amplop pada kunjungan berikutnya di sesi sama (sessionStorage)', () => {

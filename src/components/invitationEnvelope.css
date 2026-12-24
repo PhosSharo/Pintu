@@ -1,7 +1,8 @@
 /* ============================================================================
-   Amplop Segel Lilin 3-Lapis (/i/:token) — Referensi Stationery + Auto-Open
+   Amplop Segel Lilin 3-Lapis (/i/:token) — Kertas Katun Bertekstur + Auto-Open
    Aturan ketat:
    - Nol backdrop-filter: blur(), nol transition: all, nol filter: drop-shadow()
+   - Nol SVG <filter>; tekstur kertas memakai tile PNG statis (/paper-grain.png)
    - Hanya menganimasikan transform (translate3d, scale, rotateX) & opacity
    - will-change hanya aktif selama fase membuka, lalu dilepas & DOM di-unmount
    - Mobile (< 768px): amplop memenuhi seluruh layar viewport (edge-to-edge)
@@ -12,9 +13,9 @@
 .invite-page {
   --env-ease: var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
   --env-ease-flap: var(--ease-in-out, cubic-bezier(0.77, 0, 0.175, 1));
-  --env-paper: #f5f3ec;
-  --env-paper-flap: #efece3;
-  --env-paper-inner: #e7e4d9;
+  --env-paper: #f3f3e7;
+  --env-paper-flap: #eff0e4;
+  --env-paper-inner: #e6e7db;
   --env-sage: #4e7a61;
   color-scheme: light;
 }
@@ -39,7 +40,7 @@
   opacity: 0;
   transform: translate3d(0, 34px, 0) scale(0.96);
   will-change: transform, opacity;
-  animation: env-pass-rise 840ms var(--env-ease) 960ms forwards;
+  animation: env-pass-rise 1080ms var(--env-ease) 1420ms forwards;
 }
 
 .invite-pass[data-phase='open'] {
@@ -74,7 +75,7 @@
 .env-overlay[data-phase='opening'] {
   pointer-events: none;
   will-change: opacity;
-  animation: env-backdrop-fade 780ms var(--env-ease) 940ms forwards;
+  animation: env-backdrop-fade 1020ms var(--env-ease) 1400ms forwards;
 }
 
 @keyframes env-backdrop-fade {
@@ -99,7 +100,7 @@
 
 .env-overlay[data-phase='opening'] .env-stage {
   will-change: transform, opacity;
-  animation: env-settle-out 820ms var(--env-ease) 920ms forwards;
+  animation: env-settle-out 1080ms var(--env-ease) 1360ms forwards;
 }
 
 @keyframes env-settle-out {
@@ -109,7 +110,7 @@
   }
   to {
     opacity: 0;
-    transform: translate3d(0, 24px, 0) scale(0.985);
+    transform: translate3d(0, 26px, 0) scale(0.985);
   }
 }
 
@@ -121,14 +122,19 @@
   border-radius: 0;
 }
 
-/* Lapisan 0: interior dalam amplop */
+/* Lapisan 0: interior dalam amplop bertekstur kertas katun */
 .env-back {
   position: absolute;
   inset: 0;
   z-index: 1;
   border-radius: 0;
   overflow: hidden;
-  background: linear-gradient(180deg, #dedbd0 0%, #eae7dc 40%, #f3f0e7 100%);
+  background-color: #e6e7db;
+  background-image:
+    url('/paper-grain.png'),
+    linear-gradient(180deg, #dcddd0 0%, #e7e8dc 42%, #eff0e4 100%);
+  background-repeat: repeat, no-repeat;
+  background-size: 160px 160px, 100% 100%;
 }
 
 /* Intipan kartu tiket putih yang meluncur keluar dari saku saat tutup terbuka */
@@ -160,7 +166,7 @@
 
 .env-overlay[data-phase='opening'] .env-peek-card {
   will-change: transform, opacity;
-  animation: env-peek-glide 740ms var(--env-ease) 680ms forwards;
+  animation: env-peek-glide 1000ms var(--env-ease) 960ms forwards;
 }
 
 @keyframes env-peek-glide {
@@ -173,11 +179,11 @@
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, -28%, 0);
+    transform: translate3d(0, -30%, 0);
   }
 }
 
-/* Lapisan 1: badan & saku depan mulus (#F5F3EC) + motif emboss sudut bawah */
+/* Lapisan 1: badan & saku depan kertas katun bertekstur + emboss sudut bawah */
 .env-pocket {
   position: absolute;
   inset: 0;
@@ -194,7 +200,7 @@
 
 .env-overlay[data-phase='opening'] .env-seam-shadow {
   will-change: opacity;
-  animation: env-seam-fade 280ms var(--env-ease) 340ms forwards;
+  animation: env-seam-fade 380ms var(--env-ease) 480ms forwards;
 }
 
 @keyframes env-seam-fade {
@@ -233,7 +239,7 @@
 
 .env-overlay[data-phase='opening'] .env-flap {
   will-change: transform;
-  animation: env-flap-unfold 860ms var(--env-ease-flap) 260ms forwards;
+  animation: env-flap-unfold 1200ms var(--env-ease-flap) 360ms forwards;
 }
 
 @keyframes env-flap-unfold {
@@ -297,12 +303,12 @@
 
 .env-overlay[data-phase='opening'] .env-seal-disc {
   will-change: transform, opacity;
-  animation: env-seal-lift 460ms var(--env-ease) forwards;
+  animation: env-seal-lift 650ms var(--env-ease) forwards;
 }
 
 .env-overlay[data-phase='opening'] .env-seal-shadow {
   will-change: transform, opacity;
-  animation: env-shadow-fade 380ms var(--env-ease) forwards;
+  animation: env-shadow-fade 520ms var(--env-ease) forwards;
 }
 
 @keyframes env-seal-lift {
@@ -312,7 +318,7 @@
   }
   to {
     opacity: 0;
-    transform: translate3d(0, -14px, 0) scale(1.09);
+    transform: translate3d(0, -16px, 0) scale(1.09);
   }
 }
 
@@ -323,7 +329,7 @@
   }
   to {
     opacity: 0;
-    transform: translate3d(-50%, -40%, 0) scale(0.9);
+    transform: translate3d(-50%, -40%, 0) scale(0.88);
   }
 }
 
@@ -345,7 +351,7 @@
     box-shadow:
       0 24px 48px -22px rgba(31, 42, 36, 0.2),
       0 8px 18px -6px rgba(31, 42, 36, 0.09),
-      0 0 0 1px rgba(210, 206, 194, 0.8);
+      0 0 0 1px rgba(206, 206, 192, 0.85);
   }
 
   .env-back,

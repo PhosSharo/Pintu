@@ -3,9 +3,9 @@ import './invitationEnvelope.css'
 
 type EnvelopePhase = 'closed' | 'opening' | 'open'
 
-export const ENVELOPE_AUTO_OPEN_DELAY_MS = 550
-export const ENVELOPE_FLAP_CROSS_90_MS = 670
-export const ENVELOPE_UNMOUNT_MS = 1840
+export const ENVELOPE_AUTO_OPEN_DELAY_MS = 750
+export const ENVELOPE_FLAP_CROSS_90_MS = 935
+export const ENVELOPE_UNMOUNT_MS = 2550
 
 export function invitationOpenedStorageKey(token: string): string {
   return `pintu_invite_opened_${token.trim()}`
@@ -44,11 +44,11 @@ export function markInvitationEnvelopeOpened(token: string): void {
 }
 
 /**
- * Menjadwalkan pembukaan amplop otomatis setelah frame pertama terlukis + jeda tenang
- * (`~550ms`), mengembalikan fungsi pembersih untuk membatalkan rAF dan timer.
+ * Menjadwalkan penyelesaian jeda tenang minimum amplop setelah frame pertama terlukis
+ * (`~750ms`), mengembalikan fungsi pembersih untuk membatalkan rAF dan timer.
  */
 export function scheduleAutoOpenEnvelope(
-  onOpen: () => void,
+  onReadyToOpen: () => void,
   delayMs: number = ENVELOPE_AUTO_OPEN_DELAY_MS,
 ): () => void {
   if (typeof window === 'undefined') return () => {}
@@ -61,7 +61,7 @@ export function scheduleAutoOpenEnvelope(
     if (cancelled) return
     timerId = window.setTimeout(() => {
       timerId = null
-      if (!cancelled) onOpen()
+      if (!cancelled) onReadyToOpen()
     }, delayMs)
   }
 
@@ -87,7 +87,20 @@ export function scheduleAutoOpenEnvelope(
   }
 }
 
-/* Motif daun/chevron emboss rendah-kontras (tanpa SVG <filter>), satu sisi lalu dicerminkan */
+/**
+ * Menentukan apakah amplop yang masih tertutup sudah boleh mulai membuka secara otomatis:
+ * menunggu data kartu siap (`ready === true`) dan jeda visual minimum selesai (`minHoldDone`).
+ */
+export function canAutoOpenEnvelope(params: {
+  phase: EnvelopePhase
+  ready: boolean
+  minHoldDone: boolean
+  failed?: boolean
+}): boolean {
+  return params.phase === 'closed' && !params.failed && params.ready && params.minHoldDone
+}
+
+/* Motif daun/chevron emboss bergaya letterpress (tanpa SVG <filter>), satu sisi lalu dicerminkan */
 const MOBILE_TOP_CORNER_EMBOSS =
   'M8,12 L16,9 L14,17 M18,24 L26,21 L24,29 M29,36 L37,33 L36,41 M41,47 L49,44 L49,52 M54,57 L63,54 L63,62 M68,65 L77,62 L78,70 M83,72 L91,69 L92,76'
 
@@ -106,6 +119,14 @@ const LANDSCAPE_POCKET_LEFT_EMBOSS =
   'M46,329 L53,322 L59,329 M52,315 L59,308 L65,315 M58,301 L66,294 L72,301 M66,287 L73,281 L79,288 M74,273 L82,267 L88,274 M83,260 L91,254 L97,261 M93,247 L101,241 L107,248 M104,234 L112,229 L117,236' +
   ' M18,324 L24,317 L29,323 M21,309 L27,302 L32,308 M25,294 L31,288 L36,294 M30,280 L36,273 L41,280 M35,266 L41,260 L46,266'
 
+function PaperGrainPattern({ id }: { id: string }) {
+  return (
+    <pattern id={id} width="160" height="160" patternUnits="userSpaceOnUse">
+      <image href="/paper-grain.png" width="160" height="160" />
+    </pattern>
+  )
+}
+
 function EmbossedStroke({ d, nonScaling }: { d: string; nonScaling?: boolean }) {
   const ve = nonScaling ? 'non-scaling-stroke' : undefined
   return (
@@ -114,19 +135,19 @@ function EmbossedStroke({ d, nonScaling }: { d: string; nonScaling?: boolean }) 
         d={d}
         fill="none"
         stroke="#FFFFFF"
-        strokeOpacity="0.55"
-        strokeWidth="1.2"
+        strokeOpacity="0.72"
+        strokeWidth="1.35"
         strokeLinecap="round"
         strokeLinejoin="round"
         vectorEffect={ve}
-        transform="translate(0 0.8)"
+        transform="translate(0 1.05)"
       />
       <path
         d={d}
         fill="none"
-        stroke="#4E7A61"
-        strokeOpacity="0.16"
-        strokeWidth="1.2"
+        stroke="#526456"
+        strokeOpacity="0.22"
+        strokeWidth="1.35"
         strokeLinecap="round"
         strokeLinejoin="round"
         vectorEffect={ve}
@@ -158,13 +179,23 @@ function EmbossedPair({
 
 export interface InvitationEnvelopeProps {
   token: string
+  /** Bernilai true saat data tamu & kartu QR selesai dimuat dan siap ditampilkan. */
+  ready?: boolean
+  /** Bernilai true saat muat undangan gagal agar amplop langsung dibuka ke tampilan galat. */
+  failed?: boolean
   children: ReactNode
 }
 
-export default function InvitationEnvelope({ token, children }: InvitationEnvelopeProps) {
+export default function InvitationEnvelope({
+  token,
+  ready = true,
+  failed = false,
+  children,
+}: InvitationEnvelopeProps) {
   const [phase, setPhase] = useState<EnvelopePhase>(() =>
     shouldSkipInvitationEnvelope(token) ? 'open' : 'closed',
   )
+  const [minHoldDone, setMinHoldDone] = useState(false)
   const [flapBehind, setFlapBehind] = useState(false)
   const startedRef = useRef(phase !== 'closed')
   const cancelAutoRef = useRef<(() => void) | null>(null)
@@ -211,7 +242,7 @@ export default function InvitationEnvelope({ token, children }: InvitationEnvelo
 
   useEffect(() => clearTimers, [clearTimers])
 
-  // Pembukaan otomatis setelah frame pertama terlukis + jeda tenang (~550ms)
+  // Jeda visual tenang minimum (~750ms) setelah frame pertama terlukis
   useEffect(() => {
     if (phase !== 'closed') return
     if (typeof window === 'undefined') return
@@ -222,7 +253,7 @@ export default function InvitationEnvelope({ token, children }: InvitationEnvelo
       return
     }
 
-    const cancel = scheduleAutoOpenEnvelope(startOpening, ENVELOPE_AUTO_OPEN_DELAY_MS)
+    const cancel = scheduleAutoOpenEnvelope(() => setMinHoldDone(true), ENVELOPE_AUTO_OPEN_DELAY_MS)
     cancelAutoRef.current = cancel
     return () => {
       cancel()
@@ -230,7 +261,22 @@ export default function InvitationEnvelope({ token, children }: InvitationEnvelo
         cancelAutoRef.current = null
       }
     }
-  }, [phase, startOpening])
+  }, [phase])
+
+  // Begitu data siap (ready) DAN jeda tenang minimum selesai, buka amplop otomatis.
+  // Jika gagal muat (failed), segera lepas amplop tanpa menandai sessionStorage.
+  useEffect(() => {
+    if (phase !== 'closed') return
+    if (failed) {
+      startedRef.current = true
+      clearTimers()
+      setPhase('open')
+      return
+    }
+    if (canAutoOpenEnvelope({ phase, ready, minHoldDone, failed })) {
+      startOpening()
+    }
+  }, [phase, ready, minHoldDone, failed, clearTimers, startOpening])
 
   // Hormati perubahan prefers-reduced-motion saat animasi sedang berlangsung
   useEffect(() => {
@@ -247,6 +293,11 @@ export default function InvitationEnvelope({ token, children }: InvitationEnvelo
     return () => mq.removeEventListener?.('change', onChange)
   }, [phase, clearTimers])
 
+  const handleEarlyTap = useCallback(() => {
+    if (!ready || failed) return
+    startOpening()
+  }, [ready, failed, startOpening])
+
   const isScrollable = phase === 'open'
 
   return (
@@ -255,7 +306,7 @@ export default function InvitationEnvelope({ token, children }: InvitationEnvelo
         isScrollable ? 'overflow-y-auto' : 'overflow-hidden'
       }`}
     >
-      {/* Kartu tiket QR + Album terpasang sejak awal agar kanvas QR siap tanpa CLS */}
+      {/* Kartu tiket QR + Album terpasang sejak siap agar kanvas QR siap tanpa CLS */}
       <div
         className="invite-pass min-h-full"
         data-phase={phase}
@@ -265,12 +316,12 @@ export default function InvitationEnvelope({ token, children }: InvitationEnvelo
         {children}
       </div>
 
-      {/* Amplop 3-lapis tanpa teks: penuh layar di mobile, terbuka otomatis lalu unmount */}
+      {/* Amplop 3-lapis bertekstur kertas katun: tampil langsung saat muat, terbuka saat siap */}
       {phase !== 'open' && (
         <div className="env-overlay" data-phase={phase} aria-hidden>
-          <div onPointerDown={startOpening} className="env-stage">
+          <div onPointerDown={handleEarlyTap} className="env-stage">
             <div className="env-body">
-              {/* Lapisan 0: Dinding dalam amplop */}
+              {/* Lapisan 0: Dinding dalam amplop bertekstur kertas katun */}
               <div className="env-back" />
 
               {/* Kartu intipan putih tipis tanpa teks yang meluncur keluar saat tutup terbuka */}
@@ -280,19 +331,28 @@ export default function InvitationEnvelope({ token, children }: InvitationEnvelo
                 </div>
               </div>
 
-              {/* Lapisan 1: Badan & Saku Depan Katun Mulus (#F5F3EC) + Emboss Sudut Bawah */}
+              {/* Lapisan 1: Badan & Saku Depan Kertas Katun Bertekstur + Emboss Sudut Bawah */}
               <div className="env-pocket">
-                {/* Mobile penuh layar (< 768px): saku melar mengikuti rasio layar apa pun */}
+                {/* Mobile penuh layar (< 768px) */}
                 <svg
                   viewBox="0 0 360 640"
                   preserveAspectRatio="none"
                   className="h-full w-full md:hidden"
                 >
-                  <path d="M0,228 L180,308 L360,228 V640 H0 Z" fill="#F5F3EC" />
+                  <defs>
+                    <linearGradient id="env-pkt-m" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stopColor="#F5F5EB" />
+                      <stop offset="55%" stopColor="#EFF0E4" />
+                      <stop offset="100%" stopColor="#E9EBE0" />
+                    </linearGradient>
+                    <PaperGrainPattern id="env-gr-pm" />
+                  </defs>
+                  <path d="M0,228 L180,308 L360,228 V640 H0 Z" fill="url(#env-pkt-m)" />
+                  <path d="M0,228 L180,308 L360,228 V640 H0 Z" fill="url(#env-gr-pm)" />
                   <path
                     d="M0,228 L180,308 L360,228"
                     fill="none"
-                    stroke="#DCD9CE"
+                    stroke="#D6D7CB"
                     strokeWidth="1"
                     vectorEffect="non-scaling-stroke"
                   />
@@ -300,19 +360,19 @@ export default function InvitationEnvelope({ token, children }: InvitationEnvelo
                   <g className="env-seam-shadow" fill="none" stroke="#1F2A24" strokeLinejoin="round">
                     <path
                       d="M0,229.5 L180,320.5 L360,229.5"
-                      strokeOpacity="0.1"
+                      strokeOpacity="0.12"
                       strokeWidth="2.5"
                       vectorEffect="non-scaling-stroke"
                     />
                     <path
                       d="M0,232 L180,323 L360,232"
-                      strokeOpacity="0.055"
+                      strokeOpacity="0.065"
                       strokeWidth="5"
                       vectorEffect="non-scaling-stroke"
                     />
                     <path
                       d="M0,235 L180,326 L360,235"
-                      strokeOpacity="0.025"
+                      strokeOpacity="0.03"
                       strokeWidth="8"
                       vectorEffect="non-scaling-stroke"
                     />
@@ -339,17 +399,26 @@ export default function InvitationEnvelope({ token, children }: InvitationEnvelo
                   preserveAspectRatio="xMidYMid slice"
                   className="hidden h-full w-full md:block"
                 >
-                  <path d="M0,32 L270,156 L540,32 V338 H0 Z" fill="#F5F3EC" />
+                  <defs>
+                    <linearGradient id="env-pkt-d" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stopColor="#F5F5EB" />
+                      <stop offset="55%" stopColor="#EFF0E4" />
+                      <stop offset="100%" stopColor="#E9EBE0" />
+                    </linearGradient>
+                    <PaperGrainPattern id="env-gr-pd" />
+                  </defs>
+                  <path d="M0,32 L270,156 L540,32 V338 H0 Z" fill="url(#env-pkt-d)" />
+                  <path d="M0,32 L270,156 L540,32 V338 H0 Z" fill="url(#env-gr-pd)" />
                   <path
                     d="M0,32 L270,156 L540,32"
                     fill="none"
-                    stroke="#DCD9CE"
+                    stroke="#D6D7CB"
                     strokeWidth="1"
                   />
                   <g className="env-seam-shadow" fill="none" stroke="#1F2A24" strokeLinejoin="round">
-                    <path d="M0,33.5 L270,170 L540,33.5" strokeOpacity="0.1" strokeWidth="2.5" />
-                    <path d="M0,36 L270,172.5 L540,36" strokeOpacity="0.055" strokeWidth="5" />
-                    <path d="M0,39 L270,175.5 L540,39" strokeOpacity="0.025" strokeWidth="8" />
+                    <path d="M0,33.5 L270,170 L540,33.5" strokeOpacity="0.12" strokeWidth="2.5" />
+                    <path d="M0,36 L270,172.5 L540,36" strokeOpacity="0.065" strokeWidth="5" />
+                    <path d="M0,39 L270,175.5 L540,39" strokeOpacity="0.03" strokeWidth="8" />
                   </g>
                   <EmbossedPair d={LANDSCAPE_POCKET_LEFT_EMBOSS} width={540} />
                 </svg>
@@ -361,7 +430,7 @@ export default function InvitationEnvelope({ token, children }: InvitationEnvelo
                 data-behind={flapBehind ? 'true' : undefined}
               >
                 <div className="env-flap">
-                  {/* Sisi luar tutup amplop */}
+                  {/* Sisi luar tutup amplop bertekstur kertas katun */}
                   <div className="env-flap-face">
                     {/* Mobile penuh layar (< 768px) */}
                     <svg
@@ -369,14 +438,26 @@ export default function InvitationEnvelope({ token, children }: InvitationEnvelo
                       preserveAspectRatio="none"
                       className="h-full w-full md:hidden"
                     >
+                      <defs>
+                        <linearGradient id="env-flp-m" x1="0" y1="0" x2="0.4" y2="1">
+                          <stop offset="0%" stopColor="#F6F6EC" />
+                          <stop offset="70%" stopColor="#EFF0E4" />
+                          <stop offset="100%" stopColor="#E9EAE0" />
+                        </linearGradient>
+                        <PaperGrainPattern id="env-gr-fm" />
+                      </defs>
                       <path
                         d="M0,0 H360 V228 L188,315 Q180,319 172,315 L0,228 Z"
-                        fill="#EFECE3"
+                        fill="url(#env-flp-m)"
+                      />
+                      <path
+                        d="M0,0 H360 V228 L188,315 Q180,319 172,315 L0,228 Z"
+                        fill="url(#env-gr-fm)"
                       />
                       <path
                         d="M0,228 L172,315 Q180,319 188,315 L360,228"
                         fill="none"
-                        stroke="#D5D2C6"
+                        stroke="#D1D3C6"
                         strokeWidth="1.2"
                         vectorEffect="non-scaling-stroke"
                       />
@@ -384,8 +465,8 @@ export default function InvitationEnvelope({ token, children }: InvitationEnvelo
                         d="M2,226.5 L172,313.5 Q180,317.5 188,313.5 L358,226.5"
                         fill="none"
                         stroke="#FFFFFF"
-                        strokeOpacity="0.65"
-                        strokeWidth="0.9"
+                        strokeOpacity="0.72"
+                        strokeWidth="0.95"
                         vectorEffect="non-scaling-stroke"
                       />
                       <EmbossedPair d={MOBILE_FLAP_EDGE_LEFT_EMBOSS} width={360} nonScaling />
@@ -411,40 +492,59 @@ export default function InvitationEnvelope({ token, children }: InvitationEnvelo
                       preserveAspectRatio="xMidYMid slice"
                       className="hidden h-full w-full md:block"
                     >
+                      <defs>
+                        <linearGradient id="env-flp-d" x1="0" y1="0" x2="0.4" y2="1">
+                          <stop offset="0%" stopColor="#F6F6EC" />
+                          <stop offset="70%" stopColor="#EFF0E4" />
+                          <stop offset="100%" stopColor="#E9EAE0" />
+                        </linearGradient>
+                        <PaperGrainPattern id="env-gr-fd" />
+                      </defs>
                       <path
                         d="M0,0 H540 V32 L279,164 Q270,168.5 261,164 L0,32 Z"
-                        fill="#EFECE3"
+                        fill="url(#env-flp-d)"
+                      />
+                      <path
+                        d="M0,0 H540 V32 L279,164 Q270,168.5 261,164 L0,32 Z"
+                        fill="url(#env-gr-fd)"
                       />
                       <path
                         d="M0,32 L261,164 Q270,168.5 279,164 L540,32"
                         fill="none"
-                        stroke="#D5D2C6"
+                        stroke="#D1D3C6"
                         strokeWidth="1.2"
                       />
                       <path
                         d="M2,30.5 L261,162.5 Q270,167 279,162.5 L538,30.5"
                         fill="none"
                         stroke="#FFFFFF"
-                        strokeOpacity="0.65"
-                        strokeWidth="0.9"
+                        strokeOpacity="0.72"
+                        strokeWidth="0.95"
                       />
                       <EmbossedPair d={LANDSCAPE_FLAP_LEFT_EMBOSS} width={540} />
                     </svg>
                   </div>
 
-                  {/* Sisi dalam tutup amplop (terlihat setelah melewati 90 derajat) */}
+                  {/* Sisi dalam tutup amplop bertekstur kertas katun */}
                   <div className="env-flap-face env-flap-face--back">
                     <svg
                       viewBox="0 0 360 320"
                       preserveAspectRatio="none"
                       className="h-full w-full md:hidden"
                     >
+                      <defs>
+                        <PaperGrainPattern id="env-gr-bm" />
+                      </defs>
                       <path
                         d="M0,0 H360 V228 L188,315 Q180,319 172,315 L0,228 Z"
-                        fill="#E7E4D9"
-                        stroke="#D5D2C6"
+                        fill="#E6E7DB"
+                        stroke="#D1D3C6"
                         strokeWidth="1"
                         vectorEffect="non-scaling-stroke"
+                      />
+                      <path
+                        d="M0,0 H360 V228 L188,315 Q180,319 172,315 L0,228 Z"
+                        fill="url(#env-gr-bm)"
                       />
                     </svg>
                     <svg
@@ -452,11 +552,18 @@ export default function InvitationEnvelope({ token, children }: InvitationEnvelo
                       preserveAspectRatio="xMidYMid slice"
                       className="hidden h-full w-full md:block"
                     >
+                      <defs>
+                        <PaperGrainPattern id="env-gr-bd" />
+                      </defs>
                       <path
                         d="M0,0 H540 V32 L279,164 Q270,168.5 261,164 L0,32 Z"
-                        fill="#E7E4D9"
-                        stroke="#D5D2C6"
+                        fill="#E6E7DB"
+                        stroke="#D1D3C6"
                         strokeWidth="1"
+                      />
+                      <path
+                        d="M0,0 H540 V32 L279,164 Q270,168.5 261,164 L0,32 Z"
+                        fill="url(#env-gr-bd)"
                       />
                     </svg>
                   </div>

@@ -75,7 +75,7 @@ function readCurrentPublicRoute(): PublicRouteMatch | null {
 function renderPublic(route: PublicRouteMatch) {
   if (route.kind === 'invitation') {
     return (
-      <Suspense fallback={<PublicFallback />}>
+      <Suspense fallback={<main className="min-h-dvh bg-canvas" aria-busy="true" />}>
         <PublicInvitation key={route.token} token={route.token} />
       </Suspense>
     )
