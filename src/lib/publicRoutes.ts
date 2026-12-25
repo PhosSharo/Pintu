@@ -5,6 +5,7 @@ export type PublicRouteMatch =
   | { kind: 'invitation'; token: string }
   | { kind: 'sapa'; eventId: string | null }
   | { kind: 'album'; slug: string; inviteToken: string | null }
+  | { kind: 'album-wall'; slug: string }
 
 function safeDecode(raw: string): string {
   try {
@@ -31,6 +32,12 @@ export function parsePublicRoute(
 
   const invite = path.match(/^\/i\/([^/]+)$/i)
   if (invite) return { kind: 'invitation', token: safeDecode(invite[1]) }
+
+  const albumWall = path.match(/^\/a\/([^/]+)\/layar$/i)
+  if (albumWall) {
+    const slug = normalizeAlbumSlug(safeDecode(albumWall[1]))
+    return { kind: 'album-wall', slug }
+  }
 
   const album = path.match(/^\/a\/([^/]+)$/i)
   if (album) {

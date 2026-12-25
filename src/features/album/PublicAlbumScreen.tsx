@@ -88,6 +88,7 @@ import './album.css'
 export interface PublicAlbumScreenProps {
   slug: string
   inviteToken?: string | null
+  initialPhotoId?: string | null
 }
 
 type ActiveFilter =
@@ -139,9 +140,19 @@ function formatCountdownPhrase(revealAt: string | null | undefined, nowMs: numbe
   return `Foto semua tamu terbuka dalam ${trimmed}`
 }
 
-export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAlbumScreenProps) {
+export default function PublicAlbumScreen({
+  slug,
+  inviteToken = null,
+  initialPhotoId = null,
+}: PublicAlbumScreenProps) {
   const normalizedSlug = useMemo(() => normalizeAlbumSlug(slug), [slug])
   const deviceToken = useMemo(() => getOrCreateAlbumDeviceToken(normalizedSlug), [normalizedSlug])
+  const requestedPhotoId = useMemo(() => {
+    const explicit = initialPhotoId?.trim()
+    if (explicit) return explicit
+    if (typeof window === 'undefined') return null
+    return new URLSearchParams(window.location.search).get('photo')?.trim() || null
+  }, [initialPhotoId])
 
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<{ code: AlbumErrorCode; message: string } | null>(null)
@@ -220,6 +231,10 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   const albumReqSeqRef = useRef(0)
   const myPhotosReqSeqRef = useRef(0)
   const sharedPhotosReqSeqRef = useRef(0)
+  const handledDeepLinkPhotoRef = useRef<string | null>(null)
+  const deepLinkSearchingRef = useRef(false)
+  const myPhotosLoadedRef = useRef(false)
+  const sharedPhotosLoadedRef = useRef(false)
 
   const pushBanner = useCallback(
     (text: string, tone: 'neutral' | 'warn' | 'success' = 'neutral') => {
@@ -321,6 +336,10 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
     setInfoSheetOpen(false)
     setCameraOpen(false)
     setJoinError(null)
+    handledDeepLinkPhotoRef.current = null
+    deepLinkSearchingRef.current = false
+    myPhotosLoadedRef.current = false
+    sharedPhotosLoadedRef.current = false
     autoRevealStateRef.current = { key: '', attempts: 0, inFlight: false }
 
     void fetchPublicAlbum({ slug: targetSlug, deviceToken, inviteToken }).then((res) => {
@@ -398,6 +417,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
 
     if (!mountedRef.current || myPhotosReqSeqRef.current !== reqSeq) return
     setMyPhotosLoading(false)
+    myPhotosLoadedRef.current = true
     if (!res.ok) {
       setMyPhotosError(res.message)
       return
@@ -430,6 +450,7 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
 
     if (!mountedRef.current || sharedPhotosReqSeqRef.current !== reqSeq) return
     setSharedPhotosLoading(false)
+    sharedPhotosLoadedRef.current = true
     if (!res.ok) {
       setSharedPhotosError(res.message)
       return
@@ -768,6 +789,130 @@ export default function PublicAlbumScreen({ slug, inviteToken = null }: PublicAl
   }, [activeFilter, storyContributors])
 
   const canViewShared = Boolean(album?.isRevealed && album.config.guestCanViewAll)
+
+  // Deep-link `?photo=<photoId>` dari kode QR dinding proyektor (`/a/:slug/layar`):
+  // begitu peserta masuk dan galeri termuat, langsung buka foto tersebut di AlbumLightbox.
+  useEffect(() => {
+    if (!requestedPhotoId || !resolvedSlug || !participantId) return
+    if (handledDeepLinkPhotoRef.current === requestedPhotoId) return
+
+    if (canViewShared) {
+      if (!sharedPhotosLoadedRef.current || sharedPhotosLoading) return
+      const sharedIdx = sharedPhotos.findIndex((p) => p.id === requestedPhotoId)
+      if (sharedIdx >= 0) {
+        handledDeepLinkPhotoRef.current = requestedPhotoId
+        setLightboxState({ photos: [...sharedPhotos], index: sharedIdx })
+        return
+      }
+      const mineIdx = myPhotos.findIndex((p) => p.id === requestedPhotoId)
+      if (mineIdx >= 0) {
+        handledDeepLinkPhotoRef.current = requestedPhotoId
+        setLightboxState({ photos: [...myPhotos], index: mineIdx })
+        return
+      }
+
+      if (!sharedPhotosHasMore || !sharedPhotosCursor || deepLinkSearchingRef.current) {
+        if (!sharedPhotosHasMore && !deepLinkSearchingRef.current) {
+          handledDeepLinkPhotoRef.current = requestedPhotoId
+          pushBanner('Foto yang dipindai tidak ditemukan di album ini.', 'warn')
+        }
+        return
+      }
+
+      // Foto mungkin berada di luar 24 foto pertama (mis. posisi 25-30 di layar proyektor):
+      // telusuri beberapa halaman berikutnya tanpa mengubah tampilan bila belum ketemu.
+      deepLinkSearchingRef.current = true
+      const reqSeq = sharedPhotosReqSeqRef.current
+      const targetSlug = resolvedSlug
+      const targetPhotoId = requestedPhotoId
+
+      void (async () => {
+        let cursor: string | null = sharedPhotosCursor
+        let hasMore: boolean = sharedPhotosHasMore
+        const combined = [...sharedPhotos]
+        const seen = new Set(combined.map((p) => p.id))
+        let foundIdx = -1
+
+        try {
+          for (let step = 0; step < 4 && cursor && hasMore; step++) {
+            const page = await fetchPublicAlbumPhotos({
+              slug: targetSlug,
+              deviceToken,
+              scope: 'all',
+              cursor,
+              limit: 48,
+            })
+            if (
+              !mountedRef.current ||
+              sharedPhotosReqSeqRef.current !== reqSeq ||
+              activeSlugRef.current !== targetSlug
+            ) {
+              return
+            }
+            if (!page.ok) break
+            for (const item of page.data.items) {
+              if (!seen.has(item.id)) {
+                seen.add(item.id)
+                combined.push(item)
+              }
+            }
+            cursor = page.data.nextCursor
+            hasMore = page.data.hasMore
+            foundIdx = combined.findIndex((p) => p.id === targetPhotoId)
+            if (foundIdx >= 0) break
+          }
+
+          if (
+            !mountedRef.current ||
+            sharedPhotosReqSeqRef.current !== reqSeq ||
+            activeSlugRef.current !== targetSlug
+          ) {
+            return
+          }
+
+          setSharedPhotos(combined)
+          setSharedPhotosCursor(cursor)
+          setSharedPhotosHasMore(hasMore)
+          handledDeepLinkPhotoRef.current = targetPhotoId
+
+          if (foundIdx >= 0) {
+            setLightboxState({ photos: combined, index: foundIdx })
+          } else {
+            pushBanner('Foto yang dipindai tidak ditemukan di album ini.', 'warn')
+          }
+        } finally {
+          deepLinkSearchingRef.current = false
+        }
+      })()
+      return
+    }
+
+    // Jika galeri bersama belum terbuka atau dibatasi, tetap cek Foto Saya terlebih dahulu.
+    if (!myPhotosLoadedRef.current || myPhotosLoading) return
+    const mineIdx = myPhotos.findIndex((p) => p.id === requestedPhotoId)
+    handledDeepLinkPhotoRef.current = requestedPhotoId
+    if (mineIdx >= 0) {
+      setLightboxState({ photos: [...myPhotos], index: mineIdx })
+    } else if (!album?.isRevealed) {
+      pushBanner('Foto ini akan terbuka otomatis saat galeri bersama dibuka.', 'neutral')
+    } else {
+      pushBanner('Foto yang dipindai tidak tersedia di galeri ini.', 'warn')
+    }
+  }, [
+    album?.isRevealed,
+    canViewShared,
+    deviceToken,
+    myPhotos,
+    myPhotosLoading,
+    participantId,
+    pushBanner,
+    requestedPhotoId,
+    resolvedSlug,
+    sharedPhotos,
+    sharedPhotosCursor,
+    sharedPhotosHasMore,
+    sharedPhotosLoading,
+  ])
 
   const displayedPhotos = useMemo(() => {
     if (!canViewShared || activeFilter.kind === 'mine') {

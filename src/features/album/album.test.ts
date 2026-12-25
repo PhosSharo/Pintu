@@ -74,6 +74,13 @@ import {
   buildAlbumQrSvg,
   buildAlbumTableTentHtml,
 } from './AlbumTableTentPrint'
+import {
+  ALBUM_WALL_MAX_PHOTOS,
+  buildAlbumPhotoDeepLinkUrl,
+  buildAlbumPublicUrl,
+  computePolaroidPhotoJitter,
+  computePolaroidWallLayout,
+} from './wallLayout'
 
 describe('normalizeAlbumSlug', () => {
   it('menormalkan nama pasangan, spasi, huruf besar, dan simbol menjadi slug URL-safe', () => {
@@ -1072,5 +1079,121 @@ describe('isolasi slug lintas album (tidak pernah auto-login ke slug sebelumnya)
     } finally {
       activeRpcHandler = null
     }
+  })
+})
+
+describe('Album Wall Proyektor (/a/:slug/layar, tata letak Polaroid, & deep-link foto)', () => {
+  it('mencocokkan rute /a/:slug/layar di parsePublicRoute, menghapus trailing slash, dan menormalkan slug', () => {
+    expect(parsePublicRoute('/a/shefa-adel/layar', '')).toEqual({
+      kind: 'album-wall',
+      slug: 'shefa-adel',
+    })
+    expect(matchPublicRoute('/a/Shefa-Adel/layar///', '')).toEqual({
+      kind: 'album-wall',
+      slug: 'shefa-adel',
+    })
+    expect(parsePublicRoute('/A/Shefa%20%26%20Adel/LAYAR/', '')).toEqual({
+      kind: 'album-wall',
+      slug: 'shefa-adel',
+    })
+    // Rute lain tetap tidak terpengaruh
+    expect(parsePublicRoute('/a/shefa-adel/extra', '')).toBeNull()
+    expect(parsePublicRoute('/a/shefa-adel/layar/extra', '')).toBeNull()
+  })
+
+  it('menghasilkan posisi & rotasi Polaroid deterministik per photo.id, terjepit [-8, +8] deg, dan dibatasi maksimal 30 foto', () => {
+    const manyPhotos = Array.from({ length: 64 }, (_, i) => ({ id: `photo-${i + 1}` }))
+
+    const runA = computePolaroidWallLayout(manyPhotos)
+    const runB = computePolaroidWallLayout(manyPhotos)
+
+    expect(runA).toHaveLength(ALBUM_WALL_MAX_PHOTOS)
+    expect(runA).toEqual(runB)
+    expect(runA[0].photo.id).toBe('photo-1')
+    expect(runA[ALBUM_WALL_MAX_PHOTOS - 1].photo.id).toBe(`photo-${ALBUM_WALL_MAX_PHOTOS}`)
+
+    const uniqueCells = new Set(runA.map((s) => s.cellIndex))
+    expect(uniqueCells.size).toBe(ALBUM_WALL_MAX_PHOTOS)
+
+    for (const slot of runA) {
+      expect(slot.xPct).toBeGreaterThanOrEqual(9.5)
+      expect(slot.xPct).toBeLessThanOrEqual(90.5)
+      expect(slot.yPct).toBeGreaterThanOrEqual(13)
+      expect(slot.yPct).toBeLessThanOrEqual(87)
+      expect(slot.rotationDeg).toBeGreaterThanOrEqual(-8)
+      expect(slot.rotationDeg).toBeLessThanOrEqual(8)
+      expect(computePolaroidPhotoJitter(slot.photo.id).rotationDeg).toBe(slot.rotationDeg)
+    }
+
+    // Batas custom tetap dihormati dan tidak bisa melewati 30
+    expect(computePolaroidWallLayout(manyPhotos, { maxItems: 12 })).toHaveLength(12)
+    expect(computePolaroidWallLayout(manyPhotos, { maxItems: 100 })).toHaveLength(
+      ALBUM_WALL_MAX_PHOTOS,
+    )
+  })
+
+  it('menjaga posisi Polaroid lama tetap stabil (nol layout jump) saat foto baru masuk via polling', () => {
+    // 1. Saat < 30 foto: foto lama tetap di posisi identik saat foto baru masuk di depan
+    const initial = [
+      { id: 'p-3' },
+      { id: 'p-2' },
+      { id: 'p-1' },
+    ]
+    const layoutBefore = computePolaroidWallLayout(initial)
+    const layoutAfterArrival = computePolaroidWallLayout([{ id: 'p-4' }, ...initial])
+
+    for (const prevSlot of layoutBefore) {
+      const nextSlot = layoutAfterArrival.find((s) => s.photo.id === prevSlot.photo.id)
+      expect(nextSlot).toBeDefined()
+      expect(nextSlot?.cellIndex).toBe(prevSlot.cellIndex)
+      expect(nextSlot?.xPct).toBe(prevSlot.xPct)
+      expect(nextSlot?.yPct).toBe(prevSlot.yPct)
+      expect(nextSlot?.rotationDeg).toBe(prevSlot.rotationDeg)
+    }
+
+    // 2. Saat sudah penuh 30 foto: foto #31 menggeser foto terlama, 29 foto bertahan tetap di tempatnya
+    const full30 = Array.from({ length: 30 }, (_, i) => ({ id: `full-${30 - i}` }))
+    const fullLayout = computePolaroidWallLayout(full30)
+    const prevCellMap = new Map(fullLayout.map((s) => [s.photo.id, s.cellIndex]))
+    const oldestEvictedSlot = fullLayout.find((s) => s.photo.id === 'full-1')!
+
+    const next30 = [{ id: 'full-31' }, ...full30.slice(0, 29)]
+    const updatedLayout = computePolaroidWallLayout(next30, { previousCellById: prevCellMap })
+
+    for (const prevSlot of fullLayout) {
+      if (prevSlot.photo.id === 'full-1') continue
+      const kept = updatedLayout.find((s) => s.photo.id === prevSlot.photo.id)
+      expect(kept?.cellIndex).toBe(prevSlot.cellIndex)
+      expect(kept?.xPct).toBe(prevSlot.xPct)
+      expect(kept?.yPct).toBe(prevSlot.yPct)
+      expect(kept?.rotationDeg).toBe(prevSlot.rotationDeg)
+    }
+
+    // Foto baru mewarisi sel foto terlama yang keluar tanpa menimpa foto lain
+    const freshSlot = updatedLayout.find((s) => s.photo.id === 'full-31')
+    expect(freshSlot?.cellIndex).toBe(oldestEvictedSlot.cellIndex)
+  })
+
+  it('menyusun URL deep-link per foto (/a/<slug>?photo=<id>) dan URL publik utama dengan bersih', () => {
+    expect(buildAlbumPublicUrl('Shefa & Adel', 'https://pintu.example/')).toBe(
+      'https://pintu.example/a/shefa-adel',
+    )
+    expect(buildAlbumPublicUrl('shefa-adel')).toBe('/a/shefa-adel')
+
+    expect(
+      buildAlbumPhotoDeepLinkUrl(
+        'Shefa & Adel',
+        'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+        'https://pintu.example/',
+      ),
+    ).toBe('https://pintu.example/a/shefa-adel?photo=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee')
+
+    expect(buildAlbumPhotoDeepLinkUrl('shefa-adel', '  photo+1/2  ')).toBe(
+      '/a/shefa-adel?photo=photo%2B1%2F2',
+    )
+    expect(buildAlbumPhotoDeepLinkUrl('shefa-adel', '   ', 'https://pintu.example')).toBe(
+      'https://pintu.example/a/shefa-adel',
+    )
+    expect(buildAlbumPhotoDeepLinkUrl('   !!!   ', 'p-1', 'https://pintu.example')).toBe('')
   })
 })

@@ -4,6 +4,7 @@ import { parsePublicRoute, type PublicRouteMatch } from '../lib/publicRoutes'
 const PublicInvitation = lazy(() => import('../screens/PublicInvitation'))
 const LayarSapa = lazy(() => import('../screens/LayarSapa'))
 const PublicAlbumScreen = lazy(() => import('../features/album/PublicAlbumScreen'))
+const AlbumWallScreen = lazy(() => import('../features/album/AlbumWallScreen'))
 
 function PublicFallback() {
   return (
@@ -52,11 +53,29 @@ function AlbumFallback() {
   )
 }
 
+function AlbumWallFallback() {
+  return (
+    <main
+      className="flex h-dvh w-screen items-center justify-center overflow-hidden bg-[#141B17] text-[#FAF7F4]"
+      role="status"
+      aria-label="Menyiapkan layar dinding Polaroid Album Acara"
+      aria-busy="true"
+    >
+      <p className="font-display text-lg italic tracking-tight text-[#B5C0B9]">
+        Menyiapkan layar album…
+      </p>
+    </main>
+  )
+}
+
 function samePublicRoute(a: PublicRouteMatch | null, b: PublicRouteMatch | null): boolean {
   if (a === b) return true
   if (!a || !b || a.kind !== b.kind) return false
   if (a.kind === 'album' && b.kind === 'album') {
     return a.slug === b.slug && a.inviteToken === b.inviteToken
+  }
+  if (a.kind === 'album-wall' && b.kind === 'album-wall') {
+    return a.slug === b.slug
   }
   if (a.kind === 'invitation' && b.kind === 'invitation') {
     return a.token === b.token
@@ -80,6 +99,13 @@ function renderPublic(route: PublicRouteMatch) {
       </Suspense>
     )
   }
+  if (route.kind === 'album-wall') {
+    return (
+      <Suspense fallback={<AlbumWallFallback />}>
+        <AlbumWallScreen key={route.slug} slug={route.slug} />
+      </Suspense>
+    )
+  }
   if (route.kind === 'album') {
     return (
       <Suspense fallback={<AlbumFallback />}>
@@ -94,7 +120,7 @@ function renderPublic(route: PublicRouteMatch) {
   )
 }
 
-/** Rute publik `/i/:token`, `/a/:slug`, dan `/sapa` di luar LoginGate & MobileBlocker. */
+/** Rute publik `/i/:token`, `/a/:slug`, `/a/:slug/layar`, dan `/sapa` di luar LoginGate & MobileBlocker. */
 export default function PublicShell({ children }: { children: ReactNode }) {
   const [route, setRoute] = useState<PublicRouteMatch | null>(() => readCurrentPublicRoute())
 

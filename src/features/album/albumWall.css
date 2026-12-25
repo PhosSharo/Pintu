@@ -1,0 +1,260 @@
+/* ============================================================================
+   Album Acara — Live Projector / LED Polaroid Wall (/a/:slug/layar)
+   Aturan ketat:
+   - Tanpa backdrop-filter: blur()
+   - Tanpa transition: all
+   - Tanpa animasi box-shadow
+   - Semua gerak composite-only (transform & opacity) + dukungan penuh reduced-motion
+   ============================================================================ */
+
+.album-wall-root {
+  --wall-ease-out: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  --wall-bg: #141b17;
+  --wall-board-bg: #141b17;
+  --wall-surface: #1b241f;
+  --wall-surface-elevated: #222d27;
+  --wall-hairline: rgba(250, 247, 244, 0.12);
+  --wall-hairline-strong: rgba(250, 247, 244, 0.22);
+  --wall-ink: #faf7f4;
+  --wall-ink-soft: #c9d2cc;
+  --wall-ink-muted: #93a199;
+  --wall-accent: #6fa68a;
+  --wall-accent-ink: #101713;
+  --wall-accent-soft: rgba(111, 166, 138, 0.16);
+  --wall-polaroid-paper: #faf7f4;
+  --wall-polaroid-ink: #221f1c;
+  --wall-polaroid-border: rgba(31, 29, 27, 0.08);
+  --wall-polaroid-shadow:
+    0 16px 34px -10px rgba(0, 0, 0, 0.64),
+    0 4px 12px -2px rgba(0, 0, 0, 0.42);
+  --wall-scrim: rgba(10, 14, 12, 0.88);
+  --wall-radial: radial-gradient(
+    ellipse 74% 68% at 54% 48%,
+    rgba(78, 138, 110, 0.095) 0%,
+    rgba(20, 27, 23, 0) 72%
+  );
+
+  background-color: var(--wall-bg);
+  color: var(--wall-ink);
+  color-scheme: dark;
+}
+
+.album-wall-root[data-wall-theme='light'] {
+  --wall-bg: #faf7f4;
+  --wall-board-bg: #f2ece3;
+  --wall-surface: #ffffff;
+  --wall-surface-elevated: #f5efe7;
+  --wall-hairline: rgba(31, 29, 27, 0.11);
+  --wall-hairline-strong: rgba(31, 29, 27, 0.2);
+  --wall-ink: #1f1d1b;
+  --wall-ink-soft: #46403b;
+  --wall-ink-muted: #6c645d;
+  --wall-accent: #4e8a6e;
+  --wall-accent-ink: #faf7f4;
+  --wall-accent-soft: rgba(78, 138, 110, 0.12);
+  --wall-polaroid-paper: #fffdf9;
+  --wall-polaroid-ink: #221f1c;
+  --wall-polaroid-border: rgba(31, 29, 27, 0.12);
+  --wall-polaroid-shadow:
+    0 14px 28px -12px rgba(42, 32, 22, 0.24),
+    0 3px 8px -2px rgba(42, 32, 22, 0.12);
+  --wall-scrim: rgba(20, 27, 23, 0.78);
+  --wall-radial: radial-gradient(
+    ellipse 72% 66% at 54% 48%,
+    rgba(78, 138, 110, 0.075) 0%,
+    rgba(242, 236, 227, 0) 72%
+  );
+  color-scheme: light;
+}
+
+/* Fokus murni papan ketik (:focus-visible) tanpa kotak fokus saat sentuh/klik */
+.album-wall-root :focus {
+  outline: none;
+}
+
+.album-wall-root :where(button, a):focus-visible {
+  outline: 2px solid var(--wall-accent);
+  outline-offset: 2px;
+}
+
+.album-wall-board {
+  background-color: var(--wall-board-bg);
+  background-image: var(--wall-radial);
+}
+
+/* Di layar proyektor/desktop (>= 900px), papan menjadi container query size agar Polaroid
+   berskala proporsional di 720p, 1080p, 1440p, hingga 4K tanpa pernah terpotong atau menggulir. */
+@media (min-width: 900px) {
+  .album-wall-board {
+    container-type: size;
+  }
+
+  .album-wall-polaroid-btn {
+    position: absolute;
+    width: min(17.5cqw, 20.5cqh);
+  }
+
+  .album-wall-board[data-density='medium'] .album-wall-polaroid-btn {
+    width: min(21cqw, 24.5cqh);
+  }
+
+  .album-wall-board[data-density='sparse'] .album-wall-polaroid-btn {
+    width: min(25.5cqw, 29.5cqh);
+  }
+}
+
+/* Kartu kertas Polaroid gading hangat */
+.album-wall-polaroid-frame {
+  background-color: var(--wall-polaroid-paper);
+  color: var(--wall-polaroid-ink);
+  border: 1px solid var(--wall-polaroid-border);
+  box-shadow: var(--wall-polaroid-shadow);
+}
+
+/* Pembungkus gerak Polaroid (terpisah dari posisi & rotasi luar agar composite-only bersih) */
+.album-wall-polaroid-inner {
+  transition: transform 200ms var(--wall-ease-out);
+  transform-origin: center center;
+}
+
+.album-wall-polaroid-btn:active .album-wall-polaroid-inner {
+  transform: scale(0.97);
+}
+
+.album-wall-polaroid-btn:focus-visible {
+  z-index: 60 !important;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .album-wall-polaroid-btn:hover {
+    z-index: 60 !important;
+  }
+
+  .album-wall-polaroid-btn:hover .album-wall-polaroid-inner {
+    transform: scale(1.065) translate3d(0, -4px, 0);
+  }
+}
+
+/* Umpan balik tekan taktil untuk tombol HUD & modal */
+.album-wall-press {
+  transition:
+    transform 140ms var(--wall-ease-out),
+    background-color 160ms var(--wall-ease-out),
+    color 160ms var(--wall-ease-out),
+    opacity 160ms var(--wall-ease-out);
+}
+
+.album-wall-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Foto baru yang tiba via polling 15 detik: mendarat mulus di papan tanpa menggeser foto lama */
+@keyframes wall-polaroid-arrive {
+  from {
+    opacity: 0;
+    transform: scale(1.12) translate3d(0, -8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.album-wall-polaroid-arrive {
+  animation: wall-polaroid-arrive 360ms var(--wall-ease-out) both;
+}
+
+/* Muat awal papan yang tenang */
+@keyframes wall-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.album-wall-initial-in {
+  animation: wall-fade-in 260ms var(--wall-ease-out) both;
+}
+
+/* Modal Spotlight Zoom (origin tengah, mulai dari scale 0.95 bukan 0) */
+.album-wall-scrim {
+  background-color: var(--wall-scrim);
+  animation: wall-fade-in 180ms var(--wall-ease-out) both;
+}
+
+@keyframes wall-spotlight-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.album-wall-spotlight-card {
+  transform-origin: center center;
+  animation: wall-spotlight-in 240ms var(--wall-ease-out) both;
+}
+
+/* HUD Kiosk sudut kanan atas: pudar otomatis setelah 3 detik tanpa gerak penunjuk */
+.album-wall-hud {
+  transition:
+    opacity 220ms var(--wall-ease-out),
+    transform 220ms var(--wall-ease-out);
+}
+
+.album-wall-hud[data-visible='true'],
+.album-wall-hud:focus-within {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+}
+
+.album-wall-hud[data-visible='false']:not(:focus-within) {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+  pointer-events: none;
+}
+
+/* Titik siaran langsung sangat tenang (opacity-only) */
+@keyframes wall-live-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.album-wall-live-dot {
+  animation: wall-live-breathe 2.4s cubic-bezier(0.77, 0, 0.175, 1) infinite;
+}
+
+/* Gerak dikurangi: tetap jelas via pudar lembut, tanpa pergeseran atau skala */
+@media (prefers-reduced-motion: reduce) {
+  .album-wall-polaroid-arrive,
+  .album-wall-spotlight-card,
+  .album-wall-initial-in {
+    animation-name: wall-fade-in;
+    animation-duration: 160ms;
+  }
+
+  .album-wall-live-dot {
+    animation: none;
+  }
+
+  .album-wall-polaroid-btn:hover .album-wall-polaroid-inner,
+  .album-wall-polaroid-btn:active .album-wall-polaroid-inner,
+  .album-wall-press:active:not(:disabled) {
+    transform: none;
+  }
+
+  .album-wall-hud[data-visible='false']:not(:focus-within) {
+    transform: none;
+  }
+}

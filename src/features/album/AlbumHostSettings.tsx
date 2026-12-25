@@ -15,6 +15,7 @@ import {
   ExternalLink,
   ImagePlus,
   Images,
+  Monitor,
   Printer,
   RefreshCw,
   SlidersHorizontal,
@@ -796,24 +797,46 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
                   {copied ? <Check size={14} className="text-primary-text" aria-hidden /> : <Copy size={14} aria-hidden />}
                   {copied ? 'Tersalin' : 'Salin Tautan'}
                 </button>
-                {normalizedSlug && !hasUnsavedSlug ? (
-                  <a
-                    href={albumPath}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-soft !min-h-[36px] !rounded-lg !px-2.5 text-xs font-bold"
-                  >
-                    Buka Pratinjau
-                    <ExternalLink size={13} className="text-mute" aria-hidden />
-                  </a>
+                {savedConfig && normalizedSlug && !hasUnsavedSlug ? (
+                  <>
+                    <a
+                      href={albumPath}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-soft !min-h-[36px] !rounded-lg !px-2.5 text-xs font-bold"
+                    >
+                      Buka Pratinjau
+                      <ExternalLink size={13} className="text-mute" aria-hidden />
+                    </a>
+                    <a
+                      href={`/a/${savedConfig.slug}/layar`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-soft !min-h-[36px] !rounded-lg !px-2.5 text-xs font-bold"
+                    >
+                      <Monitor size={13} className="text-primary-text" aria-hidden />
+                      Buka Layar Proyektor
+                      <ExternalLink size={13} className="text-mute" aria-hidden />
+                    </a>
+                  </>
                 ) : (
-                  <button
-                    type="button"
-                    disabled
-                    className="btn-soft !min-h-[36px] !rounded-lg !px-2.5 text-xs font-bold"
-                  >
-                    Buka Pratinjau
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      disabled
+                      className="btn-soft !min-h-[36px] !rounded-lg !px-2.5 text-xs font-bold"
+                    >
+                      Buka Pratinjau
+                    </button>
+                    <button
+                      type="button"
+                      disabled
+                      className="btn-soft !min-h-[36px] !rounded-lg !px-2.5 text-xs font-bold"
+                    >
+                      <Monitor size={13} aria-hidden />
+                      Buka Layar Proyektor
+                    </button>
+                  </>
                 )}
               </div>
             </div>
