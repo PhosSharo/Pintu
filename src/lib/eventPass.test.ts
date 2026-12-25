@@ -1,0 +1,289 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { NAV_SPECS } from '../components/AppChrome'
+import { storage } from '../services/storage'
+import { getAdminEvent, getPairedDevice, hydratePairedDevice, setAdminEvent, setPairedDevice } from '../data/device'
+import {
+  buildCrewAccessUrl,
+  buildZeroConfigEventDefaults,
+  enterEventWithCode,
+  generateEventCode,
+  isValidEventCodeFormat,
+  normalizeEventCode,
+  parseCrewCodeFromLocation,
+  stripCrewCodeFromUrl,
+  switchEventSession,
+} from './eventPass'
+
+type InvokeHandler = (
+  fnName: string,
+  opts?: { body?: unknown },
+) => Promise<{ data: unknown; error: unknown }>
+
+let mockInvoke: InvokeHandler | null = null
+const mockSetSession = vi.fn(async () => ({ error: null }))
+const mockSignOut = vi.fn(async () => ({ error: null }))
+
+vi.mock('./supabase', () => ({
+  SUPABASE_URL: 'https://test.supabase.local',
+  SUPABASE_ANON_KEY: 'test-anon-key',
+  isSupabaseConfigured: true,
+  getSupabase: () => ({
+    functions: {
+      invoke: (fnName: string, opts?: { body?: unknown }) => {
+        if (!mockInvoke) {
+          return Promise.resolve({ data: null, error: { message: 'mock belum disetel' } })
+        }
+        return mockInvoke(fnName, opts)
+      },
+    },
+    auth: {
+      setSession: mockSetSession,
+      signOut: mockSignOut,
+    },
+  }),
+}))
+
+function createMemoryStorage() {
+  const map = new Map<string, string>()
+  return {
+    map,
+    adapter: {
+      async get(key: string) {
+        return map.get(key) ?? null
+      },
+      async set(key: string, value: string) {
+        map.set(key, value)
+      },
+      async remove(key: string) {
+        map.delete(key)
+      },
+    },
+  }
+}
+
+describe('normalizeEventCode & validasi Kode Acara', () => {
+  it('mengubah input menjadi huruf besar alfanumerik tanpa spasi, strip, atau diakritik', () => {
+    expect(normalizeEventCode('  armando-26  ')).toBe('ARMANDO26')
+    expect(normalizeEventCode('shf 26 k9!')).toBe('SHF26K9')
+    expect(normalizeEventCode('Réné_2026')).toBe('RENE2026')
+    expect(normalizeEventCode('   ---   ')).toBe('')
+  })
+
+  it('memvalidasi panjang minimal 4 karakter dan memotong maksimal 24 karakter', () => {
+    expect(isValidEventCodeFormat('AB1')).toBe(false)
+    expect(isValidEventCodeFormat('AB12')).toBe(true)
+    expect(isValidEventCodeFormat('ARMANDO26')).toBe(true)
+
+    const longCode = normalizeEventCode('A'.repeat(40))
+    expect(longCode).toHaveLength(24)
+    expect(isValidEventCodeFormat(longCode)).toBe(true)
+  })
+
+  it('menghasilkan Kode Acara yang mudah dibaca dengan awalan nama acara & tahun', () => {
+    expect(generateEventCode('Resepsi Armando & Citra', '2026-08-15', 'K7')).toBe('ARMA26K7')
+    expect(generateEventCode('Pernikahan Shefa & Adel', '2027-05-24', 'M4')).toBe('SHEF27M4')
+    expect(generateEventCode('The Wedding of Maya & Dimas', '2026-11-01', 'P9')).toBe('MAYA26P9')
+
+    const fallback = generateEventCode('!!!', '2026-08-15', 'X7M4P9')
+    expect(fallback).toBe('X7M4P9')
+    expect(isValidEventCodeFormat(fallback)).toBe(true)
+  })
+})
+
+describe('parseCrewCodeFromLocation, buildCrewAccessUrl, & stripCrewCodeFromUrl', () => {
+  it('mengurai parameter ?kode=... dan ?code=... dari query string maupun hash', () => {
+    expect(parseCrewCodeFromLocation('?kode=armando26')).toBe('ARMANDO26')
+    expect(parseCrewCodeFromLocation('?foo=1&kode=%20shf-26k%20')).toBe('SHF26K')
+    expect(parseCrewCodeFromLocation('?code=bima26')).toBe('BIMA26')
+    expect(parseCrewCodeFromLocation('', '#/?kode=aruna26')).toBe('ARUNA26')
+    expect(parseCrewCodeFromLocation('', '#/pintu?kode=shefa26')).toBe('SHEFA26')
+  })
+
+  it('mengembalikan null untuk kode kosong atau terlalu pendek', () => {
+    expect(parseCrewCodeFromLocation('')).toBeNull()
+    expect(parseCrewCodeFromLocation('?kode=ab')).toBeNull()
+    expect(parseCrewCodeFromLocation('?other=armando26')).toBeNull()
+  })
+
+  it('menyusun tautan kru 1-ketuk yang dapat diparsing balik dengan akurat', () => {
+    const url = buildCrewAccessUrl(' armando-26 ', 'https://pintu.id/')
+    expect(url).toBe('https://pintu.id/?kode=ARMANDO26')
+
+    const parsed = new URL(url)
+    expect(parseCrewCodeFromLocation(parsed.search, parsed.hash)).toBe('ARMANDO26')
+    expect(buildCrewAccessUrl('shf26k')).toBe('/?kode=SHF26K')
+    expect(buildCrewAccessUrl('   ')).toBe('')
+  })
+
+  it('menghapus parameter ?kode dari URL tanpa mengubah path atau parameter lain', () => {
+    const replaceState = vi.fn()
+    const prevWindow = (globalThis as { window?: unknown }).window
+    ;(globalThis as { window?: unknown }).window = {
+      location: { href: 'https://pintu.id/?kode=ARMANDO26&ref=wa#/pintu' },
+      history: { state: { a: 1 }, replaceState },
+    }
+    try {
+      stripCrewCodeFromUrl()
+      expect(replaceState).toHaveBeenCalledWith({ a: 1 }, '', '/?ref=wa#/pintu')
+    } finally {
+      if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window
+      else (globalThis as { window?: unknown }).window = prevWindow
+    }
+  })
+})
+
+describe('buildZeroConfigEventDefaults (provisioning otomatis saat buat acara)', () => {
+  it('mengaktifkan Kartu QR & Album Acara, mengisi slug bersih, Kode Acara, dan default album live/20', () => {
+    const defaults = buildZeroConfigEventDefaults({
+      name: '  Resepsi Shefa & Adel  ',
+      date: '2026-08-15',
+      randomSuffix: 'K7',
+    })
+
+    expect(defaults.name).toBe('Resepsi Shefa & Adel')
+    expect(defaults.date).toBe('2026-08-15')
+    expect(defaults.type).toBe('pernikahan')
+    expect(defaults.eventCode).toBe('SHEF26K7')
+    expect(defaults.albumSlug).toBe('resepsi-shefa-adel')
+    expect(defaults.moduleFlags).toEqual({
+      invitation: true,
+      album: true,
+      tips: false,
+    })
+    expect(defaults.albumDefaults).toEqual({
+      revealMode: 'live',
+      revealAt: null,
+      maxPhotosPerGuest: 20,
+      defaultFilter: 'warm',
+      guestCanViewAll: true,
+    })
+    expect(defaults.invitationConfig.coupleNames).toBe('Resepsi Shefa & Adel')
+    expect(defaults.invitationConfig.eventDate).toContain('2026')
+  })
+
+  it('menyediakan fallback slug aman ketika nama acara tidak memuat huruf/angka', () => {
+    const defaults = buildZeroConfigEventDefaults({
+      name: '!!!',
+      type: 'acara_umum',
+      randomSuffix: 'M7P4K9',
+    })
+    expect(defaults.type).toBe('acara_umum')
+    expect(defaults.albumSlug).toBe('album-acara')
+    expect(defaults.eventCode).toBe('M7P4K9')
+    expect(defaults.date).toBeNull()
+  })
+})
+
+describe('enterEventWithCode & switchEventSession (handoff sesi & ganti acara)', () => {
+  let mem: ReturnType<typeof createMemoryStorage>
+
+  beforeEach(async () => {
+    mem = createMemoryStorage()
+    storage.attachNativeAdapter(mem.adapter)
+    await hydratePairedDevice()
+    mockInvoke = null
+    mockSetSession.mockClear()
+    mockSignOut.mockClear()
+  })
+
+  afterEach(() => {
+    mockInvoke = null
+  })
+
+  it('memvalidasi Kode Acara, memasang sesi Supabase, dan mengikat perangkat dalam satu langkah', async () => {
+    mockInvoke = async (fnName, opts) => {
+      expect(fnName).toBe('crew-login')
+      expect(opts?.body).toEqual({ event_code: 'ARMANDO26' })
+      return {
+        data: {
+          access_token: 'tok-access',
+          refresh_token: 'tok-refresh',
+          event_id: 'ev-123',
+          tenant_id: 'tn-456',
+          event_name: 'Armando & Citra',
+          event_code: 'ARMANDO26',
+        },
+        error: null,
+      }
+    }
+
+    const res = await enterEventWithCode(' armando-26 ')
+    expect(res).toEqual({
+      ok: true,
+      eventId: 'ev-123',
+      tenantId: 'tn-456',
+      eventName: 'Armando & Citra',
+      eventCode: 'ARMANDO26',
+    })
+    expect(mockSetSession).toHaveBeenCalledWith({
+      access_token: 'tok-access',
+      refresh_token: 'tok-refresh',
+    })
+    expect(getPairedDevice()).toEqual({
+      tenantId: 'tn-456',
+      eventId: 'ev-123',
+      eventName: 'Armando & Citra',
+      eventCode: 'ARMANDO26',
+      authMode: 'event_code',
+    })
+  })
+
+  it('menolak kode pendek sebelum memanggil jaringan dan meneruskan pesan galat server', async () => {
+    const shortRes = await enterEventWithCode('AB')
+    expect(shortRes.ok).toBe(false)
+    expect(mockSetSession).not.toHaveBeenCalled()
+
+    mockInvoke = async () => ({
+      data: null,
+      error: {
+        context: {
+          body: {
+            message: 'Terlalu banyak percobaan salah.',
+            locked_for_seconds: 45,
+          },
+        },
+      },
+    })
+    const lockedRes = await enterEventWithCode('SALAH99')
+    expect(lockedRes).toEqual({
+      ok: false,
+      message: 'Terlalu banyak percobaan salah.',
+      lockedForSeconds: 45,
+    })
+  })
+
+  it('Ganti Acara membersihkan sesi, pasangan aktif, & cache acara tanpa merusak data luring lain', async () => {
+    await storage.set('pintu_album_device_shefa-adel', 'keep-album-token')
+    await setPairedDevice({
+      tenantId: 'tn-1',
+      eventId: 'ev-1',
+      eventName: 'Shefa & Adel',
+      eventCode: 'SHEF26K7',
+      authMode: 'event_code',
+    })
+    await setAdminEvent({
+      tenantId: 'tn-1',
+      eventId: 'ev-1',
+      eventName: 'Shefa & Adel',
+      eventCode: 'SHEF26K7',
+    })
+
+    const removeQueries = vi.fn()
+    await switchEventSession({ removeQueries })
+
+    expect(getPairedDevice()).toBeNull()
+    expect(getAdminEvent()).toBeNull()
+    expect(mockSignOut).toHaveBeenCalledTimes(1)
+    expect(removeQueries).toHaveBeenCalledWith({ queryKey: ['event'] })
+    // Penyimpanan luring lain tidak ikut terhapus
+    expect(await storage.get('pintu_album_device_shefa-adel')).toBe('keep-album-token')
+  })
+})
+
+describe('6 tab ruang kerja utama tetap utuh', () => {
+  it('mempertahankan Pintu, Tamu, Meja, Denah, Rundown, dan Ringkasan tanpa penggabungan/penghapusan', () => {
+    const ids = NAV_SPECS.map((t) => t.id)
+    expect(ids).toHaveLength(6)
+    expect(new Set(ids)).toEqual(new Set(['pintu', 'tamu', 'meja', 'denah', 'rundown', 'ringkasan']))
+  })
+})

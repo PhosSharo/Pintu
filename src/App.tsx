@@ -11,19 +11,20 @@
  *   letak setiap kali sinyal tenda goyang.
  */
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { AlertTriangle, LogOut, Minimize2, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react'
+import { AlertTriangle, ArrowRightLeft, LogOut, Minimize2, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEvent, useEventSnapshot, useRundownItems, useStaff, useStaffCounts } from './data/repository'
 import { useSession, useRole, signOut, roleLabel, type Role } from './lib/session'
 import { canDo } from './lib/permissions'
 import { loginStaffWithPin } from './lib/staffAuth'
+import { switchEventSession } from './lib/eventPass'
 import { isAdminPinSet, resolveTenantId } from './lib/adminPin'
 import { getSupabase } from './lib/supabase'
 import { useConnection } from './lib/connection'
 import { formatDateShort } from './lib/format'
 import MobileBlocker from './components/MobileBlocker'
 import { AdminPinModal } from './components/AdminPinModal'
-import { CanvasSkeleton, ListSkeleton, useFullScreen, useToast } from './components/ui'
+import { CanvasSkeleton, ListSkeleton, Modal, useFullScreen, useToast } from './components/ui'
 import { useEventRealtime } from './data/realtime'
 import { endSupportMode, useSupportSession } from './lib/console'
 import { usePairedDevice } from './data/device'
@@ -141,6 +142,8 @@ function AppShell() {
   const [switcherOpen, setSwitcherOpen] = useState(false)
   const [commandOpen, setCommandOpen] = useState(false)
   const [adminGateOpen, setAdminGateOpen] = useState(false)
+  const [switchEventOpen, setSwitchEventOpen] = useState(false)
+  const [switchingEvent, setSwitchingEvent] = useState(false)
 
   const visibleTabs = useVisibleTabs()
 
@@ -228,8 +231,18 @@ function AppShell() {
   const clearTableFocus = useCallback(() => setTableFocus(null), [])
 
   const eventName = event?.name ?? paired?.eventName ?? 'Memuat acara…'
+  const eventCode = event?.eventCode ?? paired?.eventCode ?? null
   const staffName = session?.staffName ?? 'Petugas'
   const isAdmin = role === 'customer_admin'
+  const canLockToPin = Boolean(paired?.authMode === 'pin' && session?.staffId)
+
+  const handleConfirmSwitchEvent = useCallback(async () => {
+    if (switchingEvent) return
+    setSwitchingEvent(true)
+    await switchEventSession(queryClient)
+    setSwitchingEvent(false)
+    setSwitchEventOpen(false)
+  }, [queryClient, switchingEvent])
 
   const openAdmin = useCallback(() => {
     if (isAdmin) {
@@ -247,6 +260,13 @@ function AppShell() {
         hint: 'Masukkan PIN petugas berikutnya tanpa melepas tablet',
         Icon: UserCheck,
         run: () => setSwitcherOpen(true),
+      },
+      {
+        id: 'switch-event',
+        label: 'Ganti Acara',
+        hint: 'Keluar dari acara aktif dan masukkan Kode Acara lain',
+        Icon: ArrowRightLeft,
+        run: () => setSwitchEventOpen(true),
       },
       {
         id: 'fullscreen',
@@ -366,6 +386,7 @@ function AppShell() {
             role={role}
             onNavigate={go}
             onSwitchStaff={() => setSwitcherOpen(true)}
+            onSwitchEvent={() => setSwitchEventOpen(true)}
             onOpenAdmin={openAdmin}
             canOpenAdmin={isAdmin}
           />
@@ -442,6 +463,8 @@ function AppShell() {
         staff={switchableStaff}
         staffCounts={staffCounts}
         eventName={eventName}
+        eventCode={eventCode}
+        canLock={canLockToPin}
         onLogin={async (nextRole, pin) => {
           const res = await loginStaffWithPin({ eventId: eventId ?? '', role: nextRole, pin })
           if (res.ok) {
@@ -453,6 +476,7 @@ function AppShell() {
           return res
         }}
         onLock={() => void signOut()}
+        onSwitchEvent={() => setSwitchEventOpen(true)}
         onAdminEntry={() => {
           setSwitcherOpen(false)
           openAdmin()
@@ -460,6 +484,38 @@ function AppShell() {
       />
 
       <AdminGateSheet open={adminGateOpen} onClose={() => setAdminGateOpen(false)} />
+
+      {switchEventOpen && (
+        <Modal title="Ganti Acara?" onClose={() => !switchingEvent && setSwitchEventOpen(false)}>
+          <p className="text-base leading-relaxed text-ink">
+            Perangkat ini akan diputus dari <strong className="text-ink">{eventName}</strong> dan kembali ke layar{' '}
+            <strong className="text-ink">Kode Acara</strong>.
+          </p>
+          <p className="mt-2 text-sm text-mute">
+            Seluruh data tamu dan kehadiran acara tetap tersimpan aman di server. Anda bisa masuk kembali kapan saja
+            dengan Kode Acara.
+          </p>
+          <div className="mt-5 flex justify-end gap-2.5">
+            <button
+              type="button"
+              className="btn-soft"
+              onClick={() => setSwitchEventOpen(false)}
+              disabled={switchingEvent}
+              autoFocus
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => void handleConfirmSwitchEvent()}
+              disabled={switchingEvent}
+            >
+              <ArrowRightLeft size={17} aria-hidden /> {switchingEvent ? 'Memutus…' : 'Ganti Acara'}
+            </button>
+          </div>
+        </Modal>
+      )}
 
       <CommandSheet
         open={commandOpen}

@@ -68,7 +68,12 @@ export function useAdminEvents(): AdminEventsState {
     if (nextEvents.length > 0) {
       if (!cur || !nextEvents.some((e) => e.id === cur.eventId)) {
         const fallback = nextEvents.find((e) => e.status === 'aktif') ?? nextEvents[0]
-        await setAdminEvent({ tenantId: fallback.tenantId, eventId: fallback.id, eventName: fallback.name })
+        await setAdminEvent({
+          tenantId: fallback.tenantId,
+          eventId: fallback.id,
+          eventName: fallback.name,
+          eventCode: fallback.eventCode,
+        })
       }
     } else if (cur) {
       await setAdminEvent(null)
@@ -90,7 +95,12 @@ export function useAdminEvents(): AdminEventsState {
     if (!userId || events.length === 0) return
     if (selected && events.some((e) => e.id === selected.eventId)) return
     const fallback = events.find((e) => e.status === 'aktif') ?? events[0]
-    void setAdminEvent({ tenantId: fallback.tenantId, eventId: fallback.id, eventName: fallback.name })
+    void setAdminEvent({
+      tenantId: fallback.tenantId,
+      eventId: fallback.id,
+      eventName: fallback.name,
+      eventCode: fallback.eventCode,
+    })
   }, [userId, events, selected])
 
   const loading = isAdmin ? fetching || loadedUserId !== userId : false
@@ -104,7 +114,14 @@ export function useAdminEvents(): AdminEventsState {
     selectedEventId: selected?.eventId ?? null,
     openEvent: async (event) => {
       await setAdminEvent(
-        event ? { tenantId: event.tenantId, eventId: event.id, eventName: event.name } : null,
+        event
+          ? {
+              tenantId: event.tenantId,
+              eventId: event.id,
+              eventName: event.name,
+              eventCode: event.eventCode,
+            }
+          : null,
       )
     },
   }

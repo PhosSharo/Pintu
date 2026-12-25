@@ -33,6 +33,7 @@ import {
   type StaffMember,
 } from '../data/repository'
 import { accountLabel, useAuth, roleLabel, signOut } from '../lib/session'
+import { switchEventSession } from '../lib/eventPass'
 import { useAdminEvents } from '../lib/adminEvents'
 import { usePairedDevice } from '../data/device'
 import { useQueryClient } from '@tanstack/react-query'
@@ -74,29 +75,20 @@ export default function AdminScreen() {
     location.hash = '/pintu'
   }
 
-  /**
-   * Ganti acara: akhiri sesi admin lalu buka gerbang aktivasi (`#/aktivasi`).
-   *
-   * Ini satu-satunya jalan kembali ke halaman "Masukkan kode aktivasi" tanpa
-   * memuat ulang aplikasi, karena halaman itu di bawah rute `/admin` hanya
-   * dirender untuk sesi yang belum masuk. Tanpa `signOut` dulu, rute aktivasi
-   * akan langsung memantul balik ke panel admin.
-   *
-   * Perangkat sengaja TETAP terpasang ke acara lama supaya tablet lantai tidak
-   * ikut terbuka: gerbang aktivasi menolak sesi non-admin pada perangkat
-   * terpasang, jadi memuat ulang menjadi jalan pulang yang aman.
-   */
-  const switchEvent = async () => {
-    setConfirmSwitchEvent(false)
-    await signOut()
-    location.hash = '/aktivasi'
-  }
-
   // Panel admin juga berlangganan Realtime agar daftar staf, rundown, dan
   // kategori langsung mencerminkan perubahan dari perangkat lain.
   const eventId = useEventId()
   const queryClient = useQueryClient()
   useEventRealtime(eventId, queryClient)
+
+  /**
+   * Ganti acara: akhiri sesi aktif dan bersihkan pasangan perangkat secara aman,
+   * lalu kembali ke layar `Kode Acara`.
+   */
+  const switchEvent = async () => {
+    setConfirmSwitchEvent(false)
+    await switchEventSession(queryClient)
+  }
 
   if (!ready) {
     return (
@@ -283,20 +275,20 @@ export default function AdminScreen() {
       </div>
 
       {confirmSwitchEvent && (
-        <Modal title="Ganti acara?" onClose={() => setConfirmSwitchEvent(false)}>
+        <Modal title="Ganti Acara?" onClose={() => setConfirmSwitchEvent(false)}>
           <p className="text-base leading-relaxed text-ink">
-            Anda akan keluar dari akun ini dan dibawa ke halaman <strong>Masukkan kode aktivasi</strong> untuk masuk
-            dengan akun atau acara lain.
+            Perangkat ini akan keluar dari sesi aktif dan kembali ke layar <strong>Kode Acara</strong> agar dapat
+            terhubung ke acara lain.
           </p>
           <p className="mt-2 text-sm text-mute">
-            Tablet yang sudah dipasangkan tetap terikat ke acara lamanya, jadi layar petugas tidak ikut terbuka.
+            Seluruh data acara tetap tersimpan aman di server.
           </p>
           <div className="mt-5 flex justify-end gap-3">
             <button className="btn-soft" onClick={() => setConfirmSwitchEvent(false)} autoFocus>
               Batal
             </button>
             <button className="btn-primary" onClick={() => void switchEvent()}>
-              <ArrowRightLeft size={17} aria-hidden /> Ganti acara
+              <ArrowRightLeft size={17} aria-hidden /> Ganti Acara
             </button>
           </div>
         </Modal>
@@ -519,7 +511,7 @@ function AdminEmailSignIn({ onBack }: { onBack?: () => void }) {
     <main className="flex min-h-dvh items-center justify-center overflow-y-auto bg-canvas p-6">
       <div className="card w-full max-w-md space-y-5 p-7">
         <div className="flex items-center justify-between">
-          <a href="#/pintu" className="btn-soft !min-h-[44px] !px-3.5 text-sm">
+          <a href="#/" className="btn-soft !min-h-[44px] !px-3.5 text-sm">
             <ArrowLeft size={18} aria-hidden /> Kembali
           </a>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1 text-xs font-bold text-ink">
@@ -532,7 +524,7 @@ function AdminEmailSignIn({ onBack }: { onBack?: () => void }) {
             <RingsIcon size={30} />
           </span>
           <h1 className="font-display text-3xl font-semibold text-ink">Masuk Admin</h1>
-          <p className="mt-1 text-sm text-mute">Gunakan email dan kata sandi akun acara Anda.</p>
+          <p className="mt-1 text-sm text-mute">Gunakan email dan kata sandi akun penyelenggara Anda.</p>
         </div>
 
         <form className="space-y-4" onSubmit={submit}>
@@ -586,9 +578,14 @@ function AdminEmailSignIn({ onBack }: { onBack?: () => void }) {
             </button>
           </div>
         ) : (
-          <p className="text-center text-xs text-mute">
-            Belum punya akun? Gunakan kode aktivasi dari penyedia layanan.
-          </p>
+          <div className="border-t border-line pt-4 text-center">
+            <a
+              href="#/aktivasi"
+              className="inline-flex min-h-[40px] items-center justify-center text-xs font-semibold text-mute underline underline-offset-4 transition-colors hover:text-ink"
+            >
+              Pelanggan baru? Aktifkan akun dengan kode lisensi
+            </a>
+          </div>
         )}
       </div>
     </main>

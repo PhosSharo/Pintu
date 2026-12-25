@@ -5,7 +5,7 @@
  * `lib/onboarding.ts`, `lib/session.ts`, dan penyimpanan perangkat.
  */
 import { useAuth, signOut } from './session'
-import { setPairedDevice } from '../data/device'
+import { setAdminEvent, setPairedDevice } from '../data/device'
 import type { PairedDevice } from '../data/types'
 
 /** Apakah sesi aktif adalah admin (boleh membuka panel admin). */
@@ -24,7 +24,7 @@ export function useIsStaff(): boolean {
  * Hanya metadata non-privileged yang disimpan; token admin tidak ditinggalkan.
  */
 export async function pairDeviceToEvent(device: PairedDevice): Promise<void> {
-  await setPairedDevice(device)
+  await setPairedDevice({ ...device, authMode: device.authMode ?? 'pin' })
   // Penanda satu kali agar layar sukses tampil setelah sesi admin ditutup.
   try {
     sessionStorage.setItem(PAIR_NOTICE_KEY, device.eventName)
@@ -49,5 +49,6 @@ export function takePairNotice(): string | null {
 /** Lepas perangkat dari acara (harus dipicu admin). */
 export async function unpairDevice(): Promise<void> {
   await setPairedDevice(null)
+  await setAdminEvent(null)
   await signOut()
 }

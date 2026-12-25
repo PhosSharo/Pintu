@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
+  ArrowRightLeft,
   CalendarClock,
   ChevronRight,
   Command as CommandIcon,
@@ -168,6 +169,7 @@ export function EventRail({
   role,
   onNavigate,
   onSwitchStaff,
+  onSwitchEvent,
   onOpenAdmin,
   canOpenAdmin,
 }: {
@@ -182,6 +184,7 @@ export function EventRail({
   role: Role | null
   onNavigate: (tab: Tab) => void
   onSwitchStaff: () => void
+  onSwitchEvent?: () => void
   onOpenAdmin: () => void
   canOpenAdmin: boolean
 }) {
@@ -310,6 +313,21 @@ export function EventRail({
           {isFullScreen ? <Minimize2 size={17} aria-hidden /> : <Maximize2 size={17} aria-hidden />}
           {!collapsed && <span className="flex-1 text-left">{isFullScreen ? 'Keluar layar penuh' : 'Layar penuh'}</span>}
         </button>
+
+        {onSwitchEvent && (
+          <button
+            type="button"
+            onClick={onSwitchEvent}
+            title="Ganti Acara"
+            aria-label="Ganti Acara"
+            className={`flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-mute transition-colors hover:bg-subtle hover:text-ink ${
+              collapsed ? 'justify-center px-0' : ''
+            }`}
+          >
+            <ArrowRightLeft size={17} aria-hidden />
+            {!collapsed && <span className="flex-1 text-left">Ganti Acara</span>}
+          </button>
+        )}
 
         <button
           type="button"
@@ -595,8 +613,11 @@ export function StaffSwitcherSheet({
   staff,
   staffCounts,
   eventName,
+  eventCode,
+  canLock = true,
   onLogin,
   onLock,
+  onSwitchEvent,
   onAdminEntry,
 }: {
   open: boolean
@@ -606,11 +627,14 @@ export function StaffSwitcherSheet({
   staff: SwitchableStaff[]
   staffCounts?: { registration: number; usher: number } | null
   eventName: string
+  eventCode?: string | null
+  canLock?: boolean
   onLogin: (
     role: Extract<Role, 'registration' | 'usher'>,
     pin: string,
   ) => Promise<{ ok: boolean; message?: string; lockedForSeconds?: number }>
   onLock: () => void
+  onSwitchEvent?: () => void
   onAdminEntry?: () => void
 }) {
   const [role, setRole] = useState<Extract<Role, 'registration' | 'usher'>>('registration')
@@ -690,18 +714,32 @@ export function StaffSwitcherSheet({
           <p className="truncate text-base font-bold text-ink">{currentName}</p>
           <p className="truncate text-xs font-semibold text-primary-text">
             {currentRole ? roleLabel(currentRole) : 'Petugas'}
+            {eventCode ? ` · ${eventCode}` : ''}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            onLock()
-            onClose()
-          }}
-          className="btn-soft !min-h-[44px] shrink-0 !px-3 text-xs"
-        >
-          <LogOut size={15} aria-hidden /> Kunci
-        </button>
+        {canLock ? (
+          <button
+            type="button"
+            onClick={() => {
+              onLock()
+              onClose()
+            }}
+            className="btn-soft !min-h-[44px] shrink-0 !px-3 text-xs"
+          >
+            <LogOut size={15} aria-hidden /> Kunci
+          </button>
+        ) : onSwitchEvent ? (
+          <button
+            type="button"
+            onClick={() => {
+              onClose()
+              onSwitchEvent()
+            }}
+            className="btn-soft !min-h-[44px] shrink-0 !px-3 text-xs"
+          >
+            <ArrowRightLeft size={15} aria-hidden /> Ganti Acara
+          </button>
+        ) : null}
       </div>
 
       {mode === 'pilih' ? (
@@ -772,15 +810,29 @@ export function StaffSwitcherSheet({
             <p className="min-w-0 truncate text-xs text-mute">
               Bertugas di <strong className="text-ink">{eventName}</strong>
             </p>
-            {onAdminEntry && (
-              <button
-                type="button"
-                onClick={onAdminEntry}
-                className="shrink-0 rounded-lg px-2 py-1 text-xs font-semibold text-mute underline underline-offset-2 hover:text-ink"
-              >
-                Masuk Admin
-              </button>
-            )}
+            <div className="flex shrink-0 items-center gap-2">
+              {canLock && onSwitchEvent && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose()
+                    onSwitchEvent()
+                  }}
+                  className="rounded-lg px-2 py-1 text-xs font-semibold text-primary-text underline underline-offset-2 hover:text-ink"
+                >
+                  Ganti Acara
+                </button>
+              )}
+              {onAdminEntry && (
+                <button
+                  type="button"
+                  onClick={onAdminEntry}
+                  className="rounded-lg px-2 py-1 text-xs font-semibold text-mute underline underline-offset-2 hover:text-ink"
+                >
+                  Masuk Admin
+                </button>
+              )}
+            </div>
           </div>
         </>
       ) : (

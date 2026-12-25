@@ -13,11 +13,13 @@ import { requestResync } from './refresh'
 import { isOptimisticId, optimisticPatch, optimisticSeat, optimisticUnseat } from './optimistic'
 import { reseat } from './realtime-patch'
 import { planTableSeating, slotsOfGuest } from './seating'
-import type { EventSnapshot } from './queries'
+import { mapEvent, type EventSnapshot } from './queries'
+import { buildZeroConfigEventDefaults, normalizeEventCode } from '../lib/eventPass'
 import type {
   AttendanceStatus,
   Chair,
   ChairKind,
+  EventRecord,
   EventStatus,
   EventType,
   InvitationConfig,
@@ -169,25 +171,37 @@ export async function updateEvent(
 export async function createEvent(input: {
   name: string
   date?: string | null
-  type: EventType
+  type?: EventType
   invitationEnabled?: boolean
-}): Promise<ActionResult<{ id: string }>> {
+  albumEnabled?: boolean
+  eventCode?: string
+}): Promise<ActionResult<{ id: string; event: EventRecord }>> {
+  const defaults = buildZeroConfigEventDefaults({
+    name: input.name,
+    date: input.date,
+    type: input.type,
+  })
+  const candidateCode = input.eventCode ? normalizeEventCode(input.eventCode) : defaults.eventCode
+
   const { data, error } = await getSupabase()
     .from('events')
     .insert({
-      name: input.name.trim(),
-      date: input.date || null,
-      type: input.type,
+      name: defaults.name,
+      date: defaults.date,
+      type: defaults.type,
+      event_code: candidateCode || defaults.eventCode,
       module_flags: {
-        invitation: input.invitationEnabled ?? true,
-        album: false,
-        tips: false,
+        invitation: input.invitationEnabled ?? defaults.moduleFlags.invitation,
+        album: input.albumEnabled ?? defaults.moduleFlags.album,
+        tips: defaults.moduleFlags.tips,
       },
+      invitation_config: defaults.invitationConfig,
     })
-    .select('id')
+    .select('*')
     .single()
   if (error) return fail(error)
-  return done({ id: String(data.id) })
+  const event = mapEvent(data as Record<string, unknown>)
+  return done({ id: event.id, event })
 }
 
 /* -------------------------------- Kategori tamu -------------------------------- */

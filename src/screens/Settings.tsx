@@ -14,6 +14,7 @@ import {
   Pencil,
   Plus,
   Printer,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react'
@@ -57,6 +58,7 @@ import {
   subscribeQrPrintPreset,
   type QrPrintPreset,
 } from '../lib/qrPrint'
+import CrewAccessCard from '../components/CrewAccessCard'
 import { ConfirmDialog, Modal, SelectDropdown, useToast } from '../components/ui'
 
 // Panel konfigurasi Album Acara (termasuk kanvas QR & alat cetak kartu meja)
@@ -307,6 +309,10 @@ export default function Settings() {
 
   const [unpairOpen, setUnpairOpen] = useState(false)
   const [signOutOpen, setSignOutOpen] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+
+  const categories = useCategories()
+  const tiers = useTiers()
 
   const sampleGuest = useMemo(() => guests.find((g) => Boolean(g.inviteToken)), [guests])
   const printPresetOptions = useMemo(
@@ -441,6 +447,9 @@ export default function Settings() {
 
   return (
     <div className="mx-auto h-full max-w-5xl space-y-4 overflow-y-auto pb-6">
+      {/* 1. Akses Kru Hari-H — selalu paling atas agar 1-tap siap bagikan ke tablet kru */}
+      <CrewAccessCard eventName={event.name} eventCode={event.eventCode} />
+
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Section title="Identitas Acara">
           <form
@@ -507,35 +516,10 @@ export default function Settings() {
               </p>
             )}
           </form>
-
-          {tenantInfo && (
-            <dl className="mt-5 grid grid-cols-2 gap-3 rounded-xl bg-subtle px-4 py-3 text-sm">
-              <div>
-                <dt className="text-xs font-semibold text-mute">Layanan</dt>
-                <dd className="font-bold text-ink">{tenantInfo.name}</dd>
-              </div>
-              <div>
-                <dt className="text-xs font-semibold text-mute">Masa aktif</dt>
-                <dd className="font-bold text-ink">
-                  {tenantInfo.validUntil ? formatDate(tenantInfo.validUntil.slice(0, 10)) : 'Tanpa batas'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs font-semibold text-mute">Kuota acara</dt>
-                <dd className="font-bold text-ink">{tenantInfo.maxEvents} acara</dd>
-              </div>
-              <div>
-                <dt className="text-xs font-semibold text-mute">Status akun</dt>
-                <dd className={`font-bold ${tenantInfo.status === 'active' ? 'text-primary-text' : 'text-absent-text'}`}>
-                  {tenantInfo.status === 'active' ? 'Aktif' : 'Ditangguhkan'}
-                </dd>
-              </div>
-            </dl>
-          )}
         </Section>
 
         <section className="card min-w-0 p-4 sm:p-6">
-          {/* Header ringkas: judul, status aktif/nonaktif, saklar, dan tombol pratinjau cepat */}
+          {/* Header ringkas: judul, status, dan tombol pratinjau cepat */}
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -549,27 +533,17 @@ export default function Settings() {
                 </span>
               </div>
               <p className="mt-1 text-sm text-mute">
-                Tampil pada Kartu QR yang diunduh, tautan akses tamu, dan Layar Sapa. Website undangan terpisah tetap
-                terhubung memakai tautan tamu yang sama.
+                Tampil pada Kartu QR yang diunduh, tautan akses tamu, dan Layar Sapa.
               </p>
             </div>
-            {canManageEvent && (
+            {!invitationActive && canManageEvent && (
               <button
                 type="button"
-                role="switch"
-                aria-checked={invitationActive}
-                aria-label="Aktifkan Kartu Akses QR dan Layar Sapa"
                 disabled={flagBusy}
                 onClick={() => void toggleInvitationModule()}
-                className={`relative mt-1 inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors disabled:opacity-50 ${
-                  invitationActive ? 'bg-primary-solid' : 'bg-line'
-                }`}
+                className="btn-tint !min-h-[40px] shrink-0 !px-3.5 text-xs font-bold"
               >
-                <span
-                  className={`h-6 w-6 rounded-full bg-surface shadow-soft transition-transform ${
-                    invitationActive ? 'translate-x-6' : 'translate-x-0'
-                  }`}
-                />
+                Aktifkan
               </button>
             )}
           </div>
@@ -752,40 +726,10 @@ export default function Settings() {
               </div>
             )}
           </form>
-
-          {/* Pengaturan ukuran kertas cetak cepat QR khusus perangkat ini */}
-          <div className="mt-4 border-t border-line/80 pt-4">
-            <span className="label">Ukuran Cetak QR (perangkat ini)</span>
-            <div className="flex flex-wrap items-center gap-2">
-              <SelectDropdown<QrPrintPreset>
-                compact
-                ariaLabel="Ukuran cetak QR"
-                value={printPreset}
-                options={printPresetOptions}
-                className="min-w-[12.5rem] flex-1"
-                onChange={(next) => {
-                  setPrintPresetState(next)
-                  setQrPrintPreset(next)
-                }}
-              />
-              {sampleGuest && (
-                <button
-                  type="button"
-                  className="btn-soft !min-h-[42px] shrink-0 !px-3.5 text-xs font-bold"
-                  onClick={() => void testPrintQr()}
-                >
-                  <Printer size={15} aria-hidden /> Tes Cetak
-                </button>
-              )}
-            </div>
-            <p className="mt-1.5 text-xs text-mute">
-              Dipakai saat menekan ikon cetak pada baris tamu di tab <strong className="text-ink">Tamu</strong>.
-            </p>
-          </div>
         </section>
       </div>
 
-      {/* Album Acara: kartu ringkas saat nonaktif; panel konfigurasi 2 kolom dimuat lazy saat aktif */}
+      {/* Album Acara: langsung siap pakai secara bawaan */}
       <section className="card min-w-0 p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -804,7 +748,7 @@ export default function Settings() {
                     albumActive ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-mute'
                   }`}
                 >
-                  {albumActive ? 'Aktif' : 'Nonaktif'}
+                  {albumActive ? 'Siap dipakai' : 'Nonaktif'}
                 </span>
               </div>
               <p className="mt-1 text-sm text-mute">
@@ -813,23 +757,14 @@ export default function Settings() {
             </div>
           </div>
 
-          {canManageEvent && (
+          {!albumActive && canManageEvent && (
             <button
               type="button"
-              role="switch"
-              aria-checked={albumActive}
-              aria-label="Aktifkan Album Acara"
               disabled={flagBusy}
               onClick={() => void toggleAlbumModule()}
-              className={`relative mt-1 inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-[transform,background-color] duration-150 active:scale-[0.97] disabled:opacity-50 ${
-                albumActive ? 'bg-primary-solid' : 'bg-line'
-              }`}
+              className="btn-primary !min-h-[42px] shrink-0 !px-4 text-sm font-bold"
             >
-              <span
-                className={`h-6 w-6 rounded-full bg-surface shadow-soft transition-transform duration-150 ${
-                  albumActive ? 'translate-x-6' : 'translate-x-0'
-                }`}
-              />
+              Aktifkan Album Acara
             </button>
           )}
         </div>
@@ -843,42 +778,194 @@ export default function Settings() {
         )}
       </section>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <CategoryManager />
+      <ReportTiles />
 
-        <TierManager />
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <ReportTiles />
-
-        <Section
-          title="Perangkat & Sesi"
-          hint="Tablet yang sudah dipasangkan tidak dapat membuka panel admin sampai dipasangkan ulang oleh Admin."
+      {/* Pengaturan Lanjutan (terlipat secara bawaan agar layar tetap tenang) */}
+      <section className="card min-w-0 overflow-hidden">
+        <button
+          type="button"
+          aria-expanded={advancedOpen}
+          aria-controls="settings-advanced-panel"
+          onClick={() => setAdvancedOpen((v) => !v)}
+          className="flex min-h-[64px] w-full items-center justify-between gap-3 px-4 py-4 text-left transition-colors duration-150 hover:bg-subtle/45 sm:px-6"
         >
-          <div className="space-y-3">
-            <div className="rounded-xl border border-line bg-canvas px-4 py-3">
-              <p className="text-xs font-semibold text-mute">Perangkat terpasang</p>
-              <p className="text-base font-bold text-ink">{paired?.eventName ?? event.name}</p>
-              <p className="mt-0.5 font-mono text-[11px] text-mute">{paired?.eventId ?? event.id}</p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn-soft" onClick={() => setUnpairOpen(true)}>
-                <KeyRound size={19} aria-hidden /> Lepas perangkat
-              </button>
-              <button type="button" className="btn-danger" onClick={() => setSignOutOpen(true)}>
-                <X size={19} aria-hidden /> Keluar dari akun
-              </button>
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-subtle text-mute">
+              <SlidersHorizontal size={18} aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <h2 className="font-display text-xl font-semibold text-ink">Pengaturan Lanjutan</h2>
+              <p className="mt-0.5 truncate text-xs text-mute">
+                Saklar modul, ukuran cetak QR, {categories.length} kategori, {tiers.length} tipe tamu, perangkat &amp; sesi
+              </p>
             </div>
           </div>
-        </Section>
-      </div>
+          <ChevronDown
+            size={20}
+            aria-hidden
+            className={`shrink-0 text-mute transition-transform duration-150 ${advancedOpen ? 'rotate-180 text-primary-text' : ''}`}
+          />
+        </button>
+
+        {advancedOpen && (
+          <div id="settings-advanced-panel" className="space-y-4 border-t border-line bg-canvas/55 p-4 sm:p-6">
+            {/* Modul & Cetak QR */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <Section
+                title="Modul Acara"
+                hint="Aktifkan atau nonaktifkan fitur publik acara ini kapan saja."
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3.5 py-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-ink">Kartu Akses QR &amp; Layar Sapa</p>
+                      <p className="mt-0.5 text-xs text-mute">Tautan kartu akses /i/:token dan layar sambutan /sapa.</p>
+                    </div>
+                    {canManageEvent && (
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={invitationActive}
+                        aria-label="Aktifkan Kartu Akses QR dan Layar Sapa"
+                        disabled={flagBusy}
+                        onClick={() => void toggleInvitationModule()}
+                        className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-[transform,background-color] duration-150 active:scale-[0.97] disabled:opacity-50 ${
+                          invitationActive ? 'bg-primary-solid' : 'bg-line'
+                        }`}
+                      >
+                        <span
+                          className={`h-6 w-6 rounded-full bg-surface shadow-soft transition-transform duration-150 ${
+                            invitationActive ? 'translate-x-6' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3.5 py-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-ink">Album Acara</p>
+                      <p className="mt-0.5 text-xs text-mute">Galeri foto tamu /a/:slug dan layar proyektor /a/:slug/layar.</p>
+                    </div>
+                    {canManageEvent && (
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={albumActive}
+                        aria-label="Aktifkan Album Acara"
+                        disabled={flagBusy}
+                        onClick={() => void toggleAlbumModule()}
+                        className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-[transform,background-color] duration-150 active:scale-[0.97] disabled:opacity-50 ${
+                          albumActive ? 'bg-primary-solid' : 'bg-line'
+                        }`}
+                      >
+                        <span
+                          className={`h-6 w-6 rounded-full bg-surface shadow-soft transition-transform duration-150 ${
+                            albumActive ? 'translate-x-6' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </Section>
+
+              <Section
+                title="Ukuran Cetak QR"
+                hint="Dipakai saat menekan ikon cetak pada baris tamu di tab Tamu (khusus perangkat ini)."
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <SelectDropdown<QrPrintPreset>
+                    compact
+                    ariaLabel="Ukuran cetak QR"
+                    value={printPreset}
+                    options={printPresetOptions}
+                    className="min-w-[12.5rem] flex-1"
+                    onChange={(next) => {
+                      setPrintPresetState(next)
+                      setQrPrintPreset(next)
+                    }}
+                  />
+                  {sampleGuest && (
+                    <button
+                      type="button"
+                      className="btn-soft !min-h-[42px] shrink-0 !px-3.5 text-xs font-bold"
+                      onClick={() => void testPrintQr()}
+                    >
+                      <Printer size={15} aria-hidden /> Tes Cetak
+                    </button>
+                  )}
+                </div>
+              </Section>
+            </div>
+
+            {/* Kategori & Tipe Tamu */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <CategoryManager />
+              <TierManager />
+            </div>
+
+            {/* Layanan, Perangkat & Sesi */}
+            <Section
+              title="Layanan, Perangkat & Sesi"
+              hint="Informasi paket instansi serta kontrol pelepasan perangkat dan sesi admin."
+            >
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                {tenantInfo && (
+                  <dl className="grid grid-cols-2 gap-3 rounded-xl bg-subtle px-4 py-3 text-sm">
+                    <div>
+                      <dt className="text-xs font-semibold text-mute">Layanan</dt>
+                      <dd className="font-bold text-ink">{tenantInfo.name}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs font-semibold text-mute">Masa aktif</dt>
+                      <dd className="font-bold text-ink">
+                        {tenantInfo.validUntil ? formatDate(tenantInfo.validUntil.slice(0, 10)) : 'Tanpa batas'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs font-semibold text-mute">Kuota acara</dt>
+                      <dd className="font-bold text-ink">{tenantInfo.maxEvents} acara</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs font-semibold text-mute">Status akun</dt>
+                      <dd
+                        className={`font-bold ${
+                          tenantInfo.status === 'active' ? 'text-primary-text' : 'text-absent-text'
+                        }`}
+                      >
+                        {tenantInfo.status === 'active' ? 'Aktif' : 'Ditangguhkan'}
+                      </dd>
+                    </div>
+                  </dl>
+                )}
+
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-line bg-canvas px-4 py-3">
+                    <p className="text-xs font-semibold text-mute">Perangkat terhubung</p>
+                    <p className="text-base font-bold text-ink">{paired?.eventName ?? event.name}</p>
+                    <p className="mt-0.5 font-mono text-[11px] text-mute">{paired?.eventId ?? event.id}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className="btn-soft" onClick={() => setUnpairOpen(true)}>
+                      <KeyRound size={19} aria-hidden /> Lepas perangkat
+                    </button>
+                    <button type="button" className="btn-danger" onClick={() => setSignOutOpen(true)}>
+                      <X size={19} aria-hidden /> Keluar dari akun
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </Section>
+          </div>
+        )}
+      </section>
 
       {unpairOpen && (
         <ConfirmDialog
           title="Lepas perangkat ini?"
           confirmLabel="Ya, Lepas Perangkat"
-          message="Tablet ini tidak lagi membuka acara secara otomatis dan harus dipasangkan ulang dengan kode admin."
+          message="Tablet ini akan kembali ke layar Kode Acara dan tidak lagi terhubung otomatis ke acara ini."
           onClose={() => setUnpairOpen(false)}
           onConfirm={() => unpairDevice()}
         />

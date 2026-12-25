@@ -59,6 +59,7 @@ export interface EventRecord {
   name: string
   date: string | null
   slug: string | null
+  eventCode: string | null
   type: EventType
   status: EventStatus
   moduleFlags: ModuleFlags
@@ -288,4 +289,8 @@ export interface PairedDevice {
   tenantId: string
   eventId: string
   eventName: string
+  /** Kode Acara aktif (untuk masuk ulang cepat / tampilan info perangkat). */
+  eventCode?: string | null
+  /** Mode masuk perangkat: `event_code` (langsung Pintu) atau `pin` (layar PIN staf). */
+  authMode?: 'event_code' | 'pin'
 }

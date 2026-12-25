@@ -10,6 +10,7 @@ import {
   CalendarClock,
   Camera,
   Check,
+  ChevronDown,
   Copy,
   Download,
   ExternalLink,
@@ -235,6 +236,7 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
   const [justSaved, setJustSaved] = useState(false)
   const [copied, setCopied] = useState(false)
   const [printOpen, setPrintOpen] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const previewQrCanvasRef = useRef<HTMLCanvasElement>(null)
@@ -280,15 +282,16 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
     setCoverError(null)
     setCoverMeta(null)
     setJustSaved(false)
+    setAdvancedOpen(false)
     replaceLocalCoverUrl(null)
 
     void Promise.all([getHostAlbumConfig(targetEventId), getHostAlbumPhotoCounts(targetEventId)]).then(
-      ([res, countsRes]) => {
+      async ([res, countsRes]) => {
         if (cancelled || loadSeqRef.current !== reqSeq || activeEventIdRef.current !== targetEventId) {
           return
         }
-        setLoading(false)
         if (!res.ok) {
+          setLoading(false)
           setLoadError(res.message)
           return
         }
@@ -296,7 +299,36 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
           setPhotoCounts(countsRes.data)
         }
         const { suggestedSlug: fallbackSlug, eventDate: fallbackEventDate } = eventDefaultsRef.current
-        const cfg = res.data
+        let cfg = res.data
+
+        // Zero-config fallback untuk acara lama yang belum sempat menyimpan slug:
+        // otomatis buat konfigurasi album siap pakai (langsung terbuka, 20 foto/tamu).
+        if (!cfg && canManageEvent && fallbackSlug) {
+          const basePayload = {
+            eventId: targetEventId,
+            revealMode: 'live' as const,
+            revealAt: null,
+            maxPhotosPerGuest: 20,
+            defaultFilter: 'warm' as const,
+            guestCanViewAll: true,
+          }
+          let autoRes = await upsertHostAlbumConfig({ ...basePayload, slug: fallbackSlug })
+          if (!autoRes.ok && autoRes.code === 'SLUG_TAKEN') {
+            const suffix = targetEventId.replace(/[^a-z0-9]/gi, '').slice(0, 4).toLowerCase() || '2'
+            autoRes = await upsertHostAlbumConfig({
+              ...basePayload,
+              slug: normalizeAlbumSlug(`${fallbackSlug}-${suffix}`),
+            })
+          }
+          if (cancelled || loadSeqRef.current !== reqSeq || activeEventIdRef.current !== targetEventId) {
+            return
+          }
+          if (autoRes.ok) {
+            cfg = autoRes.data
+          }
+        }
+
+        setLoading(false)
         setSavedConfig(cfg)
         if (cfg) {
           setSlugInput(cfg.slug)
@@ -324,7 +356,7 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
     return () => {
       cancelled = true
     }
-  }, [event.id, reloadNonce, replaceLocalCoverUrl])
+  }, [event.id, canManageEvent, reloadNonce, replaceLocalCoverUrl])
 
   const normalizedSlug = useMemo(() => normalizeAlbumSlug(slugInput), [slugInput])
 
@@ -575,6 +607,7 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
     setSaving(false)
 
     if (!res.ok) {
+      setAdvancedOpen(true)
       if (res.code === 'SLUG_TAKEN') {
         setSlugError(res.message)
       } else {
@@ -728,122 +761,90 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
           aria-labelledby="album-host-tab-settings"
           className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(19rem,0.85fr)]"
         >
-        {/* ======================== KIRI: FORM KONFIGURASI ======================== */}
+        {/* ======================== KIRI: RINGKAS & PENGATURAN LANJUTAN ======================== */}
         <form
-          className="min-w-0 space-y-6"
+          className="min-w-0 space-y-5"
           onSubmit={(e) => {
             e.preventDefault()
             void handleSave()
           }}
         >
-          {/* 1. Tautan Album */}
-          <div>
-            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-              <label className="text-sm font-semibold text-ink" htmlFor="album-slug">
-                Tautan Album
-              </label>
-              {!savedConfig && (
-                <span className="rounded-full bg-subtle px-2.5 py-0.5 text-[11px] font-semibold text-mute">
-                  Saran otomatis dari nama acara
+          {/* 1. Tautan Album Siap Pakai (langsung salin/buka tanpa konfigurasi manual) */}
+          <div className="rounded-2xl border border-line bg-canvas p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-mute">
+                Tautan Album Tamu
+              </span>
+              {savedConfig && !hasUnsavedSlug && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-primary-bg px-2.5 py-0.5 text-[11px] font-bold text-primary-text">
+                  <Check size={12} aria-hidden /> Aktif otomatis
                 </span>
               )}
             </div>
 
-            <div
-              className={`flex min-h-[52px] items-center overflow-hidden rounded-xl border bg-surface transition-[border-color] duration-150 ${
-                slugError
-                  ? 'border-absent-solid'
-                  : 'border-line hover:border-[#CFC3B6] focus-within:border-primary-solid'
-              }`}
+            <p
+              className="mt-1.5 truncate font-mono text-sm font-semibold text-ink"
+              title={albumUrl || albumPath}
             >
-              <span className="flex min-h-[50px] shrink-0 select-none items-center border-r border-line bg-subtle/75 px-3.5 text-sm font-semibold text-mute">
-                /a/
-              </span>
-              <input
-                id="album-slug"
-                name="album-slug"
-                autoComplete="off"
-                spellCheck={false}
-                value={slugInput}
-                disabled={!canManageEvent}
-                placeholder="shefa-adel"
-                onChange={(e) => {
-                  setSlugInput(sanitizeSlugWhileTyping(e.target.value))
-                  setSlugError(null)
-                  markEdited()
-                }}
-                onBlur={() => setSlugInput((prev) => normalizeAlbumSlug(prev))}
-                className="min-h-[50px] min-w-0 flex-1 bg-transparent px-3.5 text-base font-medium text-ink outline-none placeholder:text-mute/70 disabled:opacity-55"
-              />
-            </div>
+              {origin ? `${origin}${albumPath}` : albumPath}
+            </p>
 
-            {slugError && (
-              <p role="alert" className="mt-1.5 text-xs font-semibold text-absent-text">
-                {slugError}
-              </p>
-            )}
-
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-subtle/55 px-3 py-2">
-              <p className="min-w-0 flex-1 truncate text-xs font-medium text-mute" title={albumUrl || albumPath}>
-                {origin ? `${origin}${albumPath}` : albumPath}
-              </p>
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={!albumUrl || hasUnsavedSlug}
-                  onClick={() => void handleCopyUrl()}
-                  className="btn-soft !min-h-[36px] !rounded-lg !px-2.5 text-xs font-bold"
-                >
-                  {copied ? <Check size={14} className="text-primary-text" aria-hidden /> : <Copy size={14} aria-hidden />}
-                  {copied ? 'Tersalin' : 'Salin Tautan'}
-                </button>
-                {savedConfig && normalizedSlug && !hasUnsavedSlug ? (
-                  <>
-                    <a
-                      href={albumPath}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn-soft !min-h-[36px] !rounded-lg !px-2.5 text-xs font-bold"
-                    >
-                      Buka Pratinjau
-                      <ExternalLink size={13} className="text-mute" aria-hidden />
-                    </a>
-                    <a
-                      href={`/a/${savedConfig.slug}/layar`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn-soft !min-h-[36px] !rounded-lg !px-2.5 text-xs font-bold"
-                    >
-                      <Monitor size={13} className="text-primary-text" aria-hidden />
-                      Buka Layar Proyektor
-                      <ExternalLink size={13} className="text-mute" aria-hidden />
-                    </a>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      disabled
-                      className="btn-soft !min-h-[36px] !rounded-lg !px-2.5 text-xs font-bold"
-                    >
-                      Buka Pratinjau
-                    </button>
-                    <button
-                      type="button"
-                      disabled
-                      className="btn-soft !min-h-[36px] !rounded-lg !px-2.5 text-xs font-bold"
-                    >
-                      <Monitor size={13} aria-hidden />
-                      Buka Layar Proyektor
-                    </button>
-                  </>
-                )}
-              </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={!albumUrl || hasUnsavedSlug}
+                onClick={() => void handleCopyUrl()}
+                className="btn-soft !min-h-[40px] !rounded-xl !px-3 text-xs font-bold"
+              >
+                {copied ? <Check size={14} className="text-primary-text" aria-hidden /> : <Copy size={14} aria-hidden />}
+                {copied ? 'Tersalin' : 'Salin Tautan'}
+              </button>
+              {savedConfig && normalizedSlug && !hasUnsavedSlug ? (
+                <>
+                  <a
+                    href={albumPath}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-soft !min-h-[40px] !rounded-xl !px-3 text-xs font-bold"
+                  >
+                    Buka Pratinjau
+                    <ExternalLink size={13} className="text-mute" aria-hidden />
+                  </a>
+                  <a
+                    href={`/a/${savedConfig.slug}/layar`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-tint !min-h-[40px] !rounded-xl !px-3 text-xs font-bold"
+                  >
+                    <Monitor size={14} aria-hidden />
+                    Buka Layar Proyektor
+                    <ExternalLink size={13} aria-hidden />
+                  </a>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled
+                    className="btn-soft !min-h-[40px] !rounded-xl !px-3 text-xs font-bold"
+                  >
+                    Buka Pratinjau
+                  </button>
+                  <button
+                    type="button"
+                    disabled
+                    className="btn-soft !min-h-[40px] !rounded-xl !px-3 text-xs font-bold"
+                  >
+                    <Monitor size={14} aria-hidden />
+                    Buka Layar Proyektor
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
           {/* 2. Foto Sampul */}
-          <div className="border-t border-line/80 pt-5">
+          <div>
             <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-semibold text-ink">
                 Foto Sampul <span className="font-normal text-mute">(opsional)</span>
@@ -941,297 +942,371 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
             )}
           </div>
 
-          {/* 3. Waktu Reveal */}
-          <div className="border-t border-line/80 pt-5">
-            <span className="label">Waktu Reveal Galeri</span>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Waktu reveal galeri">
-              {(
-                [
-                  {
-                    id: 'live' as const,
-                    title: 'Langsung tampil',
-                    hint: 'Foto langsung muncul di galeri bersama begitu diunggah.',
-                  },
-                  {
-                    id: 'scheduled' as const,
-                    title: 'Jadwal reveal',
-                    hint: 'Galeri dibuka serentak pada tanggal & jam pilihan Anda.',
-                  },
-                ] as const
-              ).map((opt) => {
-                const selected = revealMode === opt.id
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    disabled={!canManageEvent}
-                    onClick={() => {
-                      setRevealMode(opt.id)
-                      if (opt.id === 'scheduled' && !revealDate) {
-                        setRevealDate(defaultScheduledDate(event.date))
-                        setRevealTime('21:00')
-                      }
-                      markEdited()
-                    }}
-                    className={`flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-[transform,border-color,background-color] duration-150 active:scale-[0.97] disabled:opacity-55 ${
-                      selected
-                        ? 'border-primary-solid bg-primary-bg/55 text-ink'
-                        : 'border-line bg-surface text-ink hover:bg-subtle/60'
+          {/* 3. Pengaturan Lanjutan Album (slug kustom, jadwal reveal, kuota, filter film) */}
+          <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+            <button
+              type="button"
+              aria-expanded={advancedOpen}
+              aria-controls="album-advanced-settings"
+              onClick={() => setAdvancedOpen((v) => !v)}
+              className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-subtle/45"
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-bold text-ink">Pengaturan Lanjutan</span>
+                  {isDirty && (
+                    <span className="rounded-full bg-warn-bg px-2 py-0.5 text-[11px] font-bold text-warn-text">
+                      Belum disimpan
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 truncate text-xs text-mute">
+                  {revealMode === 'live' ? 'Langsung tampil' : 'Jadwal reveal'} · {parsedMaxPhotos} foto/tamu ·{' '}
+                  {activeFilterPreset.label}
+                </p>
+              </div>
+              <ChevronDown
+                size={18}
+                aria-hidden
+                className={`shrink-0 text-mute transition-transform duration-150 ${advancedOpen ? 'rotate-180 text-primary-text' : ''}`}
+              />
+            </button>
+
+            {advancedOpen && (
+              <div id="album-advanced-settings" className="space-y-6 border-t border-line px-4 py-5">
+                {/* 3a. Ubah Slug Tautan */}
+                <div>
+                  <label className="label" htmlFor="album-slug">
+                    Ubah Tautan Album (Slug)
+                  </label>
+                  <div
+                    className={`flex min-h-[52px] items-center overflow-hidden rounded-xl border bg-surface transition-[border-color] duration-150 ${
+                      slugError
+                        ? 'border-absent-solid'
+                        : 'border-line hover:border-[#CFC3B6] focus-within:border-primary-solid'
                     }`}
                   >
-                    <span className="flex w-full items-center justify-between gap-2 text-sm font-bold">
-                      <span>{opt.title}</span>
-                      <span
-                        aria-hidden
-                        className={`flex h-5 w-5 items-center justify-center rounded-full border ${
-                          selected
-                            ? 'border-primary-solid bg-primary-solid text-white'
-                            : 'border-line bg-surface'
-                        }`}
-                      >
-                        {selected && <Check size={12} />}
-                      </span>
+                    <span className="flex min-h-[50px] shrink-0 select-none items-center border-r border-line bg-subtle/75 px-3.5 text-sm font-semibold text-mute">
+                      /a/
                     </span>
-                    <span className="text-xs leading-snug text-mute">{opt.hint}</span>
-                  </button>
-                )
-              })}
-            </div>
-
-            {revealMode === 'scheduled' && (
-              <div className="mt-3 rounded-xl border border-line bg-subtle/45 p-3.5">
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-ink" htmlFor="album-reveal-date">
-                      Tanggal Reveal
-                    </label>
                     <input
-                      id="album-reveal-date"
-                      type="date"
-                      value={revealDate}
+                      id="album-slug"
+                      name="album-slug"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={slugInput}
                       disabled={!canManageEvent}
+                      placeholder="shefa-adel"
                       onChange={(e) => {
-                        setRevealDate(e.target.value)
+                        setSlugInput(sanitizeSlugWhileTyping(e.target.value))
+                        setSlugError(null)
                         markEdited()
                       }}
-                      className="field !min-h-[46px] text-sm tabular-nums"
+                      onBlur={() => setSlugInput((prev) => normalizeAlbumSlug(prev))}
+                      className="min-h-[50px] min-w-0 flex-1 bg-transparent px-3.5 text-base font-medium text-ink placeholder:text-mute/70 disabled:opacity-55"
                     />
                   </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-ink" htmlFor="album-reveal-time">
-                      Jam Reveal
-                    </label>
-                    <input
-                      id="album-reveal-time"
-                      type="time"
-                      value={revealTime}
-                      disabled={!canManageEvent}
-                      onChange={(e) => {
-                        setRevealTime(e.target.value)
-                        markEdited()
-                      }}
-                      className="field !min-h-[46px] text-sm tabular-nums"
-                    />
-                  </div>
+                  {slugError && (
+                    <p role="alert" className="mt-1.5 text-xs font-semibold text-absent-text">
+                      {slugError}
+                    </p>
+                  )}
                 </div>
-                <p className="mt-2.5 flex items-center gap-1.5 text-xs font-medium text-mute">
-                  <CalendarClock size={14} className="shrink-0 text-primary-text" aria-hidden />
-                  <span>
-                    {draftRevealAtIso
-                      ? `${formatRevealSummary(draftRevealAtIso)} · ${formatRevealCountdown(draftRevealAtIso)}`
-                      : 'Pilih tanggal dan jam agar galeri terbuka otomatis.'}
-                  </span>
-                </p>
-              </div>
-            )}
 
-            {/* Toggle akses galeri penuh */}
-            <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3.5 py-3">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-ink">
-                  Tamu dapat melihat seluruh galeri setelah reveal
-                </p>
-                <p className="mt-0.5 text-xs text-mute">
-                  Jika nonaktif, tamu hanya dapat melihat foto yang mereka unggah sendiri.
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={guestCanViewAll}
-                aria-label="Tamu dapat melihat seluruh galeri setelah reveal"
-                disabled={!canManageEvent}
-                onClick={() => {
-                  setGuestCanViewAll((v) => !v)
-                  markEdited()
-                }}
-                className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-[transform,background-color] duration-150 active:scale-[0.97] disabled:opacity-50 ${
-                  guestCanViewAll ? 'bg-primary-solid' : 'bg-line'
-                }`}
-              >
-                <span
-                  className={`h-6 w-6 rounded-full bg-surface shadow-soft transition-transform duration-150 ${
-                    guestCanViewAll ? 'translate-x-6' : 'translate-x-0'
-                  }`}
-                />
-              </button>
-            </div>
-          </div>
+                {/* 3b. Waktu Reveal */}
+                <div className="border-t border-line/80 pt-5">
+                  <span className="label">Waktu Reveal Galeri</span>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Waktu reveal galeri">
+                    {(
+                      [
+                        {
+                          id: 'live' as const,
+                          title: 'Langsung tampil',
+                          hint: 'Foto langsung muncul di galeri bersama begitu diunggah.',
+                        },
+                        {
+                          id: 'scheduled' as const,
+                          title: 'Jadwal reveal',
+                          hint: 'Galeri dibuka serentak pada tanggal & jam pilihan Anda.',
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const selected = revealMode === opt.id
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          disabled={!canManageEvent}
+                          onClick={() => {
+                            setRevealMode(opt.id)
+                            if (opt.id === 'scheduled' && !revealDate) {
+                              setRevealDate(defaultScheduledDate(event.date))
+                              setRevealTime('21:00')
+                            }
+                            markEdited()
+                          }}
+                          className={`flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-[transform,border-color,background-color] duration-150 active:scale-[0.97] disabled:opacity-55 ${
+                            selected
+                              ? 'border-primary-solid bg-primary-bg/55 text-ink'
+                              : 'border-line bg-surface text-ink hover:bg-subtle/60'
+                          }`}
+                        >
+                          <span className="flex w-full items-center justify-between gap-2 text-sm font-bold">
+                            <span>{opt.title}</span>
+                            <span
+                              aria-hidden
+                              className={`flex h-5 w-5 items-center justify-center rounded-full border ${
+                                selected
+                                  ? 'border-primary-solid bg-primary-solid text-white'
+                                  : 'border-line bg-surface'
+                              }`}
+                            >
+                              {selected && <Check size={12} />}
+                            </span>
+                          </span>
+                          <span className="text-xs leading-snug text-mute">{opt.hint}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
 
-          {/* 4. Batas Foto per Tamu */}
-          <div className="border-t border-line/80 pt-5">
-            <label className="label" htmlFor="album-max-photos">
-              Batas Foto per Tamu
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Pilihan cepat batas foto per tamu">
-                {QUOTA_PRESETS.map((preset) => {
-                  const active = parsedMaxPhotos === preset && maxPhotosInput.trim() !== ''
-                  return (
+                  {revealMode === 'scheduled' && (
+                    <div className="mt-3 rounded-xl border border-line bg-subtle/45 p-3.5">
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-ink" htmlFor="album-reveal-date">
+                            Tanggal Reveal
+                          </label>
+                          <input
+                            id="album-reveal-date"
+                            type="date"
+                            value={revealDate}
+                            disabled={!canManageEvent}
+                            onChange={(e) => {
+                              setRevealDate(e.target.value)
+                              markEdited()
+                            }}
+                            className="field !min-h-[46px] text-sm tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-ink" htmlFor="album-reveal-time">
+                            Jam Reveal
+                          </label>
+                          <input
+                            id="album-reveal-time"
+                            type="time"
+                            value={revealTime}
+                            disabled={!canManageEvent}
+                            onChange={(e) => {
+                              setRevealTime(e.target.value)
+                              markEdited()
+                            }}
+                            className="field !min-h-[46px] text-sm tabular-nums"
+                          />
+                        </div>
+                      </div>
+                      <p className="mt-2.5 flex items-center gap-1.5 text-xs font-medium text-mute">
+                        <CalendarClock size={14} className="shrink-0 text-primary-text" aria-hidden />
+                        <span>
+                          {draftRevealAtIso
+                            ? `${formatRevealSummary(draftRevealAtIso)} · ${formatRevealCountdown(draftRevealAtIso)}`
+                            : 'Pilih tanggal dan jam agar galeri terbuka otomatis.'}
+                        </span>
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Toggle akses galeri penuh */}
+                  <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3.5 py-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-ink">
+                        Tamu dapat melihat seluruh galeri setelah reveal
+                      </p>
+                      <p className="mt-0.5 text-xs text-mute">
+                        Jika nonaktif, tamu hanya dapat melihat foto yang mereka unggah sendiri.
+                      </p>
+                    </div>
                     <button
-                      key={preset}
                       type="button"
-                      aria-pressed={active}
+                      role="switch"
+                      aria-checked={guestCanViewAll}
+                      aria-label="Tamu dapat melihat seluruh galeri setelah reveal"
                       disabled={!canManageEvent}
                       onClick={() => {
-                        setMaxPhotosInput(String(preset))
+                        setGuestCanViewAll((v) => !v)
                         markEdited()
                       }}
-                      className={`min-h-[44px] min-w-[52px] rounded-xl border px-3.5 text-sm font-bold tabular-nums transition-[transform,border-color,background-color,color] duration-150 active:scale-[0.97] disabled:opacity-50 ${
-                        active
-                          ? 'border-primary-solid bg-primary-solid text-white'
-                          : 'border-line bg-surface text-ink hover:bg-subtle'
+                      className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-[transform,background-color] duration-150 active:scale-[0.97] disabled:opacity-50 ${
+                        guestCanViewAll ? 'bg-primary-solid' : 'bg-line'
                       }`}
                     >
-                      {preset}
+                      <span
+                        className={`h-6 w-6 rounded-full bg-surface shadow-soft transition-transform duration-150 ${
+                          guestCanViewAll ? 'translate-x-6' : 'translate-x-0'
+                        }`}
+                      />
                     </button>
-                  )
-                })}
-              </div>
+                  </div>
+                </div>
 
-              <div className="flex items-center gap-2">
-                <input
-                  id="album-max-photos"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  value={maxPhotosInput}
-                  disabled={!canManageEvent}
-                  onChange={(e) => {
-                    const digits = e.target.value.replace(/\D/g, '').slice(0, 3)
-                    setMaxPhotosInput(digits)
-                    markEdited()
-                  }}
-                  onBlur={() => {
-                    const parsed = Number.parseInt(maxPhotosInput, 10)
-                    setMaxPhotosInput(String(clampQuota(Number.isNaN(parsed) ? 20 : parsed)))
-                  }}
-                  className="field !min-h-[44px] !w-[86px] !px-3 text-center text-sm font-bold tabular-nums"
-                />
-                <span className="text-xs font-semibold text-mute">foto / tamu (1–200)</span>
-              </div>
-            </div>
-          </div>
-
-          {/* 5. Filter Film Bawaan */}
-          <div className="border-t border-line/80 pt-5">
-            <span className="label">Filter Film Bawaan</span>
-            <p className="mb-3 text-xs text-mute">
-              Dipilih otomatis saat tamu membuka kamera; tamu tetap bisa menggantinya sebelum memotret.
-            </p>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2" role="radiogroup" aria-label="Filter film bawaan">
-              {ALBUM_FILM_PRESETS.map((preset) => {
-                const selected = defaultFilter === preset.id
-                const dots = FILTER_PALETTE_DOTS[preset.id]
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    disabled={!canManageEvent}
-                    onClick={() => {
-                      setDefaultFilter(preset.id)
-                      markEdited()
-                    }}
-                    className={`flex flex-col overflow-hidden rounded-xl border text-left transition-[transform,border-color,background-color] duration-150 active:scale-[0.97] disabled:opacity-55 ${
-                      selected
-                        ? 'border-primary-solid bg-primary-bg/45'
-                        : 'border-line bg-surface hover:bg-subtle/45'
-                    }`}
-                  >
-                    <div className="relative h-[68px] w-full overflow-hidden border-b border-line/70 bg-subtle">
-                      {resolvedCoverUrl ? (
-                        <img
-                          src={resolvedCoverUrl}
-                          alt=""
-                          aria-hidden
-                          className="h-full w-full object-cover"
-                          style={{ filter: preset.cssFilter === 'none' ? undefined : preset.cssFilter }}
-                        />
-                      ) : (
-                        <FilmSwatchArtwork presetId={preset.id} cssFilter={preset.cssFilter} />
-                      )}
-                      <div className="absolute bottom-2 left-2.5 flex items-center gap-1 rounded-full bg-surface/90 px-1.5 py-1 ring-1 ring-line/80">
-                        {dots.map((hex) => (
-                          <span
-                            key={hex}
-                            className="h-2.5 w-2.5 rounded-full border border-black/10"
-                            style={{ backgroundColor: hex }}
-                            aria-hidden
-                          />
-                        ))}
-                      </div>
-                      {selected && (
-                        <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-primary-solid text-white">
-                          <Check size={12} aria-hidden />
-                        </span>
-                      )}
+                {/* 3c. Batas Foto per Tamu */}
+                <div className="border-t border-line/80 pt-5">
+                  <label className="label" htmlFor="album-max-photos">
+                    Batas Foto per Tamu
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Pilihan cepat batas foto per tamu">
+                      {QUOTA_PRESETS.map((preset) => {
+                        const active = parsedMaxPhotos === preset && maxPhotosInput.trim() !== ''
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            aria-pressed={active}
+                            disabled={!canManageEvent}
+                            onClick={() => {
+                              setMaxPhotosInput(String(preset))
+                              markEdited()
+                            }}
+                            className={`min-h-[44px] min-w-[52px] rounded-xl border px-3.5 text-sm font-bold tabular-nums transition-[transform,border-color,background-color,color] duration-150 active:scale-[0.97] disabled:opacity-50 ${
+                              active
+                                ? 'border-primary-solid bg-primary-solid text-white'
+                                : 'border-line bg-surface text-ink hover:bg-subtle'
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        )
+                      })}
                     </div>
-                    <div className="p-3">
-                      <p className="text-sm font-bold text-ink">{preset.label}</p>
-                      <p className="mt-0.5 text-xs leading-snug text-mute">{preset.description}</p>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="album-max-photos"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        value={maxPhotosInput}
+                        disabled={!canManageEvent}
+                        onChange={(e) => {
+                          const digits = e.target.value.replace(/\D/g, '').slice(0, 3)
+                          setMaxPhotosInput(digits)
+                          markEdited()
+                        }}
+                        onBlur={() => {
+                          const parsed = Number.parseInt(maxPhotosInput, 10)
+                          setMaxPhotosInput(String(clampQuota(Number.isNaN(parsed) ? 20 : parsed)))
+                        }}
+                        className="field !min-h-[44px] !w-[86px] !px-3 text-center text-sm font-bold tabular-nums"
+                      />
+                      <span className="text-xs font-semibold text-mute">foto / tamu (1–200)</span>
                     </div>
-                  </button>
-                )
-              })}
-            </div>
+                  </div>
+                </div>
+
+                {/* 3d. Filter Film Bawaan */}
+                <div className="border-t border-line/80 pt-5">
+                  <span className="label">Filter Film Bawaan</span>
+                  <p className="mb-3 text-xs text-mute">
+                    Dipilih otomatis saat tamu membuka kamera; tamu tetap bisa menggantinya sebelum memotret.
+                  </p>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2" role="radiogroup" aria-label="Filter film bawaan">
+                    {ALBUM_FILM_PRESETS.map((preset) => {
+                      const selected = defaultFilter === preset.id
+                      const dots = FILTER_PALETTE_DOTS[preset.id]
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          disabled={!canManageEvent}
+                          onClick={() => {
+                            setDefaultFilter(preset.id)
+                            markEdited()
+                          }}
+                          className={`flex flex-col overflow-hidden rounded-xl border text-left transition-[transform,border-color,background-color] duration-150 active:scale-[0.97] disabled:opacity-55 ${
+                            selected
+                              ? 'border-primary-solid bg-primary-bg/45'
+                              : 'border-line bg-surface hover:bg-subtle/45'
+                          }`}
+                        >
+                          <div className="relative h-[68px] w-full overflow-hidden border-b border-line/70 bg-subtle">
+                            {resolvedCoverUrl ? (
+                              <img
+                                src={resolvedCoverUrl}
+                                alt=""
+                                aria-hidden
+                                className="h-full w-full object-cover"
+                                style={{ filter: preset.cssFilter === 'none' ? undefined : preset.cssFilter }}
+                              />
+                            ) : (
+                              <FilmSwatchArtwork presetId={preset.id} cssFilter={preset.cssFilter} />
+                            )}
+                            <div className="absolute bottom-2 left-2.5 flex items-center gap-1 rounded-full bg-surface/90 px-1.5 py-1 ring-1 ring-line/80">
+                              {dots.map((hex) => (
+                                <span
+                                  key={hex}
+                                  className="h-2.5 w-2.5 rounded-full border border-black/10"
+                                  style={{ backgroundColor: hex }}
+                                  aria-hidden
+                                />
+                              ))}
+                            </div>
+                            {selected && (
+                              <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-primary-solid text-white">
+                                <Check size={12} aria-hidden />
+                              </span>
+                            )}
+                          </div>
+                          <div className="p-3">
+                            <p className="text-sm font-bold text-ink">{preset.label}</p>
+                            <p className="mt-0.5 text-xs leading-snug text-mute">{preset.description}</p>
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                {/* 3e. Simpan Pengaturan */}
+                {saveError && (
+                  <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text">
+                    {saveError}
+                  </p>
+                )}
+
+                {canManageEvent && (
+                  <div className="flex flex-wrap items-center gap-3 border-t border-line/80 pt-4">
+                    <button
+                      type="submit"
+                      className="btn-primary"
+                      disabled={saving || !isDirty || !normalizedSlug}
+                    >
+                      <Check size={19} aria-hidden />
+                      {saving ? 'Menyimpan…' : 'Simpan Pengaturan'}
+                    </button>
+
+                    {!savedConfig ? (
+                      <span className="rounded-full bg-warn-bg px-3 py-1 text-xs font-bold text-warn-text">
+                        Belum disimpan · tautan belum aktif
+                      </span>
+                    ) : isDirty ? (
+                      <span className="rounded-full bg-warn-bg px-3 py-1 text-xs font-bold text-warn-text">
+                        Perubahan belum disimpan
+                      </span>
+                    ) : justSaved ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-primary-bg px-3 py-1 text-xs font-bold text-primary-text">
+                        <Check size={14} aria-hidden /> Tersimpan
+                      </span>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-
-          {/* 6. Simpan Pengaturan */}
-          {saveError && (
-            <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text">
-              {saveError}
-            </p>
-          )}
-
-          {canManageEvent && (
-            <div className="flex flex-wrap items-center gap-3 border-t border-line/80 pt-4">
-              <button
-                type="submit"
-                className="btn-primary"
-                disabled={saving || !isDirty || !normalizedSlug}
-              >
-                <Check size={19} aria-hidden />
-                {saving ? 'Menyimpan…' : 'Simpan Pengaturan'}
-              </button>
-
-              {!savedConfig ? (
-                <span className="rounded-full bg-warn-bg px-3 py-1 text-xs font-bold text-warn-text">
-                  Belum disimpan · tautan belum aktif
-                </span>
-              ) : isDirty ? (
-                <span className="rounded-full bg-warn-bg px-3 py-1 text-xs font-bold text-warn-text">
-                  Perubahan belum disimpan
-                </span>
-              ) : justSaved ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-primary-bg px-3 py-1 text-xs font-bold text-primary-text">
-                  <Check size={14} aria-hidden /> Tersimpan
-                </span>
-              ) : null}
-            </div>
-          )}
         </form>
 
         {/* ================== KANAN: PRATINJAU LANGSUNG & QR MEJA ================== */}

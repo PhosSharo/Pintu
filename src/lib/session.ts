@@ -84,7 +84,7 @@ async function resolveLeadUsher(session: Session | null): Promise<boolean> {
 async function publishSession(session: Session | null): Promise<void> {
   const seq = ++publishSeq
   const claims = readClaims(session)
-  if (!session || claims.role !== 'usher') {
+  if (!session || claims.role !== 'usher' || !claims.staffId) {
     publish({ ready: true, session, claims, isLeadUsher: false })
     return
   }
