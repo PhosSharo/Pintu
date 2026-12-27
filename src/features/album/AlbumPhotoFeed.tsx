@@ -312,7 +312,7 @@ export default function AlbumPhotoFeed({
           <button
             type="button"
             onClick={onOpenPostSheet}
-            className="album-press inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full bg-[#1F2A24] px-5 text-xs font-semibold text-[#FAF7F4] transition-[transform,opacity] duration-150 hover:opacity-90"
+            className="album-press inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full bg-[var(--album-forest)] px-5 text-xs font-semibold text-[var(--album-forest-ink)] transition-[transform,opacity] duration-150 hover:opacity-90"
           >
             <Camera size={14} aria-hidden />
             Bagikan Foto Pertama
@@ -510,7 +510,7 @@ export default function AlbumPhotoFeed({
                         className={`pointer-events-none absolute right-2.5 top-2.5 hidden h-6 w-6 items-center justify-center rounded-full border transition-[background-color,border-color] duration-150 md:flex ${
                           isSelected
                             ? 'border-primary-solid bg-primary-solid text-white'
-                            : 'border-white/85 bg-ink/35 text-transparent'
+                            : 'border-white/85 bg-black/35 text-transparent'
                         }`}
                       >
                         <Check size={13} strokeWidth={2.75} />

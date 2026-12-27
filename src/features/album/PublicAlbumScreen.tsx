@@ -284,30 +284,10 @@ export default function PublicAlbumScreen({
     }
   }, [])
 
-  // Selaraskan warna dokumen ke gading hangat Pintu.
+  // Pulihkan judul dokumen saat keluar dari rute Album Acara (warna tema dikelola global oleh NERO).
   useEffect(() => {
-    const htmlEl = document.documentElement
-    const bodyEl = document.body
-    const themeMeta = document.querySelector('meta[name="theme-color"]')
-
-    const prevHtmlBg = htmlEl.style.backgroundColor
-    const prevHtmlScheme = htmlEl.style.colorScheme
-    const prevBodyBg = bodyEl.style.backgroundColor
-    const prevThemeColor = themeMeta?.getAttribute('content') ?? null
     const prevTitle = document.title
-
-    htmlEl.style.backgroundColor = '#FAF7F4'
-    htmlEl.style.colorScheme = 'light'
-    bodyEl.style.backgroundColor = '#FAF7F4'
-    if (themeMeta) themeMeta.setAttribute('content', '#FAF7F4')
-
     return () => {
-      htmlEl.style.backgroundColor = prevHtmlBg
-      htmlEl.style.colorScheme = prevHtmlScheme
-      bodyEl.style.backgroundColor = prevBodyBg
-      if (themeMeta && prevThemeColor !== null) {
-        themeMeta.setAttribute('content', prevThemeColor)
-      }
       document.title = prevTitle
     }
   }, [])
@@ -1373,7 +1353,7 @@ export default function PublicAlbumScreen({
               <button
                 type="button"
                 onClick={() => setReloadNonce((n) => n + 1)}
-                className="album-press mt-6 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-[#1F2A24] px-5 text-sm font-semibold text-[#FAF7F4] transition-[transform,opacity] duration-150"
+                className="album-press mt-6 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-[var(--album-forest)] px-5 text-sm font-semibold text-[var(--album-forest-ink)] transition-[transform,opacity] duration-150"
               >
                 <RefreshCw size={15} aria-hidden />
                 {isNetwork ? 'Coba Lagi' : 'Periksa Ulang'}
@@ -1447,7 +1427,7 @@ export default function PublicAlbumScreen({
                     if (joinError) setJoinError(null)
                   }}
                   placeholder="Tulis nama panggilan atau nama lengkap"
-                  className="min-h-[50px] w-full rounded-2xl border border-line bg-surface px-4 text-base text-ink placeholder:text-mute/70 transition-[border-color] duration-150 focus:border-primary-solid focus-visible:ring-2 focus-visible:ring-primary-solid/30 disabled:opacity-55"
+                  className="min-h-[50px] w-full rounded-2xl border border-line bg-surface px-4 text-base text-ink placeholder:text-mute/70 transition-[border-color] duration-150 disabled:opacity-55"
                 />
                 {album.prefillGuestName && (
                   <p className="mt-1.5 text-xs text-mute">
@@ -1469,7 +1449,7 @@ export default function PublicAlbumScreen({
               <button
                 type="submit"
                 disabled={joinBusy}
-                className="album-press flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-[#1F2A24] px-6 text-sm font-semibold text-[#FAF7F4] transition-[transform,opacity] duration-150 hover:opacity-95 disabled:opacity-50"
+                className="album-press flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-[var(--album-forest)] px-6 text-sm font-semibold text-[var(--album-forest-ink)] transition-[transform,opacity] duration-150 hover:opacity-95 disabled:opacity-50"
               >
                 {joinBusy ? (
                   <>
@@ -1782,8 +1762,8 @@ export default function PublicAlbumScreen({
             aria-disabled={isQuotaFull}
             className={`album-press inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-full px-4 text-sm font-semibold transition-[transform,opacity] duration-150 ${
               isQuotaFull
-                ? 'bg-[#1F2A24]/45 text-[#FAF7F4]'
-                : 'bg-[#1F2A24] text-[#FAF7F4] hover:opacity-95'
+                ? 'bg-[var(--album-forest)]/45 text-[var(--album-forest-ink)]'
+                : 'bg-[var(--album-forest)] text-[var(--album-forest-ink)] hover:opacity-95'
             }`}
           >
             <Camera size={17} strokeWidth={2} aria-hidden />
@@ -1912,7 +1892,7 @@ export default function PublicAlbumScreen({
                 <button
                   type="button"
                   onClick={() => setPostSheetOpen(true)}
-                  className="album-press inline-flex h-10 items-center gap-1.5 rounded-full bg-[#1F2A24] px-5 text-xs font-semibold text-[#FAF7F4] transition-[transform,opacity] duration-150 hover:opacity-95"
+                  className="album-press inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--album-forest)] px-5 text-xs font-semibold text-[var(--album-forest-ink)] transition-[transform,opacity] duration-150 hover:opacity-95"
                 >
                   <Plus size={15} strokeWidth={2.4} aria-hidden />
                   <span>Bagikan Foto</span>
@@ -2087,7 +2067,7 @@ export default function PublicAlbumScreen({
               {viewMode === 'grid' && (
                 <span
                   aria-hidden
-                  className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-[#1F2A24]"
+                  className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-[var(--album-forest)]"
                 />
               )}
             </button>
@@ -2112,7 +2092,7 @@ export default function PublicAlbumScreen({
               {viewMode === 'feed' && (
                 <span
                   aria-hidden
-                  className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-[#1F2A24]"
+                  className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-[var(--album-forest)]"
                 />
               )}
             </button>
@@ -2146,7 +2126,7 @@ export default function PublicAlbumScreen({
                   type="button"
                   disabled={selectedIds.size === 0 || isZipBusy}
                   onClick={() => void runZipExport('selected')}
-                  className="album-press inline-flex h-8 items-center gap-1.5 rounded-full bg-[#1F2A24] px-3.5 text-xs font-semibold text-[#FAF7F4] transition-[transform,opacity] duration-150 disabled:opacity-40"
+                  className="album-press inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--album-forest)] px-3.5 text-xs font-semibold text-[var(--album-forest-ink)] transition-[transform,opacity] duration-150 disabled:opacity-40"
                 >
                   <Download size={13} aria-hidden />
                   <span>Unduh Terpilih ({selectedIds.size})</span>
@@ -2343,7 +2323,7 @@ export default function PublicAlbumScreen({
             aria-current={canViewShared && activeFilter.kind === 'all' ? 'page' : undefined}
             className={`album-press flex h-10 w-10 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 ${
               canViewShared && activeFilter.kind === 'all'
-                ? 'bg-[#1F2A24] text-[#FAF7F4]'
+                ? 'bg-[var(--album-forest)] text-[var(--album-forest-ink)]'
                 : 'text-mute hover:bg-subtle hover:text-ink'
             }`}
           >
@@ -2355,7 +2335,7 @@ export default function PublicAlbumScreen({
             type="button"
             onClick={() => setPostSheetOpen(true)}
             aria-label="Bagikan foto"
-            className="album-press flex h-10 w-10 items-center justify-center rounded-full border border-line bg-canvas text-[#1F2A24] transition-[transform,background-color] duration-150 hover:bg-subtle"
+            className="album-press flex h-10 w-10 items-center justify-center rounded-full border border-line bg-canvas text-ink transition-[transform,background-color] duration-150 hover:bg-subtle"
           >
             <Plus size={19} strokeWidth={2.2} aria-hidden />
           </button>
@@ -2371,7 +2351,7 @@ export default function PublicAlbumScreen({
             aria-current={isViewingMineOnly ? 'page' : undefined}
             className={`album-press flex h-10 w-10 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 ${
               isViewingMineOnly
-                ? 'bg-[#1F2A24] text-[#FAF7F4]'
+                ? 'bg-[var(--album-forest)] text-[var(--album-forest-ink)]'
                 : 'text-mute hover:bg-subtle hover:text-ink'
             }`}
           >
@@ -2520,10 +2500,10 @@ function OnboardingCapsuleMosaic({
     <div className="my-6 space-y-2.5 select-none" aria-hidden>
       {/* Baris 1 */}
       <div className="album-mosaic-row flex h-[74px] items-stretch gap-2 sm:h-[82px]">
-        <span className="w-8 shrink-0 rounded-full bg-[#1F2A24]" />
-        <span className="w-8 shrink-0 rounded-full bg-[#EAE4DC]" />
-        <span className="w-8 shrink-0 rounded-full bg-[#EAE4DC]" />
-        <div className="album-masonry-card relative min-w-0 flex-1 overflow-hidden rounded-full bg-[#DCE7DF]">
+        <span className="w-8 shrink-0 rounded-full bg-[var(--album-forest)]" />
+        <span className="w-8 shrink-0 rounded-full bg-[var(--album-stone)]" />
+        <span className="w-8 shrink-0 rounded-full bg-[var(--album-stone)]" />
+        <div className="album-masonry-card relative min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--album-sage-soft)]">
           {img0 ? (
             <img
               src={img0}
@@ -2536,12 +2516,12 @@ function OnboardingCapsuleMosaic({
             </div>
           )}
         </div>
-        <span className="w-8 shrink-0 rounded-full bg-[#DCE7DF]" />
+        <span className="w-8 shrink-0 rounded-full bg-[var(--album-sage-soft)]" />
       </div>
 
       {/* Baris 2 */}
       <div className="album-mosaic-row flex h-[74px] items-stretch gap-2 sm:h-[82px]">
-        <div className="album-masonry-card relative w-[46%] shrink-0 overflow-hidden rounded-full bg-[#EAE4DC]">
+        <div className="album-masonry-card relative w-[46%] shrink-0 overflow-hidden rounded-full bg-[var(--album-stone)]">
           {img1 ? (
             <img
               src={img1}
@@ -2550,23 +2530,23 @@ function OnboardingCapsuleMosaic({
             />
           ) : (
             <div className="album-botanical-cover flex h-full w-full items-center justify-center">
-              <span className="font-display text-2xl italic font-normal tracking-tight text-[#1F2A24]/85">
+              <span className="font-display text-2xl italic font-normal tracking-tight text-ink/85">
                 {monogram}
               </span>
             </div>
           )}
         </div>
-        <span className="flex-1 rounded-full bg-[#EAE4DC]" />
-        <span className="flex-1 rounded-full bg-[#DCE7DF]" />
-        <span className="flex-1 rounded-full bg-[#EAE4DC]" />
-        <span className="w-8 shrink-0 rounded-full bg-[#1F2A24]" />
+        <span className="flex-1 rounded-full bg-[var(--album-stone)]" />
+        <span className="flex-1 rounded-full bg-[var(--album-sage-soft)]" />
+        <span className="flex-1 rounded-full bg-[var(--album-stone)]" />
+        <span className="w-8 shrink-0 rounded-full bg-[var(--album-forest)]" />
       </div>
 
       {/* Baris 3 */}
       <div className="album-mosaic-row flex h-[74px] items-stretch gap-2 sm:h-[82px]">
-        <span className="w-8 shrink-0 rounded-full bg-[#EAE4DC]" />
-        <span className="w-9 shrink-0 rounded-full bg-[#DCE7DF]" />
-        <div className="album-masonry-card relative min-w-0 flex-1 overflow-hidden rounded-full bg-[#EAE4DC]">
+        <span className="w-8 shrink-0 rounded-full bg-[var(--album-stone)]" />
+        <span className="w-9 shrink-0 rounded-full bg-[var(--album-sage-soft)]" />
+        <div className="album-masonry-card relative min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--album-stone)]">
           {img2 ? (
             <img
               src={img2}
@@ -2581,8 +2561,8 @@ function OnboardingCapsuleMosaic({
             </div>
           )}
         </div>
-        <span className="w-8 shrink-0 rounded-full bg-[#EAE4DC]" />
-        <span className="w-7 shrink-0 rounded-full bg-[#1F2A24]/90" />
+        <span className="w-8 shrink-0 rounded-full bg-[var(--album-stone)]" />
+        <span className="w-7 shrink-0 rounded-full bg-[var(--album-forest)]/90" />
       </div>
     </div>
   )
@@ -2908,7 +2888,7 @@ function ContributorPickerSheet({
         type="button"
         aria-label="Tutup daftar tamu"
         onClick={onClose}
-        className="album-sheet-backdrop absolute inset-0 bg-ink/45"
+        className="album-sheet-backdrop absolute inset-0 bg-[var(--scrim-backdrop)]"
       />
 
       <div
@@ -2957,7 +2937,7 @@ function ContributorPickerSheet({
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Cari nama tamu…"
               aria-label="Cari nama tamu"
-              className="min-h-[44px] w-full rounded-xl border border-line bg-canvas pl-9 pr-9 text-sm text-ink placeholder:text-mute/75 transition-[border-color,background-color] duration-150 focus:border-primary-solid focus:bg-surface [&::-webkit-search-cancel-button]:hidden"
+              className="min-h-[44px] w-full rounded-xl border border-line bg-canvas pl-9 pr-9 text-sm text-ink placeholder:text-mute/75 transition-[border-color,background-color] duration-150 [&::-webkit-search-cancel-button]:hidden"
             />
             {query && (
               <button

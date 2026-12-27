@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Download, FileUp } from 'lucide-react'
+import { AlertTriangle, Download, FileUp, ShieldCheck } from 'lucide-react'
 import { useEventSnapshot, useGuests } from '../data/repository'
 import { importGuests } from '../data/csv'
 import { parseGuestCsv, parseGuestSheet, type ParsedCsv } from '../lib/csvImport'
@@ -7,8 +7,9 @@ import { nameKey } from '../lib/guests'
 import { Modal, useToast } from './ui'
 
 /**
- * Impor daftar tamu dari berkas CSV atau Excel. Pratinjau menampilkan kolom yang
- * dikenali, nama ganda, dan jumlah baris yang akan dibuat sebelum disimpan.
+ * Impor daftar tamu dari berkas CSV atau Excel.
+ * Selalu menambahkan (Tambah / Gabung) ke daftar tamu yang ada demi mencegah
+ * penghapusan tidak sengaja terhadap tamu atau catatan kehadiran hari-H.
  */
 export default function CsvImportModal({
   onClose,
@@ -24,8 +25,6 @@ export default function CsvImportModal({
 
   const [parsed, setParsed] = useState<ParsedCsv | null>(null)
   const [fileName, setFileName] = useState<string | null>(null)
-  /** Mode impor saat acara sudah punya tamu: tambahkan atau ganti seluruhnya. */
-  const [mode, setMode] = useState<'append' | 'replace'>('append')
   /**
    * Buang baris kembar dari berkas impor. Bawaan mati: dua tamu bisa benar-benar
    * bernama sama (mis. dua "Ibu Siti"), jadi membuangnya diam-diam berisiko.
@@ -36,7 +35,6 @@ export default function CsvImportModal({
 
   const existingCount = guests.length
   const hasExisting = existingCount > 0
-  const replacing = hasExisting && mode === 'replace'
 
   const existingKeys = useMemo(() => new Set(guests.map((g) => nameKey(g.name))), [guests])
   const duplicateCount = useMemo(
@@ -61,11 +59,11 @@ export default function CsvImportModal({
     const seen = new Set<string>()
     return parsed.rows.filter((r) => {
       const key = nameKey(r.name)
-      if (seen.has(key)) return false
+      if (existingKeys.has(key) || seen.has(key)) return false
       seen.add(key)
       return true
     })
-  }, [parsed, dropDuplicates])
+  }, [parsed, dropDuplicates, existingKeys])
 
   const readFile = async (file?: File) => {
     if (!file) return
@@ -116,14 +114,10 @@ export default function CsvImportModal({
     if (!parsed || !snapshot || busy) return
     setBusy(true)
     setError(null)
-    const res = await importGuests(snapshot.event.id, snapshot, rowsToImport, {
-      replaceExisting: replacing,
-    })
+    const res = await importGuests(snapshot.event.id, snapshot, rowsToImport, { mode: 'append' })
     setBusy(false)
     const extras = res.categoriesCreated > 0 ? `${res.categoriesCreated} kategori baru` : ''
-    const message = replacing
-      ? `${existingCount} tamu lama diganti · ${res.added} tamu diimpor${extras ? ` (${extras})` : ''}`
-      : `${res.added} tamu diimpor${extras ? ` (${extras})` : ''}`
+    const message = `${res.added} tamu ditambahkan${extras ? ` (${extras})` : ''}`
     if (onImported) onImported(message)
     else toast(message)
     if (res.errors.length > 0) setError(`${res.errors.length} baris gagal: ${res.errors.slice(0, 2).join('; ')}`)
@@ -131,7 +125,31 @@ export default function CsvImportModal({
   }
 
   return (
-    <Modal title="Impor Tamu dari Berkas" onClose={onClose} wide>
+    <Modal
+      title="Impor Tamu dari Berkas"
+      onClose={onClose}
+      wide
+      footer={
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className="btn-soft !min-h-[42px] !px-4 text-sm" onClick={onClose}>
+            Tutup
+          </button>
+          <button
+            type="button"
+            className="btn-primary !min-h-[42px] !px-5 text-sm"
+            disabled={rowsToImport.length === 0 || busy}
+            onClick={() => void runImport()}
+          >
+            <FileUp size={16} aria-hidden />{' '}
+            {busy
+              ? 'Mengimpor…'
+              : hasExisting
+                ? `Tambahkan ${rowsToImport.length} Tamu`
+                : `Impor ${rowsToImport.length} Tamu`}
+          </button>
+        </div>
+      }
+    >
       <div className="space-y-4">
         <input
           ref={fileRef}
@@ -151,8 +169,8 @@ export default function CsvImportModal({
             {fileName ?? 'Pilih berkas Excel atau CSV berisi daftar tamu'}
           </p>
           <p className="mt-1 text-xs text-mute">
-            Kolom yang dikenali: Nama, Gelar, Jumlah Orang, Kategori, Tipe, Catatan. Berkas .csv boleh memakai
-            pemisah koma atau titik koma.
+            Kolom yang dikenali: Nama, Gelar, Jumlah Orang, Kategori, Tipe, No HP (opsional). Berkas .csv boleh
+            memakai pemisah koma atau titik koma.
           </p>
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
             <button type="button" className="btn-soft" onClick={() => fileRef.current?.click()}>
@@ -182,21 +200,21 @@ export default function CsvImportModal({
                   {parsed.skipped} baris tanpa nama dilewati
                 </span>
               )}
-              {duplicateCount > 0 && !replacing && (
+              {duplicateCount > 0 && (
                 <span className="inline-flex items-center gap-1.5 rounded-xl bg-warn-bg px-3 py-1.5 font-semibold text-warn-text">
                   <AlertTriangle size={14} aria-hidden /> {duplicateCount} nama sudah ada di daftar
-                  {dropDuplicates ? ' — akan dibuang' : ' — tetap akan ditambahkan'}
+                  {dropDuplicates ? ' — akan dilewati' : ' — tetap akan ditambahkan'}
                 </span>
               )}
               {fileDuplicateCount > 0 && (
                 <span className="inline-flex items-center gap-1.5 rounded-xl bg-warn-bg px-3 py-1.5 font-semibold text-warn-text">
                   <AlertTriangle size={14} aria-hidden /> {fileDuplicateCount} nama kembar di dalam berkas
-                  {dropDuplicates ? ' — akan dibuang' : ' — tetap akan ditambahkan'}
+                  {dropDuplicates ? ' — akan dilewati' : ' — tetap akan ditambahkan'}
                 </span>
               )}
             </div>
 
-            {(duplicateCount > 0 || fileDuplicateCount > 0) && !replacing && (
+            {(duplicateCount > 0 || fileDuplicateCount > 0) && (
               <label className="flex items-start gap-2 text-sm text-ink">
                 <input
                   type="checkbox"
@@ -215,54 +233,11 @@ export default function CsvImportModal({
             )}
 
             {hasExisting && (
-              <fieldset className="rounded-xl border border-line bg-subtle/50 p-3">
-                <legend className="px-1 text-xs font-bold uppercase tracking-wide text-mute">
-                  Cara memasukkan data
-                </legend>
-                <div className="mt-1 space-y-1.5">
-                  <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 text-sm text-ink hover:bg-surface">
-                    <input
-                      type="radio"
-                      name="import-mode"
-                      className="mt-0.5 h-4 w-4 accent-primary-solid"
-                      checked={mode === 'append'}
-                      onChange={() => setMode('append')}
-                    />
-                    <span>
-                      <span className="font-semibold">Tambahkan ke daftar yang ada</span>
-                      <span className="block text-xs text-mute">
-                        {existingCount} tamu lama tetap tersimpan dan daftar baru ditambahkan di bawahnya.
-                      </span>
-                    </span>
-                  </label>
-                  <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 text-sm text-ink hover:bg-surface">
-                    <input
-                      type="radio"
-                      name="import-mode"
-                      className="mt-0.5 h-4 w-4 accent-warn-text"
-                      checked={mode === 'replace'}
-                      onChange={() => setMode('replace')}
-                    />
-                    <span>
-                      <span className="font-semibold">Ganti semua tamu yang ada</span>
-                      <span className="block text-xs text-mute">
-                        Daftar lama dihapus lebih dulu, lalu diganti isi berkas ini.
-                      </span>
-                    </span>
-                  </label>
-                </div>
-              </fieldset>
-            )}
-
-            {replacing && (
-              <div
-                role="alert"
-                className="flex items-start gap-2.5 rounded-xl border border-warn-text/30 bg-warn-bg px-3.5 py-3 text-sm text-warn-text"
-              >
-                <AlertTriangle size={18} className="mt-0.5 shrink-0" aria-hidden />
+              <div className="flex items-start gap-2.5 rounded-xl border border-primary-solid/25 bg-primary-bg/55 px-3.5 py-2.5 text-xs text-primary-text">
+                <ShieldCheck size={16} className="mt-0.5 shrink-0" aria-hidden />
                 <span>
-                  <strong>{existingCount} tamu</strong> yang ada beserta status kehadiran dan penempatan kursinya
-                  akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.
+                  <strong className="font-bold">Mode Tambah / Gabung aktif:</strong> {existingCount} tamu yang sudah
+                  ada beserta status kehadiran dan kursinya tetap aman dan tidak akan terhapus.
                 </span>
               </div>
             )}
@@ -279,8 +254,8 @@ export default function CsvImportModal({
                     <th className="px-3 py-2 font-bold">Nama</th>
                     <th className="px-3 py-2 font-bold">Jumlah</th>
                     <th className="px-3 py-2 font-bold">Kategori</th>
-                    <th className="px-3 py-2 font-bold">Meja</th>
-                    <th className="px-3 py-2 font-bold">Catatan</th>
+                    <th className="px-3 py-2 font-bold">Tipe</th>
+                    <th className="px-3 py-2 font-bold">No HP</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -294,16 +269,16 @@ export default function CsvImportModal({
                           {r.title ? <span className="text-mute">{r.title} </span> : null}
                           {r.name}
                           {dupInFile && <span className="ml-1.5 text-[10px] font-bold text-warn-text">KEMBAR</span>}
-                          {dupExisting && !replacing && (
+                          {dupExisting && (
                             <span className="ml-1.5 text-[10px] font-bold text-warn-text">SUDAH ADA</span>
                           )}
                         </td>
                         <td className="px-3 py-1.5 tabular-nums">{r.peopleInvited}</td>
                         <td className="px-3 py-1.5">{r.category ?? '—'}</td>
-                        <td className="px-3 py-1.5 text-mute">
-                          {r.tableName ? `${r.tableName} · diabaikan` : '—'}
+                        <td className="px-3 py-1.5 text-mute">{r.tier ?? 'Bawaan'}</td>
+                        <td className="max-w-[11rem] truncate px-3 py-1.5 tabular-nums text-mute">
+                          {r.phoneWa || '—'}
                         </td>
-                        <td className="max-w-[14rem] truncate px-3 py-1.5 text-mute">{r.note || '—'}</td>
                       </tr>
                     )
                   })}
@@ -321,31 +296,6 @@ export default function CsvImportModal({
             {error}
           </p>
         )}
-
-        <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-3.5">
-          <button type="button" className="btn-soft !min-h-[42px] !px-4 text-sm" onClick={onClose}>
-            Tutup
-          </button>
-          <button
-            type="button"
-            className={
-              replacing
-                ? 'btn !min-h-[42px] !px-5 text-sm bg-[#B4472F] font-semibold text-white hover:brightness-95 disabled:opacity-50'
-                : 'btn-primary !min-h-[42px] !px-5 text-sm'
-            }
-            disabled={rowsToImport.length === 0 || busy}
-            onClick={() => void runImport()}
-          >
-            <FileUp size={16} aria-hidden />{' '}
-            {busy
-              ? 'Mengimpor…'
-              : replacing
-                ? `Ganti & Impor ${rowsToImport.length} Tamu`
-                : hasExisting
-                  ? `Tambahkan ${rowsToImport.length} Tamu`
-                  : `Impor ${rowsToImport.length} Tamu`}
-          </button>
-        </div>
       </div>
     </Modal>
   )

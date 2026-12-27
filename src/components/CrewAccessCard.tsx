@@ -248,9 +248,9 @@ export default function CrewAccessCard({
           </p>
         </div>
 
-        {/* Kanan: QR Akses Tablet */}
+        {/* Kanan: QR Akses Tablet (latar putih wajib agar zona tenang QR selalu terbaca kamera di mode gelap) */}
         <div className="flex flex-col items-center rounded-2xl border border-line bg-canvas px-4 py-3.5 text-center">
-          <div className="rounded-xl border border-line bg-surface p-2.5">
+          <div className="rounded-xl border border-line bg-white p-2.5">
             <canvas
               ref={qrCanvasRef}
               aria-label={`QR Akses Tablet untuk ${eventName}`}

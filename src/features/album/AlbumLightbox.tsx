@@ -569,7 +569,7 @@ export default function AlbumLightbox({
             onClick={onClose}
             aria-label="Tutup pratinjau foto"
             title="Tutup (Esc)"
-            className="album-press flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-[#171C19] text-[#FAF7F4] transition-[transform,background-color] duration-150 hover:bg-[#242C27] focus-visible:ring-2 focus-visible:ring-[#4E8A6E]"
+            className="album-press flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-[#171C19] text-[#FAF7F4] transition-[transform,background-color] duration-150 hover:bg-[#242C27]"
           >
             <X size={19} aria-hidden />
           </button>

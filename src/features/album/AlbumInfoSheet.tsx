@@ -114,7 +114,7 @@ export default function AlbumInfoSheet({
         type="button"
         aria-label="Tutup info album"
         onClick={onClose}
-        className="album-sheet-backdrop absolute inset-0 bg-ink/45 focus:outline-none"
+        className="album-sheet-backdrop absolute inset-0 bg-[var(--scrim-backdrop)]"
       />
 
       <div
@@ -151,7 +151,7 @@ export default function AlbumInfoSheet({
             type="button"
             onClick={onClose}
             aria-label="Tutup"
-            className="album-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line/90 bg-canvas text-mute transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2"
+            className="album-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line/90 bg-canvas text-mute transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink"
           >
             <X size={16} aria-hidden />
           </button>
@@ -234,7 +234,7 @@ export default function AlbumInfoSheet({
                     <button
                       type="button"
                       onClick={onCancelZip}
-                      className="album-press rounded-full border border-line bg-surface px-3 py-1 text-xs font-semibold text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2"
+                      className="album-press rounded-full border border-line bg-surface px-3 py-1 text-xs font-semibold text-ink"
                     >
                       Batal
                     </button>
@@ -273,7 +273,7 @@ export default function AlbumInfoSheet({
                     <button
                       type="button"
                       onClick={onConfirmMobileCappedZip}
-                      className="album-press inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full bg-primary-solid px-3.5 text-xs font-semibold text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2"
+                      className="album-press inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full bg-primary-solid px-3.5 text-xs font-semibold text-white"
                     >
                       <Download size={14} aria-hidden />
                       Unduh {MOBILE_ZIP_PHOTO_LIMIT} terbaru
@@ -281,7 +281,7 @@ export default function AlbumInfoSheet({
                     <button
                       type="button"
                       onClick={onDismissMobileZipWarning}
-                      className="album-press inline-flex min-h-[40px] items-center justify-center rounded-full border border-line bg-surface px-4 text-xs font-semibold text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2"
+                      className="album-press inline-flex min-h-[40px] items-center justify-center rounded-full border border-line bg-surface px-4 text-xs font-semibold text-ink"
                     >
                       Batal
                     </button>
@@ -292,7 +292,7 @@ export default function AlbumInfoSheet({
                   type="button"
                   disabled={isZipBusy}
                   onClick={onTriggerMobileZip}
-                  className="album-press flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full border border-primary-solid/25 bg-primary-bg/70 px-4 text-xs font-semibold text-primary-text transition-[transform,background-color,opacity] duration-150 hover:bg-primary-bg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2 disabled:opacity-45"
+                  className="album-press flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full border border-primary-solid/25 bg-primary-bg/70 px-4 text-xs font-semibold text-primary-text transition-[transform,background-color,opacity] duration-150 hover:bg-primary-bg disabled:opacity-45"
                 >
                   <Archive size={15} aria-hidden />
                   <span>Unduh Arsip Foto (ZIP · {downloadableCount} foto)</span>
@@ -306,7 +306,7 @@ export default function AlbumInfoSheet({
               <button
                 type="button"
                 onClick={onSwitchIdentity}
-                className="album-press flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-line/90 bg-transparent px-4 text-xs font-medium text-mute transition-[transform,color,background-color] duration-150 hover:bg-subtle hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2"
+                className="album-press flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-line/90 bg-transparent px-4 text-xs font-medium text-mute transition-[transform,color,background-color] duration-150 hover:bg-subtle hover:text-ink"
               >
                 <LogOut size={14} className="shrink-0 opacity-80" aria-hidden />
                 <span>Ganti Nama / Keluar dari Roll</span>

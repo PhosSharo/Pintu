@@ -43,8 +43,8 @@ export class ErrorBoundary extends Component<Props, State> {
     if (!error) return this.props.children
 
     return (
-      <main className="flex min-h-dvh items-center justify-center overflow-y-auto bg-canvas p-6 [overscroll-behavior:contain]">
-        <div className="card w-full max-w-md space-y-4 p-7 text-center">
+      <main className="flex min-h-[100dvh] flex-col overflow-y-auto bg-canvas px-5 py-6 [overscroll-behavior:contain]">
+        <div className="card mx-auto my-auto w-full max-w-md space-y-4 p-7 text-center">
           <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-warn-bg text-warn-text">
             <AlertTriangle size={28} aria-hidden />
           </span>
@@ -59,7 +59,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <RotateCw size={19} aria-hidden /> Muat Ulang
           </button>
           <p className="flex items-center justify-center gap-1.5 text-xs font-semibold text-mute">
-            <RingsIcon size={15} aria-hidden /> Pintu
+            <RingsIcon size={15} aria-hidden /> NERO
           </p>
         </div>
       </main>

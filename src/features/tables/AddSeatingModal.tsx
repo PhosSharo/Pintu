@@ -22,9 +22,9 @@ function TablePresetSvg({
 }: {
   variant: 'round8' | 'round10' | 'rect8' | 'long12' | 'vip_sofa' | 'empty'
 }) {
-  const stroke = '#766D64'
-  const chairFill = '#EAE2D8'
-  const chairStroke = '#8C8176'
+  const stroke = 'var(--floor-outline-strong)'
+  const chairFill = 'var(--floor-chair-blueprint-back)'
+  const chairStroke = 'var(--floor-facility-border)'
 
   if (variant === 'round8' || variant === 'round10') {
     const n = variant === 'round10' ? 10 : 8
@@ -44,7 +44,7 @@ function TablePresetSvg({
             />
           )
         })}
-        <circle cx="23" cy="16" r="8.2" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" />
+        <circle cx="23" cy="16" r="8.2" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.4" />
       </svg>
     )
   }
@@ -60,7 +60,7 @@ function TablePresetSvg({
         ))}
         <rect x="6" y="13.7" width="3.6" height="4.6" rx="1.4" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
         <rect x="36.4" y="13.7" width="3.6" height="4.6" rx="1.4" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
-        <rect x="11.5" y="8.5" width="23" height="15" rx="3.5" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" />
+        <rect x="11.5" y="8.5" width="23" height="15" rx="3.5" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.4" />
       </svg>
     )
   }
@@ -76,7 +76,7 @@ function TablePresetSvg({
         ))}
         <rect x="3" y="14" width="3.2" height="4" rx="1.2" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
         <rect x="39.8" y="14" width="3.2" height="4" rx="1.2" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
-        <rect x="8" y="9.5" width="30" height="13" rx="3" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" />
+        <rect x="8" y="9.5" width="30" height="13" rx="3" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.4" />
       </svg>
     )
   }
@@ -84,29 +84,29 @@ function TablePresetSvg({
   if (variant === 'vip_sofa') {
     return (
       <svg width="40" height="28" viewBox="0 0 46 32" aria-hidden className="shrink-0">
-        <rect x="11" y="3" width="24" height="4.5" rx="2" fill="#DCECE3" stroke="#4E8A6E" strokeWidth="1" />
-        <rect x="11" y="24.5" width="24" height="4.5" rx="2" fill="#DCECE3" stroke="#4E8A6E" strokeWidth="1" />
-        <rect x="10" y="9.5" width="26" height="13" rx="3.5" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" />
+        <rect x="11" y="3" width="24" height="4.5" rx="2" fill="var(--accent-primary-bg)" stroke="var(--accent-primary-solid)" strokeWidth="1" />
+        <rect x="11" y="24.5" width="24" height="4.5" rx="2" fill="var(--accent-primary-bg)" stroke="var(--accent-primary-solid)" strokeWidth="1" />
+        <rect x="10" y="9.5" width="26" height="13" rx="3.5" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.4" />
       </svg>
     )
   }
 
   return (
     <svg width="40" height="28" viewBox="0 0 46 32" aria-hidden className="shrink-0">
-      <circle cx="23" cy="16" r="9.5" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" strokeDasharray="3 2" />
+      <circle cx="23" cy="16" r="9.5" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.4" strokeDasharray="3 2" />
     </svg>
   )
 }
 
 function ChairPresetSvg({ variant }: { variant: 'single' | 'row6' | 'sofa2' | 'sofa3' }) {
-  const stroke = '#766D64'
-  const back = '#EAE2D8'
+  const stroke = 'var(--floor-outline-strong)'
+  const back = 'var(--floor-chair-blueprint-back)'
 
   if (variant === 'single') {
     return (
       <svg width="40" height="26" viewBox="0 0 44 28" aria-hidden className="shrink-0">
         <rect x="16" y="19" width="12" height="3.5" rx="1.6" fill={back} stroke={stroke} strokeWidth="1.1" />
-        <rect x="15" y="6" width="14" height="12.5" rx="4" fill="#FFFFFF" stroke={stroke} strokeWidth="1.3" />
+        <rect x="15" y="6" width="14" height="12.5" rx="4" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.3" />
       </svg>
     )
   }
@@ -117,7 +117,7 @@ function ChairPresetSvg({ variant }: { variant: 'single' | 'row6' | 'sofa2' | 's
         {[5, 11.5, 18, 24.5, 31, 37.5].map((x) => (
           <g key={x}>
             <rect x={x - 2} y="17.5" width="4" height="2.2" rx="1" fill={back} stroke={stroke} strokeWidth="0.8" />
-            <rect x={x - 2.3} y="10" width="4.6" height="7" rx="1.6" fill="#FFFFFF" stroke={stroke} strokeWidth="1" />
+            <rect x={x - 2.3} y="10" width="4.6" height="7" rx="1.6" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1" />
           </g>
         ))}
       </svg>
@@ -130,7 +130,7 @@ function ChairPresetSvg({ variant }: { variant: 'single' | 'row6' | 'sofa2' | 's
   return (
     <svg width="40" height="26" viewBox="0 0 44 28" aria-hidden className="shrink-0">
       <rect x={x0 + 1} y="18.5" width={w - 2} height="3.5" rx="1.6" fill={back} stroke={stroke} strokeWidth="1.1" />
-      <rect x={x0} y="7" width={w} height="11" rx="3.5" fill="#FFFFFF" stroke={stroke} strokeWidth="1.3" />
+      <rect x={x0} y="7" width={w} height="11" rx="3.5" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.3" />
       {Array.from({ length: slots - 1 }, (_, i) => {
         const lx = x0 + ((i + 1) * w) / slots
         return <line key={i} x1={lx} y1="9" x2={lx} y2="16" stroke={stroke} strokeOpacity="0.45" strokeWidth="1" />
@@ -337,8 +337,38 @@ export default function AddSeatingModal({
   }
 
   return (
-    <Modal wide dismissOnBackdrop={false} title="Tambah Meja / Kursi" onClose={onClose}>
-      <form onSubmit={handleSubmit} className="space-y-4">
+    <Modal
+      wide
+      dismissOnBackdrop={false}
+      title="Tambah Meja / Kursi"
+      onClose={onClose}
+      footer={
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-soft !min-h-[42px] !px-4 text-sm" onClick={onClose} disabled={busy}>
+            Batal
+          </button>
+          <button type="submit" form="add-seating-form" className="btn-primary !min-h-[42px] !px-5 text-sm" disabled={busy}>
+            {busy ? (
+              <>
+                <Loader2 size={16} className="animate-spin" aria-hidden /> Menyimpan…
+              </>
+            ) : tab === 'meja' ? (
+              <>
+                <Check size={16} aria-hidden /> {tableCount > 1 ? `Buat ${tableCount} Meja` : 'Simpan Meja'}
+              </>
+            ) : (
+              <>
+                <Check size={16} aria-hidden />{' '}
+                {rowCount > 1
+                  ? `Buat ${rowCount} Baris (${totalStandaloneChairs} Kursi)`
+                  : `Tambah ${totalStandaloneChairs} Kursi`}
+              </>
+            )}
+          </button>
+        </div>
+      }
+    >
+      <form id="add-seating-form" onSubmit={handleSubmit} className="space-y-4">
         {/* Pengalih Segmen Atas: Meja | Kursi Mandiri */}
         <div
           role="tablist"
@@ -730,30 +760,6 @@ export default function AddSeatingModal({
             {error}
           </p>
         )}
-
-        <div className="flex justify-end gap-2 border-t border-line pt-3.5">
-          <button type="button" className="btn-soft !min-h-[42px] !px-4 text-sm" onClick={onClose} disabled={busy}>
-            Batal
-          </button>
-          <button type="submit" className="btn-primary !min-h-[42px] !px-5 text-sm" disabled={busy}>
-            {busy ? (
-              <>
-                <Loader2 size={16} className="animate-spin" aria-hidden /> Menyimpan…
-              </>
-            ) : tab === 'meja' ? (
-              <>
-                <Check size={16} aria-hidden /> {tableCount > 1 ? `Buat ${tableCount} Meja` : 'Simpan Meja'}
-              </>
-            ) : (
-              <>
-                <Check size={16} aria-hidden />{' '}
-                {rowCount > 1
-                  ? `Buat ${rowCount} Baris (${totalStandaloneChairs} Kursi)`
-                  : `Tambah ${totalStandaloneChairs} Kursi`}
-              </>
-            )}
-          </button>
-        </div>
       </form>
     </Modal>
   )

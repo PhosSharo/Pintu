@@ -18,6 +18,9 @@ import { isSupabaseConfigured } from './lib/supabase'
 import SetupNotice from './components/SetupNotice'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import ConnectionPill from './components/ConnectionPill'
+import { initTheme } from './lib/theme'
+
+initTheme()
 
 registerSW({
   immediate: true,

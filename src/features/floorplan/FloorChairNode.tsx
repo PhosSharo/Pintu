@@ -79,7 +79,7 @@ function getVisualStyle(visualState: ChairVisualState, guest?: Guest): ChairPale
       return {
         fill: 'var(--accent-primary-bg)',
         stroke: 'var(--accent-primary-text)',
-        backFill: '#B6D5C4',
+        backFill: 'var(--floor-chair-pergi-back)',
         strokeWidth: 1.9,
         dashed: true,
         isDarkFill: false,
@@ -88,7 +88,7 @@ function getVisualStyle(visualState: ChairVisualState, guest?: Guest): ChairPale
       return {
         fill: 'var(--accent-warning-bg)',
         stroke: 'var(--accent-warning-text)',
-        backFill: '#F0CFA0',
+        backFill: 'var(--floor-chair-arrived-back)',
         strokeWidth: 2.1,
         dashed: false,
         isDarkFill: false,
@@ -98,16 +98,16 @@ function getVisualStyle(visualState: ChairVisualState, guest?: Guest): ChairPale
         return {
           fill: 'var(--accent-vip-bg)',
           stroke: 'var(--accent-vip-text)',
-          backFill: '#DFCCF1',
+          backFill: 'var(--floor-chair-vip-back)',
           strokeWidth: 1.8,
           dashed: false,
           isDarkFill: false,
         }
       }
       return {
-        fill: '#E7DDD1',
+        fill: 'var(--floor-chair-assigned-fill)',
         stroke: 'var(--floor-outline-strong)',
-        backFill: '#CFC2B3',
+        backFill: 'var(--floor-chair-assigned-back)',
         strokeWidth: 1.7,
         dashed: false,
         isDarkFill: false,
@@ -116,7 +116,7 @@ function getVisualStyle(visualState: ChairVisualState, guest?: Guest): ChairPale
       return {
         fill: 'var(--bg-surface)',
         stroke: 'var(--floor-outline-soft)',
-        backFill: '#ECE5DC',
+        backFill: 'var(--floor-chair-empty-back)',
         strokeWidth: 1.5,
         dashed: false,
         isDarkFill: false,
@@ -126,7 +126,7 @@ function getVisualStyle(visualState: ChairVisualState, guest?: Guest): ChairPale
       return {
         fill: 'var(--bg-surface)',
         stroke: 'var(--floor-outline-strong)',
-        backFill: '#EAE2D8',
+        backFill: 'var(--floor-chair-blueprint-back)',
         strokeWidth: 1.6,
         dashed: false,
         isDarkFill: false,
@@ -485,7 +485,7 @@ function FloorChairNode({
             width={backThick}
             height={Math.max(8, height - pad * 2 - 3)}
             rx={2.5}
-            fill={hasPerSlotRender ? '#DDD4C8' : baseStyle.backFill}
+            fill={hasPerSlotRender ? 'var(--floor-chair-slot-back)' : baseStyle.backFill}
             stroke={hasPerSlotRender ? 'var(--floor-outline-strong)' : baseStyle.stroke}
             strokeWidth={1.3}
           />
@@ -496,7 +496,7 @@ function FloorChairNode({
             width={Math.max(8, width - pad * 2 - 3)}
             height={backThick}
             rx={2.5}
-            fill={hasPerSlotRender ? '#DDD4C8' : baseStyle.backFill}
+            fill={hasPerSlotRender ? 'var(--floor-chair-slot-back)' : baseStyle.backFill}
             stroke={hasPerSlotRender ? 'var(--floor-outline-strong)' : baseStyle.stroke}
             strokeWidth={1.3}
           />

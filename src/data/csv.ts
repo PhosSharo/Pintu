@@ -1,13 +1,19 @@
 /**
  * Impor daftar tamu dari berkas Excel/CSV.
  *
- * Pembagian meja **tidak** dikerjakan di sini. Kolom `Meja` pada berkas
- * diabaikan sepenuhnya: meja dan kursi ditata klien sendiri di Denah supaya
- * tidak lahir meja ganda atau penempatan yang bentrok.
+ * - Selalu menggunakan mode **Tambah / Gabung** (append-only) demi keamanan hari-H:
+ *   mode destruktif "Ganti Semua" dinonaktifkan agar tamu dan catatan kehadiran
+ *   yang sudah masuk tidak pernah terhapus tanpa sengaja.
+ * - Pembagian meja **tidak** dikerjakan di sini. Kolom `Meja` pada berkas
+ *   diabaikan sepenuhnya: meja dan kursi ditata klien sendiri di Denah supaya
+ *   tidak lahir meja ganda atau penempatan yang bentrok.
  */
-import { addCategory, addRoom, deleteAllGuests, saveGuest } from './mutations'
+import { addCategory, addRoom, saveGuest } from './mutations'
 import type { ImportRow } from '../lib/csvImport'
 import type { EventSnapshot } from './queries'
+
+/** Mode destruktif "Ganti Semua" sengaja dimatikan secara permanen saat impor. */
+export const ALLOW_REPLACE_ALL_IMPORT = false as const
 
 export interface ImportResult {
   added: number
@@ -16,26 +22,17 @@ export interface ImportResult {
 }
 
 export interface ImportOptions {
-  /** Hapus dulu seluruh tamu acara ini (mode "Ganti Semua") sebelum menulis. */
-  replaceExisting?: boolean
+  /** Hanya mode aman `append` (Tambah / Gabung) yang didukung. */
+  mode?: 'append'
 }
 
 export async function importGuests(
   eventId: string,
   snapshot: EventSnapshot,
   rows: ImportRow[],
-  opts?: ImportOptions,
+  _opts?: ImportOptions,
 ): Promise<ImportResult> {
   const result: ImportResult = { added: 0, categoriesCreated: 0, errors: [] }
-
-  // Mode "Ganti Semua": kosongkan dulu agar tidak ada tamu lama yang tertinggal.
-  if (opts?.replaceExisting) {
-    const cleared = await deleteAllGuests(eventId)
-    if (!cleared.ok) {
-      result.errors.push(`Gagal menghapus tamu lama: ${cleared.message}`)
-      return result
-    }
-  }
 
   const categoryByName = new Map(snapshot.categories.map((c) => [c.name.toLowerCase(), c.id]))
   const tierByName = new Map(snapshot.tiers.map((t) => [t.name.toLowerCase(), t.id]))
@@ -70,7 +67,7 @@ export async function importGuests(
       categoryId,
       tierId,
       tableId: null,
-      note: row.note ?? '',
+      note: '',
       phoneWa: row.phoneWa ?? null,
     })
     if (saved.ok) result.added++

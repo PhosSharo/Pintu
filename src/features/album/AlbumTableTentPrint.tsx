@@ -563,41 +563,41 @@ function MiniStationeryCard({
 
   return (
     <div
-      className={`flex h-full w-full rounded-xl border border-[#CFC3B6] bg-[#FCF9F5] ${
+      className={`flex h-full w-full rounded-xl border border-[#CFC3B6] bg-[#FCF9F5] text-[#1F1D1B] ${
         compact ? 'p-1.5' : 'p-2.5'
       }`}
     >
       <div
-        className={`flex flex-1 flex-col items-center justify-between rounded-lg border border-[#E6DDD3] bg-surface text-center ${
+        className={`flex flex-1 flex-col items-center justify-between rounded-lg border border-[#E6DDD3] bg-white text-center ${
           compact ? 'px-2.5 py-3' : 'px-5 py-5'
         }`}
       >
         <div className="w-full">
           <div className="flex items-center justify-center gap-1.5">
             <span className="h-px w-4 bg-[#CFC3B6]" aria-hidden />
-            <span className={`font-semibold text-primary-text ${compact ? 'text-[9px]' : 'text-[11px]'}`}>
+            <span className={`font-semibold text-[#23533E] ${compact ? 'text-[9px]' : 'text-[11px]'}`}>
               Album Acara
             </span>
             <span className="h-px w-4 bg-[#CFC3B6]" aria-hidden />
           </div>
           <p
-            className={`mt-1 font-display font-semibold leading-snug text-ink [overflow-wrap:anywhere] ${
+            className={`mt-1 font-display font-semibold leading-snug text-[#1F1D1B] [overflow-wrap:anywhere] ${
               compact ? 'line-clamp-2 text-[13px]' : 'text-lg'
             }`}
           >
             {eventTitle}
           </p>
           {eventDateLabel && (
-            <p className={`mt-0.5 text-mute ${compact ? 'text-[9px]' : 'text-[11px]'}`}>{eventDateLabel}</p>
+            <p className={`mt-0.5 text-[#5B544F] ${compact ? 'text-[9px]' : 'text-[11px]'}`}>{eventDateLabel}</p>
           )}
-          <p className={`mt-1 text-mute ${compact ? 'text-[8.5px] leading-tight' : 'text-xs'}`}>
+          <p className={`mt-1 text-[#5B544F] ${compact ? 'text-[8.5px] leading-tight' : 'text-xs'}`}>
             Abadikan &amp; bagikan momen hangat hari ini
           </p>
         </div>
 
         <div className={`flex flex-col items-center ${compact ? 'my-2' : 'my-3'}`}>
           <div
-            className={`rounded-lg border border-[#DBD1C6] bg-surface ${
+            className={`rounded-lg border border-[#DBD1C6] bg-white ${
               compact ? 'p-1.5' : 'p-2.5'
             }`}
           >
@@ -610,7 +610,7 @@ function MiniStationeryCard({
             />
           </div>
           <p
-            className={`mt-1.5 max-w-full font-semibold text-ink [overflow-wrap:anywhere] ${
+            className={`mt-1.5 max-w-full font-semibold text-[#1F1D1B] [overflow-wrap:anywhere] ${
               compact ? 'text-[8.5px]' : 'text-[11px]'
             }`}
           >
@@ -619,7 +619,7 @@ function MiniStationeryCard({
         </div>
 
         <div className={`w-full border-t border-[#E6DDD3] ${compact ? 'pt-1.5' : 'pt-2.5'}`}>
-          <p className={`font-semibold text-mute ${compact ? 'text-[8px] leading-snug' : 'text-[10.5px]'}`}>
+          <p className={`font-semibold text-[#5B544F] ${compact ? 'text-[8px] leading-snug' : 'text-[10.5px]'}`}>
             {ALBUM_GUEST_GUIDE_TEXT}
           </p>
         </div>

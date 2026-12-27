@@ -108,8 +108,39 @@ export default function GuestForm({
   }
 
   return (
-    <Modal wide dismissOnBackdrop={false} title={guest ? 'Ubah Data Tamu' : 'Tambah Tamu Baru'} onClose={onClose}>
+    <Modal
+      wide
+      dismissOnBackdrop={false}
+      title={guest ? 'Ubah Data Tamu' : 'Tambah Tamu Baru'}
+      onClose={onClose}
+      footer={
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className="btn-soft !min-h-[42px] !px-4 text-sm" onClick={onClose}>
+            Batal
+          </button>
+          {!guest && (
+            <button
+              type="button"
+              disabled={!name.trim() || !tierId || saving}
+              onClick={() => void submit(true)}
+              className="btn-tint !min-h-[42px] !px-4 text-sm"
+            >
+              <Plus size={16} aria-hidden /> Simpan &amp; Tambah Lagi
+            </button>
+          )}
+          <button
+            type="submit"
+            form="guest-form"
+            className="btn-primary !min-h-[42px] !px-5 text-sm"
+            disabled={!name.trim() || !tierId || saving}
+          >
+            <Check size={16} aria-hidden /> {saving ? 'Menyimpan…' : guest ? 'Simpan Perubahan' : 'Simpan Tamu'}
+          </button>
+        </div>
+      }
+    >
       <form
+        id="guest-form"
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault()
@@ -199,8 +230,8 @@ export default function GuestForm({
                 !active && softTier && t.color
                   ? {
                       borderColor: `color-mix(in srgb, ${t.color} 28%, transparent)`,
-                      backgroundColor: `color-mix(in srgb, ${t.color} 12%, var(--bg-subtle))`,
-                      color: `color-mix(in srgb, ${t.color} 58%, var(--text-mute))`,
+                      backgroundColor: `color-mix(in srgb, ${t.color} 14%, var(--bg-subtle))`,
+                      color: `color-mix(in srgb, ${t.color} 58%, var(--text-secondary))`,
                     }
                   : undefined
               return (
@@ -357,25 +388,6 @@ export default function GuestForm({
             {error}
           </p>
         )}
-
-        <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-3.5">
-          <button type="button" className="btn-soft !min-h-[42px] !px-4 text-sm" onClick={onClose}>
-            Batal
-          </button>
-          {!guest && (
-            <button
-              type="button"
-              disabled={!name.trim() || !tierId || saving}
-              onClick={() => void submit(true)}
-              className="btn-tint !min-h-[42px] !px-4 text-sm"
-            >
-              <Plus size={16} aria-hidden /> Simpan & Tambah Lagi
-            </button>
-          )}
-          <button type="submit" className="btn-primary !min-h-[42px] !px-5 text-sm" disabled={!name.trim() || !tierId || saving}>
-            <Check size={16} aria-hidden /> {saving ? 'Menyimpan…' : guest ? 'Simpan Perubahan' : 'Simpan Tamu'}
-          </button>
-        </div>
       </form>
     </Modal>
   )

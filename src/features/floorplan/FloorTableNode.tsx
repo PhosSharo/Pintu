@@ -79,7 +79,7 @@ function FloorTableNode({
               ? 'var(--accent-warning-text)'
               : 'var(--floor-outline-strong)'
 
-  const tableFill = selected ? '#FAFCFB' : 'var(--bg-surface)'
+  const tableFill = selected ? 'var(--floor-table-selected)' : 'var(--bg-surface)'
 
   return (
     <div
@@ -148,7 +148,7 @@ function FloorTableNode({
               cy={height / 2 + 2}
               rx={width / 2 - 2}
               ry={height / 2 - 2}
-              fill="rgb(60 45 35 / 0.06)"
+              fill="var(--floor-table-shadow)"
             />
             <ellipse
               cx={width / 2}
@@ -168,7 +168,7 @@ function FloorTableNode({
               width={Math.max(20, width - 4)}
               height={Math.max(20, height - 4)}
               rx={shape === 'long' ? 12 : 16}
-              fill="rgb(60 45 35 / 0.06)"
+              fill="var(--floor-table-shadow)"
             />
             <rect
               x={2}

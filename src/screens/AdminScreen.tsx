@@ -42,6 +42,7 @@ import { useEventRealtime } from '../data/realtime'
 import { formatDate, formatTime } from '../lib/guests'
 import PinPad from '../components/PinPad'
 import { AdminPinModal } from '../components/AdminPinModal'
+import { ThemeToggleButton } from '../components/ThemeToggle'
 import {
   getAdminPinState,
   resolveAdminPinToggleAction,
@@ -86,24 +87,30 @@ export default function AdminScreen() {
 
   if (!ready) {
     return (
-      <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
-        <LoadingBlock label="Memeriksa sesi admin…" />
+      <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-5 py-6 [overscroll-behavior:contain]">
+        <div className="mx-auto my-auto w-full max-w-md">
+          <LoadingBlock label="Memeriksa sesi admin…" />
+        </div>
       </main>
     )
   }
 
   if (!session || claims.role !== 'customer_admin') {
     return (
-      <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
-        <LoadingBlock label="Mengarahkan ke Portal Admin…" />
+      <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-5 py-6 [overscroll-behavior:contain]">
+        <div className="mx-auto my-auto w-full max-w-md">
+          <LoadingBlock label="Mengarahkan ke Portal Admin…" />
+        </div>
       </main>
     )
   }
 
   if (adminEvents.loading || (adminEvents.events.length > 0 && !adminEvents.selectedEventId)) {
     return (
-      <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
-        <LoadingBlock label="Memuat Panel Admin…" />
+      <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-5 py-6 [overscroll-behavior:contain]">
+        <div className="mx-auto my-auto w-full max-w-md">
+          <LoadingBlock label="Memuat Panel Admin…" />
+        </div>
       </main>
     )
   }
@@ -122,7 +129,7 @@ export default function AdminScreen() {
               <ShieldCheck size={22} aria-hidden />
             </span>
             <div className="min-w-0 flex-1 pt-0.5">
-              <p className="text-[11px] font-semibold text-mute">Panel Admin</p>
+              <p className="text-[11px] font-semibold text-mute">NERO · Panel Admin</p>
               <h1 className="line-clamp-2 text-[15px] font-bold leading-snug text-ink">
                 {event?.name ??
                   adminEvents.events.find((e) => e.id === adminEvents.selectedEventId)?.name ??
@@ -160,6 +167,7 @@ export default function AdminScreen() {
         </nav>
 
         <div className="shrink-0 space-y-2 border-t border-line p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+          <ThemeToggleButton variant="rail" />
           <button
             type="button"
             onClick={goToStaffScreen}
@@ -193,6 +201,7 @@ export default function AdminScreen() {
                   event?.name ?? adminEvents.events.find((e) => e.id === adminEvents.selectedEventId)?.name
                 }
               />
+              <ThemeToggleButton variant="icon" className="lg:hidden" />
               <button
                 type="button"
                 onClick={goToStaffScreen}
@@ -486,7 +495,7 @@ function AdminPinCard() {
               }`}
             >
               <span
-                className={`h-5 w-5 rounded-full bg-surface shadow-soft transition-transform duration-150 ${
+                className={`h-5 w-5 rounded-full bg-white shadow-soft transition-transform duration-150 ${
                   enabled ? 'translate-x-5' : 'translate-x-0'
                 }`}
               />
@@ -993,37 +1002,55 @@ function ResetPinModal({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
+  const handleSubmitPin = async () => {
+    if (busy || pin.length < 4) return
+    setBusy(true)
+    const res = await resetStaffPin(staff.id, pin)
+    setBusy(false)
+    if (!res.ok) {
+      setError(res.message)
+      return
+    }
+    onSaved()
+  }
+
   return (
-    <Modal title={`Reset PIN — ${staff.name}`} onClose={onClose} dismissOnBackdrop={false}>
-      <div className="space-y-4">
+    <Modal
+      title={`Reset PIN — ${staff.name}`}
+      onClose={onClose}
+      dismissOnBackdrop={false}
+      footer={
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
+            Batal
+          </button>
+          <button
+            type="button"
+            className="btn-primary flex-1 sm:flex-none"
+            disabled={busy || pin.length < 4}
+            onClick={() => void handleSubmitPin()}
+          >
+            {busy ? 'Menyimpan…' : 'Simpan PIN Baru'}
+          </button>
+        </div>
+      }
+    >
+      <div className="space-y-3.5">
         <p className="text-sm text-mute">
           Masukkan PIN baru 4–6 angka. PIN lama langsung tidak berlaku di seluruh tablet.
         </p>
         <PinPad
           pin={pin}
+          hideSubmit
           onChange={(v) => {
             setPin(v)
             setError(null)
           }}
-          onSubmit={async () => {
-            if (busy) return
-            setBusy(true)
-            const res = await resetStaffPin(staff.id, pin)
-            setBusy(false)
-            if (!res.ok) {
-              setError(res.message)
-              return
-            }
-            onSaved()
-          }}
+          onSubmit={() => void handleSubmitPin()}
+          disabled={busy}
           submitLabel={busy ? 'Menyimpan…' : 'Simpan PIN Baru'}
           error={error}
         />
-        <div className="flex justify-end">
-          <button type="button" className="btn-soft" onClick={onClose}>
-            Batal
-          </button>
-        </div>
       </div>
     </Modal>
   )

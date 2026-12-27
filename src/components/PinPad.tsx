@@ -18,6 +18,7 @@ export default function PinPad({
   error,
   length = 4,
   hint,
+  hideSubmit = false,
 }: {
   pin: string
   onChange: (next: string) => void
@@ -28,6 +29,8 @@ export default function PinPad({
   /** Jumlah slot. 6 = wajib penuh sebelum kirim; 4 = PIN staf yang fleksibel. */
   length?: 4 | 6
   hint?: string
+  /** Sembunyikan tombol kirim bawaan bila pemanggil menempatkannya di footer tetap modal. */
+  hideSubmit?: boolean
 }) {
   const exact = length === 6
   const canSubmit = !disabled && (exact ? pin.length === 6 : pin.length >= 4 && pin.length <= 6)
@@ -72,12 +75,12 @@ export default function PinPad({
   const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5">
       {/* Indikator bulatan PIN 6 slot */}
       <div
         role="status"
         aria-label={`PIN terisi ${pin.length} angka`}
-        className="flex items-center justify-center gap-3 py-2"
+        className="flex items-center justify-center gap-2.5 py-1 sm:gap-3 sm:py-1.5"
       >
         {Array.from({ length: 6 }, (_, i) => {
           const filled = i < pin.length
@@ -85,7 +88,7 @@ export default function PinPad({
           return (
             <span
               key={i}
-              className={`flex h-11 w-11 items-center justify-center rounded-2xl border-2 transition-[transform,background-color,border-color] duration-150 ${
+              className={`flex h-10 w-10 items-center justify-center rounded-2xl border-2 transition-[transform,background-color,border-color] duration-150 sm:h-11 sm:w-11 ${
                 filled
                   ? 'scale-105 border-primary-solid bg-primary-solid text-white'
                   : optionalSlot
@@ -93,7 +96,7 @@ export default function PinPad({
                     : 'border-line bg-surface'
               }`}
             >
-              {filled && <span className="h-3 w-3 rounded-full bg-surface" />}
+              {filled && <span className="h-3 w-3 rounded-full bg-white" />}
             </span>
           )
         })}
@@ -105,20 +108,20 @@ export default function PinPad({
         <div
           role="alert"
           aria-live="polite"
-          className="rounded-2xl border border-warn-text/30 bg-warn-bg px-4 py-3 text-center text-sm font-semibold text-warn-text"
+          className="rounded-2xl border border-warn-text/30 bg-warn-bg px-4 py-2.5 text-center text-sm font-semibold text-warn-text"
         >
           {error}
         </div>
       )}
 
-      <div className="grid grid-cols-3 gap-2.5" role="group" aria-label="Papan tombol PIN">
+      <div className="grid grid-cols-3 gap-2 sm:gap-2.5" role="group" aria-label="Papan tombol PIN">
         {digits.map((d) => (
           <button
             key={d}
             type="button"
             disabled={disabled}
             onClick={() => pressDigit(d)}
-            className="flex min-h-[64px] select-none items-center justify-center rounded-2xl border border-line bg-surface font-display text-2xl font-semibold tabular-nums text-ink shadow-soft transition-[transform,background-color] duration-100 hover:bg-subtle active:scale-[0.96] disabled:opacity-40 [touch-action:manipulation]"
+            className="flex min-h-[54px] select-none items-center justify-center rounded-2xl border border-line bg-surface font-display text-2xl font-semibold tabular-nums text-ink shadow-soft transition-[transform,background-color] duration-100 hover:bg-subtle active:scale-[0.96] disabled:opacity-40 sm:min-h-[60px] [touch-action:manipulation]"
           >
             {d}
           </button>
@@ -128,7 +131,7 @@ export default function PinPad({
           type="button"
           disabled={disabled || pin.length === 0}
           onClick={() => onChange('')}
-          className="flex min-h-[64px] select-none items-center justify-center rounded-2xl border border-line bg-subtle text-sm font-bold text-mute transition-[transform,background-color] duration-100 hover:text-ink active:scale-[0.96] disabled:opacity-35 [touch-action:manipulation]"
+          className="flex min-h-[54px] select-none items-center justify-center rounded-2xl border border-line bg-subtle text-sm font-bold text-mute transition-[transform,background-color] duration-100 hover:text-ink active:scale-[0.96] disabled:opacity-35 sm:min-h-[60px] [touch-action:manipulation]"
         >
           Ulangi
         </button>
@@ -137,7 +140,7 @@ export default function PinPad({
           type="button"
           disabled={disabled}
           onClick={() => pressDigit('0')}
-          className="flex min-h-[64px] select-none items-center justify-center rounded-2xl border border-line bg-surface font-display text-2xl font-semibold tabular-nums text-ink shadow-soft transition-[transform,background-color] duration-100 hover:bg-subtle active:scale-[0.96] disabled:opacity-40 [touch-action:manipulation]"
+          className="flex min-h-[54px] select-none items-center justify-center rounded-2xl border border-line bg-surface font-display text-2xl font-semibold tabular-nums text-ink shadow-soft transition-[transform,background-color] duration-100 hover:bg-subtle active:scale-[0.96] disabled:opacity-40 sm:min-h-[60px] [touch-action:manipulation]"
         >
           0
         </button>
@@ -147,20 +150,22 @@ export default function PinPad({
           disabled={disabled || pin.length === 0}
           onClick={() => onChange(pin.slice(0, -1))}
           aria-label="Hapus satu angka"
-          className="flex min-h-[64px] select-none items-center justify-center rounded-2xl border border-line bg-subtle text-ink transition-[transform,background-color] duration-100 hover:bg-line/50 active:scale-[0.96] disabled:opacity-35 [touch-action:manipulation]"
+          className="flex min-h-[54px] select-none items-center justify-center rounded-2xl border border-line bg-subtle text-ink transition-[transform,background-color] duration-100 hover:bg-line/50 active:scale-[0.96] disabled:opacity-35 sm:min-h-[60px] [touch-action:manipulation]"
         >
           <Delete size={24} aria-hidden />
         </button>
       </div>
 
-      <button
-        type="button"
-        disabled={!canSubmit}
-        onClick={onSubmit}
-        className="btn-primary min-h-[60px] w-full !text-lg"
-      >
-        {submitLabel}
-      </button>
+      {!hideSubmit && (
+        <button
+          type="button"
+          disabled={!canSubmit}
+          onClick={onSubmit}
+          className="btn-primary min-h-[56px] w-full !text-lg"
+        >
+          {submitLabel}
+        </button>
+      )}
     </div>
   )
 }

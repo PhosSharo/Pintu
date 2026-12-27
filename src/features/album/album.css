@@ -8,29 +8,34 @@
   --album-ease-out: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   --album-ease-drawer: var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
   --album-forest: #1f2a24;
+  --album-forest-ink: #faf7f4;
   --album-stone: #eae4dc;
   --album-sage-soft: #dce7df;
 
   background-color: var(--bg-canvas, #faf7f4);
   color: var(--text-primary, #1f1d1b);
-  color-scheme: light;
-  scrollbar-color: rgba(31, 29, 27, 0.22) transparent;
+  scrollbar-color: var(--scrollbar-thumb, rgba(31, 29, 27, 0.22)) transparent;
+}
+
+[data-theme='dark'] .album-theme {
+  --album-forest: #4b8b70;
+  --album-forest-ink: #ffffff;
+  --album-stone: #222a26;
+  --album-sage-soft: #1b3329;
 }
 
 /* Fokus murni untuk navigasi papan ketik (:focus-visible), tanpa kotak fokus saat klik/sentuh */
-.album-theme :focus {
+.album-theme :focus:not(:focus-visible) {
   outline: none;
 }
 
 .album-theme :where(button, [role='button'], [role='tab'], [role='radio'], a):focus-visible {
-  outline: none;
-  box-shadow:
-    0 0 0 2px var(--bg-canvas, #faf7f4),
-    0 0 0 4px rgba(78, 138, 110, 0.42);
+  outline: 2px solid var(--focus-ring, #4e8a6e);
+  outline-offset: 2px;
 }
 
 .album-theme::-webkit-scrollbar-thumb {
-  background-color: rgba(31, 29, 27, 0.18);
+  background-color: var(--scrollbar-thumb, rgba(31, 29, 27, 0.18));
 }
 
 /* Umpan balik sentuhan taktil untuk tombol & kartu klik */
@@ -41,14 +46,14 @@
   transform: scale(0.97);
 }
 
-/* Sampul atmosferik mobile: fade halus ke kanvas gading hangat (#FAF7F4) */
+/* Sampul atmosferik mobile: fade halus ke warna kanvas aktif */
 .album-cover-fade {
   background: linear-gradient(
     to bottom,
-    rgba(250, 247, 244, 0.04) 0%,
-    rgba(250, 247, 244, 0.18) 46%,
-    rgba(250, 247, 244, 0.84) 78%,
-    #faf7f4 100%
+    color-mix(in srgb, var(--bg-canvas, #faf7f4) 4%, transparent) 0%,
+    color-mix(in srgb, var(--bg-canvas, #faf7f4) 18%, transparent) 46%,
+    color-mix(in srgb, var(--bg-canvas, #faf7f4) 84%, transparent) 78%,
+    var(--bg-canvas, #faf7f4) 100%
   );
 }
 
@@ -59,6 +64,14 @@
     radial-gradient(circle at 18% 22%, rgba(220, 231, 223, 0.92) 0%, transparent 56%),
     radial-gradient(circle at 82% 26%, rgba(234, 228, 220, 0.95) 0%, transparent 52%),
     radial-gradient(circle at 52% 76%, rgba(78, 138, 110, 0.14) 0%, transparent 58%);
+}
+
+[data-theme='dark'] .album-botanical-cover {
+  background-color: #181e1b;
+  background-image:
+    radial-gradient(circle at 18% 22%, rgba(27, 51, 41, 0.92) 0%, transparent 56%),
+    radial-gradient(circle at 82% 26%, rgba(34, 42, 38, 0.95) 0%, transparent 52%),
+    radial-gradient(circle at 52% 76%, rgba(75, 139, 112, 0.2) 0%, transparent 58%);
 }
 
 /* Strip horizontal kontributor: padding vertikal & horizontal di dalam container gulir
@@ -92,15 +105,13 @@
 .album-pill-dock {
   background-color: var(--bg-surface, #ffffff);
   border: 1px solid var(--border-soft, #eae2da);
-  box-shadow:
-    0 12px 30px -8px rgba(31, 42, 36, 0.16),
-    0 3px 10px -2px rgba(31, 42, 36, 0.08);
+  box-shadow: var(--shadow-island);
   animation: album-dock-rise 220ms var(--album-ease-out);
 }
 
-/* Bingkai halus foto masonry & stream agar foto cerah tetap tegas di atas kanvas gading */
+/* Bingkai halus foto masonry & stream agar foto cerah tetap tegas di atas kanvas */
 .album-masonry-card {
-  box-shadow: inset 0 0 0 1px rgba(31, 29, 27, 0.055);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-primary, #1f1d1b) 7%, transparent);
 }
 
 /* Aksi unduh cepat di sudut kanan bawah kartu Masonry khusus kursor halus desktop */

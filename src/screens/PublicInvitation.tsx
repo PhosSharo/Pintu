@@ -109,7 +109,7 @@ export default function PublicInvitation({ token }: { token: string }) {
               <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-primary-text">
                 Kartu Akses Tamu
               </p>
-              <h1 className="mt-1.5 font-display text-2xl font-semibold leading-tight text-[#1F2A24] [overflow-wrap:anywhere] sm:text-[1.75rem]">
+              <h1 className="mt-1.5 font-display text-2xl font-semibold leading-tight text-ink [overflow-wrap:anywhere] sm:text-[1.75rem]">
                 {couple}
               </h1>
 
@@ -134,7 +134,7 @@ export default function PublicInvitation({ token }: { token: string }) {
                 <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-mute">
                   Kepada Yth.
                 </p>
-                <p className="mt-0.5 text-lg font-bold leading-snug text-[#1F2A24] [overflow-wrap:anywhere]">
+                <p className="mt-0.5 text-lg font-bold leading-snug text-ink [overflow-wrap:anywhere]">
                   {guestLine}
                 </p>
                 <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
@@ -214,7 +214,7 @@ export default function PublicInvitation({ token }: { token: string }) {
                       <Camera size={19} aria-hidden />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <h2 className="font-display text-sm font-semibold text-[#1F2A24]">
+                      <h2 className="font-display text-sm font-semibold text-ink">
                         Album Acara
                       </h2>
                       <p className="mt-0.5 text-xs leading-relaxed text-mute">

@@ -224,7 +224,7 @@ export default function CameraQrScanner({
 
   return (
     <div
-      className={`dock-in relative h-[184px] w-full shrink-0 overflow-hidden rounded-xl border bg-ink shadow-soft transition-[border-color,box-shadow] duration-150 sm:h-[192px] ${frameAccent}`}
+      className={`dock-in relative h-[184px] w-full shrink-0 overflow-hidden rounded-xl border bg-[#0E1310] shadow-soft transition-[border-color,box-shadow] duration-150 sm:h-[192px] ${frameAccent}`}
       aria-label="Kamera scan QR"
     >
       {status === 'error' ? (
@@ -266,9 +266,9 @@ export default function CameraQrScanner({
             </div>
           </div>
 
-          {/* Bilah sudut atas transparan: status + ganti kamera (>1) + tutup */}
+          {/* Bilah sudut atas kontras tinggi (solid, tanpa backdrop-blur): status + ganti kamera (>1) + tutup */}
           <div className="pointer-events-none absolute inset-x-2 top-2 flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-ink/65 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0E1310]/85 px-2.5 py-1 text-[11px] font-semibold text-white">
               {status === 'starting' ? (
                 <>
                   <Loader2 size={12} className="animate-spin" aria-hidden /> Menyiapkan kamera…
@@ -287,7 +287,7 @@ export default function CameraQrScanner({
                   onClick={() => setCameraIdx((i) => (i + 1) % cameraIds.length)}
                   aria-label="Ganti kamera"
                   title="Ganti kamera"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-ink/65 text-white backdrop-blur-md transition-[transform,background-color] duration-150 hover:bg-ink/80 active:scale-[0.97]"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0E1310]/85 text-white transition-[transform,background-color] duration-150 hover:bg-[#0E1310] active:scale-[0.97]"
                 >
                   <SwitchCamera size={15} aria-hidden />
                 </button>
@@ -297,7 +297,7 @@ export default function CameraQrScanner({
                 onClick={onClose}
                 aria-label="Tutup kamera"
                 title="Tutup kamera"
-                className="flex h-8 w-8 items-center justify-center rounded-lg bg-ink/65 text-white backdrop-blur-md transition-[transform,background-color] duration-150 hover:bg-ink/80 active:scale-[0.97]"
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0E1310]/85 text-white transition-[transform,background-color] duration-150 hover:bg-[#0E1310] active:scale-[0.97]"
               >
                 <X size={16} aria-hidden />
               </button>
@@ -315,12 +315,12 @@ export default function CameraQrScanner({
           >
             {pill && (
               <span
-                className={`inline-flex max-w-full items-center gap-1.5 truncate rounded-full px-3 py-1 text-xs font-bold shadow-soft backdrop-blur-md ${
+                className={`inline-flex max-w-full items-center gap-1.5 truncate rounded-full px-3 py-1 text-xs font-bold shadow-soft ${
                   pill.tone === 'success'
-                    ? 'bg-primary-solid/95 text-white'
+                    ? 'bg-primary-solid text-white'
                     : pill.tone === 'warn'
-                      ? 'border border-warn-text/30 bg-warn-bg/95 text-warn-text'
-                      : 'border border-line bg-surface/95 text-ink'
+                      ? 'border border-warn-text/30 bg-warn-bg text-warn-text'
+                      : 'border border-line bg-surface text-ink'
                 }`}
               >
                 {pill.tone === 'success' && <Check size={13} className="shrink-0" aria-hidden />}

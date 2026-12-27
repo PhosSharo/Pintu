@@ -2267,7 +2267,7 @@ function LastCheckinBar({
           title="Seret ke bawah untuk menyembunyikan"
           aria-hidden
         >
-          <span className="h-1 w-9 rounded-full bg-[#C4B9AD]" />
+          <span className="h-1 w-9 rounded-full bg-[var(--handle-bar)]" />
         </div>
         <div className="flex items-center gap-2.5">
           <History size={18} className="shrink-0 text-mute" aria-hidden />

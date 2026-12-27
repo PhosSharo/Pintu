@@ -283,7 +283,7 @@ export default function LayarSapa({ eventId: eventIdProp }: { eventId: string | 
 
       {active && (
         <div
-          className={`absolute inset-0 flex flex-col items-center justify-center px-8 transition-all duration-500 ${
+          className={`absolute inset-0 flex flex-col items-center justify-center px-8 transition-[transform,opacity] duration-500 ${
             leaving ? 'translate-y-4 opacity-0' : 'translate-y-0 opacity-100'
           }`}
           role="status"

@@ -11,9 +11,9 @@ export default function MobileBlocker() {
     <div
       role="alertdialog"
       aria-label="Akses layar HP dibatasi"
-      className="mobile-blocker no-print fixed inset-0 z-[9999] items-center justify-center overflow-y-auto bg-canvas p-4 [overscroll-behavior:contain] print:hidden"
+      className="mobile-blocker no-print fixed inset-0 z-[9999] flex-col overflow-y-auto bg-canvas px-4 py-6 [overscroll-behavior:contain] print:hidden"
     >
-      <div className="card my-auto w-full max-w-md p-6 text-center shadow-soft">
+      <div className="card mx-auto my-auto w-full max-w-md p-6 text-center shadow-soft">
         <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-warn-bg text-warn-text">
           <AlertTriangle size={26} aria-hidden />
         </div>

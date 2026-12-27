@@ -63,6 +63,7 @@ import {
   type QrPrintPreset,
 } from '../lib/qrPrint'
 import CrewAccessCard from '../components/CrewAccessCard'
+import { ThemeSegmentedControl } from '../components/ThemeToggle'
 import { ConfirmDialog, Modal, SelectDropdown, useToast } from '../components/ui'
 
 // Panel konfigurasi Album Acara (termasuk kanvas QR & alat cetak kartu meja)
@@ -783,6 +784,18 @@ export default function Settings() {
         )}
       </section>
 
+      <Section
+        title="Tampilan & Tema"
+        hint="Pilih tema terang, gelap, atau ikuti pengaturan perangkat ini. Tersimpan otomatis di peramban."
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-mute">
+            Mode gelap mengurangi silau layar tablet saat resepsi malam atau di ruang redup.
+          </p>
+          <ThemeSegmentedControl />
+        </div>
+      </Section>
+
       <ReportTiles />
 
       {canManageEvent && <AdminPhoneLoginCard />}
@@ -841,7 +854,7 @@ export default function Settings() {
                         }`}
                       >
                         <span
-                          className={`h-6 w-6 rounded-full bg-surface shadow-soft transition-transform duration-150 ${
+                          className={`h-6 w-6 rounded-full bg-white shadow-soft transition-transform duration-150 ${
                             invitationActive ? 'translate-x-6' : 'translate-x-0'
                           }`}
                         />
@@ -867,7 +880,7 @@ export default function Settings() {
                         }`}
                       >
                         <span
-                          className={`h-6 w-6 rounded-full bg-surface shadow-soft transition-transform duration-150 ${
+                          className={`h-6 w-6 rounded-full bg-white shadow-soft transition-transform duration-150 ${
                             albumActive ? 'translate-x-6' : 'translate-x-0'
                           }`}
                         />
@@ -1303,8 +1316,23 @@ function CategoryEditModal({
   const [error, setError] = useState<string | null>(null)
 
   return (
-    <Modal title={`Ubah Kategori — ${category.name}`} onClose={onClose} dismissOnBackdrop={false}>
+    <Modal
+      title={`Ubah Kategori — ${category.name}`}
+      onClose={onClose}
+      dismissOnBackdrop={false}
+      footer={
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-soft" onClick={onClose}>
+            Batal
+          </button>
+          <button type="submit" form="cat-edit-form" className="btn-primary" disabled={!name.trim()}>
+            <Check size={18} aria-hidden /> Simpan
+          </button>
+        </div>
+      }
+    >
       <form
+        id="cat-edit-form"
         className="space-y-4"
         onSubmit={async (e) => {
           e.preventDefault()
@@ -1349,14 +1377,6 @@ function CategoryEditModal({
             {error}
           </p>
         )}
-        <div className="flex justify-end gap-2 border-t border-line pt-3">
-          <button type="button" className="btn-soft" onClick={onClose}>
-            Batal
-          </button>
-          <button type="submit" className="btn-primary" disabled={!name.trim()}>
-            <Check size={18} aria-hidden /> Simpan
-          </button>
-        </div>
       </form>
     </Modal>
   )
@@ -1384,56 +1404,31 @@ function DeleteCategoryDialog({
 
   if (isLast) {
     return (
-      <Modal title="Kategori terakhir" onClose={onClose}>
-        <p className="mb-4 rounded-xl bg-warn-bg px-4 py-3 text-base text-warn-text">
+      <Modal
+        title="Kategori terakhir"
+        onClose={onClose}
+        footer={
+          <div className="flex justify-end">
+            <button type="button" className="btn-primary" onClick={onClose}>
+              Mengerti
+            </button>
+          </div>
+        }
+      >
+        <p className="rounded-xl bg-warn-bg px-4 py-3 text-base text-warn-text">
           Minimal harus ada satu kategori tamu. Tambahkan kategori lain sebelum menghapus yang ini.
         </p>
-        <div className="flex justify-end">
-          <button type="button" className="btn-primary" onClick={onClose}>
-            Mengerti
-          </button>
-        </div>
       </Modal>
     )
   }
 
   return (
-    <Modal title={`Hapus kategori "${category.name}"?`} onClose={onClose} dismissOnBackdrop={false}>
-      <div className="space-y-4">
-        {usageCount > 0 ? (
-          <>
-            <p className="rounded-xl bg-warn-bg px-4 py-3 text-base text-warn-text">
-              Kategori ini masih dipakai {usageCount} tamu. Pindahkan mereka ke kategori lain terlebih dahulu.
-            </p>
-            <div>
-              <label className="label" htmlFor="cat-target">
-                Pindahkan ke
-              </label>
-              <select
-                id="cat-target"
-                className="field"
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                required
-              >
-                <option value="">Pilih kategori tujuan…</option>
-                {others.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </>
-        ) : (
-          <p className="text-base text-mute">
-            Kategori ini tidak dipakai tamu mana pun dan akan dihapus permanen.
-          </p>
-        )}
-
-        {error && <p className="text-sm font-semibold text-warn-text">{error}</p>}
-
-        <div className="flex justify-end gap-2 border-t border-line pt-3">
+    <Modal
+      title={`Hapus kategori "${category.name}"?`}
+      onClose={onClose}
+      dismissOnBackdrop={false}
+      footer={
+        <div className="flex justify-end gap-2">
           <button type="button" className="btn-soft" onClick={onClose}>
             Batal
           </button>
@@ -1468,6 +1463,41 @@ function DeleteCategoryDialog({
             <Trash2 size={17} aria-hidden /> {busy ? 'Menghapus…' : 'Hapus Kategori'}
           </button>
         </div>
+      }
+    >
+      <div className="space-y-4">
+        {usageCount > 0 ? (
+          <>
+            <p className="rounded-xl bg-warn-bg px-4 py-3 text-base text-warn-text">
+              Kategori ini masih dipakai {usageCount} tamu. Pindahkan mereka ke kategori lain terlebih dahulu.
+            </p>
+            <div>
+              <label className="label" htmlFor="cat-target">
+                Pindahkan ke
+              </label>
+              <select
+                id="cat-target"
+                className="field"
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+                required
+              >
+                <option value="">Pilih kategori tujuan…</option>
+                {others.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
+        ) : (
+          <p className="text-base text-mute">
+            Kategori ini tidak dipakai tamu mana pun dan akan dihapus permanen.
+          </p>
+        )}
+
+        {error && <p className="text-sm font-semibold text-warn-text">{error}</p>}
       </div>
     </Modal>
   )
@@ -1669,8 +1699,23 @@ function TierEditModal({
   const [error, setError] = useState<string | null>(null)
 
   return (
-    <Modal title={`Ubah Tipe — ${tier.name}`} onClose={onClose} dismissOnBackdrop={false}>
+    <Modal
+      title={`Ubah Tipe — ${tier.name}`}
+      onClose={onClose}
+      dismissOnBackdrop={false}
+      footer={
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-soft" onClick={onClose}>
+            Batal
+          </button>
+          <button type="submit" form="tier-edit-form" className="btn-primary" disabled={!name.trim()}>
+            <Check size={18} aria-hidden /> Simpan
+          </button>
+        </div>
+      }
+    >
       <form
+        id="tier-edit-form"
         className="space-y-4"
         onSubmit={async (e) => {
           e.preventDefault()
@@ -1747,14 +1792,6 @@ function TierEditModal({
             {error}
           </p>
         )}
-        <div className="flex justify-end gap-2 border-t border-line pt-3">
-          <button type="button" className="btn-soft" onClick={onClose}>
-            Batal
-          </button>
-          <button type="submit" className="btn-primary" disabled={!name.trim()}>
-            <Check size={18} aria-hidden /> Simpan
-          </button>
-        </div>
       </form>
     </Modal>
   )
@@ -1782,54 +1819,31 @@ function DeleteTierDialog({
 
   if (isLast) {
     return (
-      <Modal title="Tipe terakhir" onClose={onClose}>
-        <p className="mb-4 rounded-xl bg-warn-bg px-4 py-3 text-base text-warn-text">
+      <Modal
+        title="Tipe terakhir"
+        onClose={onClose}
+        footer={
+          <div className="flex justify-end">
+            <button type="button" className="btn-primary" onClick={onClose}>
+              Mengerti
+            </button>
+          </div>
+        }
+      >
+        <p className="rounded-xl bg-warn-bg px-4 py-3 text-base text-warn-text">
           Minimal harus ada satu tipe tamu. Tambahkan tipe lain sebelum menghapus yang ini.
         </p>
-        <div className="flex justify-end">
-          <button type="button" className="btn-primary" onClick={onClose}>
-            Mengerti
-          </button>
-        </div>
       </Modal>
     )
   }
 
   return (
-    <Modal title={`Hapus tipe "${tier.name}"?`} onClose={onClose} dismissOnBackdrop={false}>
-      <div className="space-y-4">
-        {usageCount > 0 ? (
-          <>
-            <p className="rounded-xl bg-warn-bg px-4 py-3 text-base text-warn-text">
-              Tipe ini masih dipakai {usageCount} tamu. Pindahkan mereka ke tipe lain terlebih dahulu.
-            </p>
-            <div>
-              <label className="label" htmlFor="tier-target">
-                Pindahkan ke
-              </label>
-              <select
-                id="tier-target"
-                className="field"
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                required
-              >
-                <option value="">Pilih tipe tujuan…</option>
-                {others.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </>
-        ) : (
-          <p className="text-base text-mute">Tipe ini tidak dipakai tamu mana pun dan akan dihapus permanen.</p>
-        )}
-
-        {error && <p className="text-sm font-semibold text-warn-text">{error}</p>}
-
-        <div className="flex justify-end gap-2 border-t border-line pt-3">
+    <Modal
+      title={`Hapus tipe "${tier.name}"?`}
+      onClose={onClose}
+      dismissOnBackdrop={false}
+      footer={
+        <div className="flex justify-end gap-2">
           <button type="button" className="btn-soft" onClick={onClose}>
             Batal
           </button>
@@ -1864,6 +1878,39 @@ function DeleteTierDialog({
             <Trash2 size={17} aria-hidden /> {busy ? 'Menghapus…' : 'Hapus Tipe'}
           </button>
         </div>
+      }
+    >
+      <div className="space-y-4">
+        {usageCount > 0 ? (
+          <>
+            <p className="rounded-xl bg-warn-bg px-4 py-3 text-base text-warn-text">
+              Tipe ini masih dipakai {usageCount} tamu. Pindahkan mereka ke tipe lain terlebih dahulu.
+            </p>
+            <div>
+              <label className="label" htmlFor="tier-target">
+                Pindahkan ke
+              </label>
+              <select
+                id="tier-target"
+                className="field"
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+                required
+              >
+                <option value="">Pilih tipe tujuan…</option>
+                {others.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
+        ) : (
+          <p className="text-base text-mute">Tipe ini tidak dipakai tamu mana pun dan akan dihapus permanen.</p>
+        )}
+
+        {error && <p className="text-sm font-semibold text-warn-text">{error}</p>}
       </div>
     </Modal>
   )

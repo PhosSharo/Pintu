@@ -779,7 +779,7 @@ export default function RundownScreen() {
                             ? 'bg-primary-solid text-white ring-4 ring-primary-bg'
                             : isDone
                               ? 'bg-primary-bg text-primary-text'
-                              : 'border-2 border-[#BFB3A5] bg-surface text-mute'
+                              : 'border-2 border-[var(--border-hover)] bg-surface text-mute'
                         }`}
                       >
                         {isDone ? (
@@ -801,7 +801,7 @@ export default function RundownScreen() {
                             ? 'border-2 border-primary-solid bg-primary-bg/35 shadow-soft'
                             : isDone
                               ? 'border-line bg-subtle/45'
-                              : 'border-line bg-surface shadow-soft hover:border-[#CFC3B6]'
+                              : 'border-line bg-surface shadow-soft hover:border-[var(--border-hover)]'
                       }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -1188,8 +1188,28 @@ function RundownFormModal({
       dismissOnBackdrop={false}
       title={initialItem ? 'Ubah Sesi Susunan Acara' : 'Tambah Sesi Susunan Acara'}
       onClose={onClose}
+      footer={
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={onClose} className="btn-soft !min-h-[42px] !px-4 text-sm">
+            Batal
+          </button>
+          {!initialItem && (
+            <button
+              type="button"
+              onClick={() => void submitForm(true)}
+              className="btn-tint !min-h-[42px] !px-4 text-sm"
+            >
+              <Plus size={16} aria-hidden /> Simpan &amp; Tambah Lagi
+            </button>
+          )}
+          <button type="submit" form="rundown-item-form" className="btn-primary !min-h-[42px] !px-5 text-sm">
+            <Check size={17} aria-hidden /> {initialItem ? 'Simpan Perubahan' : 'Simpan Sesi'}
+          </button>
+        </div>
+      }
     >
       <form
+        id="rundown-item-form"
         onSubmit={(e) => {
           e.preventDefault()
           void submitForm(false)
@@ -1408,7 +1428,7 @@ function RundownFormModal({
           </div>
           <span
             className={`inline-flex h-5 w-10 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-              isImportant ? 'justify-end bg-vip-text' : 'justify-start bg-[#CFC3B6]'
+              isImportant ? 'justify-end bg-vip-text' : 'justify-start bg-[var(--switch-off)]'
             }`}
           >
             <span className="h-4 w-4 rounded-full bg-white shadow-sm" />
@@ -1434,24 +1454,6 @@ function RundownFormModal({
             {error}
           </p>
         )}
-
-        <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-3">
-          <button type="button" onClick={onClose} className="btn-soft !min-h-[42px] !px-4 text-sm">
-            Batal
-          </button>
-          {!initialItem && (
-            <button
-              type="button"
-              onClick={() => void submitForm(true)}
-              className="btn-tint !min-h-[42px] !px-4 text-sm"
-            >
-              <Plus size={16} aria-hidden /> Simpan & Tambah Lagi
-            </button>
-          )}
-          <button type="submit" className="btn-primary !min-h-[42px] !px-5 text-sm">
-            <Check size={17} aria-hidden /> {initialItem ? 'Simpan Perubahan' : 'Simpan Sesi'}
-          </button>
-        </div>
       </form>
     </Modal>
   )

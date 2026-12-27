@@ -21,6 +21,7 @@ import {
   Minimize2,
   ShieldAlert,
   ShieldCheck,
+  SunMoon,
   UserCheck,
   WifiOff,
 } from 'lucide-react'
@@ -40,6 +41,8 @@ import { CanvasSkeleton, ListSkeleton, Modal, useFullScreen, useToast } from './
 import { useEventRealtime } from './data/realtime'
 import { endSupportMode, useSupportSession } from './lib/console'
 import { usePairedDevice } from './data/device'
+import { ThemeToggleButton } from './components/ThemeToggle'
+import { cycleThemePreference, THEME_LABEL } from './lib/theme'
 import {
   BottomNav,
   CommandSheet,
@@ -78,11 +81,11 @@ const subscribeHash = (cb: () => void) => {
 
 export default function App() {
   return (
-    <>
+    <div className="print-shell flex h-dvh flex-col overflow-hidden">
       <MobileBlocker />
       <SupportModeBanner />
       <AppShell />
-    </>
+    </div>
   )
 }
 
@@ -287,6 +290,16 @@ function AppShell() {
         run: toggleFullScreen,
       },
       {
+        id: 'theme',
+        label: 'Ganti tema tampilan',
+        hint: 'Beralih antara Terang, Gelap, dan Sistem',
+        Icon: SunMoon,
+        run: () => {
+          const next = cycleThemePreference()
+          toast(`Tema diubah ke ${THEME_LABEL[next]}`)
+        },
+      },
+      {
         id: 'admin',
         label: isAdmin ? 'Panel Admin' : 'Masuk Admin',
         hint: 'Staf, rundown, catatan aktivitas, pengaturan acara',
@@ -294,7 +307,7 @@ function AppShell() {
         run: openAdmin,
       },
     ],
-    [isFullScreen, isAdmin, toggleFullScreen, openAdmin],
+    [isFullScreen, isAdmin, toggleFullScreen, openAdmin, toast],
   )
 
   const workspace = (
@@ -383,7 +396,7 @@ function AppShell() {
 
   return (
     <>
-      <div className="print-shell app-shell-guarded h-dvh flex-col overflow-hidden print:flex md:landscape:flex-row lg:flex-row">
+      <div className="print-shell app-shell-guarded min-h-0 flex-1 flex-col overflow-hidden print:flex md:landscape:flex-row lg:flex-row">
         {!isFullScreen && (
           <EventRail
             eventName={eventName}
@@ -429,6 +442,7 @@ function AppShell() {
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <StaffButton name={staffName} role={role} onClick={() => setSwitcherOpen(true)} />
+                  <ThemeToggleButton variant="icon" />
                   <FullScreenButton isFullScreen={isFullScreen} onToggle={toggleFullScreen} />
                 </div>
               </div>
@@ -504,7 +518,31 @@ function AppShell() {
       />
 
       {switchEventOpen && (
-        <Modal title="Ganti Acara?" onClose={() => !switchingEvent && setSwitchEventOpen(false)}>
+        <Modal
+          title="Ganti Acara?"
+          onClose={() => !switchingEvent && setSwitchEventOpen(false)}
+          footer={
+            <div className="flex flex-wrap justify-end gap-2.5">
+              <button
+                type="button"
+                className="btn-soft"
+                onClick={() => setSwitchEventOpen(false)}
+                disabled={switchingEvent}
+                autoFocus
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => void handleConfirmSwitchEvent()}
+                disabled={switchingEvent}
+              >
+                <ArrowRightLeft size={17} aria-hidden /> {switchingEvent ? 'Memutus…' : 'Ganti Acara'}
+              </button>
+            </div>
+          }
+        >
           <p className="text-base leading-relaxed text-ink">
             Perangkat ini akan diputus dari <strong className="text-ink">{eventName}</strong> dan kembali ke layar{' '}
             <strong className="text-ink">Kode Acara</strong>.
@@ -513,25 +551,6 @@ function AppShell() {
             Seluruh data tamu dan kehadiran acara tetap tersimpan aman di server. Anda bisa masuk kembali kapan saja
             dengan Kode Acara.
           </p>
-          <div className="mt-5 flex justify-end gap-2.5">
-            <button
-              type="button"
-              className="btn-soft"
-              onClick={() => setSwitchEventOpen(false)}
-              disabled={switchingEvent}
-              autoFocus
-            >
-              Batal
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => void handleConfirmSwitchEvent()}
-              disabled={switchingEvent}
-            >
-              <ArrowRightLeft size={17} aria-hidden /> {switchingEvent ? 'Memutus…' : 'Ganti Acara'}
-            </button>
-          </div>
         </Modal>
       )}
 
@@ -658,8 +677,51 @@ function AdminGateSheet({
   if (pinAvailable === null) return null
 
   return (
-    <Modal title="Masuk Admin" onClose={() => !busy && onClose()} dismissOnBackdrop={!busy}>
-      <form className="space-y-4" onSubmit={handlePasswordSubmit}>
+    <Modal
+      title="Masuk Admin"
+      onClose={() => !busy && onClose()}
+      dismissOnBackdrop={!busy}
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {pinAvailable ? (
+            <button
+              type="button"
+              className="btn-soft"
+              onClick={() => {
+                setError(null)
+                setMode('pin')
+              }}
+              disabled={busy}
+            >
+              <ArrowLeft size={16} aria-hidden /> Kembali ke PIN
+            </button>
+          ) : (
+            <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
+              Batal
+            </button>
+          )}
+          <button
+            type="submit"
+            form="inapp-admin-login-form"
+            className="btn-primary flex-1 sm:flex-none"
+            disabled={busy || offline || !identifier.trim() || !password}
+          >
+            {busy ? (
+              <>
+                <Loader2 size={17} className="animate-spin" aria-hidden />
+                <span>Memeriksa…</span>
+              </>
+            ) : (
+              <>
+                <Lock size={17} aria-hidden />
+                <span>Masuk</span>
+              </>
+            )}
+          </button>
+        </div>
+      }
+    >
+      <form id="inapp-admin-login-form" className="space-y-4" onSubmit={handlePasswordSubmit}>
         <p className="text-sm text-mute">
           {eventName
             ? `Masuk dengan email atau nomor HP dan kata sandi untuk mengelola ${eventName}.`
@@ -725,43 +787,6 @@ function AdminGateSheet({
             {error}
           </p>
         )}
-
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3.5">
-          {pinAvailable ? (
-            <button
-              type="button"
-              className="btn-soft"
-              onClick={() => {
-                setError(null)
-                setMode('pin')
-              }}
-              disabled={busy}
-            >
-              <ArrowLeft size={16} aria-hidden /> Kembali ke PIN
-            </button>
-          ) : (
-            <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
-              Batal
-            </button>
-          )}
-          <button
-            type="submit"
-            className="btn-primary flex-1 sm:flex-none"
-            disabled={busy || offline || !identifier.trim() || !password}
-          >
-            {busy ? (
-              <>
-                <Loader2 size={17} className="animate-spin" aria-hidden />
-                <span>Memeriksa…</span>
-              </>
-            ) : (
-              <>
-                <Lock size={17} aria-hidden />
-                <span>Masuk</span>
-              </>
-            )}
-          </button>
-        </div>
       </form>
     </Modal>
   )

@@ -238,7 +238,7 @@ export default function FloorTopBar({
                       if (e.key === 'Escape') setRenamingRoomId(null)
                     }}
                     aria-label="Nama lantai atau ruangan"
-                    className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-surface px-2.5 text-sm font-bold text-ink outline-none focus:border-primary-solid"
+                    className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-surface px-2.5 text-sm font-bold text-ink"
                   />
                   <button
                     type="submit"
@@ -340,7 +340,7 @@ export default function FloorTopBar({
                 onChange={(e) => setNewRoomName(e.target.value)}
                 placeholder="Tambah lantai baru…"
                 aria-label="Nama lantai baru"
-                className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-canvas px-2.5 text-sm font-semibold text-ink outline-none focus:border-primary-solid"
+                className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-canvas px-2.5 text-sm font-semibold text-ink"
               />
               <button
                 type="submit"

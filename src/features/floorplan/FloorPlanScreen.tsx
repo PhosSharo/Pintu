@@ -3902,10 +3902,10 @@ export default function FloorPlanScreen({
             {seatLegendOpen && (
               <div className="floor-island floor-pop-up pointer-events-auto flex w-full flex-col gap-1.5 rounded-2xl p-3 text-[11px] font-semibold text-ink">
                 <span className="inline-flex items-center gap-2">
-                  <span className="h-3.5 w-3.5 shrink-0 rounded border-[1.5px] border-[#B5AAA0] bg-surface" /> Kosong
+                  <span className="h-3.5 w-3.5 shrink-0 rounded border-[1.5px] border-[var(--floor-outline-soft)] bg-surface" /> Kosong
                 </span>
                 <span className="inline-flex items-center gap-2">
-                  <span className="h-3.5 w-3.5 shrink-0 rounded border-[1.5px] border-[#766D64] bg-[#E7DDD1]" /> Terisi, belum hadir
+                  <span className="h-3.5 w-3.5 shrink-0 rounded border-[1.5px] border-[var(--floor-outline-strong)] bg-[var(--floor-chair-assigned-fill)]" /> Terisi, belum hadir
                 </span>
                 <span className="inline-flex items-center gap-2 font-bold text-warn-text">
                   <span className="h-3.5 w-3.5 shrink-0 rounded border-2 border-warn-text bg-warn-bg" />
@@ -4097,10 +4097,10 @@ export default function FloorPlanScreen({
                 backgroundColor: 'var(--floor-stage-bg)',
                 borderColor: 'var(--floor-stage-border)',
                 backgroundImage: pantauMode
-                  ? 'radial-gradient(circle, rgb(120 108 96 / 0.14) 1px, transparent 1px)'
-                  : 'radial-gradient(circle, rgb(120 108 96 / 0.24) 1.05px, transparent 1.05px)',
+                  ? 'radial-gradient(circle, var(--floor-grid-dot-subtle) 1px, transparent 1px)'
+                  : 'radial-gradient(circle, var(--floor-grid-dot) 1.05px, transparent 1.05px)',
                 backgroundSize: '20px 20px',
-                boxShadow: '0 2px 12px rgb(60 45 35 / 0.06)',
+                boxShadow: 'var(--shadow-soft)',
               }}
               className="floor-stage pointer-events-none absolute rounded-3xl border-[1.5px]"
             >

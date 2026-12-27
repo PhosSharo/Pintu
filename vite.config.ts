@@ -54,8 +54,8 @@ export default defineConfig({
         ],
       },
       manifest: {
-        name: 'Pintu - Penataan Tamu & Check-in Resepsi',
-        short_name: 'Pintu',
+        name: 'NERO - Penataan Tamu & Check-in Resepsi',
+        short_name: 'NERO',
         description: 'Atur meja tamu dan check-in di pintu resepsi pernikahan, tanpa internet.',
         lang: 'id',
         theme_color: '#4E8A6E',

@@ -38,8 +38,8 @@ function todayDateInput(): string {
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <main className="flex min-h-dvh items-center justify-center overflow-y-auto bg-canvas p-6">
-      <div className="w-full max-w-md space-y-5">{children}</div>
+    <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-5 py-6 [overscroll-behavior:contain]">
+      <div className="mx-auto my-auto w-full max-w-md space-y-5">{children}</div>
     </main>
   )
 }

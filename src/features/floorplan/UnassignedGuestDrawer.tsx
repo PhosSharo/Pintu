@@ -406,7 +406,7 @@ export default function UnassignedGuestDrawer({
             onClick={() => setTab('hadir_blm_duduk')}
             className={`flex flex-col items-center rounded-lg px-1.5 py-1.5 text-[11px] font-bold leading-tight transition-[background-color,color] duration-[140ms] ease-out ${
               tab === 'hadir_blm_duduk'
-                ? 'bg-surface text-ink shadow-[0_1px_2px_rgb(31_29_27/0.08)] ring-1 ring-line'
+                ? 'bg-surface text-ink shadow-soft ring-1 ring-line'
                 : 'text-mute hover:text-ink'
             }`}
           >
@@ -431,7 +431,7 @@ export default function UnassignedGuestDrawer({
             onClick={() => setTab('belum_kursi')}
             className={`flex flex-col items-center rounded-lg px-1.5 py-1.5 text-[11px] font-bold leading-tight transition-[background-color,color] duration-[140ms] ease-out ${
               tab === 'belum_kursi'
-                ? 'bg-surface text-ink shadow-[0_1px_2px_rgb(31_29_27/0.08)] ring-1 ring-line'
+                ? 'bg-surface text-ink shadow-soft ring-1 ring-line'
                 : 'text-mute hover:text-ink'
             }`}
           >
@@ -452,7 +452,7 @@ export default function UnassignedGuestDrawer({
             onClick={() => setTab('sudah_kursi')}
             className={`flex flex-col items-center rounded-lg px-1.5 py-1.5 text-[11px] font-bold leading-tight transition-[background-color,color] duration-[140ms] ease-out ${
               tab === 'sudah_kursi'
-                ? 'bg-surface text-ink shadow-[0_1px_2px_rgb(31_29_27/0.08)] ring-1 ring-line'
+                ? 'bg-surface text-ink shadow-soft ring-1 ring-line'
                 : 'text-mute hover:text-ink'
             }`}
           >
@@ -482,7 +482,7 @@ export default function UnassignedGuestDrawer({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Cari tamu atau meja…"
-            className="h-8 w-full rounded-lg border border-line bg-canvas pl-8 pr-7 text-xs font-medium text-ink outline-none placeholder:text-mute/75 focus:border-primary-solid [&::-webkit-search-cancel-button]:hidden"
+            className="h-8 w-full rounded-lg border border-line bg-canvas pl-8 pr-7 text-xs font-medium text-ink placeholder:text-mute/75 [&::-webkit-search-cancel-button]:hidden"
           />
           {query && (
             <button

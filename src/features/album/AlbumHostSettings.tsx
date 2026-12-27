@@ -910,7 +910,7 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
                 className={`rounded-2xl border border-dashed p-5 text-center transition-[border-color,background-color] duration-150 ${
                   coverDragActive
                     ? 'border-primary-solid bg-primary-bg/45'
-                    : 'border-line bg-subtle/35 hover:border-[#CFC3B6]'
+                    : 'border-line bg-subtle/35 hover:border-[var(--border-hover)]'
                 }`}
               >
                 <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-surface text-primary-text ring-1 ring-line">
@@ -983,7 +983,7 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
                     className={`flex min-h-[52px] items-center overflow-hidden rounded-xl border bg-surface transition-[border-color] duration-150 ${
                       slugError
                         ? 'border-absent-solid'
-                        : 'border-line hover:border-[#CFC3B6] focus-within:border-primary-solid'
+                        : 'border-line hover:border-[var(--border-hover)] focus-within:border-primary-solid'
                     }`}
                   >
                     <span className="flex min-h-[50px] shrink-0 select-none items-center border-r border-line bg-subtle/75 px-3.5 text-sm font-semibold text-mute">
@@ -1319,11 +1319,11 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
               </span>
             </div>
 
-            {/* Standee stationery mini */}
-            <div className="mx-auto max-w-[21rem] rounded-2xl border border-[#CFC3B6] bg-[#FCF9F5] p-2">
-              <div className="overflow-hidden rounded-xl border border-[#E6DDD3] bg-surface text-center">
+            {/* Standee stationery mini (selalu bertema kertas cetak agar akurat sebagai pratinjau cetak) */}
+            <div className="mx-auto max-w-[21rem] rounded-2xl border border-[#CFC3B6] bg-[#FCF9F5] p-2 text-[#1F1D1B]">
+              <div className="overflow-hidden rounded-xl border border-[#E6DDD3] bg-white text-center">
                 {resolvedCoverUrl && (
-                  <div className="aspect-[16/9] w-full overflow-hidden border-b border-[#E6DDD3] bg-subtle">
+                  <div className="aspect-[16/9] w-full overflow-hidden border-b border-[#E6DDD3] bg-[#F4EDE8]">
                     <img
                       src={resolvedCoverUrl}
                       alt=""
@@ -1336,17 +1336,17 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
                 <div className="px-4 py-4">
                   <div className="flex items-center justify-center gap-2">
                     <span className="h-px w-5 bg-[#CFC3B6]" aria-hidden />
-                    <span className="text-[11px] font-semibold text-primary-text">Album Acara</span>
+                    <span className="text-[11px] font-semibold text-[#23533E]">Album Acara</span>
                     <span className="h-px w-5 bg-[#CFC3B6]" aria-hidden />
                   </div>
 
-                  <h3 className="mt-1.5 font-display text-xl font-semibold leading-snug text-ink [overflow-wrap:anywhere]">
+                  <h3 className="mt-1.5 font-display text-xl font-semibold leading-snug text-[#1F1D1B] [overflow-wrap:anywhere]">
                     {eventTitle}
                   </h3>
-                  {eventDateLabel && <p className="mt-0.5 text-xs text-mute">{eventDateLabel}</p>}
+                  {eventDateLabel && <p className="mt-0.5 text-xs text-[#5B544F]">{eventDateLabel}</p>}
 
                   <div className="mt-3.5 flex flex-col items-center">
-                    <div className="rounded-xl border border-[#DBD1C6] bg-surface p-2.5">
+                    <div className="rounded-xl border border-[#DBD1C6] bg-white p-2.5">
                       {albumUrl ? (
                         <canvas
                           ref={previewQrCanvasRef}
@@ -1354,17 +1354,17 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
                           className="block h-[156px] w-[156px] [image-rendering:pixelated]"
                         />
                       ) : (
-                        <div className="flex h-[156px] w-[156px] items-center justify-center rounded-lg bg-subtle text-xs font-semibold text-mute">
+                        <div className="flex h-[156px] w-[156px] items-center justify-center rounded-lg bg-[#F4EDE8] text-xs font-semibold text-[#5B544F]">
                           Isi tautan album
                         </div>
                       )}
                     </div>
-                    <p className="mt-2 max-w-full text-xs font-semibold text-ink [overflow-wrap:anywhere]">
+                    <p className="mt-2 max-w-full text-xs font-semibold text-[#1F1D1B] [overflow-wrap:anywhere]">
                       {displayUrl}
                     </p>
                   </div>
 
-                  <p className="mt-3.5 border-t border-[#E6DDD3] pt-2.5 text-[11px] font-semibold leading-relaxed text-mute">
+                  <p className="mt-3.5 border-t border-[#E6DDD3] pt-2.5 text-[11px] font-semibold leading-relaxed text-[#5B544F]">
                     {ALBUM_GUEST_GUIDE_TEXT}
                   </p>
                 </div>

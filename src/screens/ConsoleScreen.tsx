@@ -68,6 +68,7 @@ import {
 } from '../lib/console'
 import { buildCrewAccessUrl, normalizeEventCode } from '../lib/eventPass'
 import { isSupabaseConfigured } from '../lib/supabase'
+import { ThemeToggleButton } from '../components/ThemeToggle'
 import { SelectDropdown, useToast } from '../components/ui'
 import { RingsIcon } from '../icons'
 
@@ -98,7 +99,7 @@ export default function ConsoleScreen() {
 
   if (!isSupabaseConfigured) {
     return (
-      <ConsoleShell title="Konsol Superadmin">
+      <ConsoleShell title="Konsol Superadmin NERO">
         <p className="card p-6 text-base text-mute">Supabase belum dikonfigurasi pada lingkungan ini.</p>
       </ConsoleShell>
     )
@@ -106,7 +107,7 @@ export default function ConsoleScreen() {
 
   if (!ready) {
     return (
-      <ConsoleShell title="Konsol Superadmin">
+      <ConsoleShell title="Konsol Superadmin NERO">
         <p className="card flex items-center gap-2 p-6 text-base text-mute">
           <Loader2 size={18} className="animate-spin" aria-hidden /> Memeriksa sesi konsol…
         </p>
@@ -133,7 +134,7 @@ function ConsoleShell({
   children: ReactNode
 }) {
   return (
-    <div className="flex h-dvh flex-col bg-canvas">
+    <div className="flex h-dvh flex-col overflow-hidden bg-canvas">
       <header className="no-print flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
@@ -144,7 +145,10 @@ function ConsoleShell({
             {subtitle && <p className="truncate text-xs text-mute">{subtitle}</p>}
           </div>
         </div>
-        {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <ThemeToggleButton variant="pill" />
+          {actions}
+        </div>
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6 [overscroll-behavior:contain]">
         {children}
@@ -172,14 +176,17 @@ function ConsoleSignIn() {
   }
 
   return (
-    <main className="flex min-h-dvh items-center justify-center overflow-y-auto bg-canvas p-6">
-      <div className="w-full max-w-md space-y-4">
+    <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:px-6 [overscroll-behavior:contain]">
+      <div className="flex w-full shrink-0 justify-end">
+        <ThemeToggleButton variant="icon" />
+      </div>
+      <div className="mx-auto my-auto w-full max-w-md space-y-4 py-4">
         <div className="text-center">
           <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
             <ShieldCheck size={30} aria-hidden />
           </span>
-          <h1 className="font-display text-3xl font-semibold text-ink">Konsol Superadmin</h1>
-          <p className="mt-1 text-sm text-mute">Area internal. Hanya untuk pengelola layanan Pintu.</p>
+          <h1 className="font-display text-3xl font-semibold text-ink">Konsol Superadmin NERO</h1>
+          <p className="mt-1 text-sm text-mute">Area internal. Hanya untuk pengelola layanan NERO.</p>
         </div>
 
         <form className="card space-y-4 p-6" onSubmit={submit}>
@@ -518,7 +525,7 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
 
   return (
     <ConsoleShell
-      title="Konsol Superadmin"
+      title="Konsol Superadmin NERO"
       subtitle={`${identity.name || identity.email} · Superadmin`}
       actions={
         <>
@@ -1258,7 +1265,17 @@ function CreateTenantModal({
 
   if (created) {
     return (
-      <ConsoleModal title="Instansi berhasil dibuat" onClose={onClose}>
+      <ConsoleModal
+        title="Instansi berhasil dibuat"
+        onClose={onClose}
+        footer={
+          <div className="flex justify-end">
+            <button type="button" className="btn-primary" onClick={onClose}>
+              <Check size={18} aria-hidden /> Selesai
+            </button>
+          </div>
+        }
+      >
         <div className="space-y-4">
           <div className="rounded-xl bg-primary-bg px-4 py-3 text-sm text-primary-text">
             Instansi <strong>{created.tenantName}</strong> siap digunakan. Kode lisensi berikut tersimpan dan tetap
@@ -1270,19 +1287,30 @@ function CreateTenantModal({
             label="Lisensi"
             origin={origin}
           />
-          <div className="flex justify-end">
-            <button type="button" className="btn-primary" onClick={onClose}>
-              <Check size={18} aria-hidden /> Selesai
-            </button>
-          </div>
         </div>
       </ConsoleModal>
     )
   }
 
   return (
-    <ConsoleModal title="Buat instansi baru" onClose={onClose} dismissOnBackdrop={false}>
+    <ConsoleModal
+      title="Buat instansi baru"
+      onClose={onClose}
+      dismissOnBackdrop={false}
+      footer={
+        <div className="flex justify-between gap-2">
+          <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
+            Batal
+          </button>
+          <button type="submit" form="create-tenant-form" className="btn-primary" disabled={busy || !name.trim()}>
+            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Plus size={18} aria-hidden />}
+            {busy ? 'Membuat…' : 'Buat Instansi'}
+          </button>
+        </div>
+      }
+    >
       <form
+        id="create-tenant-form"
         className="space-y-4"
         onSubmit={async (e) => {
           e.preventDefault()
@@ -1356,15 +1384,6 @@ function CreateTenantModal({
             {error}
           </p>
         )}
-        <div className="flex justify-between gap-2 border-t border-line pt-3.5">
-          <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
-            Batal
-          </button>
-          <button type="submit" className="btn-primary" disabled={busy || !name.trim()}>
-            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Plus size={18} aria-hidden />}
-            {busy ? 'Membuat…' : 'Buat Instansi'}
-          </button>
-        </div>
       </form>
     </ConsoleModal>
   )
@@ -1863,8 +1882,29 @@ function EditTenantModal({
   const dirty = detailsChanged || statusChanged
 
   return (
-    <ConsoleModal title="Ubah instansi" onClose={onClose} dismissOnBackdrop={false}>
+    <ConsoleModal
+      title="Ubah instansi"
+      onClose={onClose}
+      dismissOnBackdrop={false}
+      footer={
+        <div className="flex justify-between gap-2">
+          <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
+            Batal
+          </button>
+          <button
+            type="submit"
+            form="edit-tenant-form"
+            className="btn-primary"
+            disabled={busy || !dirty || !name.trim()}
+          >
+            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Pencil size={18} aria-hidden />}
+            {busy ? 'Menyimpan…' : 'Simpan Perubahan'}
+          </button>
+        </div>
+      }
+    >
       <form
+        id="edit-tenant-form"
         className="space-y-4"
         onSubmit={async (e) => {
           e.preventDefault()
@@ -1992,15 +2032,6 @@ function EditTenantModal({
             {error}
           </p>
         )}
-        <div className="flex justify-between gap-2 border-t border-line pt-3.5">
-          <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
-            Batal
-          </button>
-          <button type="submit" className="btn-primary" disabled={busy || !dirty || !name.trim()}>
-            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Pencil size={18} aria-hidden />}
-            {busy ? 'Menyimpan…' : 'Simpan Perubahan'}
-          </button>
-        </div>
       </form>
     </ConsoleModal>
   )
@@ -2050,7 +2081,22 @@ function DeleteTenantDialog({
   }
 
   return (
-    <ConsoleModal title={`Hapus instansi — ${tenant.name}`} onClose={onClose} dismissOnBackdrop={false}>
+    <ConsoleModal
+      title={`Hapus instansi — ${tenant.name}`}
+      onClose={onClose}
+      dismissOnBackdrop={false}
+      footer={
+        <div className="flex justify-between gap-2">
+          <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
+            Batal
+          </button>
+          <button type="button" className="btn-absent" disabled={busy || !confirmed} onClick={() => void submit()}>
+            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Trash2 size={18} aria-hidden />}
+            {busy ? 'Menghapus…' : 'Hapus Permanen'}
+          </button>
+        </div>
+      }
+    >
       <div className="space-y-4">
         <div className="flex gap-3 rounded-xl bg-absent-bg px-4 py-3 text-sm text-absent-text">
           <AlertTriangle size={20} className="mt-0.5 shrink-0" aria-hidden />
@@ -2088,16 +2134,6 @@ function DeleteTenantDialog({
             {error}
           </p>
         )}
-
-        <div className="flex justify-between gap-2 border-t border-line pt-3.5">
-          <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
-            Batal
-          </button>
-          <button type="button" className="btn-absent" disabled={busy || !confirmed} onClick={() => void submit()}>
-            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Trash2 size={18} aria-hidden />}
-            {busy ? 'Menghapus…' : 'Hapus Permanen'}
-          </button>
-        </div>
       </div>
     </ConsoleModal>
   )
@@ -2121,8 +2157,29 @@ function SupportReasonModal({
   const [busy, setBusy] = useState(false)
 
   return (
-    <ConsoleModal title="Masuk Mode Dukungan" onClose={onClose} dismissOnBackdrop={false}>
+    <ConsoleModal
+      title="Masuk Mode Dukungan"
+      onClose={onClose}
+      dismissOnBackdrop={false}
+      footer={
+        <div className="flex justify-between gap-2">
+          <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
+            Batal
+          </button>
+          <button
+            type="submit"
+            form="support-reason-form"
+            className="btn-primary"
+            disabled={busy || reason.trim().length < 3}
+          >
+            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <UserCog size={18} aria-hidden />}
+            {busy ? 'Menyiapkan…' : 'Masuk Mode Dukungan'}
+          </button>
+        </div>
+      }
+    >
       <form
+        id="support-reason-form"
         className="space-y-4"
         onSubmit={async (e) => {
           e.preventDefault()
@@ -2166,15 +2223,6 @@ function SupportReasonModal({
             {error}
           </p>
         )}
-        <div className="flex justify-between gap-2 border-t border-line pt-3.5">
-          <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
-            Batal
-          </button>
-          <button type="submit" className="btn-primary" disabled={busy || reason.trim().length < 3}>
-            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <UserCog size={18} aria-hidden />}
-            {busy ? 'Menyiapkan…' : 'Masuk Mode Dukungan'}
-          </button>
-        </div>
       </form>
     </ConsoleModal>
   )
@@ -2573,8 +2621,29 @@ function CreateEoAdminModal({
   const [busy, setBusy] = useState(false)
 
   return (
-    <ConsoleModal title="Tambah Admin EO" onClose={onClose} dismissOnBackdrop={false}>
+    <ConsoleModal
+      title="Tambah Admin EO"
+      onClose={onClose}
+      dismissOnBackdrop={false}
+      footer={
+        <div className="flex justify-between gap-2">
+          <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
+            Batal
+          </button>
+          <button
+            type="submit"
+            form="create-eo-admin-form"
+            className="btn-primary"
+            disabled={busy || !tenantId || !name.trim() || !email.trim() || password.length < 8}
+          >
+            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <UserPlus size={18} aria-hidden />}
+            {busy ? 'Menyimpan…' : 'Tambah Admin EO'}
+          </button>
+        </div>
+      }
+    >
       <form
+        id="create-eo-admin-form"
         className="space-y-4"
         onSubmit={async (e) => {
           e.preventDefault()
@@ -2640,19 +2709,6 @@ function CreateEoAdminModal({
             {error}
           </p>
         )}
-        <div className="flex justify-between gap-2 border-t border-line pt-3.5">
-          <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
-            Batal
-          </button>
-          <button
-            type="submit"
-            className="btn-primary"
-            disabled={busy || !tenantId || !name.trim() || !email.trim() || password.length < 8}
-          >
-            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <UserPlus size={18} aria-hidden />}
-            {busy ? 'Menyimpan…' : 'Tambah Admin EO'}
-          </button>
-        </div>
       </form>
     </ConsoleModal>
   )
@@ -2679,8 +2735,29 @@ function EditEoAdminModal({
   const dirty = name.trim() !== admin.name || tenantId !== admin.tenant_id
 
   return (
-    <ConsoleModal title="Ubah Admin EO" onClose={onClose} dismissOnBackdrop={false}>
+    <ConsoleModal
+      title="Ubah Admin EO"
+      onClose={onClose}
+      dismissOnBackdrop={false}
+      footer={
+        <div className="flex justify-between gap-2">
+          <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
+            Batal
+          </button>
+          <button
+            type="submit"
+            form="edit-eo-admin-form"
+            className="btn-primary"
+            disabled={busy || !dirty || !name.trim()}
+          >
+            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Pencil size={18} aria-hidden />}
+            {busy ? 'Menyimpan…' : 'Simpan Perubahan'}
+          </button>
+        </div>
+      }
+    >
       <form
+        id="edit-eo-admin-form"
         className="space-y-4"
         onSubmit={async (e) => {
           e.preventDefault()
@@ -2734,15 +2811,6 @@ function EditEoAdminModal({
             {error}
           </p>
         )}
-        <div className="flex justify-between gap-2 border-t border-line pt-3.5">
-          <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
-            Batal
-          </button>
-          <button type="submit" className="btn-primary" disabled={busy || !dirty || !name.trim()}>
-            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Pencil size={18} aria-hidden />}
-            {busy ? 'Menyimpan…' : 'Simpan Perubahan'}
-          </button>
-        </div>
       </form>
     </ConsoleModal>
   )
@@ -2765,8 +2833,29 @@ function ResetPasswordModal({
   const [busy, setBusy] = useState(false)
 
   return (
-    <ConsoleModal title="Reset Kata Sandi" onClose={onClose} dismissOnBackdrop={false}>
+    <ConsoleModal
+      title="Reset Kata Sandi"
+      onClose={onClose}
+      dismissOnBackdrop={false}
+      footer={
+        <div className="flex justify-between gap-2">
+          <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
+            Batal
+          </button>
+          <button
+            type="submit"
+            form="reset-eo-password-form"
+            className="btn-primary"
+            disabled={busy || password.length < 8}
+          >
+            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <KeyRound size={18} aria-hidden />}
+            {busy ? 'Menyimpan…' : 'Simpan Kata Sandi'}
+          </button>
+        </div>
+      }
+    >
       <form
+        id="reset-eo-password-form"
         className="space-y-4"
         onSubmit={async (e) => {
           e.preventDefault()
@@ -2796,15 +2885,6 @@ function ResetPasswordModal({
             {error}
           </p>
         )}
-        <div className="flex justify-between gap-2 border-t border-line pt-3.5">
-          <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
-            Batal
-          </button>
-          <button type="submit" className="btn-primary" disabled={busy || password.length < 8}>
-            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <KeyRound size={18} aria-hidden />}
-            {busy ? 'Menyimpan…' : 'Simpan Kata Sandi'}
-          </button>
-        </div>
       </form>
     </ConsoleModal>
   )
@@ -3048,12 +3128,15 @@ function ConsoleModal({
   title,
   onClose,
   children,
+  footer,
   wide = false,
   dismissOnBackdrop = true,
 }: {
   title: string
   onClose: () => void
   children: ReactNode
+  /** Footer tetap/lengket di bawah modal agar tombol aksi utama selalu terjangkau di tablet. */
+  footer?: ReactNode
   wide?: boolean
   dismissOnBackdrop?: boolean
 }) {
@@ -3077,7 +3160,7 @@ function ConsoleModal({
 
   return (
     <div
-      className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 [overscroll-behavior:contain]"
+      className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim-backdrop)] p-3 sm:p-4 [overscroll-behavior:contain]"
       onMouseDown={(e) => dismissOnBackdrop && e.target === e.currentTarget && onClose()}
     >
       <div
@@ -3086,7 +3169,7 @@ function ConsoleModal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`animate-pop card flex max-h-[90dvh] w-full flex-col outline-none ${wide ? 'max-w-3xl' : 'max-w-lg'}`}
+        className={`animate-pop card flex max-h-[90dvh] w-full flex-col overflow-hidden outline-none ${wide ? 'max-w-3xl' : 'max-w-lg'}`}
       >
         <div className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-5 py-3.5">
           <h2 className="truncate font-display text-xl font-semibold text-ink">{title}</h2>
@@ -3099,7 +3182,12 @@ function ConsoleModal({
             <X size={18} aria-hidden />
           </button>
         </div>
-        <div className="min-h-0 overflow-y-auto px-5 py-4 [overscroll-behavior:contain]">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 [overscroll-behavior:contain]">{children}</div>
+        {footer && (
+          <div className="shrink-0 border-t border-line bg-surface px-5 py-3.5">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   )

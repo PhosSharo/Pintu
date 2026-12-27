@@ -1459,7 +1459,7 @@ function HostPhotoPreviewModal({
       aria-modal="true"
       aria-label={`Pratinjau foto ${safeIndex + 1} dari ${photos.length}`}
       onMouseDown={handleBackdropClick}
-      className="animate-fade fixed inset-0 z-[90] flex items-center justify-center bg-ink/60 p-3 sm:p-6 [overscroll-behavior:contain]"
+      className="animate-fade fixed inset-0 z-[90] flex items-center justify-center bg-[var(--scrim-backdrop)] p-3 sm:p-6 [overscroll-behavior:contain]"
     >
       <div className="animate-pop card flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden bg-surface">
         {/* Header pratinjau */}

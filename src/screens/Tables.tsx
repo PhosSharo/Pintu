@@ -1381,6 +1381,24 @@ export default function Tables({
             title="Konfirmasi penempatan"
             onClose={() => setDragSeatConfirm(null)}
             dismissOnBackdrop
+            footer={
+              <div className="flex flex-wrap justify-end gap-2">
+                <button type="button" className="btn-soft" onClick={() => setDragSeatConfirm(null)}>
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    const pick = dragSeatConfirm
+                    setDragSeatConfirm(null)
+                    void placeGuestHeadcount(pick.guest, pick.destTableId, pick.headcount)
+                  }}
+                >
+                  Pindahkan {dragSeatConfirm.headcount} orang
+                </button>
+              </div>
+            }
           >
             <p className="text-sm text-ink">
               <strong>{dragSeatConfirm.destName}</strong> hanya tersisa{' '}
@@ -1389,22 +1407,6 @@ export default function Tables({
               <span className="tabular-nums">{dragSeatConfirm.need}</span> orang ke{' '}
               {dragSeatConfirm.destName}?
             </p>
-            <div className="mt-4 flex flex-wrap justify-end gap-2">
-              <button type="button" className="btn-soft" onClick={() => setDragSeatConfirm(null)}>
-                Batal
-              </button>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => {
-                  const pick = dragSeatConfirm
-                  setDragSeatConfirm(null)
-                  void placeGuestHeadcount(pick.guest, pick.destTableId, pick.headcount)
-                }}
-              >
-                Pindahkan {dragSeatConfirm.headcount} orang
-              </button>
-            </div>
           </Modal>
         )}
 
@@ -2092,8 +2094,29 @@ function EditTableModal({
   )
 
   return (
-    <Modal wide dismissOnBackdrop={false} title={`Ubah ${table.name}`} onClose={onClose}>
+    <Modal
+      wide
+      dismissOnBackdrop={false}
+      title={`Ubah ${table.name}`}
+      onClose={onClose}
+      footer={
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-soft !min-h-[42px] !px-4 text-sm" onClick={onClose}>
+            Batal
+          </button>
+          <button
+            type="submit"
+            form="edit-table-form"
+            className="btn-primary !min-h-[42px] !px-5 text-sm"
+            disabled={!name.trim() || busy}
+          >
+            <Check size={16} aria-hidden /> {busy ? 'Menyimpan…' : 'Simpan Perubahan'}
+          </button>
+        </div>
+      }
+    >
       <form
+        id="edit-table-form"
         onSubmit={async (e) => {
           e.preventDefault()
           if (!name.trim() || busy) return
@@ -2185,15 +2208,6 @@ function EditTableModal({
             {error}
           </p>
         )}
-
-        <div className="flex justify-end gap-2 border-t border-line pt-3.5">
-          <button type="button" className="btn-soft !min-h-[42px] !px-4 text-sm" onClick={onClose}>
-            Batal
-          </button>
-          <button type="submit" className="btn-primary !min-h-[42px] !px-5 text-sm" disabled={!name.trim() || busy}>
-            <Check size={16} aria-hidden /> {busy ? 'Menyimpan…' : 'Simpan Perubahan'}
-          </button>
-        </div>
       </form>
     </Modal>
   )

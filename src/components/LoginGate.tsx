@@ -43,6 +43,7 @@ import {
 import { useConnection } from '../lib/connection'
 import PinPad from './PinPad'
 import { AdminPinModal } from './AdminPinModal'
+import { ThemeToggleButton } from './ThemeToggle'
 import { LoadingBlock, useToast } from './ui'
 import { RingsIcon } from '../icons'
 
@@ -488,8 +489,8 @@ export default function LoginGate({ children }: { children: ReactNode }) {
 /** Layar tunggu tenang saat tautan/QR kru sedang memvalidasi Kode Acara. */
 function AutoEntryLoading({ code }: { code: string }) {
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
-      <div className="card animate-pop w-full max-w-[400px] space-y-5 p-8 text-center">
+    <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-5 py-6 [overscroll-behavior:contain]">
+      <div className="card animate-pop mx-auto my-auto w-full max-w-[400px] space-y-5 p-8 text-center">
         <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
           <RingsIcon size={30} />
         </span>
@@ -575,13 +576,16 @@ function CrewEventEntry({
   }
 
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center overflow-y-auto bg-canvas px-5 py-10 [overscroll-behavior:contain]">
-      <div className="w-full max-w-[420px]">
-        <div className="mb-7 text-center">
+    <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:px-6 [overscroll-behavior:contain]">
+      <div className="flex w-full shrink-0 justify-end">
+        <ThemeToggleButton variant="icon" />
+      </div>
+      <div className="mx-auto my-auto w-full max-w-[420px] py-4">
+        <div className="mb-6 text-center">
           <span className="mx-auto mb-3.5 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
             <RingsIcon size={30} />
           </span>
-          <p className="font-display text-3xl font-semibold tracking-tight text-ink">Pintu</p>
+          <p className="font-display text-3xl font-semibold tracking-tight text-ink">NERO</p>
           <p className="mt-2 text-[11px] font-bold uppercase tracking-[0.22em] text-primary-text">
             MASUK KE ACARA
           </p>
@@ -610,7 +614,7 @@ function CrewEventEntry({
               }}
               placeholder="ARMA26K7"
               disabled={busy}
-              className="min-h-[60px] w-full rounded-2xl border border-line bg-canvas/55 px-4 text-center text-xl font-bold uppercase tracking-[0.18em] text-ink tabular-nums placeholder:font-medium placeholder:tracking-[0.14em] placeholder:text-mute/50 transition-[border-color,background-color] duration-150 hover:border-[#CFC3B6] focus:border-primary-solid focus:bg-surface disabled:opacity-55"
+              className="min-h-[60px] w-full rounded-2xl border border-line bg-canvas/55 px-4 text-center text-xl font-bold uppercase tracking-[0.18em] text-ink tabular-nums placeholder:font-medium placeholder:tracking-[0.14em] placeholder:text-mute/50 transition-[border-color,background-color] duration-150 hover:border-[var(--border-hover)] focus-visible:bg-surface disabled:opacity-55"
             />
             <p className="text-center text-xs leading-relaxed text-mute">
               Masukkan Kode Acara dari koordinator atau pindai QR untuk memasangkan tablet ke acara ini.
@@ -791,13 +795,16 @@ function AdminPortalCard({
   }
 
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center overflow-y-auto bg-canvas px-5 py-10 [overscroll-behavior:contain]">
-      <div className="w-full max-w-[440px]">
-        <div className="mb-6 text-center">
+    <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:px-6 [overscroll-behavior:contain]">
+      <div className="flex w-full shrink-0 justify-end">
+        <ThemeToggleButton variant="icon" />
+      </div>
+      <div className="mx-auto my-auto w-full max-w-[440px] py-4">
+        <div className="mb-5 text-center">
           <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
             <RingsIcon size={30} />
           </span>
-          <p className="font-display text-3xl font-semibold tracking-tight text-ink">Pintu</p>
+          <p className="font-display text-3xl font-semibold tracking-tight text-ink">NERO</p>
           <p className="mt-1.5 text-[11px] font-bold uppercase tracking-[0.22em] text-primary-text">
             {presentation.eyebrow}
           </p>
@@ -1073,8 +1080,10 @@ function AdminPortalCard({
 /** Layar tunggu gerbang: latar tema, tanpa kedipan putih dan tanpa teks besar. */
 function GateLoading({ label }: { label: string }) {
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
-      <LoadingBlock label={label} />
+    <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-5 py-6 [overscroll-behavior:contain]">
+      <div className="mx-auto my-auto w-full max-w-md">
+        <LoadingBlock label={label} />
+      </div>
     </main>
   )
 }
@@ -1082,8 +1091,8 @@ function GateLoading({ label }: { label: string }) {
 /** Layar sekali tampil setelah tablet berhasil dipasangkan dalam mode PIN staf. */
 function PairSuccessScreen({ eventName, onContinue }: { eventName: string; onContinue: () => void }) {
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
-      <div className="card w-full max-w-md space-y-4 p-8 text-center">
+    <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-5 py-6 [overscroll-behavior:contain]">
+      <div className="card mx-auto my-auto w-full max-w-md space-y-4 p-8 text-center">
         <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
           <Check size={30} aria-hidden />
         </span>
@@ -1198,8 +1207,11 @@ function StaffPinEntry({
   }
 
   return (
-    <main className="flex min-h-dvh items-center justify-center overflow-y-auto bg-canvas px-5 py-8 [overscroll-behavior:contain]">
-      <div className="w-full max-w-2xl">
+    <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:px-6 [overscroll-behavior:contain]">
+      <div className="flex w-full shrink-0 justify-end">
+        <ThemeToggleButton variant="icon" />
+      </div>
+      <div className="mx-auto my-auto w-full max-w-2xl py-4">
         <div className="mb-6 text-center">
           <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
             <RingsIcon size={32} />

@@ -36,6 +36,7 @@ import { useCan } from '../lib/permissions'
 import { useConnection } from '../lib/connection'
 import { formatDateShort, initials } from '../lib/format'
 import { GateIcon, LeadUsherIcon, RingsIcon, RoundTableIcon } from '../icons'
+import { ThemeToggleButton } from './ThemeToggle'
 
 export type Tab = 'pintu' | 'tamu' | 'meja' | 'denah' | 'rundown' | 'ringkasan'
 
@@ -206,7 +207,7 @@ export function EventRail({
           </span>
           {!collapsed && (
             <div className="min-w-0 flex-1 pt-0.5">
-              <p className="text-[11px] font-semibold text-mute">Acara aktif</p>
+              <p className="text-[11px] font-semibold text-mute">NERO · Acara aktif</p>
               <h1
                 className="line-clamp-2 text-[15px] font-bold leading-snug text-ink"
                 title={eventName}
@@ -312,6 +313,8 @@ export function EventRail({
           {!collapsed && <span className="flex-1 text-left">{isFullScreen ? 'Keluar layar penuh' : 'Layar penuh'}</span>}
         </button>
 
+        <ThemeToggleButton variant="rail" collapsed={collapsed} />
+
         <button
           type="button"
           onClick={onOpenAdmin}
@@ -405,6 +408,7 @@ export function BottomSheet({
   hint,
   onClose,
   children,
+  footer,
   hideHeader = false,
 }: {
   open: boolean
@@ -412,6 +416,8 @@ export function BottomSheet({
   hint?: string
   onClose: () => void
   children: React.ReactNode
+  /** Footer tetap di bagian bawah sheet agar tombol aksi utama selalu terjangkau di tablet. */
+  footer?: React.ReactNode
   hideHeader?: boolean
 }) {
   const panelRef = useRef<HTMLDivElement>(null)
@@ -432,15 +438,15 @@ export function BottomSheet({
   if (!open) return null
 
   return (
-    <div className="no-print fixed inset-0 z-[70] flex items-end justify-center sm:items-center">
-      <div className="sheet-backdrop absolute inset-0 bg-ink/45" onClick={onClose} aria-hidden />
+    <div className="no-print fixed inset-0 z-[70] flex items-end justify-center sm:items-center sm:p-4">
+      <div className="sheet-backdrop absolute inset-0 bg-[var(--scrim-backdrop)]" onClick={onClose} aria-hidden />
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className="sheet-panel relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-line bg-surface shadow-soft outline-none sm:max-w-lg sm:rounded-3xl"
+        className="sheet-panel relative flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-line bg-surface shadow-soft outline-none sm:max-w-lg sm:rounded-3xl"
       >
         {!hideHeader && (
           <div className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-5 pb-3 pt-4">
@@ -458,9 +464,18 @@ export function BottomSheet({
             </button>
           </div>
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 [overscroll-behavior:contain]">
+        <div
+          className={`min-h-0 flex-1 overflow-y-auto px-5 pt-4 [overscroll-behavior:contain] ${
+            footer ? 'pb-4' : 'pb-[max(1rem,env(safe-area-inset-bottom))]'
+          }`}
+        >
           {children}
         </div>
+        {footer && (
+          <div className="shrink-0 border-t border-line bg-surface px-5 pb-[max(0.875rem,env(safe-area-inset-bottom))] pt-3.5">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   )
@@ -711,12 +726,54 @@ export function StaffSwitcherSheet({
     return () => window.removeEventListener('keydown', onKey)
   }, [open, mode, submit])
 
+  const sheetFooter =
+    mode === 'pilih' ? (
+      <div className="space-y-2.5">
+        {!bothRolesEmpty && (
+          <button
+            type="button"
+            disabled={selectedCount === 0}
+            onClick={() => setMode('pin')}
+            className="btn-primary w-full !min-h-[52px]"
+          >
+            <KeyRound size={19} aria-hidden /> Masukkan PIN {roleLabel(role)}
+          </button>
+        )}
+        {showAdminEntry && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={onAdminEntry}
+              className="rounded-lg px-2 py-1 text-xs font-semibold text-mute underline underline-offset-2 transition-colors hover:text-ink"
+            >
+              Masuk Admin
+            </button>
+          </div>
+        )}
+      </div>
+    ) : (
+      <div className="space-y-2">
+        <button
+          type="button"
+          disabled={busy || lockSeconds > 0 || pin.length < 4}
+          onClick={() => void submit()}
+          className="btn-primary w-full !min-h-[52px]"
+        >
+          {busy ? 'Memeriksa PIN…' : `Masuk sebagai ${roleLabel(role)}`}
+        </button>
+        <p className="text-center text-[11px] text-mute">
+          Semua catatan kehadiran tetap tersimpan atas nama petugas yang PIN-nya dipakai.
+        </p>
+      </div>
+    )
+
   return (
     <BottomSheet
       open={open}
       onClose={onClose}
       title="Ganti petugas"
       hint={mode === 'pilih' ? 'Tablet tetap terpasang ke acara ini.' : 'Masukkan PIN 4–6 angka milik Anda.'}
+      footer={sheetFooter}
     >
       <div className="mb-4 rounded-2xl border border-line bg-canvas px-3.5 py-3">
         <div className="flex items-center gap-3">
@@ -842,35 +899,13 @@ export function StaffSwitcherSheet({
                   </ul>
                 </div>
               )}
-
-              <button
-                type="button"
-                disabled={selectedCount === 0}
-                onClick={() => setMode('pin')}
-                className="btn-primary mt-4 w-full !min-h-[56px]"
-              >
-                <KeyRound size={19} aria-hidden /> Masukkan PIN {roleLabel(role)}
-              </button>
             </>
-          )}
-
-          {showAdminEntry && (
-            <div className="mt-3 flex justify-end border-t border-line/80 pt-2.5">
-              <button
-                type="button"
-                onClick={onAdminEntry}
-                className="rounded-lg px-2 py-1 text-xs font-semibold text-mute underline underline-offset-2 transition-colors hover:text-ink"
-              >
-                Masuk Admin
-              </button>
-            </div>
           )}
         </>
       ) : (
         <PinPanel
           pin={pin}
           role={role}
-          busy={busy}
           error={lockSeconds > 0 ? `Terlalu banyak percobaan. Coba lagi dalam ${lockSeconds} detik.` : error}
           disabled={busy || lockSeconds > 0}
           onBack={() => {
@@ -882,32 +917,27 @@ export function StaffSwitcherSheet({
             setPin(next)
             setError(null)
           }}
-          onSubmit={() => void submit()}
         />
       )}
     </BottomSheet>
   )
 }
 
-/** Papan angka besar khusus penggantian petugas (target sentuh 60px). */
+/** Papan angka besar khusus penggantian petugas (target sentuh 54–58px). */
 function PinPanel({
   pin,
   role,
-  busy,
   error,
   disabled,
   onBack,
   onChange,
-  onSubmit,
 }: {
   pin: string
   role: Extract<Role, 'registration' | 'usher'>
-  busy: boolean
   error: string | null
   disabled: boolean
   onBack: () => void
   onChange: (next: string) => void
-  onSubmit: () => void
 }) {
   const press = (d: string) => {
     if (disabled || pin.length >= 6) return
@@ -941,7 +971,7 @@ function PinPanel({
                     : 'border-line bg-surface'
               }`}
             >
-              {filled && <span className="h-2.5 w-2.5 rounded-full bg-surface" />}
+              {filled && <span className="h-2.5 w-2.5 rounded-full bg-white" />}
             </span>
           )
         })}
@@ -960,7 +990,7 @@ function PinPanel({
             type="button"
             disabled={disabled}
             onClick={() => press(d)}
-            className="flex min-h-[60px] select-none items-center justify-center rounded-2xl border border-line bg-surface font-display text-2xl font-semibold tabular-nums text-ink transition-[transform,background-color] duration-100 hover:bg-subtle active:scale-[0.96] disabled:opacity-40 [touch-action:manipulation]"
+            className="flex min-h-[54px] select-none items-center justify-center rounded-2xl border border-line bg-surface font-display text-2xl font-semibold tabular-nums text-ink transition-[transform,background-color] duration-100 hover:bg-subtle active:scale-[0.96] disabled:opacity-40 sm:min-h-[58px] [touch-action:manipulation]"
           >
             {d}
           </button>
@@ -969,7 +999,7 @@ function PinPanel({
           type="button"
           disabled={disabled || pin.length === 0}
           onClick={() => onChange('')}
-          className="flex min-h-[60px] select-none items-center justify-center rounded-2xl border border-line bg-subtle text-xs font-bold text-mute transition-transform active:scale-[0.96] disabled:opacity-35"
+          className="flex min-h-[54px] select-none items-center justify-center rounded-2xl border border-line bg-subtle text-xs font-bold text-mute transition-transform active:scale-[0.96] disabled:opacity-35 sm:min-h-[58px]"
         >
           Ulangi
         </button>
@@ -977,7 +1007,7 @@ function PinPanel({
           type="button"
           disabled={disabled}
           onClick={() => press('0')}
-          className="flex min-h-[60px] select-none items-center justify-center rounded-2xl border border-line bg-surface font-display text-2xl font-semibold tabular-nums text-ink transition-[transform,background-color] duration-100 hover:bg-subtle active:scale-[0.96] disabled:opacity-40"
+          className="flex min-h-[54px] select-none items-center justify-center rounded-2xl border border-line bg-surface font-display text-2xl font-semibold tabular-nums text-ink transition-[transform,background-color] duration-100 hover:bg-subtle active:scale-[0.96] disabled:opacity-40 sm:min-h-[58px] [touch-action:manipulation]"
         >
           0
         </button>
@@ -986,23 +1016,11 @@ function PinPanel({
           disabled={disabled || pin.length === 0}
           onClick={() => onChange(pin.slice(0, -1))}
           aria-label="Hapus satu angka"
-          className="flex min-h-[60px] select-none items-center justify-center rounded-2xl border border-line bg-subtle text-ink transition-[transform,background-color] duration-100 hover:bg-line/50 active:scale-[0.96] disabled:opacity-35"
+          className="flex min-h-[54px] select-none items-center justify-center rounded-2xl border border-line bg-subtle text-ink transition-[transform,background-color] duration-100 hover:bg-line/50 active:scale-[0.96] disabled:opacity-35 sm:min-h-[58px]"
         >
           <Delete size={22} aria-hidden />
         </button>
       </div>
-
-      <button
-        type="button"
-        disabled={disabled || pin.length < 4}
-        onClick={onSubmit}
-        className="btn-primary w-full !min-h-[56px]"
-      >
-        {busy ? 'Memeriksa PIN…' : `Masuk sebagai ${roleLabel(role)}`}
-      </button>
-      <p className="text-center text-[11px] text-mute">
-        Semua catatan kehadiran tetap tersimpan atas nama petugas yang PIN-nya dipakai.
-      </p>
     </div>
   )
 }

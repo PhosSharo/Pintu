@@ -52,10 +52,10 @@ export default function ConnectionPill() {
       <p
         role="status"
         aria-live="polite"
-        className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs shadow-soft backdrop-blur-sm ${
+        className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs shadow-soft ${
           isOffline
-            ? 'border-warn-text/20 bg-warn-bg/95 font-bold text-warn-text'
-            : 'border-line bg-surface/95 font-semibold text-ink'
+            ? 'border-warn-text/20 bg-warn-bg font-bold text-warn-text'
+            : 'border-line bg-surface font-semibold text-ink'
         }`}
       >
         {isOffline ? (

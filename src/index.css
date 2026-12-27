@@ -1,8 +1,7 @@
 /* =====================================================================
-   TEMA ACARA - ubah warna di sini saja.
+   TEMA NERO — Terang (gading hangat + sage) & Gelap (slate-olive + sage bercahaya).
    Seluruh aplikasi memakai variabel ini (dipetakan di tailwind.config.js).
-   Contoh palet lain ada di bagian bawah blok :root (tinggal salin ke atas).
-   Aturan: latar pastel harus selalu dipasangkan dengan teks gelap yang kontras.
+   Aturan: setiap latar selalu dipasangkan dengan teks berkontras WCAG tinggi.
    ===================================================================== */
 :root {
   /* Latar */
@@ -10,6 +9,7 @@
   --bg-surface: #FFFFFF;  /* kartu */
   --bg-subtle: #F4EDE8;   /* panel sekunder & meja terpilih: pasir/blush */
   --border-soft: #EAE2DA; /* garis tepi kartu */
+  --border-hover: #CFC3B6;
 
   /* Aksi utama & status "Sudah Hadir": hijau sage */
   --accent-primary-bg: #DCECE3;    /* tint */
@@ -33,16 +33,40 @@
   --text-primary: #1F1D1B;
   --text-secondary: #5B544F;
 
+  /* Fokus, bayangan, lapisan gelap dialog & kontrol UI */
+  --focus-ring: #4E8A6E;
+  --scrim-backdrop: rgb(31 29 27 / 0.44);
+  --shadow-soft: 0 1px 2px rgb(60 40 30 / 0.05), 0 4px 14px rgb(60 40 30 / 0.05);
+  --shadow-island: 0 1px 2px rgb(31 29 27 / 0.06), 0 6px 18px -4px rgb(31 29 27 / 0.10);
+  --scrollbar-thumb: #C4B9AD;
+  --scrollbar-thumb-hover: #9A8E80;
+  --scrollbar-thumb-active: #6A6158;
+  --switch-off: #CFC3B6;
+  --handle-bar: #C4B9AD;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%235B544F' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+
   /* Kanvas Denah Arsitektural (tenang, presisi, kontras baca WCAG >= 3:1 untuk objek & >= 4.5:1 untuk teks) */
   --floor-viewport-bg: #EFEBE4;
   --floor-stage-bg: #FFFDF9;
   --floor-stage-border: #D2C8BC;
+  --floor-grid-dot: rgb(120 108 96 / 0.24);
+  --floor-grid-dot-subtle: rgb(120 108 96 / 0.14);
   --floor-outline-strong: #766D64;
   --floor-outline-soft: #B5AAA0;
   --floor-facility-bg: #F6F2EC;
   --floor-facility-border: #8B8075;
   --floor-area-bg: #EFF7F2;
   --floor-area-border: #4E8A6E;
+  --floor-table-selected: #FAFCFB;
+  --floor-table-shadow: rgb(60 45 35 / 0.06);
+  --floor-chair-assigned-fill: #E7DDD1;
+  --floor-chair-assigned-back: #CFC2B3;
+  --floor-chair-empty-back: #ECE5DC;
+  --floor-chair-blueprint-back: #EAE2D8;
+  --floor-chair-slot-back: #DDD4C8;
+  --floor-chair-pergi-back: #B6D5C4;
+  --floor-chair-arrived-back: #F0CFA0;
+  --floor-chair-vip-back: #DFCCF1;
 
   /* --- Gerak: satu keluarga kurva & durasi untuk seluruh aplikasi --- */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);          /* responsif, untuk umpan balik & masuk */
@@ -62,12 +86,73 @@
   --z-toast: 80;
 }
 
-/* --- Contoh palet lain (salin nilainya ke :root di atas) ---------------
-   Dusty Rose & Cream: canvas #FBF5F2, subtle #F6E9E6, primary-bg #F4DDE0,
-     primary-text #7A2A3E, primary-solid #B0526A
-   Lavender & Sand:    canvas #F9F7F3, subtle #EFEAF4, primary-bg #E6E0F2,
-     primary-text #3F3270, primary-solid #7261B0
-   ------------------------------------------------------------------- */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Latar gelap slate-olive tenang */
+  --bg-canvas: #111513;
+  --bg-surface: #181E1B;
+  --bg-subtle: #222A26;
+  --border-soft: #2B3530;
+  --border-hover: #3D4B44;
+
+  /* Sage bercahaya yang nyaman dibaca di ruang gelap resepsi */
+  --accent-primary-bg: #1B3329;
+  --accent-primary-text: #8AD0AE;
+  --accent-primary-solid: #4B8B70;
+
+  /* VIP & sorotan */
+  --accent-vip-bg: #2D213D;
+  --accent-vip-text: #D2B4F5;
+
+  /* Peringatan */
+  --accent-warning-bg: #352716;
+  --accent-warning-text: #F2BA68;
+
+  /* KHUSUS status Tidak Hadir / Kursi Merah */
+  --accent-absent-bg: #381B1D;
+  --accent-absent-text: #F89696;
+  --accent-absent-solid: #DC2626;
+
+  /* Teks gading hangat berdaya baca tinggi */
+  --text-primary: #F2EFE9;
+  --text-secondary: #A3ADA7;
+
+  /* Fokus, bayangan, scrim & kontrol */
+  --focus-ring: #5DA385;
+  --scrim-backdrop: rgb(0 0 0 / 0.68);
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.34), 0 6px 18px rgb(0 0 0 / 0.28);
+  --shadow-island: 0 2px 4px rgb(0 0 0 / 0.44), 0 10px 24px -4px rgb(0 0 0 / 0.48);
+  --scrollbar-thumb: #39453F;
+  --scrollbar-thumb-hover: #4E5E56;
+  --scrollbar-thumb-active: #64786E;
+  --switch-off: #3A4740;
+  --handle-bar: #495750;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23A3ADA7' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+
+  /* Kanvas Denah gelap yang tenang & presisi */
+  --floor-viewport-bg: #0D110F;
+  --floor-stage-bg: #151B18;
+  --floor-stage-border: #2C3732;
+  --floor-grid-dot: rgb(163 173 167 / 0.20);
+  --floor-grid-dot-subtle: rgb(163 173 167 / 0.11);
+  --floor-outline-strong: #87968E;
+  --floor-outline-soft: #4F5D56;
+  --floor-facility-bg: #1E2622;
+  --floor-facility-border: #617168;
+  --floor-area-bg: #162821;
+  --floor-area-border: #4B8B70;
+  --floor-table-selected: #1E2C26;
+  --floor-table-shadow: rgb(0 0 0 / 0.34);
+  --floor-chair-assigned-fill: #2B332F;
+  --floor-chair-assigned-back: #3B4640;
+  --floor-chair-empty-back: #242D28;
+  --floor-chair-blueprint-back: #252E2A;
+  --floor-chair-slot-back: #2F3A35;
+  --floor-chair-pergi-back: #234738;
+  --floor-chair-arrived-back: #4C371C;
+  --floor-chair-vip-back: #3C2B52;
+}
 
 @tailwind base;
 @tailwind components;
@@ -80,8 +165,7 @@
     color-scheme: light;
   }
   html, body, #root {
-    height: 100dvh;
-    overflow: hidden;
+    min-height: 100dvh;
   }
   body {
     @apply bg-canvas font-sans text-ink antialiased;
@@ -93,10 +177,27 @@
   button, [role='button'], select, input {
     touch-action: manipulation;
   }
+
+  /* Fokus ketat hanya untuk navigasi papan ketik (:focus-visible).
+     Klik mouse / sentuhan tablet tidak pernah memunculkan cincin fokus. */
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
   :focus-visible {
-    outline: 3px solid var(--accent-primary-solid);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
+  /* Input teks & select memakai cincin inset agar tidak meluber/terpotong overflow-hidden. */
+  :where(
+    input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+    textarea,
+    select
+  ):focus-visible {
+    outline: none;
+    border-color: var(--focus-ring);
+    box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+  }
+
   input, select, textarea {
     font: inherit;
     min-width: 0;
@@ -106,10 +207,10 @@
   input[type='time'] {
     box-sizing: border-box;
   }
-  /* Bilah gulir (scrollbar) kustom yang ramping, hangat, dan menyatu dengan tema pernikahan */
+  /* Bilah gulir (scrollbar) kustom yang ramping dan menyatu dengan tema aktif */
   * {
     scrollbar-width: thin;
-    scrollbar-color: #C4B9AD transparent;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
   }
   *::-webkit-scrollbar {
     width: 9px;
@@ -119,16 +220,16 @@
     background: transparent;
   }
   *::-webkit-scrollbar-thumb {
-    background-color: #C4B9AD;
+    background-color: var(--scrollbar-thumb);
     border-radius: 9999px;
     border: 2px solid transparent;
     background-clip: content-box;
   }
   *::-webkit-scrollbar-thumb:hover {
-    background-color: #9A8E80;
+    background-color: var(--scrollbar-thumb-hover);
   }
   *::-webkit-scrollbar-thumb:active {
-    background-color: #6A6158;
+    background-color: var(--scrollbar-thumb-active);
   }
   *::-webkit-scrollbar-corner {
     background: transparent;
@@ -141,7 +242,7 @@
     background-color: var(--bg-surface);
     color: var(--text-primary);
     cursor: pointer;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%235B544F' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-image: var(--select-chevron);
     background-repeat: no-repeat;
     background-position: right 0.75rem center;
     background-size: 1.05rem;
@@ -149,11 +250,8 @@
     transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out);
   }
   select:hover:not(:disabled) {
-    border-color: #CFC3B6;
-    background-color: #FDFCFB;
-  }
-  select:focus {
-    border-color: var(--accent-primary-solid);
+    border-color: var(--border-hover);
+    background-color: color-mix(in srgb, var(--bg-surface) 88%, var(--bg-subtle));
   }
   select option {
     background-color: var(--bg-surface);
@@ -176,7 +274,7 @@
     @apply rounded-2xl border border-line bg-surface shadow-soft;
   }
   .field {
-    @apply min-h-[52px] w-full min-w-0 max-w-full rounded-xl border border-line bg-surface px-4 text-base text-ink transition-colors placeholder:text-mute/80 hover:border-[#CFC3B6] focus:border-primary-solid;
+    @apply min-h-[52px] w-full min-w-0 max-w-full rounded-xl border border-line bg-surface px-4 text-base text-ink transition-[border-color,background-color] duration-150 placeholder:text-mute/80 hover:border-[var(--border-hover)];
   }
   input[type='date'].field,
   input[type='time'].field {
@@ -220,11 +318,14 @@
     content-visibility: auto;
     contain-intrinsic-size: auto 60px;
   }
-  /* Bilah kaca untuk chrome di atas kanvas bergulir (header, dock melayang). */
+  /* Bilah solid untuk chrome di atas kanvas bergulir (header, bar bawah — tanpa backdrop-blur agar 60fps di tablet). */
   .chrome-glass {
-    background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
-    -webkit-backdrop-filter: blur(18px) saturate(160%);
-    backdrop-filter: blur(18px) saturate(160%);
+    background: var(--bg-surface);
+  }
+  /* Fokus inset untuk item di dalam wadah overflow-hidden agar cincin fokus tidak pernah terpotong. */
+  .focus-inset:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--focus-ring);
   }
   /* Kerangka muat: denyut lembut pada warna panel, bukan putih menyala. */
   .skeleton {
@@ -342,9 +443,7 @@
 .floor-island {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-soft);
-  box-shadow:
-    0 1px 2px rgb(31 29 27 / 0.06),
-    0 6px 18px -4px rgb(31 29 27 / 0.10);
+  box-shadow: var(--shadow-island);
 }
 
 /* Bilah atas mengambang di kanvas Denah:
@@ -447,15 +546,6 @@
   .btn:active, .sheet-panel { transform: none; }
 }
 
-/* Transparansi dikurangi (mode hemat daya / visibilitas): kaca diganti solid. */
-@media (prefers-reduced-transparency: reduce) {
-  .chrome-glass {
-    background: var(--bg-surface);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
-
 /* Kontras tinggi: pertegas tepi semua permukaan melayang. */
 @media (prefers-contrast: more) {
   .chrome-glass {
@@ -465,7 +555,7 @@
 }
 
 /* Blokir layar HP (baik posisi tegak <= 767px maupun mendatar pendek <= 959px x <= 520px),
-   tanpa mengganggu tablet (>= 1024px saat papan ketik muncul) atau mode Situs Desktop tegak di HP. */
+   tanpa mengganggu tablet (>= 1024px saat papan ketik muncul) atau mode Situs Desktop tegak. */
 .mobile-blocker { display: none; }
 .app-shell-guarded { display: flex; }
 

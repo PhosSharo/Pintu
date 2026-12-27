@@ -124,9 +124,9 @@ function MiniTableSvg({
 }: {
   variant: 'round8' | 'round10' | 'rect8' | 'long12' | 'vip_sofa' | 'empty_round' | 'empty_rect' | 'empty_long'
 }) {
-  const stroke = '#766D64'
-  const chairFill = '#EAE2D8'
-  const chairStroke = '#8C8176'
+  const stroke = 'var(--floor-outline-strong)'
+  const chairFill = 'var(--floor-chair-blueprint-back)'
+  const chairStroke = 'var(--floor-facility-border)'
 
   if (variant === 'round8' || variant === 'round10') {
     const n = variant === 'round10' ? 10 : 8
@@ -138,7 +138,7 @@ function MiniTableSvg({
           const cy = 16 + Math.sin(ang) * 12.2
           return <circle key={i} cx={cx} cy={cy} r="2.2" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
         })}
-        <circle cx="23" cy="16" r="8.2" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" />
+        <circle cx="23" cy="16" r="8.2" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.4" />
       </svg>
     )
   }
@@ -154,7 +154,7 @@ function MiniTableSvg({
         ))}
         <rect x="6" y="13.7" width="3.6" height="4.6" rx="1.4" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
         <rect x="36.4" y="13.7" width="3.6" height="4.6" rx="1.4" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
-        <rect x="11.5" y="8.5" width="23" height="15" rx="3.5" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" />
+        <rect x="11.5" y="8.5" width="23" height="15" rx="3.5" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.4" />
       </svg>
     )
   }
@@ -170,7 +170,7 @@ function MiniTableSvg({
         ))}
         <rect x="3" y="14" width="3.2" height="4" rx="1.2" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
         <rect x="39.8" y="14" width="3.2" height="4" rx="1.2" fill={chairFill} stroke={chairStroke} strokeWidth="0.9" />
-        <rect x="8" y="9.5" width="30" height="13" rx="3" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" />
+        <rect x="8" y="9.5" width="30" height="13" rx="3" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.4" />
       </svg>
     )
   }
@@ -178,9 +178,9 @@ function MiniTableSvg({
   if (variant === 'vip_sofa') {
     return (
       <svg width="46" height="32" viewBox="0 0 46 32" aria-hidden className="shrink-0">
-        <rect x="11" y="3" width="24" height="4.5" rx="2" fill="#DCECE3" stroke="#4E8A6E" strokeWidth="1" />
-        <rect x="11" y="24.5" width="24" height="4.5" rx="2" fill="#DCECE3" stroke="#4E8A6E" strokeWidth="1" />
-        <rect x="10" y="9.5" width="26" height="13" rx="3.5" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" />
+        <rect x="11" y="3" width="24" height="4.5" rx="2" fill="var(--accent-primary-bg)" stroke="var(--accent-primary-solid)" strokeWidth="1" />
+        <rect x="11" y="24.5" width="24" height="4.5" rx="2" fill="var(--accent-primary-bg)" stroke="var(--accent-primary-solid)" strokeWidth="1" />
+        <rect x="10" y="9.5" width="26" height="13" rx="3.5" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.4" />
       </svg>
     )
   }
@@ -188,7 +188,7 @@ function MiniTableSvg({
   if (variant === 'empty_long') {
     return (
       <svg width="46" height="32" viewBox="0 0 46 32" aria-hidden className="shrink-0">
-        <rect x="7" y="9.5" width="32" height="13" rx="3.5" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" strokeDasharray="3 2" />
+        <rect x="7" y="9.5" width="32" height="13" rx="3.5" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.4" strokeDasharray="3 2" />
       </svg>
     )
   }
@@ -196,27 +196,27 @@ function MiniTableSvg({
   if (variant === 'empty_rect') {
     return (
       <svg width="46" height="32" viewBox="0 0 46 32" aria-hidden className="shrink-0">
-        <rect x="11" y="8" width="24" height="16" rx="3.5" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" strokeDasharray="3 2" />
+        <rect x="11" y="8" width="24" height="16" rx="3.5" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.4" strokeDasharray="3 2" />
       </svg>
     )
   }
 
   return (
     <svg width="46" height="32" viewBox="0 0 46 32" aria-hidden className="shrink-0">
-      <circle cx="23" cy="16" r="9.5" fill="#FFFFFF" stroke={stroke} strokeWidth="1.4" strokeDasharray="3 2" />
+      <circle cx="23" cy="16" r="9.5" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.4" strokeDasharray="3 2" />
     </svg>
   )
 }
 
 function MiniChairSvg({ variant }: { variant: 'single' | 'row6' | 'sofa2' | 'sofa3' }) {
-  const stroke = '#766D64'
-  const back = '#EAE2D8'
+  const stroke = 'var(--floor-outline-strong)'
+  const back = 'var(--floor-chair-blueprint-back)'
 
   if (variant === 'single') {
     return (
       <svg width="44" height="28" viewBox="0 0 44 28" aria-hidden className="shrink-0">
         <rect x="16" y="19" width="12" height="3.5" rx="1.6" fill={back} stroke={stroke} strokeWidth="1.1" />
-        <rect x="15" y="6" width="14" height="12.5" rx="4" fill="#FFFFFF" stroke={stroke} strokeWidth="1.3" />
+        <rect x="15" y="6" width="14" height="12.5" rx="4" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.3" />
       </svg>
     )
   }
@@ -227,7 +227,7 @@ function MiniChairSvg({ variant }: { variant: 'single' | 'row6' | 'sofa2' | 'sof
         {[5, 11.5, 18, 24.5, 31, 37.5].map((x) => (
           <g key={x}>
             <rect x={x - 2} y="17.5" width="4" height="2.2" rx="1" fill={back} stroke={stroke} strokeWidth="0.8" />
-            <rect x={x - 2.3} y="10" width="4.6" height="7" rx="1.6" fill="#FFFFFF" stroke={stroke} strokeWidth="1" />
+            <rect x={x - 2.3} y="10" width="4.6" height="7" rx="1.6" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1" />
           </g>
         ))}
       </svg>
@@ -240,7 +240,7 @@ function MiniChairSvg({ variant }: { variant: 'single' | 'row6' | 'sofa2' | 'sof
   return (
     <svg width="44" height="28" viewBox="0 0 44 28" aria-hidden className="shrink-0">
       <rect x={x0 + 1} y="18.5" width={w - 2} height="3.5" rx="1.6" fill={back} stroke={stroke} strokeWidth="1.1" />
-      <rect x={x0} y="7" width={w} height="11" rx="3.5" fill="#FFFFFF" stroke={stroke} strokeWidth="1.3" />
+      <rect x={x0} y="7" width={w} height="11" rx="3.5" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.3" />
       {Array.from({ length: slots - 1 }, (_, i) => {
         const lx = x0 + ((i + 1) * w) / slots
         return <line key={i} x1={lx} y1="9" x2={lx} y2="16" stroke={stroke} strokeOpacity="0.45" strokeWidth="1" />
@@ -250,9 +250,9 @@ function MiniChairSvg({ variant }: { variant: 'single' | 'row6' | 'sofa2' | 'sof
 }
 
 function MiniFacilitySvg({ kind }: { kind: 'pelaminan' | 'prasmanan' | 'pintu' | 'musik' | 'registrasi' | 'photobooth' }) {
-  const stroke = '#766D64'
-  const fill = '#F6F2EC'
-  const accent = '#4E8A6E'
+  const stroke = 'var(--floor-outline-strong)'
+  const fill = 'var(--floor-facility-bg)'
+  const accent = 'var(--accent-primary-solid)'
 
   switch (kind) {
     case 'pelaminan':
@@ -260,7 +260,7 @@ function MiniFacilitySvg({ kind }: { kind: 'pelaminan' | 'prasmanan' | 'pintu' |
         <svg width="38" height="26" viewBox="0 0 38 26" aria-hidden className="shrink-0">
           <rect x="3" y="4" width="32" height="18" rx="4" fill={fill} stroke={stroke} strokeWidth="1.3" />
           <path d="M12 10 Q19 5 26 10" fill="none" stroke={accent} strokeWidth="1.4" strokeLinecap="round" />
-          <rect x="13" y="13" width="12" height="5" rx="2" fill="#FFFFFF" stroke={stroke} strokeWidth="1" />
+          <rect x="13" y="13" width="12" height="5" rx="2" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1" />
         </svg>
       )
     case 'prasmanan':
@@ -268,7 +268,7 @@ function MiniFacilitySvg({ kind }: { kind: 'pelaminan' | 'prasmanan' | 'pintu' |
         <svg width="38" height="26" viewBox="0 0 38 26" aria-hidden className="shrink-0">
           <rect x="4" y="6" width="30" height="14" rx="3.5" fill={fill} stroke={stroke} strokeWidth="1.3" />
           {[11, 19, 27].map((cx) => (
-            <circle key={cx} cx={cx} cy="13" r="2.7" fill="#FFFFFF" stroke={accent} strokeWidth="1.1" />
+            <circle key={cx} cx={cx} cy="13" r="2.7" fill="var(--bg-surface)" stroke={accent} strokeWidth="1.1" />
           ))}
         </svg>
       )
@@ -287,25 +287,25 @@ function MiniFacilitySvg({ kind }: { kind: 'pelaminan' | 'prasmanan' | 'pintu' |
       return (
         <svg width="38" height="26" viewBox="0 0 38 26" aria-hidden className="shrink-0">
           <rect x="4" y="5" width="30" height="16" rx="4" fill={fill} stroke={stroke} strokeWidth="1.3" />
-          <circle cx="11" cy="13" r="3" fill="#FFFFFF" stroke={stroke} strokeWidth="1.1" />
-          <circle cx="27" cy="13" r="3" fill="#FFFFFF" stroke={stroke} strokeWidth="1.1" />
-          <rect x="16.5" y="10" width="5" height="6" rx="1.5" fill="#DCECE3" stroke={accent} strokeWidth="1" />
+          <circle cx="11" cy="13" r="3" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.1" />
+          <circle cx="27" cy="13" r="3" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1.1" />
+          <rect x="16.5" y="10" width="5" height="6" rx="1.5" fill="var(--accent-primary-bg)" stroke={accent} strokeWidth="1" />
         </svg>
       )
     case 'registrasi':
       return (
         <svg width="38" height="26" viewBox="0 0 38 26" aria-hidden className="shrink-0">
           <rect x="6" y="11" width="26" height="8" rx="2.5" fill={fill} stroke={stroke} strokeWidth="1.3" />
-          <circle cx="14" cy="7" r="2.2" fill="#DCECE3" stroke={accent} strokeWidth="1" />
-          <circle cx="24" cy="7" r="2.2" fill="#DCECE3" stroke={accent} strokeWidth="1" />
+          <circle cx="14" cy="7" r="2.2" fill="var(--accent-primary-bg)" stroke={accent} strokeWidth="1" />
+          <circle cx="24" cy="7" r="2.2" fill="var(--accent-primary-bg)" stroke={accent} strokeWidth="1" />
         </svg>
       )
     default:
       return (
         <svg width="38" height="26" viewBox="0 0 38 26" aria-hidden className="shrink-0">
-          <rect x="5" y="4" width="28" height="5" rx="2" fill="#DCECE3" stroke={accent} strokeWidth="1.1" />
+          <rect x="5" y="4" width="28" height="5" rx="2" fill="var(--accent-primary-bg)" stroke={accent} strokeWidth="1.1" />
           <rect x="14" y="14" width="10" height="7" rx="2" fill={fill} stroke={stroke} strokeWidth="1.2" />
-          <circle cx="19" cy="17.5" r="1.8" fill="#FFFFFF" stroke={stroke} strokeWidth="1" />
+          <circle cx="19" cy="17.5" r="1.8" fill="var(--bg-surface)" stroke={stroke} strokeWidth="1" />
         </svg>
       )
   }
@@ -773,7 +773,7 @@ export default function FloorDock({
                 onChange={(e) => setTName(e.target.value)}
                 placeholder="Nama meja (opsional)…"
                 aria-label="Nama meja baru"
-                className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-surface px-2.5 text-xs font-semibold text-ink outline-none focus:border-primary-solid"
+                className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-surface px-2.5 text-xs font-semibold text-ink"
               />
               <button
                 type="submit"
@@ -979,7 +979,7 @@ export default function FloorDock({
                   onChange={(e) => setCustomBlockName(e.target.value)}
                   placeholder="Nama fasilitas lain…"
                   aria-label="Nama fasilitas lain"
-                  className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-canvas px-2.5 text-xs font-semibold text-ink outline-none focus:border-primary-solid"
+                  className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-canvas px-2.5 text-xs font-semibold text-ink"
                 />
                 <button
                   type="submit"
@@ -1023,7 +1023,7 @@ export default function FloorDock({
                   onChange={(e) => setCustomBlockName(e.target.value)}
                   placeholder="Nama area kustom…"
                   aria-label="Nama area kustom"
-                  className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-canvas px-2.5 text-xs font-semibold text-ink outline-none focus:border-primary-solid"
+                  className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-canvas px-2.5 text-xs font-semibold text-ink"
                 />
                 <button
                   type="submit"

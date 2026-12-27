@@ -8,7 +8,26 @@ export function parseCount(raw: unknown, fallback = 2): number {
   return Number.isFinite(n) && n >= 1 ? Math.min(n, 999) : fallback
 }
 
-type Field = 'name' | 'title' | 'people' | 'category' | 'tier' | 'note' | 'table' | 'phone'
+/**
+ * Daftar kolom resmi pada template Excel/CSV daftar tamu NERO.
+ * `No HP` bersifat opsional; kolom `Catatan` telah dihapus dari template.
+ */
+export const GUEST_TEMPLATE_HEADERS = [
+  'Nama',
+  'Gelar',
+  'Jumlah Orang',
+  'Kategori',
+  'Tipe',
+  'No HP',
+] as const
+
+export const GUEST_TEMPLATE_SAMPLES: ReadonlyArray<readonly [string, string, number, string, string, string]> = [
+  ['Bambang Wijaya', 'Bapak', 2, 'Pihak Pria', 'VIP', '081234567890'],
+  ['Siti Rahmawati', 'Ibu', 4, 'Pihak Wanita', 'Reguler', '081987654321'],
+  ['Andi Pratama', 'Sdr.', 1, 'Pihak Pria', 'Umum', ''],
+]
+
+type Field = 'name' | 'title' | 'people' | 'category' | 'tier' | 'table' | 'phone'
 
 const ALIASES: Record<Field, string[]> = {
   name: ['nama', 'nama tamu', 'name', 'guest', 'tamu', 'nama lengkap'],
@@ -16,19 +35,43 @@ const ALIASES: Record<Field, string[]> = {
   people: ['jumlah', 'jumlah orang', 'pax', 'orang', 'jml', 'people', 'qty', 'jumlah undangan'],
   category: ['kategori', 'grup', 'group', 'category', 'kelompok'],
   tier: ['tipe', 'tipe tamu', 'tier', 'jenis', 'jenis tamu', 'kelas'],
-  note: ['catatan', 'note', 'notes', 'keterangan', 'ket'],
   table: ['meja', 'table', 'no meja', 'nomor meja'],
-  phone: ['no wa', 'no. wa', 'wa', 'whatsapp', 'telepon', 'hp', 'phone'],
+  phone: [
+    'no hp',
+    'nomor hp',
+    'hp',
+    'no wa',
+    'nomor wa',
+    'wa',
+    'whatsapp',
+    'no whatsapp',
+    'nomor whatsapp',
+    'telepon',
+    'no telepon',
+    'nomor telepon',
+    'telp',
+    'no telp',
+    'phone',
+    'mobile',
+  ],
 }
 
-const norm = (s: string) => s.replace(/^﻿/, '').trim().toLowerCase().replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ')
+const norm = (s: string) =>
+  s
+    .replace(/^﻿/, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s*\((?:opsional|optional|wajib|required)\)\s*$/i, '')
+    .replace(/[_\-.]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 
 export interface ImportRow extends Omit<GuestInput, 'categoryId' | 'tierId'> {
   /** Nama kategori dari berkas; dicocokkan dengan kategori acara saat impor. */
   category?: string
   /** Nama tipe (VIP/Reguler/Umum) dari berkas; kosong berarti tipe bawaan acara. */
   tier?: string
-  /** Nama meja opsional; dibuat otomatis bila belum ada. */
+  /** Nama meja opsional; diabaikan saat impor (penataan meja dilakukan di Denah). */
   tableName?: string
   /** Diisi bila kolom kategori cocok dengan kategori yang sudah ada. */
   categoryId?: string | null
@@ -49,9 +92,8 @@ export const FIELD_LABEL: Record<Field, string> = {
   people: 'Jumlah Orang',
   category: 'Kategori',
   tier: 'Tipe',
-  note: 'Catatan',
   table: 'Meja',
-  phone: 'No. WA',
+  phone: 'No HP',
 }
 
 export function parseGuestCsv(text: string): ParsedCsv {
@@ -75,6 +117,7 @@ export function parseGuestCsv(text: string): ParsedCsv {
  *
  * Nilai sel dipaksa menjadi teks (tanggal jadi ISO) lalu diteruskan ke pemetaan
  * alias yang sama, sehingga validasi dan pratinjau tidak perlu tahu asal berkas.
+ * Kolom lama seperti `Catatan` diabaikan dengan aman agar berkas lama tidak gagal.
  */
 export function parseGuestSheet(rows: ReadonlyArray<ReadonlyArray<unknown>>): ParsedCsv {
   const headerRow = rows.findIndex((r) => r.some((c) => String(c ?? '').trim() !== ''))
@@ -123,7 +166,8 @@ function buildParsed(
       peopleInvited: parseCount(get(r, 'people')),
       category: get(r, 'category') || undefined,
       tier: get(r, 'tier') || undefined,
-      note: get(r, 'note'),
+      // Kolom `Catatan` tidak lagi diimpor; berkas lama yang memuat `Catatan` diabaikan dengan aman.
+      note: '',
       phoneWa: get(r, 'phone') || null,
       tableName: get(r, 'table') || undefined,
       tableId: null,

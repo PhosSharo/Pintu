@@ -81,15 +81,15 @@ function tierSoftFill(
   if (softStandard && color) {
     return {
       borderColor: `color-mix(in srgb, ${color} 28%, transparent)`,
-      backgroundColor: `color-mix(in srgb, ${color} 12%, var(--bg-subtle))`,
-      color: `color-mix(in srgb, ${color} 58%, var(--text-mute))`,
+      backgroundColor: `color-mix(in srgb, ${color} 14%, var(--bg-subtle))`,
+      color: `color-mix(in srgb, ${color} 58%, var(--text-secondary))`,
     }
   }
   if (!color) return undefined
   return {
-    borderColor: `color-mix(in srgb, ${color} 42%, var(--line))`,
-    backgroundColor: `color-mix(in srgb, ${color} 14%, var(--bg-surface))`,
-    color: `color-mix(in srgb, ${color} 72%, var(--text-ink))`,
+    borderColor: `color-mix(in srgb, ${color} 42%, var(--border-soft))`,
+    backgroundColor: `color-mix(in srgb, ${color} 16%, var(--bg-surface))`,
+    color: `color-mix(in srgb, ${color} 68%, var(--text-primary))`,
   }
 }
 

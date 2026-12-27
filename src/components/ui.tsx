@@ -412,7 +412,7 @@ export function SelectDropdown<T extends string = string>({
         } ${
           open
             ? 'border-primary-solid ring-2 ring-primary-solid/20'
-            : 'border-line hover:border-[#CFC3B6] hover:bg-subtle/35'
+            : 'border-line hover:border-[var(--border-hover)] hover:bg-subtle/35'
         }`}
       >
         <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -497,12 +497,15 @@ export function Modal({
   title,
   onClose,
   children,
+  footer,
   wide = false,
   dismissOnBackdrop = true,
 }: {
   title: string
   onClose: () => void
   children: ReactNode
+  /** Footer tetap/lengket di bawah dialog agar tombol utama selalu terlihat di tablet. */
+  footer?: ReactNode
   wide?: boolean
   dismissOnBackdrop?: boolean
 }) {
@@ -539,7 +542,7 @@ export function Modal({
 
   return (
     <div
-      className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 [overscroll-behavior:contain]"
+      className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim-backdrop)] p-3 sm:p-4 [overscroll-behavior:contain]"
       onMouseDown={(e) => dismissOnBackdrop && e.target === e.currentTarget && onClose()}
     >
       <div
@@ -548,20 +551,27 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`animate-pop card flex max-h-[90dvh] w-full flex-col outline-none ${wide ? 'max-w-2xl' : 'max-w-lg'}`}
+        className={`animate-pop card flex max-h-[90dvh] w-full flex-col overflow-hidden outline-none ${wide ? 'max-w-2xl' : 'max-w-lg'}`}
       >
         <div className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-5 py-3.5 sm:px-6">
           <h2 className="font-display text-xl font-semibold text-ink">{title}</h2>
           <button
             type="button"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-mute transition-colors hover:bg-subtle hover:text-ink"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-mute transition-colors hover:bg-subtle hover:text-ink"
             onClick={onClose}
             aria-label="Tutup"
           >
             <X size={18} aria-hidden />
           </button>
         </div>
-        <div className="min-h-0 overflow-y-auto px-5 py-4 sm:px-6 sm:py-5 [overscroll-behavior:contain]">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6 sm:py-5 [overscroll-behavior:contain]">
+          {children}
+        </div>
+        {footer && (
+          <div className="shrink-0 border-t border-line bg-surface px-5 py-3.5 sm:px-6">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   )
@@ -581,24 +591,30 @@ export function ConfirmDialog({
   onClose: () => void
 }) {
   return (
-    <Modal title={title} onClose={onClose}>
-      <div className="mb-5 flex gap-3 rounded-xl bg-warn-bg p-4 text-warn-text">
+    <Modal
+      title={title}
+      onClose={onClose}
+      footer={
+        <div className="flex flex-wrap justify-end gap-3">
+          <button type="button" className="btn-soft" onClick={onClose} autoFocus>
+            Batal
+          </button>
+          <button
+            type="button"
+            className="btn-danger"
+            onClick={async () => {
+              await onConfirm()
+              onClose()
+            }}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      }
+    >
+      <div className="flex gap-3 rounded-xl bg-warn-bg p-4 text-warn-text">
         <AlertTriangle className="mt-0.5 shrink-0" size={22} aria-hidden />
         <div className="text-base leading-relaxed">{message}</div>
-      </div>
-      <div className="flex justify-end gap-3">
-        <button className="btn-soft" onClick={onClose} autoFocus>
-          Batal
-        </button>
-        <button
-          className="btn-danger"
-          onClick={async () => {
-            await onConfirm()
-            onClose()
-          }}
-        >
-          {confirmLabel}
-        </button>
       </div>
     </Modal>
   )

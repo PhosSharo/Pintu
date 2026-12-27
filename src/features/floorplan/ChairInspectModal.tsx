@@ -77,6 +77,23 @@ export default function ChairInspectModal({
     <Modal
       title={`${chair.kind === 'sofa' ? `Kursi Panjang ${chair.label} (${chair.seatCount} Dudukan)` : `Kursi ${chair.label}`}${tableName ? ` · ${tableName}` : ' · Tanpa Meja'}`}
       onClose={onClose}
+      footer={
+        mode === 'walkin' ? (
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className="btn-soft" onClick={() => setMode('overview')}>
+              Kembali
+            </button>
+            <button
+              type="submit"
+              form="chair-walkin-form"
+              className="btn-primary"
+              disabled={!wiName.trim() || !wiTierId}
+            >
+              Simpan &amp; Tempatkan di Kursi Ini
+            </button>
+          </div>
+        ) : undefined
+      }
     >
       {mode === 'pick_guest' ? (
         <div className="space-y-3">
@@ -119,6 +136,7 @@ export default function ChairInspectModal({
         </div>
       ) : mode === 'walkin' ? (
         <form
+          id="chair-walkin-form"
           className="space-y-4"
           onSubmit={async (e) => {
             e.preventDefault()
@@ -205,14 +223,6 @@ export default function ChairInspectModal({
               <span className="label">Jumlah Orang</span>
               <Stepper value={wiPeople} onChange={setWiPeople} label="Jumlah orang walk-in" />
             </div>
-          </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" className="btn-soft" onClick={() => setMode('overview')}>
-              Kembali
-            </button>
-            <button type="submit" className="btn-primary" disabled={!wiName.trim() || !wiTierId}>
-              Simpan & Tempatkan di Kursi Ini
-            </button>
           </div>
         </form>
       ) : (

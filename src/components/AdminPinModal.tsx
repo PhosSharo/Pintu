@@ -143,13 +143,38 @@ export function AdminPinModal({
         ? 'Lanjut'
         : 'Simpan PIN Admin'
 
+  const canSubmit = !busy && !locked && pin.length === 6
+
   return (
-    <Modal title={heading} onClose={onClose} dismissOnBackdrop={!busy}>
-      <div className="space-y-4">
+    <Modal
+      title={heading}
+      onClose={onClose}
+      dismissOnBackdrop={!busy}
+      footer={
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="btn-soft !min-h-[48px] !px-4 text-sm" onClick={onClose} disabled={busy}>
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={!canSubmit}
+              onClick={() => void submit(pin)}
+              className="btn-primary !min-h-[48px] flex-1 text-base"
+            >
+              {submitLabel}
+            </button>
+          </div>
+          {footer && <div className="text-center">{footer}</div>}
+        </div>
+      }
+    >
+      <div className="space-y-3.5">
         <p className="text-sm text-mute">{hint}</p>
         <PinPad
           pin={pin}
           length={6}
+          hideSubmit
           onChange={(v) => {
             setPin(v)
             setError(null)
@@ -159,12 +184,6 @@ export function AdminPinModal({
           submitLabel={submitLabel}
           error={locked ? `Terlalu banyak percobaan salah. Coba lagi dalam ${lockSeconds} detik.` : error}
         />
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          <button type="button" className="btn-soft !min-h-[40px] !px-3 text-xs" onClick={onClose} disabled={busy}>
-            Batal
-          </button>
-        </div>
-        {footer && <div className="border-t border-line pt-3 text-center">{footer}</div>}
       </div>
     </Modal>
   )

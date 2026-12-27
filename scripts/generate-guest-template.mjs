@@ -16,9 +16,9 @@ const OUT = path.join(ROOT, 'public', 'template-tamu.xlsx')
 
 const DATA_ROWS = 500 // baris yang diberi validasi & gaya
 const FONT = 'Segoe UI'
-const HEADERS = ['Nama', 'Gelar', 'Jumlah Orang', 'Kategori', 'Tipe', 'Catatan', 'No. WA']
+const HEADERS = ['Nama', 'Gelar', 'Jumlah Orang', 'Kategori', 'Tipe', 'No HP']
 // Kolom C dilebarkan agar panah auto-filter tidak menutupi teks header.
-const WIDTHS = [30, 11, 18, 22, 14, 40, 16]
+const WIDTHS = [30, 11, 18, 22, 14, 20]
 const TIERS = ['VIP', 'Reguler', 'Umum']
 const CATEGORIES = ['Pihak Pria', 'Pihak Wanita']
 
@@ -59,13 +59,13 @@ const PAGE_MARGINS = {
 }
 
 const SAMPLES = [
-  ['Bambang Wijaya', 'Bapak', 2, 'Pihak Pria', 'VIP', 'Orang tua mempelai pria', '6281234567890'],
-  ['Siti Rahmawati', 'Ibu', 4, 'Pihak Wanita', 'Reguler', 'Keluarga besar dari Bandung', '6281987654321'],
-  ['Andi Pratama', 'Sdr.', 1, 'Pihak Pria', 'Umum', 'Teman kantor', ''],
+  ['Bambang Wijaya', 'Bapak', 2, 'Pihak Pria', 'VIP', '081234567890'],
+  ['Siti Rahmawati', 'Ibu', 4, 'Pihak Wanita', 'Reguler', '081987654321'],
+  ['Andi Pratama', 'Sdr.', 1, 'Pihak Pria', 'Umum', ''],
 ]
 
 const wb = new ExcelJS.Workbook()
-wb.creator = 'Pintu'
+wb.creator = 'NERO'
 wb.created = new Date()
 
 // ── Sheet 1: Daftar Tamu ─────────────────────────────────────────────────────
@@ -85,8 +85,8 @@ HEADERS.forEach((_, i) => {
   cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLOR.headerFill } }
   cell.alignment = {
     vertical: 'middle',
-    horizontal: i === 0 || i === 5 ? 'left' : 'center',
-    indent: i === 0 || i === 5 ? 1 : 0,
+    horizontal: i === 0 ? 'left' : 'center',
+    indent: i === 0 ? 1 : 0,
     wrapText: true,
   }
   cell.border = { ...BORDER, bottom: edge('medium', 'FFC3D6CD') }
@@ -104,9 +104,12 @@ for (let r = 2; r <= DATA_ROWS; r++) {
     cell.font = { name: FONT, size: 11, color: { argb: sample ? COLOR.ink : COLOR.muted } }
     cell.alignment = {
       vertical: 'middle',
-      horizontal: c === 1 || c === 6 ? 'left' : 'center',
-      indent: c === 1 || c === 6 ? 1 : 0,
-      wrapText: c === 6,
+      horizontal: c === 1 ? 'left' : 'center',
+      indent: c === 1 ? 1 : 0,
+    }
+    // Format teks pada kolom No HP agar angka 0 di awal (mis. 081234567890) tidak hilang di Excel.
+    if (c === 6) {
+      cell.numFmt = '@'
     }
     cell.fill = {
       type: 'pattern',
@@ -214,7 +217,12 @@ const GUIDE = [
     'Bawaan: VIP, Reguler, Umum',
     'Tingkat kepentingan tamu, menentukan warna dan prioritas pada daftar. Nama kustom dari menu Pengaturan juga diterima; nama yang tidak dikenal akan memakai tipe bawaan acara.',
   ],
-  ['Catatan', 'Opsional', 'Teks bebas', 'Keterangan tambahan, misal "alergi seafood" atau "butuh kursi roda".'],
+  [
+    'No HP',
+    'Opsional',
+    'Contoh: 081234567890',
+    'Nomor HP atau WhatsApp tamu untuk pengiriman undangan/Kartu QR. Boleh dikosongkan.',
+  ],
 ]
 
 GUIDE.forEach((g, idx) => {

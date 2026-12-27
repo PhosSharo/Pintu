@@ -16,17 +16,16 @@
   --env-paper: #f3f3e7;
   --env-paper-flap: #eff0e4;
   --env-paper-inner: #e6e7db;
-  --env-sage: #4e7a61;
-  color-scheme: light;
+  --env-sage: var(--focus-ring, #4e7a61);
 }
 
-.invite-page :focus {
+.invite-page :focus:not(:focus-visible) {
   outline: none;
 }
 
 .invite-page :where(button, a, [role='button']):focus-visible {
   outline: 2px solid var(--env-sage);
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 
 /* --- Kartu Tiket QR + Album yang meluncur masuk dari amplop --- */
