@@ -16,6 +16,7 @@ import {
   Download,
   Loader2,
   Lock,
+  LogOut,
   User,
   X,
 } from 'lucide-react'
@@ -52,6 +53,7 @@ export interface AlbumInfoSheetProps {
   onDismissMobileZipWarning: () => void
   onCancelZip: () => void
   onClose: () => void
+  onSwitchIdentity?: () => void
 }
 
 export default function AlbumInfoSheet({
@@ -77,6 +79,7 @@ export default function AlbumInfoSheet({
   onDismissMobileZipWarning,
   onCancelZip,
   onClose,
+  onSwitchIdentity,
 }: AlbumInfoSheetProps) {
   useEffect(() => {
     if (!open) return
@@ -295,6 +298,22 @@ export default function AlbumInfoSheet({
                   <span>Unduh Arsip Foto (ZIP · {downloadableCount} foto)</span>
                 </button>
               )}
+            </div>
+          )}
+
+          {participantName.trim() && onSwitchIdentity && (
+            <div className="border-t border-line/70 pt-4">
+              <button
+                type="button"
+                onClick={onSwitchIdentity}
+                className="album-press flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-line/90 bg-transparent px-4 text-xs font-medium text-mute transition-[transform,color,background-color] duration-150 hover:bg-subtle hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-solid/40 focus-visible:ring-offset-2"
+              >
+                <LogOut size={14} className="shrink-0 opacity-80" aria-hidden />
+                <span>Ganti Nama / Keluar dari Roll</span>
+              </button>
+              <p className="mt-2 text-center text-[11px] leading-relaxed text-mute">
+                Mengosongkan sesi tamu di perangkat ini. Gunakan tautan undangan lain atau masuk ulang.
+              </p>
             </div>
           )}
         </div>

@@ -1,5 +1,5 @@
 /**
- * Konsol Developer / Superadmin (Milestone 3) — INTERNAL.
+ * Konsol Superadmin — INTERNAL.
  *
  * Layar ini tidak pernah ditautkan dari aplikasi pelanggan maupun staf.
  * Aksesnya dijaga tiga lapis:
@@ -7,20 +7,19 @@
  *   2. `console_me` menolak akun yang tidak terdaftar di tabel superadmins.
  *   3. Setiap RPC konsol memeriksa ulang status superadmin di server.
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Activity,
   AlertTriangle,
-  ArrowRightLeft,
   Building2,
   Check,
-  ClipboardCopy,
   ClipboardList,
   Clock,
   Copy,
   Eye,
   EyeOff,
   KeyRound,
+  Link2,
   Loader2,
   LogOut,
   Pencil,
@@ -32,10 +31,10 @@ import {
   Trash2,
   UserCog,
   UserPlus,
-  Users,
   X,
 } from 'lucide-react'
 import {
+  buildActivationLink,
   consoleApi,
   consoleSignIn,
   consoleSignOut,
@@ -43,10 +42,14 @@ import {
   deleteEoAdmin,
   deleteTenant,
   endSupportSessionFromConsole,
+  formatActivationCode,
   formatConsoleDate,
   formatConsoleDateTime,
   generatePassword,
+  getTenantLifecycleStatus,
+  isTenantExpired,
   listEoAdmins,
+  matchesConsoleTenantQuery,
   resetEoAdminPassword,
   startSupportMode,
   updateEoAdmin,
@@ -55,22 +58,46 @@ import {
   type ConsoleActivity,
   type ConsoleEoAdmin,
   type ConsoleEvent,
+  type ConsolePendingActivationCode,
   type ConsoleSupportRow,
   type ConsoleTenant,
+  type ConsoleTenantEventCode,
+  type ConsoleTenantStatusFilter,
   type SupportSessionInfo,
 } from '../lib/console'
+import { buildCrewAccessUrl, normalizeEventCode } from '../lib/eventPass'
 import { isSupabaseConfigured } from '../lib/supabase'
 import { SelectDropdown, useToast } from '../components/ui'
 import { RingsIcon } from '../icons'
 
 type ConsoleTab = 'instansi' | 'akun' | 'dukungan'
 
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+    const area = document.createElement('textarea')
+    area.value = text
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    const ok = document.execCommand('copy')
+    area.remove()
+    return ok
+  } catch {
+    return false
+  }
+}
+
 export default function ConsoleScreen() {
   const { ready, identity } = useConsoleAuth()
 
   if (!isSupabaseConfigured) {
     return (
-      <ConsoleShell title="Konsol Developer">
+      <ConsoleShell title="Konsol Superadmin">
         <p className="card p-6 text-base text-mute">Supabase belum dikonfigurasi pada lingkungan ini.</p>
       </ConsoleShell>
     )
@@ -78,7 +105,7 @@ export default function ConsoleScreen() {
 
   if (!ready) {
     return (
-      <ConsoleShell title="Konsol Developer">
+      <ConsoleShell title="Konsol Superadmin">
         <p className="card flex items-center gap-2 p-6 text-base text-mute">
           <Loader2 size={18} className="animate-spin" aria-hidden /> Memeriksa sesi konsol…
         </p>
@@ -106,19 +133,19 @@ function ConsoleShell({
 }) {
   return (
     <div className="flex h-dvh flex-col bg-canvas">
-      <header className="no-print flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-5 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+      <header className="no-print flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-            <RingsIcon size={24} />
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
+            <RingsIcon size={22} />
           </span>
           <div className="min-w-0">
-            <h1 className="truncate font-display text-xl font-semibold text-ink">{title}</h1>
+            <h1 className="truncate font-display text-lg font-semibold text-ink sm:text-xl">{title}</h1>
             {subtitle && <p className="truncate text-xs text-mute">{subtitle}</p>}
           </div>
         </div>
         {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
       </header>
-      <main className="min-h-0 flex-1 overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] [overscroll-behavior:contain]">
+      <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6 [overscroll-behavior:contain]">
         {children}
       </main>
     </div>
@@ -150,8 +177,8 @@ function ConsoleSignIn() {
           <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
             <ShieldCheck size={30} aria-hidden />
           </span>
-          <h1 className="font-display text-3xl font-semibold text-ink">Konsol Developer</h1>
-          <p className="mt-1 text-sm text-mute">Area internal. Hanya untuk superadmin layanan.</p>
+          <h1 className="font-display text-3xl font-semibold text-ink">Konsol Superadmin</h1>
+          <p className="mt-1 text-sm text-mute">Area internal. Hanya untuk pengelola layanan Pintu.</p>
         </div>
 
         <form className="card space-y-4 p-6" onSubmit={submit}>
@@ -202,24 +229,181 @@ function ConsoleSignIn() {
   )
 }
 
+/* ----------------------------- Utilitas interaksi ----------------------------- */
+
+/** Tombol salin 1-ketuk dengan umpan balik inline "Tersalin" selama 2 detik. */
+function InlineCopyButton({
+  value,
+  label,
+  toastMessage,
+  icon = 'copy',
+  size = 'xs',
+  variant = 'soft',
+}: {
+  value: string
+  label: string
+  toastMessage: string
+  icon?: 'copy' | 'link'
+  size?: 'xs' | 'sm'
+  variant?: 'soft' | 'tint'
+}) {
+  const toast = useToast()
+  const [copied, setCopied] = useState(false)
+  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
+
+  useEffect(() => () => clearTimeout(timerRef.current), [])
+
+  const handleCopy = async () => {
+    const ok = await copyToClipboard(value)
+    if (!ok) {
+      toast('Peramban menolak papan klip. Salin teks secara manual.')
+      return
+    }
+    setCopied(true)
+    toast(toastMessage)
+    clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => setCopied(false), 2000)
+  }
+
+  const sizeClass =
+    size === 'sm'
+      ? 'min-h-[38px] px-3 text-xs'
+      : 'min-h-[32px] px-2.5 text-[11px]'
+
+  const variantClass = copied
+    ? 'border-primary-solid/40 bg-primary-bg text-primary-text'
+    : variant === 'tint'
+      ? 'border-primary-solid/25 bg-primary-bg/70 text-primary-text hover:bg-primary-bg'
+      : 'border-line bg-surface text-ink hover:bg-subtle'
+
+  const IconComponent = copied ? Check : icon === 'link' ? Link2 : Copy
+
+  return (
+    <button
+      type="button"
+      onClick={() => void handleCopy()}
+      className={`inline-flex shrink-0 select-none items-center justify-center gap-1.5 rounded-lg border font-semibold transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.97] ${sizeClass} ${variantClass}`}
+    >
+      <IconComponent size={size === 'sm' ? 14 : 13} aria-hidden />
+      <span>{copied ? 'Tersalin' : label}</span>
+    </button>
+  )
+}
+
+/**
+ * Konfirmasi 2-ketuk yang aman tanpa `window.confirm()`.
+ * Ketukan pertama membuka pilihan inline "Yakin ...?" + "Batal" yang otomatis
+ * kembali tenang setelah 6 detik bila tidak dilanjutkan.
+ */
+function TwoTapConfirmButton({
+  idleLabel,
+  confirmLabel,
+  busyLabel,
+  busy = false,
+  disabled = false,
+  tone = 'danger',
+  size = 'sm',
+  icon,
+  title,
+  onConfirm,
+}: {
+  idleLabel: string
+  confirmLabel: string
+  busyLabel?: string
+  busy?: boolean
+  disabled?: boolean
+  tone?: 'danger' | 'warn'
+  size?: 'xs' | 'sm'
+  icon?: ReactNode
+  title?: string
+  onConfirm: () => void | Promise<void>
+}) {
+  const [armed, setArmed] = useState(false)
+  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
+
+  useEffect(() => () => clearTimeout(timerRef.current), [])
+
+  useEffect(() => {
+    if (!armed) return
+    timerRef.current = setTimeout(() => setArmed(false), 6000)
+    return () => clearTimeout(timerRef.current)
+  }, [armed])
+
+  const heightClass = size === 'xs' ? '!min-h-[34px] !px-2.5 text-xs' : '!min-h-[38px] !px-3 text-xs'
+
+  if (armed) {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          disabled={busy || disabled}
+          onClick={async () => {
+            clearTimeout(timerRef.current)
+            await onConfirm()
+            setArmed(false)
+          }}
+          className={`btn ${heightClass} ${
+            tone === 'danger'
+              ? 'bg-absent-solid text-white hover:brightness-95'
+              : 'bg-warn-text text-white hover:brightness-95'
+          }`}
+        >
+          {busy ? <Loader2 size={13} className="animate-spin" aria-hidden /> : null}
+          <span>{busy ? busyLabel ?? 'Memproses…' : confirmLabel}</span>
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            clearTimeout(timerRef.current)
+            setArmed(false)
+          }}
+          className={`btn-soft ${heightClass}`}
+        >
+          Batal
+        </button>
+      </span>
+    )
+  }
+
+  return (
+    <button
+      type="button"
+      disabled={busy || disabled}
+      title={title}
+      onClick={() => setArmed(true)}
+      className={`${tone === 'danger' ? 'btn-absent' : 'btn-danger'} ${heightClass}`}
+    >
+      {busy ? <Loader2 size={13} className="animate-spin" aria-hidden /> : icon}
+      <span>{busy ? busyLabel ?? 'Memproses…' : idleLabel}</span>
+    </button>
+  )
+}
+
 /* -------------------------------- Ruang kerja -------------------------------- */
 
 function ConsoleWorkspace({ identity }: { identity: { id: string; email: string; name: string } }) {
   const [tab, setTab] = useState<ConsoleTab>('instansi')
   const [tenants, setTenants] = useState<ConsoleTenant[]>([])
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<ConsoleTenant | null>(null)
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<ConsoleTenant | null>(null)
   const [deleting, setDeleting] = useState<ConsoleTenant | null>(null)
   const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState<ConsoleTenantStatusFilter>('semua')
+  const [rowBusyKey, setRowBusyKey] = useState<string | null>(null)
 
   const toast = useToast()
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
 
-  const loadTenants = useCallback(async () => {
+  const loadTenants = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setRefreshing(true)
     const res = await consoleApi.listTenants()
     setLoading(false)
+    setRefreshing(false)
     if (!res.ok) {
       setError(res.message)
       return
@@ -232,27 +416,86 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
     void loadTenants()
   }, [loadTenants])
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (!q) return tenants
-    return tenants.filter((t) => t.name.toLowerCase().includes(q))
-  }, [tenants, query])
+  const counts = useMemo(() => {
+    let aktif = 0
+    let belumDipakai = 0
+    let nonaktif = 0
+    for (const t of tenants) {
+      const state = getTenantLifecycleStatus(t)
+      if (state === 'aktif') aktif += 1
+      else if (state === 'belum_dipakai') belumDipakai += 1
+      else nonaktif += 1
+    }
+    return {
+      total: tenants.length,
+      aktif,
+      belumDipakai,
+      nonaktif,
+    }
+  }, [tenants])
 
-  const totals = useMemo(
-    () => ({
-      tenants: tenants.length,
-      active: tenants.filter((t) => t.status === 'active').length,
-      suspended: tenants.filter((t) => t.status === 'suspended').length,
-      // Konsol superadmin mengurus instansi, bukan tamu per acara: yang relevan
-      // adalah berapa akun (admin EO + staf) yang dikelola di seluruh instansi.
-      users: tenants.reduce((sum, t) => sum + t.total_staff, 0),
-    }),
-    [tenants],
+  const filtered = useMemo(() => {
+    return tenants.filter((t) => {
+      if (statusFilter !== 'semua' && getTenantLifecycleStatus(t) !== statusFilter) {
+        return false
+      }
+      return matchesConsoleTenantQuery(t, query)
+    })
+  }, [tenants, statusFilter, query])
+
+  const handleRegenerateCode = useCallback(
+    async (tenant: ConsoleTenant) => {
+      const key = `regen:${tenant.id}`
+      setRowBusyKey(key)
+      setError(null)
+      const res = await consoleApi.issueActivationCode(tenant.id, 30)
+      setRowBusyKey(null)
+      if (!res.ok) {
+        setError(res.message)
+        return
+      }
+      toast(
+        res.data.revoked_count > 0
+          ? `Kode baru dibuat untuk ${tenant.name}; ${res.data.revoked_count} kode lama dicabut`
+          : `Kode baru dibuat untuk ${tenant.name}`,
+      )
+      await loadTenants()
+    },
+    [loadTenants, toast],
   )
+
+  const handleQuickDeleteZeroEventTenant = useCallback(
+    async (tenant: ConsoleTenant) => {
+      const key = `delete:${tenant.id}`
+      setRowBusyKey(key)
+      setError(null)
+      const res = await deleteTenant(tenant.id)
+      setRowBusyKey(null)
+      if (!res.ok) {
+        setError(res.message)
+        return
+      }
+      if (selected?.id === tenant.id) setSelected(null)
+      toast(
+        res.data.deleted_accounts > 0
+          ? `${res.data.tenant_name || tenant.name} dihapus beserta ${res.data.deleted_accounts} akun admin`
+          : `${res.data.tenant_name || tenant.name} dihapus permanen`,
+      )
+      await loadTenants()
+    },
+    [loadTenants, selected?.id, toast],
+  )
+
+  const filterPills: { id: ConsoleTenantStatusFilter; label: string; count: number }[] = [
+    { id: 'semua', label: 'Semua', count: counts.total },
+    { id: 'aktif', label: 'Aktif', count: counts.aktif },
+    { id: 'belum_dipakai', label: 'Belum Dipakai', count: counts.belumDipakai },
+    { id: 'nonaktif', label: 'Nonaktif/Selesai', count: counts.nonaktif },
+  ]
 
   return (
     <ConsoleShell
-      title="Konsol Developer"
+      title="Konsol Superadmin"
       subtitle={`${identity.name || identity.email} · Superadmin`}
       actions={
         <>
@@ -269,7 +512,7 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
                 type="button"
                 onClick={() => setTab(item.id)}
                 aria-current={tab === item.id ? 'page' : undefined}
-                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 text-sm font-semibold transition-colors ${
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 text-sm font-semibold transition-colors duration-150 ${
                   tab === item.id ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
                 }`}
               >
@@ -277,138 +520,365 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
               </button>
             ))}
           </nav>
-          <button type="button" className="btn-soft !min-h-[40px] !px-3.5 text-sm" onClick={() => void consoleSignOut()}>
-            <LogOut size={16} aria-hidden /> Keluar
+          <button
+            type="button"
+            className="btn-soft !min-h-[38px] !px-3.5 text-sm"
+            onClick={() => void consoleSignOut()}
+          >
+            <LogOut size={15} aria-hidden /> Keluar
           </button>
         </>
       }
     >
       {tab === 'instansi' ? (
         <div className="mx-auto max-w-6xl space-y-4">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <StatTile label="Total instansi" value={totals.tenants} Icon={Building2} />
-            <StatTile label="Aktif" value={totals.active} Icon={ShieldCheck} />
-            <StatTile label="Ditangguhkan" value={totals.suspended} Icon={ShieldX} tone="warn" />
-            <StatTile label="Total user/admin" value={totals.users} Icon={Users} />
+          {/* Bilah KPI ringkas satu baris */}
+          <div
+            className="card grid grid-cols-2 divide-y divide-line overflow-hidden sm:grid-cols-4 sm:divide-x sm:divide-y-0"
+            aria-label="Ringkasan instansi"
+          >
+            <KpiCell
+              label="Total Instansi"
+              value={counts.total}
+              active={statusFilter === 'semua'}
+              onClick={() => setStatusFilter('semua')}
+            />
+            <KpiCell
+              label="Aktif"
+              value={counts.aktif}
+              tone="primary"
+              active={statusFilter === 'aktif'}
+              onClick={() => setStatusFilter('aktif')}
+            />
+            <KpiCell
+              label="Belum Dipakai"
+              value={counts.belumDipakai}
+              active={statusFilter === 'belum_dipakai'}
+              onClick={() => setStatusFilter('belum_dipakai')}
+            />
+            <KpiCell
+              label="Nonaktif / Selesai"
+              value={counts.nonaktif}
+              tone={counts.nonaktif > 0 ? 'warn' : 'default'}
+              active={statusFilter === 'nonaktif'}
+              onClick={() => setStatusFilter('nonaktif')}
+            />
           </div>
 
-          <section className="card p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display text-xl font-semibold text-ink">Daftar Instansi</h2>
-                <p className="text-sm text-mute">Tambah, ubah, atau hapus instansi beserta seluruh datanya.</p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
+          <section className="card overflow-hidden">
+            {/* Bilah aksi & filter */}
+            <div className="space-y-3 border-b border-line p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="relative min-w-[14rem] flex-1 sm:max-w-sm">
                   <Search
                     size={16}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-mute"
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-mute"
                     aria-hidden
                   />
                   <input
                     type="search"
-                    className="field !min-h-[42px] !w-56 !pl-9 text-sm"
+                    className="field !min-h-[42px] !pl-9 !pr-9 text-sm [&::-webkit-search-cancel-button]:hidden"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Cari nama instansi"
-                    aria-label="Cari nama instansi"
+                    placeholder="Cari instansi, kode aktivasi, atau Kode Acara…"
+                    aria-label="Cari instansi, kode aktivasi, atau Kode Acara"
                   />
+                  {query && (
+                    <button
+                      type="button"
+                      onClick={() => setQuery('')}
+                      aria-label="Hapus pencarian"
+                      className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg bg-subtle text-ink transition-colors hover:bg-line/70"
+                    >
+                      <X size={14} aria-hidden />
+                    </button>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  className="btn-soft !min-h-[42px] !px-3.5 text-sm"
-                  onClick={() => void loadTenants()}
-                >
-                  <RefreshCw size={16} aria-hidden /> Muat Ulang
-                </button>
-                <button type="button" className="btn-primary !min-h-[42px] !px-4 text-sm" onClick={() => setCreating(true)}>
-                  <Plus size={17} aria-hidden /> Instansi Baru
-                </button>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    className="btn-soft !min-h-[42px] !px-3 text-sm"
+                    disabled={refreshing}
+                    onClick={() => void loadTenants(true)}
+                    aria-label="Muat ulang daftar instansi"
+                  >
+                    <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} aria-hidden />
+                    <span className="hidden sm:inline">Muat Ulang</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary !min-h-[42px] !px-4 text-sm"
+                    onClick={() => setCreating(true)}
+                  >
+                    <Plus size={16} aria-hidden /> Buat Baru
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Saring status instansi">
+                {filterPills.map((pill) => {
+                  const active = statusFilter === pill.id
+                  return (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setStatusFilter(pill.id)}
+                      className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.97] ${
+                        active
+                          ? 'border-primary-solid bg-primary-solid text-white'
+                          : 'border-line bg-surface text-ink hover:bg-subtle'
+                      }`}
+                    >
+                      <span>{pill.label}</span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
+                          active ? 'bg-white/20 text-white' : 'bg-subtle text-mute'
+                        }`}
+                      >
+                        {pill.count}
+                      </span>
+                    </button>
+                  )
+                })}
               </div>
             </div>
 
             {error && (
-              <p role="alert" className="mt-4 rounded-xl bg-warn-bg px-4 py-3 text-sm font-semibold text-warn-text">
-                {error}
-              </p>
+              <div className="border-b border-line bg-warn-bg/70 px-5 py-3">
+                <p role="alert" className="text-sm font-semibold text-warn-text">
+                  {error}
+                </p>
+              </div>
             )}
 
             {loading ? (
-              <p className="mt-6 flex items-center gap-2 text-sm text-mute">
-                <Loader2 size={16} className="animate-spin" aria-hidden /> Memuat instansi…
-              </p>
-            ) : filtered.length === 0 ? (
-              <p className="mt-6 rounded-xl border border-dashed border-line px-4 py-8 text-center text-sm text-mute">
-                Belum ada instansi yang cocok. Buat instansi baru untuk memulai.
-              </p>
-            ) : (
-              <ul className="mt-4 space-y-2.5">
-                {filtered.map((t) => (
-                  <li
-                    key={t.id}
-                    className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface px-2.5 py-2.5 transition-colors hover:border-primary-solid/60"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setSelected(t)}
-                      className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3 rounded-xl px-1.5 py-1 text-left transition-colors hover:bg-subtle/40"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="truncate text-base font-bold text-ink">{t.name}</p>
-                          <StatusPill status={t.status} />
-                        </div>
-                        <p className="mt-0.5 text-xs text-mute">
-                          Kuota {t.used_events}/{t.max_events} acara · {t.total_staff} pengguna/admin · aktif s.d.{' '}
-                          {formatConsoleDate(t.valid_until)}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-3 text-right">
-                        <div>
-                          <p className="text-[11px] font-semibold uppercase tracking-wide text-mute">Aktivitas terakhir</p>
-                          <p className="text-xs font-bold text-ink">{formatConsoleDateTime(t.last_activity_at)}</p>
-                        </div>
-                        {t.pending_codes > 0 && (
-                          <span className="pill bg-primary-bg text-primary-text">
-                            <KeyRound size={14} aria-hidden /> {t.pending_codes} kode
-                          </span>
-                        )}
-                        <ArrowRightLeft size={18} className="text-mute" aria-hidden />
-                      </div>
-                    </button>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        className="btn-soft !min-h-[38px] !px-3 text-xs"
-                        onClick={() => setEditing(t)}
-                      >
-                        <Pencil size={14} aria-hidden /> Ubah
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-danger !min-h-[38px] !px-3 text-xs"
-                        onClick={() => setDeleting(t)}
-                      >
-                        <Trash2 size={14} aria-hidden /> Hapus
-                      </button>
-                    </div>
-                  </li>
+              <div className="space-y-2 p-5" role="status" aria-label="Memuat daftar instansi" aria-busy="true">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="skeleton h-16 rounded-xl border border-line" />
                 ))}
-              </ul>
+              </div>
+            ) : filtered.length === 0 ? (
+              <div className="px-6 py-12 text-center">
+                <p className="text-base font-semibold text-ink">
+                  {tenants.length === 0 ? 'Belum ada instansi terdaftar' : 'Tidak ada instansi yang cocok'}
+                </p>
+                <p className="mt-1 text-sm text-mute">
+                  {tenants.length === 0
+                    ? 'Buat instansi baru untuk menerbitkan kode aktivasi pertama.'
+                    : 'Ubah kata kunci pencarian atau pilih filter status lain.'}
+                </p>
+                {tenants.length > 0 && (query || statusFilter !== 'semua') && (
+                  <button
+                    type="button"
+                    className="btn-soft mt-4 !min-h-[40px] !px-4 text-sm"
+                    onClick={() => {
+                      setQuery('')
+                      setStatusFilter('semua')
+                    }}
+                  >
+                    Tampilkan Semua
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                {/* Tabel Desktop */}
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-line bg-canvas/75 text-xs font-semibold text-mute">
+                        <th className="px-5 py-3">Instansi</th>
+                        <th className="px-4 py-3">Kode Aktivasi &amp; Kode Acara</th>
+                        <th className="px-4 py-3">Kuota &amp; Aktivitas</th>
+                        <th className="px-5 py-3 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {filtered.map((t) => {
+                        const regenBusy = rowBusyKey === `regen:${t.id}`
+                        const deleteBusy = rowBusyKey === `delete:${t.id}`
+                        return (
+                          <tr key={t.id} className="align-top transition-colors hover:bg-canvas/55">
+                            <td className="px-5 py-3.5">
+                              <div className="min-w-[11rem] max-w-[17rem]">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelected(t)}
+                                    className="truncate text-left text-sm font-bold text-ink underline-offset-2 hover:text-primary-text hover:underline"
+                                  >
+                                    {t.name}
+                                  </button>
+                                  <TenantLifecycleBadge tenant={t} />
+                                </div>
+                                <p className="mt-1 text-xs tabular-nums text-mute">
+                                  Aktif s.d. {formatConsoleDate(t.valid_until)}
+                                </p>
+                              </div>
+                            </td>
+
+                            <td className="px-4 py-3.5">
+                              <TenantCodesSummary
+                                tenant={t}
+                                origin={origin}
+                                regenBusy={regenBusy}
+                                onRegenerate={() => void handleRegenerateCode(t)}
+                                onOpenDetail={() => setSelected(t)}
+                              />
+                            </td>
+
+                            <td className="px-4 py-3.5">
+                              <div className="whitespace-nowrap text-xs">
+                                <p className="font-semibold tabular-nums text-ink">
+                                  {t.used_events}/{t.max_events} acara · {t.total_staff} staf
+                                </p>
+                                <p className="mt-1 tabular-nums text-mute">
+                                  {formatConsoleDateTime(t.last_activity_at)}
+                                </p>
+                              </div>
+                            </td>
+
+                            <td className="px-5 py-3.5 text-right">
+                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  className="btn-soft !min-h-[34px] !px-2.5 text-xs"
+                                  onClick={() => setSelected(t)}
+                                >
+                                  Detail
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-soft !min-h-[34px] !px-2.5 text-xs"
+                                  onClick={() => setEditing(t)}
+                                >
+                                  <Pencil size={13} aria-hidden /> Ubah
+                                </button>
+                                {t.used_events === 0 ? (
+                                  <TwoTapConfirmButton
+                                    size="xs"
+                                    idleLabel="Hapus"
+                                    confirmLabel="Yakin Hapus?"
+                                    busyLabel="Menghapus…"
+                                    busy={deleteBusy}
+                                    disabled={rowBusyKey !== null}
+                                    icon={<Trash2 size={13} aria-hidden />}
+                                    onConfirm={() => handleQuickDeleteZeroEventTenant(t)}
+                                  />
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="btn-absent !min-h-[34px] !px-2.5 text-xs"
+                                    onClick={() => setDeleting(t)}
+                                  >
+                                    <Trash2 size={13} aria-hidden /> Hapus
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Kartu Mobile */}
+                <ul className="divide-y divide-line md:hidden">
+                  {filtered.map((t) => {
+                    const regenBusy = rowBusyKey === `regen:${t.id}`
+                    const deleteBusy = rowBusyKey === `delete:${t.id}`
+                    return (
+                      <li key={t.id} className="space-y-3 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setSelected(t)}
+                                className="truncate text-left text-base font-bold text-ink"
+                              >
+                                {t.name}
+                              </button>
+                              <TenantLifecycleBadge tenant={t} />
+                            </div>
+                            <p className="mt-0.5 text-xs tabular-nums text-mute">
+                              {t.used_events}/{t.max_events} acara · {t.total_staff} staf · s.d.{' '}
+                              {formatConsoleDate(t.valid_until)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <TenantCodesSummary
+                          tenant={t}
+                          origin={origin}
+                          regenBusy={regenBusy}
+                          onRegenerate={() => void handleRegenerateCode(t)}
+                          onOpenDetail={() => setSelected(t)}
+                        />
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/75 pt-2.5">
+                          <span className="text-[11px] tabular-nums text-mute">
+                            Aktivitas: {formatConsoleDateTime(t.last_activity_at)}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              className="btn-soft !min-h-[38px] !px-3 text-xs"
+                              onClick={() => setSelected(t)}
+                            >
+                              Detail
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-soft !min-h-[38px] !px-3 text-xs"
+                              onClick={() => setEditing(t)}
+                            >
+                              <Pencil size={13} aria-hidden /> Ubah
+                            </button>
+                            {t.used_events === 0 ? (
+                              <TwoTapConfirmButton
+                                size="sm"
+                                idleLabel="Hapus"
+                                confirmLabel="Yakin Hapus?"
+                                busyLabel="Menghapus…"
+                                busy={deleteBusy}
+                                disabled={rowBusyKey !== null}
+                                icon={<Trash2 size={13} aria-hidden />}
+                                onConfirm={() => handleQuickDeleteZeroEventTenant(t)}
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn-absent !min-h-[38px] !px-3 text-xs"
+                                onClick={() => setDeleting(t)}
+                              >
+                                <Trash2 size={13} aria-hidden /> Hapus
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </>
             )}
           </section>
         </div>
       ) : tab === 'akun' ? (
-        <EoAdminSection tenants={tenants} onChanged={loadTenants} />
+        <EoAdminSection tenants={tenants} onChanged={() => loadTenants()} />
       ) : (
         <SupportAndAudit tenants={tenants} />
       )}
 
       {creating && (
         <CreateTenantModal
+          origin={origin}
           onClose={() => setCreating(false)}
           onCreated={async () => {
-            setCreating(false)
             await loadTenants()
             toast('Instansi baru dibuat')
           }}
@@ -447,7 +917,12 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
       {selected && (
         <TenantDetailModal
           tenant={tenants.find((t) => t.id === selected.id) ?? selected}
+          origin={origin}
           onClose={() => setSelected(null)}
+          onEdit={() => {
+            const current = tenants.find((t) => t.id === selected.id) ?? selected
+            setEditing(current)
+          }}
           onChanged={async () => {
             await loadTenants()
           }}
@@ -458,51 +933,253 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
   )
 }
 
-/* ---------------------------------- Bagian ---------------------------------- */
+/* ----------------------------- KPI & Status ----------------------------- */
 
-function StatTile({
+function KpiCell({
   label,
   value,
-  Icon,
-  tone,
+  tone = 'default',
+  active = false,
+  onClick,
 }: {
   label: string
   value: number
-  Icon: React.ComponentType<{ size?: number }>
-  tone?: 'warn'
+  tone?: 'default' | 'primary' | 'warn'
+  active?: boolean
+  onClick: () => void
+}) {
+  const valueTone =
+    tone === 'primary'
+      ? 'text-primary-text'
+      : tone === 'warn'
+        ? 'text-warn-text'
+        : 'text-ink'
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`min-w-0 px-4 py-3 text-left transition-colors duration-150 ${
+        active ? 'bg-primary-bg/35' : 'bg-surface hover:bg-canvas/70'
+      }`}
+    >
+      <p className="truncate text-xs font-semibold text-mute">{label}</p>
+      <p className={`mt-0.5 font-display text-2xl font-semibold leading-tight tabular-nums ${valueTone}`}>
+        {value}
+      </p>
+    </button>
+  )
+}
+
+function TenantLifecycleBadge({ tenant }: { tenant: ConsoleTenant }) {
+  if (tenant.status === 'suspended') {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warn-bg px-2.5 py-0.5 text-[11px] font-bold text-warn-text">
+        <ShieldX size={12} aria-hidden /> Nonaktif
+      </span>
+    )
+  }
+  if (isTenantExpired(tenant.valid_until)) {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-subtle px-2.5 py-0.5 text-[11px] font-bold text-mute">
+        <Clock size={12} aria-hidden /> Selesai
+      </span>
+    )
+  }
+  const lifecycle = getTenantLifecycleStatus(tenant)
+  if (lifecycle === 'belum_dipakai') {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-subtle px-2.5 py-0.5 text-[11px] font-bold text-ink">
+        <KeyRound size={12} className="text-primary-text" aria-hidden /> Belum Dipakai
+      </span>
+    )
+  }
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary-bg px-2.5 py-0.5 text-[11px] font-bold text-primary-text">
+      <Check size={12} aria-hidden /> Aktif
+    </span>
+  )
+}
+
+/* --------------------- Ringkasan Kode Inline di Baris --------------------- */
+
+function TenantCodesSummary({
+  tenant,
+  origin,
+  regenBusy,
+  onRegenerate,
+  onOpenDetail,
+}: {
+  tenant: ConsoleTenant
+  origin: string
+  regenBusy: boolean
+  onRegenerate: () => void
+  onOpenDetail: () => void
+}) {
+  const pendingCodes = tenant.activation_codes ?? []
+  const primaryPending = pendingCodes[0] ?? null
+  const hasLegacyWithoutRows = tenant.pending_codes > 0 && pendingCodes.length === 0
+  const eventsWithCode = (tenant.event_codes ?? []).filter((e) => Boolean(e.event_code?.trim()))
+  const visibleEvents = eventsWithCode.slice(0, 2)
+  const extraEventCount = Math.max(0, eventsWithCode.length - visibleEvents.length)
+
+  return (
+    <div className="space-y-2">
+      {/* Kode Aktivasi yang masih aktif */}
+      {primaryPending ? (
+        primaryPending.code_display?.trim() ? (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line bg-canvas px-2.5 py-2">
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] font-medium text-mute">Kode aktivasi</p>
+              <code
+                className="block select-all break-all font-mono text-xs font-bold tracking-[0.08em] text-ink"
+                translate="no"
+              >
+                {formatActivationCode(primaryPending.code_display)}
+              </code>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <InlineCopyButton
+                value={formatActivationCode(primaryPending.code_display)}
+                label="Salin Kode"
+                toastMessage="Kode aktivasi disalin"
+              />
+              <InlineCopyButton
+                value={buildActivationLink(primaryPending.code_display, origin)}
+                label="Salin Link"
+                toastMessage="Link aktivasi disalin"
+                icon="link"
+                variant="tint"
+              />
+            </div>
+          </div>
+        ) : (
+          <LegacyCodeInlineRow busy={regenBusy} onRegenerate={onRegenerate} />
+        )
+      ) : hasLegacyWithoutRows ? (
+        <LegacyCodeInlineRow busy={regenBusy} onRegenerate={onRegenerate} />
+      ) : null}
+
+      {/* Kode Acara (Event Pass) */}
+      {visibleEvents.length > 0 && (
+        <div className="space-y-1.5">
+          {visibleEvents.map((ev) => (
+            <EventCodeInlineChip key={ev.id} event={ev} origin={origin} />
+          ))}
+          {extraEventCount > 0 && (
+            <button
+              type="button"
+              onClick={onOpenDetail}
+              className="text-xs font-semibold text-primary-text underline-offset-2 hover:underline"
+            >
+              +{extraEventCount} Kode Acara lainnya
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Jika sudah aktif tetapi belum ada kode pending maupun acara */}
+      {!primaryPending && !hasLegacyWithoutRows && visibleEvents.length === 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-mute">
+          <span>
+            {(tenant.redeemed_codes ?? 0) > 0
+              ? 'Kode aktivasi sudah dipakai · belum ada acara'
+              : 'Belum ada kode aktivasi aktif'}
+          </span>
+          <button
+            type="button"
+            disabled={regenBusy}
+            onClick={onRegenerate}
+            className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-[11px] font-semibold text-ink transition-colors hover:bg-subtle disabled:opacity-45"
+          >
+            {regenBusy ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <KeyRound size={12} aria-hidden />}
+            Buat Kode
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function LegacyCodeInlineRow({
+  busy,
+  onRegenerate,
+}: {
+  busy: boolean
+  onRegenerate: () => void
 }) {
   return (
-    <div className={`card flex items-center gap-3 p-4 ${tone === 'warn' ? 'border-warn-text/30' : ''}`}>
-      <span
-        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-          tone === 'warn' ? 'bg-warn-bg text-warn-text' : 'bg-primary-bg text-primary-text'
-        }`}
-      >
-        <Icon size={20} />
-      </span>
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2.5 py-2">
       <div className="min-w-0">
-        <p className="text-xs font-semibold text-mute">{label}</p>
-        <p className="font-display text-2xl font-semibold tabular-nums text-ink">{value}</p>
+        <p className="text-xs font-semibold text-ink">Kode lama (tidak tersimpan)</p>
+        <p className="text-[11px] text-mute">Buat ulang bila perlu melihat atau menyalin kode.</p>
+      </div>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={onRegenerate}
+        className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border border-primary-solid/30 bg-primary-bg/75 px-2.5 text-[11px] font-semibold text-primary-text transition-[transform,background-color] duration-150 hover:bg-primary-bg active:scale-[0.97] disabled:opacity-45"
+      >
+        {busy ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <RefreshCw size={12} aria-hidden />}
+        <span>Buat Ulang Kode</span>
+      </button>
+    </div>
+  )
+}
+
+function EventCodeInlineChip({
+  event,
+  origin,
+}: {
+  event: ConsoleTenantEventCode
+  origin: string
+}) {
+  const code = normalizeEventCode(event.event_code ?? '')
+  if (!code) return null
+  const crewLink = buildCrewAccessUrl(code, origin)
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line/85 bg-surface px-2.5 py-1.5">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5">
+          <code
+            className="select-all font-mono text-xs font-bold tracking-[0.12em] text-ink"
+            translate="no"
+          >
+            {code}
+          </code>
+          <span className="truncate text-[11px] text-mute" title={event.name}>
+            · {event.name}
+          </span>
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        <InlineCopyButton value={code} label="Salin Kode" toastMessage={`Kode Acara ${code} disalin`} />
+        {crewLink && (
+          <InlineCopyButton
+            value={crewLink}
+            label="Salin Link"
+            toastMessage={`Link kru ${code} disalin`}
+            icon="link"
+            variant="tint"
+          />
+        )}
       </div>
     </div>
   )
 }
 
-function StatusPill({ status }: { status: 'active' | 'suspended' }) {
-  return status === 'active' ? (
-    <span className="inline-flex items-center gap-1 rounded-full bg-primary-bg px-2.5 py-0.5 text-xs font-bold text-primary-text">
-      <Check size={13} aria-hidden /> Aktif
-    </span>
-  ) : (
-    <span className="inline-flex items-center gap-1 rounded-full bg-warn-bg px-2.5 py-0.5 text-xs font-bold text-warn-text">
-      <ShieldX size={13} aria-hidden /> Ditangguhkan
-    </span>
-  )
-}
-
 /* ---------------------------- Buat instansi baru ---------------------------- */
 
-function CreateTenantModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => Promise<void> }) {
+function CreateTenantModal({
+  origin,
+  onClose,
+  onCreated,
+}: {
+  origin: string
+  onClose: () => void
+  onCreated: () => Promise<void>
+}) {
   const [name, setName] = useState('')
   const [maxEvents, setMaxEvents] = useState(1)
   const [validDays, setValidDays] = useState(365)
@@ -519,13 +1196,14 @@ function CreateTenantModal({ onClose, onCreated }: { onClose: () => void; onCrea
       <ConsoleModal title="Instansi berhasil dibuat" onClose={onClose}>
         <div className="space-y-4">
           <div className="rounded-xl bg-primary-bg px-4 py-3 text-sm text-primary-text">
-            Instansi <strong>{created.tenantName}</strong> sudah aktif. Serahkan kode berikut kepada pelanggan —
-            <strong> kode hanya ditampilkan sekali</strong> dan tidak dapat dilihat lagi setelah jendela ini ditutup.
+            Instansi <strong>{created.tenantName}</strong> siap digunakan. Kode aktivasi berikut tersimpan dan tetap
+            dapat dilihat serta disalin ulang kapan saja dari daftar instansi.
           </div>
           <ActivationCodeCard
             code={created.activationCode}
             expiresAt={created.codeExpiresAt}
             label="Kode Aktivasi"
+            origin={origin}
           />
           <div className="flex justify-end">
             <button type="button" className="btn-primary" onClick={onClose}>
@@ -629,33 +1307,118 @@ function CreateTenantModal({ onClose, onCreated }: { onClose: () => void; onCrea
 
 /* ------------------------------ Kartu kode ------------------------------ */
 
-function ActivationCodeCard({ code, expiresAt, label }: { code: string; expiresAt: string; label: string }) {
-  const toast = useToast()
-  const [copied, setCopied] = useState(false)
-  const grouped = code.match(/.{1,4}/g)?.join('-') ?? code
+function PendingActivationCodeRow({
+  entry,
+  origin,
+  onRegenerate,
+  issueBusy,
+}: {
+  entry: ConsolePendingActivationCode
+  origin: string
+  onRegenerate: () => void
+  issueBusy: boolean
+}) {
+  const hasDisplay = Boolean(entry.code_display?.trim())
+  const grouped = hasDisplay ? formatActivationCode(entry.code_display!) : ''
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(grouped)
-      setCopied(true)
-      toast('Kode aktivasi disalin')
-      window.setTimeout(() => setCopied(false), 2000)
-    } catch {
-      toast('Peramban menolak akses papan klip. Salin kode secara manual.')
-    }
-  }
+  return (
+    <div className="rounded-xl border border-line bg-canvas px-3.5 py-3">
+      {hasDisplay ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <code
+              className="select-all break-all font-mono text-sm font-bold tracking-[0.1em] text-ink"
+              translate="no"
+            >
+              {grouped}
+            </code>
+            <p className="mt-1 text-xs text-mute">
+              {entry.label?.trim() ? `${entry.label.trim()} · ` : ''}
+              Berlaku sampai {formatConsoleDateTime(entry.expires_at)} · sekali pakai
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <InlineCopyButton
+              size="sm"
+              value={grouped}
+              label="Salin Kode"
+              toastMessage="Kode aktivasi disalin"
+            />
+            <InlineCopyButton
+              size="sm"
+              value={buildActivationLink(grouped, origin)}
+              label="Salin Link"
+              toastMessage="Link aktivasi disalin"
+              icon="link"
+              variant="tint"
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-ink">Kode lama (tidak tersimpan)</p>
+            <p className="mt-0.5 text-xs text-mute">
+              Hash di server tetap valid — buat ulang kode bila pelanggan membutuhkan kode yang dapat disalin.
+              {entry.expires_at ? ` Berlaku sampai ${formatConsoleDateTime(entry.expires_at)}.` : ''}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn-tint !min-h-[38px] shrink-0 !px-3 text-xs"
+            disabled={issueBusy}
+            onClick={onRegenerate}
+          >
+            {issueBusy ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <RefreshCw size={14} aria-hidden />}
+            Buat Ulang Kode
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ActivationCodeCard({
+  code,
+  expiresAt,
+  label,
+  origin,
+}: {
+  code: string
+  expiresAt: string
+  label: string
+  origin: string
+}) {
+  const grouped = formatActivationCode(code)
 
   return (
     <div className="rounded-2xl border border-line bg-canvas p-4">
-      <p className="text-xs font-semibold uppercase tracking-wide text-mute">{label}</p>
-      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-3">
-        <code className="select-all break-all font-mono text-lg font-bold tracking-[0.12em] text-ink">{grouped}</code>
-        <button type="button" className="btn-soft !min-h-[40px] !px-3.5 text-sm" onClick={() => void copy()}>
-          {copied ? <Check size={16} aria-hidden /> : <ClipboardCopy size={16} aria-hidden />}
-          {copied ? 'Tersalin' : 'Salin'}
-        </button>
+      <p className="text-xs font-semibold text-mute">{label}</p>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+        <code
+          className="select-all break-all font-mono text-base font-bold tracking-[0.12em] text-ink sm:text-lg"
+          translate="no"
+        >
+          {grouped}
+        </code>
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <InlineCopyButton
+            size="sm"
+            value={grouped}
+            label="Salin Kode"
+            toastMessage="Kode aktivasi disalin"
+          />
+          <InlineCopyButton
+            size="sm"
+            value={buildActivationLink(grouped, origin)}
+            label="Salin Link"
+            toastMessage="Link aktivasi disalin"
+            icon="link"
+            variant="tint"
+          />
+        </div>
       </div>
-      <p className="mt-1.5 text-xs text-mute">Berlaku sampai {formatConsoleDateTime(expiresAt)} · sekali pakai.</p>
+      <p className="mt-2 text-xs text-mute">Berlaku sampai {formatConsoleDateTime(expiresAt)} · sekali pakai.</p>
     </div>
   )
 }
@@ -664,12 +1427,16 @@ function ActivationCodeCard({ code, expiresAt, label }: { code: string; expiresA
 
 function TenantDetailModal({
   tenant,
+  origin,
   onClose,
+  onEdit,
   onChanged,
   onToast,
 }: {
   tenant: ConsoleTenant
+  origin: string
   onClose: () => void
+  onEdit: () => void
   onChanged: () => Promise<void>
   onToast: (message: string) => void
 }) {
@@ -693,144 +1460,278 @@ function TenantDetailModal({
     void loadEvents()
   }, [loadEvents])
 
+  const handleIssueCode = async () => {
+    setBusy('issue')
+    setError(null)
+    const res = await consoleApi.issueActivationCode(tenant.id, 30)
+    setBusy(null)
+    if (!res.ok) {
+      setError(res.message)
+      return
+    }
+    setIssued({ code: res.data.activation_code, expiresAt: res.data.code_expires_at })
+    onToast(
+      res.data.revoked_count > 0
+        ? `Kode baru dibuat; ${res.data.revoked_count} kode lama dicabut`
+        : 'Kode aktivasi baru dibuat',
+    )
+    await onChanged()
+  }
+
+  const handleRevokeCodes = async () => {
+    setBusy('revoke')
+    setError(null)
+    const res = await consoleApi.revokeActivationCodes(tenant.id)
+    setBusy(null)
+    if (!res.ok) {
+      setError(res.message)
+      return
+    }
+    setIssued(null)
+    onToast(`${res.data} kode aktivasi dicabut`)
+    await onChanged()
+  }
+
+  const handleToggleStatus = async (nextStatus: 'active' | 'suspended') => {
+    setBusy('status')
+    setError(null)
+    const res = await consoleApi.setTenantStatus(tenant.id, nextStatus)
+    setBusy(null)
+    if (!res.ok) {
+      setError(res.message)
+      return
+    }
+    onToast(nextStatus === 'suspended' ? `${tenant.name} dinonaktifkan` : `${tenant.name} diaktifkan kembali`)
+    await onChanged()
+  }
+
+  const pendingCodes = tenant.activation_codes ?? []
+
   return (
-    <>
-      <ConsoleModal title={`Instansi — ${tenant.name}`} onClose={onClose} wide>
-        <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <StatusPill status={tenant.status} />
-              <span className="text-xs text-mute">
-                {tenant.used_events}/{tenant.max_events} acara · {tenant.total_staff} pengguna/admin · aktif s.d.{' '}
-                {formatConsoleDate(tenant.valid_until)}
-              </span>
-            </div>
+    <ConsoleModal title={tenant.name} onClose={onClose} wide>
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <TenantLifecycleBadge tenant={tenant} />
+            <span className="text-xs tabular-nums text-mute">
+              {tenant.used_events}/{tenant.max_events} acara · {tenant.total_staff} staf/admin · aktif s.d.{' '}
+              {formatConsoleDate(tenant.valid_until)}
+            </span>
           </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              className="btn-soft !min-h-[38px] !px-3 text-xs"
+              disabled={busy !== null}
+              onClick={onEdit}
+            >
+              <Pencil size={13} aria-hidden /> Ubah Detail
+            </button>
+            {tenant.status === 'active' ? (
+              <TwoTapConfirmButton
+                tone="warn"
+                idleLabel="Nonaktifkan"
+                confirmLabel="Yakin Nonaktifkan?"
+                busyLabel="Memproses…"
+                busy={busy === 'status'}
+                disabled={busy !== null}
+                icon={<ShieldX size={13} aria-hidden />}
+                onConfirm={() => handleToggleStatus('suspended')}
+              />
+            ) : (
+              <button
+                type="button"
+                className="btn-tint !min-h-[38px] !px-3 text-xs"
+                disabled={busy !== null}
+                onClick={() => void handleToggleStatus('active')}
+              >
+                {busy === 'status' ? (
+                  <Loader2 size={13} className="animate-spin" aria-hidden />
+                ) : (
+                  <ShieldCheck size={13} aria-hidden />
+                )}
+                Aktifkan Kembali
+              </button>
+            )}
+          </div>
+        </div>
 
-          {tenant.status === 'suspended' && (
-            <p className="flex items-start gap-2 rounded-xl bg-warn-bg px-4 py-3 text-sm text-warn-text">
-              <AlertTriangle size={18} className="mt-0.5 shrink-0" aria-hidden />
-              Instansi ditangguhkan: admin & staf tidak dapat masuk atau membuat acara. Seluruh data tetap tersimpan dan
-              dapat diperbaiki lewat Mode Dukungan.
-            </p>
-          )}
+        {tenant.status === 'suspended' && (
+          <p className="flex items-start gap-2 rounded-xl bg-warn-bg px-4 py-3 text-sm text-warn-text">
+            <AlertTriangle size={18} className="mt-0.5 shrink-0" aria-hidden />
+            Instansi nonaktif: admin &amp; staf tidak dapat masuk atau membuat acara. Seluruh data tetap tersimpan dan
+            dapat dibuka lewat Mode Dukungan.
+          </p>
+        )}
 
-          <section className="rounded-2xl border border-line p-4">
-            <h3 className="flex items-center gap-2 font-display text-lg font-semibold text-ink">
-              <KeyRound size={18} className="text-primary-text" aria-hidden /> Kode Aktivasi
-            </h3>
-            <p className="mt-0.5 text-xs text-mute">
-              {tenant.pending_codes > 0
-                ? `${tenant.pending_codes} kode belum terpakai. Menerbitkan kode baru akan mencabut kode lama.`
-                : 'Tidak ada kode aktif. Terbitkan kode baru bila pelanggan perlu mengaktifkan akun admin.'}
-            </p>
+        <section className="rounded-2xl border border-line p-4">
+          <h3 className="flex items-center gap-2 font-display text-lg font-semibold text-ink">
+            <KeyRound size={18} className="text-primary-text" aria-hidden /> Kode Aktivasi
+          </h3>
+          <p className="mt-0.5 text-xs text-mute">
+            {tenant.pending_codes > 0
+              ? `${tenant.pending_codes} kode belum dipakai. Membuat ulang kode akan mencabut kode lama.`
+              : 'Tidak ada kode aktif. Buat kode baru bila pelanggan perlu mengaktifkan akun admin.'}
+          </p>
 
-            {issued && (
+          {pendingCodes.length > 0 ? (
+            <ul className="mt-3 space-y-2">
+              {pendingCodes.map((c) => (
+                <li key={c.id}>
+                  <PendingActivationCodeRow
+                    entry={c}
+                    origin={origin}
+                    issueBusy={busy === 'issue'}
+                    onRegenerate={() => void handleIssueCode()}
+                  />
+                </li>
+              ))}
+            </ul>
+          ) : tenant.pending_codes > 0 ? (
+            <div className="mt-3">
+              <LegacyCodeInlineRow busy={busy === 'issue'} onRegenerate={() => void handleIssueCode()} />
+            </div>
+          ) : null}
+
+          {issued &&
+            !pendingCodes.some(
+              (c) =>
+                formatActivationCode(c.code_display ?? '') === formatActivationCode(issued.code),
+            ) && (
               <div className="mt-3">
-                <ActivationCodeCard code={issued.code} expiresAt={issued.expiresAt} label="Kode Aktivasi Baru" />
+                <ActivationCodeCard
+                  code={issued.code}
+                  expiresAt={issued.expiresAt}
+                  label="Kode Aktivasi Baru"
+                  origin={origin}
+                />
               </div>
             )}
 
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="btn-soft !min-h-[42px] !px-3.5 text-sm"
-                disabled={busy !== null}
-                onClick={async () => {
-                  setBusy('issue')
-                  setError(null)
-                  const res = await consoleApi.issueActivationCode(tenant.id, 30)
-                  setBusy(null)
-                  if (!res.ok) {
-                    setError(res.message)
-                    return
-                  }
-                  setIssued({ code: res.data.activation_code, expiresAt: res.data.code_expires_at })
-                  onToast(
-                    res.data.revoked_count > 0
-                      ? `Kode baru diterbitkan; ${res.data.revoked_count} kode lama dicabut`
-                      : 'Kode aktivasi baru diterbitkan',
-                  )
-                  await onChanged()
-                }}
-              >
-                {busy === 'issue' ? <Loader2 size={16} className="animate-spin" aria-hidden /> : <KeyRound size={16} aria-hidden />}
-                Terbitkan Kode Baru
-              </button>
-              <button
-                type="button"
-                className="btn-danger !min-h-[42px] !px-3.5 text-sm"
-                disabled={busy !== null || tenant.pending_codes === 0}
-                onClick={async () => {
-                  setBusy('revoke')
-                  setError(null)
-                  const res = await consoleApi.revokeActivationCodes(tenant.id)
-                  setBusy(null)
-                  if (!res.ok) {
-                    setError(res.message)
-                    return
-                  }
-                  setIssued(null)
-                  onToast(`${res.data} kode aktivasi dicabut`)
-                  await onChanged()
-                }}
-              >
-                <X size={16} aria-hidden /> Cabut Kode Belum Terpakai
-              </button>
-            </div>
-          </section>
-
-          <section className="rounded-2xl border border-line p-4">
-            <h3 className="flex items-center gap-2 font-display text-lg font-semibold text-ink">
-              <ClipboardList size={18} className="text-primary-text" aria-hidden /> Acara & Modul
-            </h3>
-            {loadingEvents ? (
-              <p className="mt-3 flex items-center gap-2 text-sm text-mute">
-                <Loader2 size={15} className="animate-spin" aria-hidden /> Memuat acara…
-              </p>
-            ) : events.length === 0 ? (
-              <p className="mt-3 text-sm text-mute">Instansi ini belum memiliki acara.</p>
-            ) : (
-              <ul className="mt-3 space-y-2.5">
-                {events.map((ev) => (
-                  <li key={ev.id} className="rounded-xl border border-line bg-canvas px-3.5 py-3">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-ink">{ev.name}</p>
-                      <p className="text-xs text-mute">
-                        {ev.date ? formatConsoleDate(ev.date) : 'Tanggal belum diisi'} · {ev.guest_count} tamu ·{' '}
-                        {ev.arrived_count} hadir · {ev.status === 'aktif' ? 'Aktif' : 'Diarsipkan'}
-                      </p>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          {error && (
-            <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text">
-              {error}
-            </p>
-          )}
-
-          <div className="flex justify-end border-t border-line pt-3.5">
-            <button type="button" className="btn-soft" onClick={onClose}>
-              Tutup
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn-soft !min-h-[38px] !px-3.5 text-xs"
+              disabled={busy !== null}
+              onClick={() => void handleIssueCode()}
+            >
+              {busy === 'issue' ? (
+                <Loader2 size={14} className="animate-spin" aria-hidden />
+              ) : (
+                <RefreshCw size={14} aria-hidden />
+              )}
+              {tenant.pending_codes > 0 ? 'Buat Ulang Kode' : 'Buat Kode Aktivasi'}
             </button>
+            {tenant.pending_codes > 0 && (
+              <TwoTapConfirmButton
+                tone="warn"
+                idleLabel="Cabut Kode"
+                confirmLabel="Yakin Cabut?"
+                busyLabel="Mencabut…"
+                busy={busy === 'revoke'}
+                disabled={busy !== null}
+                icon={<X size={14} aria-hidden />}
+                onConfirm={handleRevokeCodes}
+              />
+            )}
           </div>
+        </section>
+
+        <section className="rounded-2xl border border-line p-4">
+          <h3 className="flex items-center gap-2 font-display text-lg font-semibold text-ink">
+            <ClipboardList size={18} className="text-primary-text" aria-hidden /> Daftar Acara &amp; Kode Acara
+          </h3>
+          {loadingEvents ? (
+            <p className="mt-3 flex items-center gap-2 text-sm text-mute">
+              <Loader2 size={15} className="animate-spin" aria-hidden /> Memuat acara…
+            </p>
+          ) : events.length === 0 ? (
+            <p className="mt-3 text-sm text-mute">Instansi ini belum memiliki acara.</p>
+          ) : (
+            <ul className="mt-3 space-y-2.5">
+              {events.map((ev) => {
+                const eventCode = normalizeEventCode(ev.event_code ?? '')
+                const crewUrl = eventCode ? buildCrewAccessUrl(eventCode, origin) : ''
+                return (
+                  <li key={ev.id} className="rounded-xl border border-line bg-canvas px-3.5 py-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="truncate text-sm font-bold text-ink">{ev.name}</p>
+                          <span
+                            className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                              ev.status === 'aktif'
+                                ? 'bg-primary-bg text-primary-text'
+                                : 'bg-subtle text-mute'
+                            }`}
+                          >
+                            {ev.status === 'aktif' ? 'Aktif' : 'Selesai'}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs tabular-nums text-mute">
+                          {ev.date ? formatConsoleDate(ev.date) : 'Tanggal belum diisi'} · {ev.guest_count} tamu ·{' '}
+                          {ev.arrived_count} hadir
+                        </p>
+                      </div>
+                    </div>
+                    {eventCode ? (
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2">
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-medium text-mute">Kode Acara </span>
+                          <code
+                            className="ml-1 select-all font-mono text-sm font-bold tracking-[0.14em] text-ink"
+                            translate="no"
+                          >
+                            {eventCode}
+                          </code>
+                        </div>
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          <InlineCopyButton
+                            size="sm"
+                            value={eventCode}
+                            label="Salin Kode"
+                            toastMessage={`Kode Acara ${eventCode} disalin`}
+                          />
+                          {crewUrl && (
+                            <InlineCopyButton
+                              size="sm"
+                              value={crewUrl}
+                              label="Salin Link"
+                              toastMessage={`Link kru ${eventCode} disalin`}
+                              icon="link"
+                              variant="tint"
+                            />
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-xs text-mute">Kode Acara belum tersedia.</p>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </section>
+
+        {error && (
+          <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text">
+            {error}
+          </p>
+        )}
+
+        <div className="flex justify-end border-t border-line pt-3.5">
+          <button type="button" className="btn-soft" onClick={onClose}>
+            Tutup
+          </button>
         </div>
-      </ConsoleModal>
-    </>
+      </div>
+    </ConsoleModal>
   )
 }
 
 /* ------------------------------- Ubah instansi ------------------------------- */
 
-/**
- * Jendela ringkas "Ubah": nama, kuota acara, dan masa aktif. Status instansi
- * (aktif/ditangguhkan) sengaja tidak ada di sini — permintaan produk hanya
- * meminta Tambah, Ubah, dan Hapus.
- */
 function EditTenantModal({
   tenant,
   onClose,
@@ -843,11 +1744,16 @@ function EditTenantModal({
   const [name, setName] = useState(tenant.name)
   const [maxEvents, setMaxEvents] = useState(tenant.max_events)
   const [validUntil, setValidUntil] = useState(toDateInput(tenant.valid_until))
+  const [status, setStatus] = useState<'active' | 'suspended'>(tenant.status)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const dirty =
-    name.trim() !== tenant.name || maxEvents !== tenant.max_events || validUntil !== toDateInput(tenant.valid_until)
+  const detailsChanged =
+    name.trim() !== tenant.name ||
+    maxEvents !== tenant.max_events ||
+    validUntil !== toDateInput(tenant.valid_until)
+  const statusChanged = status !== tenant.status
+  const dirty = detailsChanged || statusChanged
 
   return (
     <ConsoleModal title="Ubah instansi" onClose={onClose} dismissOnBackdrop={false}>
@@ -858,17 +1764,28 @@ function EditTenantModal({
           if (busy || !dirty) return
           setBusy(true)
           setError(null)
-          const res = await updateTenantDetails({
-            tenantId: tenant.id,
-            name,
-            maxEvents,
-            validUntil: validUntil ? new Date(`${validUntil}T23:59:59`).toISOString() : null,
-          })
-          setBusy(false)
-          if (!res.ok) {
-            setError(res.message)
-            return
+          if (detailsChanged) {
+            const res = await updateTenantDetails({
+              tenantId: tenant.id,
+              name,
+              maxEvents,
+              validUntil: validUntil ? new Date(`${validUntil}T23:59:59`).toISOString() : null,
+            })
+            if (!res.ok) {
+              setBusy(false)
+              setError(res.message)
+              return
+            }
           }
+          if (statusChanged) {
+            const statusRes = await consoleApi.setTenantStatus(tenant.id, status)
+            if (!statusRes.ok) {
+              setBusy(false)
+              setError(statusRes.message)
+              return
+            }
+          }
+          setBusy(false)
           await onSaved()
         }}
       >
@@ -915,6 +1832,38 @@ function EditTenantModal({
             />
           </div>
         </div>
+
+        <div>
+          <span className="label">Status Akses Instansi</span>
+          <div className="grid grid-cols-2 gap-2" role="group" aria-label="Status akses instansi">
+            {(
+              [
+                { id: 'active' as const, label: 'Aktif' },
+                { id: 'suspended' as const, label: 'Nonaktif (Ditangguhkan)' },
+              ] as const
+            ).map((opt) => {
+              const active = status === opt.id
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setStatus(opt.id)}
+                  className={`min-h-[42px] rounded-xl border px-3 text-xs font-bold transition-[background-color,border-color,color] duration-150 ${
+                    active
+                      ? opt.id === 'active'
+                        ? 'border-primary-solid bg-primary-bg text-primary-text'
+                        : 'border-warn-text/40 bg-warn-bg text-warn-text'
+                      : 'border-line bg-surface text-ink hover:bg-subtle'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
         <p className="text-xs text-mute">
           Kosongkan tanggal untuk instansi tanpa batas masa aktif. Mengubah kuota tidak menghapus acara yang sudah ada.
         </p>
@@ -939,13 +1888,6 @@ function EditTenantModal({
 
 /* ------------------------------ Hapus instansi ------------------------------ */
 
-/**
- * Hapus permanen instansi.
- * - 0 acara: cukup satu konfirmasi.
- * - 1+ acara: pengguna harus mengetik nama instansi persis, karena tombol
- *   merah akan ikut menghapus acara, tamu, denah, staf, dan akun admin EO.
- * Jumlah akun EO dihitung dari daftar Admin EO agar angkanya jujur.
- */
 function DeleteTenantDialog({
   tenant,
   onClose,
@@ -990,13 +1932,13 @@ function DeleteTenantDialog({
   return (
     <ConsoleModal title={`Hapus instansi — ${tenant.name}`} onClose={onClose} dismissOnBackdrop={false}>
       <div className="space-y-4">
-        <div className="flex gap-3 rounded-xl bg-warn-bg px-4 py-3 text-sm text-warn-text">
+        <div className="flex gap-3 rounded-xl bg-absent-bg px-4 py-3 text-sm text-absent-text">
           <AlertTriangle size={20} className="mt-0.5 shrink-0" aria-hidden />
           <div className="space-y-1.5">
             <p className="font-semibold">Tindakan ini permanen dan tidak dapat dibatalkan.</p>
             <p>
               {tenant.used_events} acara, {tenant.total_guests} tamu, {tenant.total_staff} staf, seluruh denah, kode
-              aktivasi, dan {adminText} milik instansi ini akan dihapus sehingga emailnya tidak tersisa menganggur.
+              aktivasi, dan {adminText} milik instansi ini akan dihapus permanen.
             </p>
           </div>
         </div>
@@ -1016,14 +1958,10 @@ function DeleteTenantDialog({
               aria-describedby="dt-hint"
             />
             <p id="dt-hint" className="mt-1 text-xs text-mute">
-              Instansi ini punya {tenant.used_events} acara sehingga konfirmasi nama diperlukan.
+              Instansi ini memiliki {tenant.used_events} acara sehingga konfirmasi nama diperlukan.
             </p>
           </div>
-        ) : (
-          <p className="text-sm text-mute">
-            Instansi ini belum punya acara. Menghapusnya hanya membuang data instansi dan akun adminnya.
-          </p>
-        )}
+        ) : null}
 
         {error && (
           <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text">
@@ -1035,7 +1973,7 @@ function DeleteTenantDialog({
           <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
             Batal
           </button>
-          <button type="button" className="btn-danger" disabled={busy || !confirmed} onClick={() => void submit()}>
+          <button type="button" className="btn-absent" disabled={busy || !confirmed} onClick={() => void submit()}>
             {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Trash2 size={18} aria-hidden />}
             {busy ? 'Menghapus…' : 'Hapus Permanen'}
           </button>
@@ -1101,7 +2039,7 @@ function SupportReasonModal({
             placeholder="Contoh: Bantu perbaiki denah meja"
             required
           />
-          <p className="mt-1 text-xs text-mute">{reason.trim().length}/200 karakter.</p>
+          <p className="mt-1 text-xs tabular-nums text-mute">{reason.trim().length}/200 karakter.</p>
         </div>
         {error && (
           <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text">
@@ -1124,12 +2062,6 @@ function SupportReasonModal({
 
 /* ---------------------------- Akun Admin EO ---------------------------- */
 
-/**
- * Manajemen akun Admin EO. Akun Auth tidak punya tabel keanggotaan; instansi
- * dan peran melekat pada klaim `app_metadata` (`tenant_id`, `role`), sesuai
- * `redeem-activation`. Semua aksi akun berjalan lewat Edge Function
- * `console-admin` karena hanya `service_role` yang menyentuh `auth.users`.
- */
 function EoAdminSection({
   tenants,
   onChanged,
@@ -1147,7 +2079,7 @@ function EoAdminSection({
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<ConsoleEoAdmin | null>(null)
   const [resetting, setResetting] = useState<ConsoleEoAdmin | null>(null)
-  const [deleting, setDeleting] = useState<ConsoleEoAdmin | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     const res = await listEoAdmins()
@@ -1178,18 +2110,36 @@ function EoAdminSection({
     return admins.filter((a) => {
       if (tenantFilter && a.tenant_id !== tenantFilter) return false
       if (!q) return true
-      return a.name.toLowerCase().includes(q) || a.email.toLowerCase().includes(q)
+      return (
+        a.name.toLowerCase().includes(q) ||
+        a.email.toLowerCase().includes(q) ||
+        a.tenant_name.toLowerCase().includes(q)
+      )
     })
   }, [admins, query, tenantFilter])
 
+  const handleDeleteAdmin = async (admin: ConsoleEoAdmin) => {
+    setDeletingId(admin.user_id)
+    setError(null)
+    const res = await deleteEoAdmin(admin.user_id)
+    setDeletingId(null)
+    if (!res.ok) {
+      setError(res.message)
+      return
+    }
+    toast(`Akun ${admin.name || admin.email} dihapus`)
+    await load()
+    await onChanged()
+  }
+
   return (
-    <div className="mx-auto max-w-5xl space-y-4">
-      <section className="card p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="mx-auto max-w-6xl space-y-4">
+      <section className="card overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4 sm:p-5">
           <div>
             <h2 className="font-display text-xl font-semibold text-ink">Akun Admin EO</h2>
-            <p className="text-sm text-mute">
-              Akun masuk untuk pengelola instansi. Perubahan di sini langsung berlaku pada akun Auth.
+            <p className="text-xs text-mute">
+              Akun masuk pengelola instansi. Perubahan langsung berlaku pada akun Auth.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1201,14 +2151,14 @@ function EoAdminSection({
               />
               <input
                 type="search"
-                className="field !min-h-[42px] !w-52 !pl-9 text-sm"
+                className="field !min-h-[40px] !w-52 !pl-9 text-sm"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Cari nama atau email"
-                aria-label="Cari nama atau email Admin EO"
+                placeholder="Cari nama, email, instansi…"
+                aria-label="Cari nama, email, atau instansi Admin EO"
               />
             </div>
-            <div className="w-52">
+            <div className="w-48">
               <SelectDropdown
                 compact
                 ariaLabel="Saring Admin EO berdasarkan instansi"
@@ -1217,86 +2167,148 @@ function EoAdminSection({
                 options={tenantOptions}
               />
             </div>
-            <button type="button" className="btn-soft !min-h-[42px] !px-3.5 text-sm" onClick={() => void load()}>
-              <RefreshCw size={16} aria-hidden /> Muat Ulang
+            <button type="button" className="btn-soft !min-h-[40px] !px-3 text-sm" onClick={() => void load()}>
+              <RefreshCw size={15} aria-hidden />
             </button>
             <button
               type="button"
-              className="btn-primary !min-h-[42px] !px-4 text-sm"
+              className="btn-primary !min-h-[40px] !px-4 text-sm"
               disabled={tenants.length === 0}
               onClick={() => setCreating(true)}
             >
-              <UserPlus size={16} aria-hidden /> Tambah Admin EO
+              <UserPlus size={16} aria-hidden /> Buat Baru
             </button>
           </div>
         </div>
 
         {error && (
-          <p role="alert" className="mt-4 rounded-xl bg-warn-bg px-4 py-3 text-sm font-semibold text-warn-text">
+          <p role="alert" className="mx-5 mt-4 rounded-xl bg-warn-bg px-4 py-3 text-sm font-semibold text-warn-text">
             {error}
           </p>
         )}
         {truncated && (
-          <p className="mt-4 rounded-xl bg-warn-bg px-4 py-3 text-sm text-warn-text">
+          <p className="mx-5 mt-4 rounded-xl bg-warn-bg px-4 py-3 text-sm text-warn-text">
             Daftar pengguna terlalu besar untuk dibaca seluruhnya. Sebagian akun mungkin tidak tampil.
           </p>
         )}
 
         {loading ? (
-          <p className="mt-6 flex items-center gap-2 text-sm text-mute">
+          <p className="flex items-center gap-2 p-6 text-sm text-mute">
             <Loader2 size={16} className="animate-spin" aria-hidden /> Memuat akun Admin EO…
           </p>
         ) : filtered.length === 0 ? (
-          <p className="mt-6 rounded-xl border border-dashed border-line px-4 py-8 text-center text-sm text-mute">
+          <p className="px-6 py-10 text-center text-sm text-mute">
             {admins.length === 0
               ? 'Belum ada akun Admin EO. Tambahkan akun pertama.'
               : 'Tidak ada akun yang cocok dengan pencarian.'}
           </p>
         ) : (
-          <ul className="mt-4 space-y-2.5">
-            {filtered.map((a) => (
-              <li
-                key={a.user_id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="truncate text-sm font-bold text-ink">{a.name || 'Tanpa nama'}</p>
-                    {a.is_self && <span className="pill bg-subtle text-xs text-mute">Akun Anda</span>}
+          <>
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full border-collapse text-left">
+                <thead>
+                  <tr className="border-b border-line bg-canvas/75 text-xs font-semibold text-mute">
+                    <th className="px-5 py-3">Nama &amp; Email</th>
+                    <th className="px-4 py-3">Instansi</th>
+                    <th className="px-4 py-3">Terakhir Masuk</th>
+                    <th className="px-5 py-3 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {filtered.map((a) => (
+                    <tr key={a.user_id} className="transition-colors hover:bg-canvas/55">
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold text-ink">{a.name || 'Tanpa nama'}</span>
+                          {a.is_self && <span className="pill bg-subtle !py-0.5 text-[11px] text-mute">Akun Anda</span>}
+                        </div>
+                        <p className="text-xs text-mute">{a.email}</p>
+                      </td>
+                      <td className="px-4 py-3.5 text-sm text-ink">
+                        {a.tenant_name || 'Instansi tidak dikenal'}
+                      </td>
+                      <td className="px-4 py-3.5 text-xs tabular-nums text-mute">
+                        {formatConsoleDateTime(a.last_sign_in_at)}
+                      </td>
+                      <td className="px-5 py-3.5 text-right">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            className="btn-soft !min-h-[34px] !px-2.5 text-xs"
+                            onClick={() => setEditing(a)}
+                          >
+                            <Pencil size={13} aria-hidden /> Ubah
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-soft !min-h-[34px] !px-2.5 text-xs"
+                            onClick={() => setResetting(a)}
+                          >
+                            <KeyRound size={13} aria-hidden /> Reset Sandi
+                          </button>
+                          <TwoTapConfirmButton
+                            size="xs"
+                            idleLabel="Hapus"
+                            confirmLabel="Yakin Hapus?"
+                            busyLabel="Menghapus…"
+                            busy={deletingId === a.user_id}
+                            disabled={a.is_self || deletingId !== null}
+                            title={a.is_self ? 'Akun sendiri tidak dapat dihapus' : undefined}
+                            icon={<Trash2 size={13} aria-hidden />}
+                            onConfirm={() => handleDeleteAdmin(a)}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <ul className="divide-y divide-line md:hidden">
+              {filtered.map((a) => (
+                <li key={a.user_id} className="space-y-2.5 p-4">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate text-sm font-bold text-ink">{a.name || 'Tanpa nama'}</p>
+                      {a.is_self && <span className="pill bg-subtle !py-0.5 text-[11px] text-mute">Akun Anda</span>}
+                    </div>
+                    <p className="truncate text-xs text-mute">{a.email}</p>
+                    <p className="mt-0.5 text-xs tabular-nums text-mute">
+                      {a.tenant_name || 'Instansi tidak dikenal'} · {formatConsoleDateTime(a.last_sign_in_at)}
+                    </p>
                   </div>
-                  <p className="truncate text-xs text-mute">{a.email}</p>
-                  <p className="mt-0.5 text-xs text-mute">
-                    {a.tenant_name || 'Instansi tidak dikenal'} · Terakhir masuk {formatConsoleDateTime(a.last_sign_in_at)}
-                  </p>
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    className="btn-soft !min-h-[38px] !px-3 text-xs"
-                    onClick={() => setEditing(a)}
-                  >
-                    <Pencil size={14} aria-hidden /> Ubah
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-soft !min-h-[38px] !px-3 text-xs"
-                    onClick={() => setResetting(a)}
-                  >
-                    <KeyRound size={14} aria-hidden /> Reset Password
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-danger !min-h-[38px] !px-3 text-xs"
-                    disabled={a.is_self}
-                    title={a.is_self ? 'Akun sendiri tidak dapat dihapus' : undefined}
-                    onClick={() => setDeleting(a)}
-                  >
-                    <Trash2 size={14} aria-hidden /> Hapus
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      className="btn-soft !min-h-[38px] !px-3 text-xs"
+                      onClick={() => setEditing(a)}
+                    >
+                      <Pencil size={13} aria-hidden /> Ubah
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-soft !min-h-[38px] !px-3 text-xs"
+                      onClick={() => setResetting(a)}
+                    >
+                      <KeyRound size={13} aria-hidden /> Reset Sandi
+                    </button>
+                    <TwoTapConfirmButton
+                      size="sm"
+                      idleLabel="Hapus"
+                      confirmLabel="Yakin Hapus?"
+                      busyLabel="Menghapus…"
+                      busy={deletingId === a.user_id}
+                      disabled={a.is_self || deletingId !== null}
+                      title={a.is_self ? 'Akun sendiri tidak dapat dihapus' : undefined}
+                      icon={<Trash2 size={13} aria-hidden />}
+                      onConfirm={() => handleDeleteAdmin(a)}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </section>
 
@@ -1337,26 +2349,12 @@ function EoAdminSection({
           }}
         />
       )}
-
-      {deleting && (
-        <DeleteEoAdminDialog
-          admin={deleting}
-          onClose={() => setDeleting(null)}
-          onDeleted={async () => {
-            setDeleting(null)
-            await load()
-            await onChanged()
-            toast('Akun Admin EO dihapus')
-          }}
-        />
-      )}
     </div>
   )
 }
 
 /* ------------------------------ Kolom password ------------------------------ */
 
-/** Input kata sandi dengan tampil/sembunyi, generator acak, dan tombol salin. */
 function PasswordField({
   id,
   label,
@@ -1370,18 +2368,7 @@ function PasswordField({
   onChange: (next: string) => void
   autoComplete?: string
 }) {
-  const toast = useToast()
   const [visible, setVisible] = useState(false)
-
-  const copy = async () => {
-    if (!value) return
-    try {
-      await navigator.clipboard.writeText(value)
-      toast('Kata sandi disalin')
-    } catch {
-      toast('Peramban menolak akses papan klip. Salin kata sandi secara manual.')
-    }
-  }
 
   return (
     <div>
@@ -1419,14 +2406,14 @@ function PasswordField({
         >
           <RefreshCw size={15} aria-hidden /> Acak
         </button>
-        <button
-          type="button"
-          className="btn-soft !min-h-[42px] !px-3 text-sm"
-          disabled={!value}
-          onClick={() => void copy()}
-        >
-          <Copy size={15} aria-hidden /> Salin
-        </button>
+        {value && (
+          <InlineCopyButton
+            size="sm"
+            value={value}
+            label="Salin"
+            toastMessage="Kata sandi disalin"
+          />
+        )}
       </div>
       <p className="mt-1 text-xs text-mute">Minimal 8 karakter. Serahkan kata sandi ini kepada admin pemilik akun.</p>
     </div>
@@ -1481,7 +2468,7 @@ function CreateEoAdminModal({
             onChange={setTenantId}
             placeholder="Pilih instansi…"
             leadingIcon={<Building2 size={16} aria-hidden />}
-            options={tenants.map((t) => ({ value: t.id, label: t.name, sub: `${t.total_staff} pengguna` }))}
+            options={tenants.map((t) => ({ value: t.id, label: t.name, sub: `${t.total_staff} staf` }))}
           />
         </div>
         <div>
@@ -1646,7 +2633,7 @@ function ResetPasswordModal({
   const [busy, setBusy] = useState(false)
 
   return (
-    <ConsoleModal title="Reset Password" onClose={onClose} dismissOnBackdrop={false}>
+    <ConsoleModal title="Reset Kata Sandi" onClose={onClose} dismissOnBackdrop={false}>
       <form
         className="space-y-4"
         onSubmit={async (e) => {
@@ -1691,67 +2678,6 @@ function ResetPasswordModal({
   )
 }
 
-/* ---------------------------- Hapus Admin EO ---------------------------- */
-
-function DeleteEoAdminDialog({
-  admin,
-  onClose,
-  onDeleted,
-}: {
-  admin: ConsoleEoAdmin
-  onClose: () => void
-  onDeleted: () => void | Promise<void>
-}) {
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  return (
-    <ConsoleModal title="Hapus akun Admin EO" onClose={onClose} dismissOnBackdrop={false}>
-      <div className="space-y-4">
-        <div className="flex gap-3 rounded-xl bg-warn-bg px-4 py-3 text-sm text-warn-text">
-          <AlertTriangle size={20} className="mt-0.5 shrink-0" aria-hidden />
-          <div className="space-y-1.5">
-            <p className="font-semibold">Akun akan dihapus permanen.</p>
-            <p>
-              <strong>{admin.name || admin.email}</strong> ({admin.email}) tidak akan bisa masuk lagi. Data instansi{' '}
-              <strong>{admin.tenant_name || 'terkait'}</strong> tetap utuh.
-            </p>
-          </div>
-        </div>
-        {error && (
-          <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text">
-            {error}
-          </p>
-        )}
-        <div className="flex justify-between gap-2 border-t border-line pt-3.5">
-          <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
-            Batal
-          </button>
-          <button
-            type="button"
-            className="btn-danger"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true)
-              setError(null)
-              const res = await deleteEoAdmin(admin.user_id)
-              setBusy(false)
-              if (!res.ok) {
-                setError(res.message)
-                return
-              }
-              await onDeleted()
-            }}
-          >
-            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Trash2 size={18} aria-hidden />}
-            {busy ? 'Menghapus…' : 'Hapus Akun'}
-          </button>
-        </div>
-      </div>
-    </ConsoleModal>
-  )
-}
-
 /* --------------------------- Dukungan & jejak audit --------------------------- */
 
 function SupportAndAudit({ tenants }: { tenants: ConsoleTenant[] }) {
@@ -1762,8 +2688,6 @@ function SupportAndAudit({ tenants }: { tenants: ConsoleTenant[] }) {
   const [busyId, setBusyId] = useState<string | null>(null)
   const toast = useToast()
 
-  // Peluncur Mode Dukungan tinggal di tab ini (satu rumah dengan riwayat &
-  // jejak audit), bukan lagi sebagai tombol di setiap acara pada detail instansi.
   const [supportTenantId, setSupportTenantId] = useState('')
   const [supportEvents, setSupportEvents] = useState<ConsoleEvent[]>([])
   const [supportTarget, setSupportTarget] = useState<ConsoleEvent | null>(null)
@@ -1775,7 +2699,6 @@ function SupportAndAudit({ tenants }: { tenants: ConsoleTenant[] }) {
   const supportTenant = tenants.find((t) => t.id === supportTenantId) ?? null
 
   useEffect(() => {
-    // Instansi pertama otomatis terpilih supaya daftar acara tidak kosong.
     if (!supportTenantId && tenants.length > 0) setSupportTenantId(tenants[0].id)
   }, [tenants, supportTenantId])
 
@@ -1818,14 +2741,14 @@ function SupportAndAudit({ tenants }: { tenants: ConsoleTenant[] }) {
   }, [load])
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4">
+    <div className="mx-auto max-w-6xl space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-xl font-semibold text-ink">Riwayat Mode Dukungan</h2>
           <p className="text-sm text-mute">Masuk, mutasi, dan keluar dicatat dengan aktor superadmin serta alasannya.</p>
         </div>
-        <button type="button" className="btn-soft !min-h-[42px] !px-3.5 text-sm" onClick={() => void load()}>
-          <RefreshCw size={16} aria-hidden /> Muat Ulang
+        <button type="button" className="btn-soft !min-h-[40px] !px-3.5 text-sm" onClick={() => void load()}>
+          <RefreshCw size={15} aria-hidden /> Muat Ulang
         </button>
       </div>
 
@@ -1903,27 +2826,24 @@ function SupportAndAudit({ tenants }: { tenants: ConsoleTenant[] }) {
                     </p>
                   </div>
                   {open ? (
-                    <button
-                      type="button"
-                      className="btn-danger !min-h-[38px] !px-3 text-xs"
-                      disabled={busyId === s.id}
-                      onClick={async () => {
+                    <TwoTapConfirmButton
+                      tone="warn"
+                      idleLabel="Akhiri Sesi"
+                      confirmLabel="Yakin Akhiri?"
+                      busyLabel="Mengakhiri…"
+                      busy={busyId === s.id}
+                      disabled={busyId !== null}
+                      icon={<X size={13} aria-hidden />}
+                      onConfirm={async () => {
                         setBusyId(s.id)
                         const res = await endSupportSessionFromConsole(s.id)
                         setBusyId(null)
                         toast(res.ok ? 'Sesi dukungan diakhiri' : res.message)
                         await load()
                       }}
-                    >
-                      {busyId === s.id ? (
-                        <Loader2 size={14} className="animate-spin" aria-hidden />
-                      ) : (
-                        <X size={14} aria-hidden />
-                      )}
-                      Akhiri Sesi
-                    </button>
+                    />
                   ) : (
-                    <span className="pill bg-subtle text-ink">Selesai</span>
+                    <span className="pill bg-subtle text-xs text-ink">Selesai</span>
                   )}
                 </li>
               )
@@ -1963,7 +2883,6 @@ function SupportAndAudit({ tenants }: { tenants: ConsoleTenant[] }) {
           tenantName={supportTenant.name}
           onClose={() => setSupportTarget(null)}
           onStarted={(info) => {
-            // Masuk ke aplikasi pelanggan dengan banner Mode Dukungan.
             toast(`Mode Dukungan dimulai untuk ${info.eventName}`)
             setSupportTarget(null)
             location.hash = '/'
@@ -1990,13 +2909,23 @@ function ConsoleModal({
   wide?: boolean
   dismissOnBackdrop?: boolean
 }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+
   useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null
+    const root = ref.current
+    if (root && !root.contains(document.activeElement)) root.focus()
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') closeRef.current()
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      opener?.focus?.()
+    }
+  }, [])
 
   return (
     <div
@@ -2004,16 +2933,18 @@ function ConsoleModal({
       onMouseDown={(e) => dismissOnBackdrop && e.target === e.currentTarget && onClose()}
     >
       <div
+        ref={ref}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`animate-pop card flex max-h-[90dvh] w-full flex-col ${wide ? 'max-w-3xl' : 'max-w-lg'}`}
+        className={`animate-pop card flex max-h-[90dvh] w-full flex-col outline-none ${wide ? 'max-w-3xl' : 'max-w-lg'}`}
       >
         <div className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-5 py-3.5">
-          <h2 className="font-display text-xl font-semibold text-ink">{title}</h2>
+          <h2 className="truncate font-display text-xl font-semibold text-ink">{title}</h2>
           <button
             type="button"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-mute transition-colors hover:bg-subtle hover:text-ink"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-mute transition-colors hover:bg-subtle hover:text-ink"
             onClick={onClose}
             aria-label="Tutup"
           >

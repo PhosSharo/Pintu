@@ -1,12 +1,23 @@
 /**
- * Unit test untuk helper format & normalisasi Konsol Developer (Milestone 3).
+ * Unit test untuk helper format, status siklus hidup, kode, & pencarian Konsol Superadmin.
  *
  * Aturan keamanan RPC & Mode Dukungan dibuktikan oleh pgTAP
  * (`supabase/tests/m3_console_and_support.test.sql`); berkas ini menjaga
  * utilitas tampilan tetap stabil dan berbahasa Indonesia.
  */
 import { describe, expect, it } from 'vitest'
-import { MODULE_LABELS, formatConsoleDate, formatConsoleDateTime, normalizeModuleFlags } from './console'
+import {
+  MODULE_LABELS,
+  buildActivationLink,
+  formatActivationCode,
+  formatConsoleDate,
+  formatConsoleDateTime,
+  getTenantLifecycleStatus,
+  isTenantExpired,
+  matchesConsoleTenantQuery,
+  normalizeModuleFlags,
+  type ConsoleTenant,
+} from './console'
 
 describe('normalizeModuleFlags', () => {
   it('mengembalikan tiga saklar boolean meski input kosong', () => {
@@ -52,7 +63,6 @@ describe('formatConsoleDate', () => {
   })
 
   it('memakai nama bulan Indonesia yang ringkas', () => {
-    // 12 Januari 2027 (UTC) — zona waktu lokal peramban tetap memakai nama bulan Indonesia.
     const text = formatConsoleDate('2027-01-12T12:00:00.000Z')
     expect(text).toMatch(/2027/)
     expect(text).toMatch(/Jan/)
@@ -69,5 +79,92 @@ describe('formatConsoleDateTime', () => {
     const text = formatConsoleDateTime('2027-01-12T05:30:00.000Z')
     expect(text).toMatch(/2027/)
     expect(text).toMatch(/\d{2}[.:]\d{2}/)
+  })
+})
+
+describe('formatActivationCode & buildActivationLink', () => {
+  it('mengelompokkan kode aktivasi per 4 karakter huruf besar', () => {
+    expect(formatActivationCode('abcdefghjkmn2345')).toBe('ABCD-EFGH-JKMN-2345')
+    expect(formatActivationCode('  ab12-cd34  ')).toBe('AB12-CD34')
+    expect(formatActivationCode('   ')).toBe('')
+  })
+
+  it('menyusun tautan aktivasi dengan parameter kode ter-encode', () => {
+    expect(buildActivationLink('ABCD1234', 'https://pintu.id/')).toBe(
+      'https://pintu.id/#/aktivasi?kode=ABCD-1234',
+    )
+    expect(buildActivationLink(null, 'https://pintu.id')).toBe('https://pintu.id/#/aktivasi')
+    expect(buildActivationLink('ABCD1234')).toBe('/#/aktivasi?kode=ABCD-1234')
+  })
+})
+
+describe('getTenantLifecycleStatus & matchesConsoleTenantQuery', () => {
+  const now = Date.parse('2026-12-27T06:00:00Z')
+
+  const makeTenant = (overrides: Partial<ConsoleTenant> = {}): ConsoleTenant => ({
+    id: 'tn-1',
+    name: 'EO Cahaya Abadi',
+    status: 'active',
+    max_events: 3,
+    valid_until: '2027-12-27T00:00:00Z',
+    created_at: '2026-12-20T00:00:00Z',
+    used_events: 0,
+    total_guests: 0,
+    total_staff: 0,
+    pending_codes: 1,
+    redeemed_codes: 0,
+    last_activity_at: '2026-12-20T00:00:00Z',
+    activation_codes: [
+      {
+        id: 'ac-1',
+        code_display: 'ABCDEFGHJKMNPQRSTUVWXYZ2',
+        expires_at: '2027-01-20T00:00:00Z',
+        label: 'Kode aktivasi awal',
+        created_at: '2026-12-20T00:00:00Z',
+      },
+    ],
+    event_codes: [],
+    ...overrides,
+  })
+
+  it('mengklasifikasikan instansi menjadi belum_dipakai, aktif, dan nonaktif', () => {
+    expect(isTenantExpired('2026-12-26T00:00:00Z', now)).toBe(true)
+    expect(isTenantExpired('2027-01-01T00:00:00Z', now)).toBe(false)
+    expect(isTenantExpired(null, now)).toBe(false)
+
+    // Baru dibuat & kode aktivasi belum dipakai -> belum_dipakai
+    expect(getTenantLifecycleStatus(makeTenant(), now)).toBe('belum_dipakai')
+    // Sudah dipakai membuat acara -> aktif
+    expect(getTenantLifecycleStatus(makeTenant({ used_events: 1, pending_codes: 0 }), now)).toBe('aktif')
+    // Sudah menukar kode meski 0 acara -> aktif
+    expect(getTenantLifecycleStatus(makeTenant({ redeemed_codes: 1, pending_codes: 1 }), now)).toBe('aktif')
+    // Ditangguhkan -> nonaktif
+    expect(getTenantLifecycleStatus(makeTenant({ status: 'suspended' }), now)).toBe('nonaktif')
+    // Masa berlaku lewat -> nonaktif
+    expect(
+      getTenantLifecycleStatus(makeTenant({ valid_until: '2026-12-01T00:00:00Z' }), now),
+    ).toBe('nonaktif')
+  })
+
+  it('mencari instansi berdasarkan nama, kode aktivasi (dengan/tanpa strip), dan Kode Acara', () => {
+    const tenant = makeTenant({
+      event_codes: [
+        {
+          id: 'ev-1',
+          name: 'Resepsi Shefa & Adel',
+          date: '2027-05-24',
+          status: 'aktif',
+          event_code: 'SHEF27M4',
+        },
+      ],
+    })
+
+    expect(matchesConsoleTenantQuery(tenant, '')).toBe(true)
+    expect(matchesConsoleTenantQuery(tenant, 'cahaya')).toBe(true)
+    expect(matchesConsoleTenantQuery(tenant, 'ABCD-EFGH')).toBe(true)
+    expect(matchesConsoleTenantQuery(tenant, 'jkmn')).toBe(true)
+    expect(matchesConsoleTenantQuery(tenant, 'SHEF27M4')).toBe(true)
+    expect(matchesConsoleTenantQuery(tenant, 'shefa')).toBe(true)
+    expect(matchesConsoleTenantQuery(tenant, 'tidak-cocok')).toBe(false)
   })
 })

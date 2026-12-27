@@ -34,6 +34,7 @@ import {
   formatRevealCountdownCompact,
   formatSocialPostTime,
   getContributorShortName,
+  clearAlbumDeviceToken,
   getOrCreateAlbumDeviceToken,
   isAlbumRevealed,
   normalizeAlbumSlug,
@@ -341,7 +342,7 @@ describe('parsePublicRoute / matchPublicRoute untuk /a/:slug', () => {
 })
 
 describe('getOrCreateAlbumDeviceToken & helper tampilan sosial', () => {
-  it('mengisolasi device_token ketat per pintu_album_device_<normalizedSlug> tanpa kunci fallback bersama', () => {
+  it('mengisolasi device_token per slug:anon vs slug:invite tanpa kunci fallback bersama', () => {
     const store = new Map<string, string>()
     const prevWindow = (globalThis as { window?: unknown }).window
     ;(globalThis as { window?: unknown }).window = {
@@ -364,10 +365,16 @@ describe('getOrCreateAlbumDeviceToken & helper tampilan sosial', () => {
       expect(b1).not.toBe(a1)
       expect(invalid).toBe('')
 
-      expect(store.get('pintu_album_device_shefa-adel')).toBe(a1)
-      expect(store.get('pintu_album_device_acara-lain')).toBe(b1)
-      expect(store.has('pintu_album_device_default')).toBe(false)
+      expect(store.get('pintu_album_device:shefa-adel:anon')).toBe(a1)
+      expect(store.get('pintu_album_device:acara-lain:anon')).toBe(b1)
+      expect(store.has('pintu_album_device:default:anon')).toBe(false)
       expect(store.size).toBe(2)
+
+      const inviteTok = 'invite-tamu-a'
+      const inviteDevice = getOrCreateAlbumDeviceToken('shefa-adel', inviteTok)
+      expect(inviteDevice).not.toBe(a1)
+      expect(store.get(`pintu_album_device:shefa-adel:invite:${inviteTok}`)).toBe(inviteDevice)
+      expect(store.size).toBe(3)
     } finally {
       if (prevWindow === undefined) {
         delete (globalThis as { window?: unknown }).window
@@ -391,6 +398,45 @@ describe('getOrCreateAlbumDeviceToken & helper tampilan sosial', () => {
     expect(formatSocialPostTime('2026-12-23T14:29:40Z', now)).toBe('Baru saja')
     expect(formatSocialPostTime('2026-12-23T14:15:00Z', now)).toBe('15 mnt')
     expect(formatSocialPostTime('', now)).toBe('')
+  })
+
+  it('clearAlbumDeviceToken hanya menghapus cakupan slug + invite yang aktif', () => {
+    const store = new Map<string, string>()
+    const prevWindow = (globalThis as { window?: unknown }).window
+    ;(globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v)
+        },
+        removeItem: (k: string) => {
+          store.delete(k)
+        },
+      },
+    }
+
+    try {
+      const anon = getOrCreateAlbumDeviceToken('slug-a')
+      const inviteB = getOrCreateAlbumDeviceToken('slug-a', 'tok-b')
+      const inviteC = getOrCreateAlbumDeviceToken('slug-a', 'tok-c')
+      expect(inviteB).not.toBe(anon)
+      expect(inviteB).not.toBe(inviteC)
+
+      clearAlbumDeviceToken('slug-a', 'tok-b')
+      expect(store.has('pintu_album_device:slug-a:invite:tok-b')).toBe(false)
+      expect(store.get('pintu_album_device:slug-a:anon')).toBe(anon)
+      expect(store.get('pintu_album_device:slug-a:invite:tok-c')).toBe(inviteC)
+
+      const nextInviteB = getOrCreateAlbumDeviceToken('slug-a', 'tok-b')
+      expect(nextInviteB).not.toBe(inviteB)
+      expect(store.get('pintu_album_device:slug-a:invite:tok-b')).toBe(nextInviteB)
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window
+      } else {
+        ;(globalThis as { window?: unknown }).window = prevWindow
+      }
+    }
   })
 
   it('memformat hitung mundur ringkas untuk bilah metrik', () => {
@@ -823,6 +869,16 @@ describe('isolasi slug lintas album (tidak pernah auto-login ke slug sebelumnya)
       },
     }
 
+    const guestsByEvent: Record<
+      string,
+      Array<{ id: string; invite_token: string; name: string }>
+    > = {
+      '11111111-1111-4111-8111-111111111111': [
+        { id: 'guest-a', invite_token: 'tok-a', name: 'Tamu A' },
+        { id: 'guest-b', invite_token: 'tok-b', name: 'Tamu B' },
+      ],
+    }
+
     const participants: Array<{
       id: string
       event_id: string
@@ -840,14 +896,43 @@ describe('isolasi slug lintas album (tidak pernah auto-login ke slug sebelumnya)
         .trim()
         .toLowerCase()
       const device = String(args.p_device_token ?? '').trim() || null
+      const invite =
+        String(args.p_invite_token ?? '')
+          .trim() || null
       const entry = albumsBySlug[slug]
       if (!entry) {
         return { data: { ok: false, error: 'album_tidak_ditemukan' }, error: null }
       }
 
+      const resolveParticipant = () => {
+        if (invite) {
+          const guest = (guestsByEvent[entry.eventId] ?? []).find(
+            (g) => g.invite_token === invite,
+          )
+          if (!guest) return null
+          return (
+            participants.find(
+              (p) => p.event_id === entry.eventId && p.guest_id === guest.id,
+            ) ?? null
+          )
+        }
+        if (device) {
+          return (
+            participants.find(
+              (p) =>
+                p.event_id === entry.eventId &&
+                p.device_token === device &&
+                p.guest_id === null,
+            ) ?? null
+          )
+        }
+        return null
+      }
+
       if (fnName === 'fetch_public_album') {
-        const found = device
-          ? participants.find((p) => p.event_id === entry.eventId && p.device_token === device) ??
+        const found = resolveParticipant()
+        const prefill = invite
+          ? (guestsByEvent[entry.eventId] ?? []).find((g) => g.invite_token === invite)?.name ??
             null
           : null
         return {
@@ -875,7 +960,7 @@ describe('isolasi slug lintas album (tidak pernah auto-login ke slug sebelumnya)
             total_photos: 0,
             participant_count: participants.filter((p) => p.event_id === entry.eventId).length,
             participant: found ? { ...found, photo_count: 0 } : null,
-            prefill_guest_name: null,
+            prefill_guest_name: prefill,
           },
           error: null,
         }
@@ -884,26 +969,53 @@ describe('isolasi slug lintas album (tidak pernah auto-login ke slug sebelumnya)
       if (fnName === 'join_public_album') {
         const name = String(args.p_display_name ?? '').trim()
         if (!device) return { data: { ok: false, error: 'perangkat_tidak_valid' }, error: null }
-        let existing = participants.find(
-          (p) => p.event_id === entry.eventId && p.device_token === device,
-        )
-        if (!existing) {
-          existing = {
-            id: `part-${participants.length + 1}`,
-            event_id: entry.eventId,
-            device_token: device,
-            display_name: name,
-            guest_id: null,
-            created_at: '2026-12-23T01:00:00Z',
+
+        if (invite) {
+          const guest = (guestsByEvent[entry.eventId] ?? []).find(
+            (g) => g.invite_token === invite,
+          )
+          if (!guest) return { data: { ok: false, error: 'undangan_tidak_valid' }, error: null }
+          let existing = participants.find(
+            (p) => p.event_id === entry.eventId && p.guest_id === guest.id,
+          )
+          if (!existing) {
+            existing = {
+              id: `part-${participants.length + 1}`,
+              event_id: entry.eventId,
+              device_token: device,
+              display_name: name,
+              guest_id: guest.id,
+              created_at: '2026-12-23T01:00:00Z',
+            }
+            participants.push(existing)
+          } else {
+            existing.device_token = device
+            existing.display_name = name
           }
-          participants.push(existing)
         } else {
-          existing.display_name = name
+          let existing = participants.find(
+            (p) =>
+              p.event_id === entry.eventId && p.device_token === device && p.guest_id === null,
+          )
+          if (!existing) {
+            existing = {
+              id: `part-${participants.length + 1}`,
+              event_id: entry.eventId,
+              device_token: device,
+              display_name: name,
+              guest_id: null,
+              created_at: '2026-12-23T01:00:00Z',
+            }
+            participants.push(existing)
+          } else {
+            existing.display_name = name
+          }
         }
+        const saved = resolveParticipant()!
         return {
           data: {
             ok: true,
-            participant: { ...existing, photo_count: 0 },
+            participant: { ...saved, photo_count: 0 },
             photo_count: 0,
           },
           error: null,
@@ -943,8 +1055,8 @@ describe('isolasi slug lintas album (tidak pernah auto-login ke slug sebelumnya)
 
       expect(tokenB).not.toBe('')
       expect(tokenB).not.toBe(tokenA)
-      expect(store.get('pintu_album_device_slug-a')).toBe(tokenA)
-      expect(store.get('pintu_album_device_slug-b')).toBe(tokenB)
+      expect(store.get('pintu_album_device:slug-a:anon')).toBe(tokenA)
+      expect(store.get('pintu_album_device:slug-b:anon')).toBe(tokenB)
 
       const loadedB = await fetchPublicAlbum({ slug: slugB, deviceToken: tokenB })
       expect(loadedB.ok).toBe(true)
@@ -976,7 +1088,7 @@ describe('isolasi slug lintas album (tidak pernah auto-login ke slug sebelumnya)
       store.clear()
       const freshTokenAfterClear = getOrCreateAlbumDeviceToken('slug-a')
       expect(freshTokenAfterClear).not.toBe(tokenA)
-      expect(store.get('pintu_album_device_slug-a')).toBe(freshTokenAfterClear)
+      expect(store.get('pintu_album_device:slug-a:anon')).toBe(freshTokenAfterClear)
     } finally {
       activeRpcHandler = null
       if (prevWindow === undefined) {
@@ -1078,6 +1190,200 @@ describe('isolasi slug lintas album (tidak pernah auto-login ke slug sebelumnya)
       }
     } finally {
       activeRpcHandler = null
+    }
+  })
+
+  it('mengisolasi device_token & identitas tamu per invite pada slug yang sama (tok-a vs tok-b)', async () => {
+    const store = new Map<string, string>()
+    const prevWindow = (globalThis as { window?: unknown }).window
+    ;(globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v)
+        },
+        removeItem: (k: string) => {
+          store.delete(k)
+        },
+      },
+    }
+
+    const eventId = '11111111-1111-4111-8111-111111111111'
+    const guestsByEvent: Record<string, Array<{ id: string; invite_token: string; name: string }>> = {
+      [eventId]: [
+        { id: 'guest-a', invite_token: 'tok-a', name: 'Tamu A' },
+        { id: 'guest-b', invite_token: 'tok-b', name: 'Tamu B' },
+      ],
+    }
+
+    const participants: Array<{
+      id: string
+      event_id: string
+      device_token: string
+      display_name: string
+      guest_id: string | null
+      created_at: string
+    }> = []
+
+    activeRpcHandler = async (fnName, args) => {
+      const slug = String(args.p_slug ?? '')
+        .trim()
+        .toLowerCase()
+      const device = String(args.p_device_token ?? '').trim() || null
+      const invite =
+        String(args.p_invite_token ?? '')
+          .trim() || null
+      if (slug !== 'slug-a') {
+        return { data: { ok: false, error: 'album_tidak_ditemukan' }, error: null }
+      }
+
+      const resolveParticipant = () => {
+        if (invite) {
+          const guest = (guestsByEvent[eventId] ?? []).find((g) => g.invite_token === invite)
+          if (!guest) return null
+          return participants.find((p) => p.event_id === eventId && p.guest_id === guest.id) ?? null
+        }
+        if (device) {
+          return (
+            participants.find(
+              (p) => p.event_id === eventId && p.device_token === device && p.guest_id === null,
+            ) ?? null
+          )
+        }
+        return null
+      }
+
+      if (fnName === 'fetch_public_album') {
+        const found = resolveParticipant()
+        const prefill = invite
+          ? (guestsByEvent[eventId] ?? []).find((g) => g.invite_token === invite)?.name ?? null
+          : null
+        return {
+          data: {
+            ok: true,
+            config: {
+              event_id: eventId,
+              slug: 'slug-a',
+              cover_path: null,
+              reveal_mode: 'live',
+              reveal_at: null,
+              max_photos_per_guest: 20,
+              default_filter: 'warm',
+              guest_can_view_all: true,
+              created_at: '2026-12-23T00:00:00Z',
+              updated_at: '2026-12-23T00:00:00Z',
+            },
+            event: {
+              id: eventId,
+              name: 'Pernikahan Armando & Saputra',
+              date: '2026-12-15',
+              couple_names: 'Armando & Saputra',
+            },
+            is_revealed: true,
+            total_photos: 0,
+            participant_count: participants.length,
+            participant: found ? { ...found, photo_count: 0 } : null,
+            prefill_guest_name: prefill,
+          },
+          error: null,
+        }
+      }
+
+      if (fnName === 'join_public_album') {
+        const name = String(args.p_display_name ?? '').trim()
+        if (!device) return { data: { ok: false, error: 'perangkat_tidak_valid' }, error: null }
+        if (!invite) return { data: { ok: false, error: 'undangan_tidak_valid' }, error: null }
+
+        const guest = (guestsByEvent[eventId] ?? []).find((g) => g.invite_token === invite)
+        if (!guest) return { data: { ok: false, error: 'undangan_tidak_valid' }, error: null }
+
+        let existing = participants.find((p) => p.event_id === eventId && p.guest_id === guest.id)
+        if (!existing) {
+          existing = {
+            id: `part-${participants.length + 1}`,
+            event_id: eventId,
+            device_token: device,
+            display_name: name,
+            guest_id: guest.id,
+            created_at: '2026-12-23T01:00:00Z',
+          }
+          participants.push(existing)
+        } else {
+          existing.device_token = device
+          existing.display_name = name
+        }
+        const saved = resolveParticipant()!
+        return {
+          data: { ok: true, participant: { ...saved, photo_count: 0 }, photo_count: 0 },
+          error: null,
+        }
+      }
+
+      return { data: null, error: { message: `Unexpected RPC ${fnName}` } }
+    }
+
+    try {
+      const slug = 'slug-a'
+      const tokenInviteA = getOrCreateAlbumDeviceToken(slug, 'tok-a')
+      const tokenInviteB = getOrCreateAlbumDeviceToken(slug, 'tok-b')
+      expect(tokenInviteB).not.toBe(tokenInviteA)
+      expect(store.get('pintu_album_device:slug-a:invite:tok-a')).toBe(tokenInviteA)
+      expect(store.get('pintu_album_device:slug-a:invite:tok-b')).toBe(tokenInviteB)
+
+      const joinedA = await joinPublicAlbum({
+        slug,
+        displayName: 'Tamu A',
+        deviceToken: tokenInviteA,
+        inviteToken: 'tok-a',
+      })
+      expect(joinedA.ok).toBe(true)
+      if (!joinedA.ok) return
+
+      const fetchBBeforeJoin = await fetchPublicAlbum({
+        slug,
+        deviceToken: tokenInviteB,
+        inviteToken: 'tok-b',
+      })
+      expect(fetchBBeforeJoin.ok).toBe(true)
+      if (!fetchBBeforeJoin.ok) return
+      expect(fetchBBeforeJoin.data.participant).toBeNull()
+      expect(fetchBBeforeJoin.data.prefillGuestName).toBe('Tamu B')
+
+      const joinedB = await joinPublicAlbum({
+        slug,
+        displayName: 'Tamu B',
+        deviceToken: tokenInviteB,
+        inviteToken: 'tok-b',
+      })
+      expect(joinedB.ok).toBe(true)
+      if (!joinedB.ok) return
+
+      const reloadA = await fetchPublicAlbum({
+        slug,
+        deviceToken: tokenInviteA,
+        inviteToken: 'tok-a',
+      })
+      expect(reloadA.ok).toBe(true)
+      if (!reloadA.ok) return
+      expect(reloadA.data.participant?.displayName).toBe('Tamu A')
+      expect(reloadA.data.participant?.guestId).toBe('guest-a')
+
+      const reloadB = await fetchPublicAlbum({
+        slug,
+        deviceToken: tokenInviteB,
+        inviteToken: 'tok-b',
+      })
+      expect(reloadB.ok).toBe(true)
+      if (!reloadB.ok) return
+      expect(reloadB.data.participant?.displayName).toBe('Tamu B')
+      expect(reloadB.data.participant?.guestId).toBe('guest-b')
+    } finally {
+      activeRpcHandler = null
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window
+      } else {
+        ;(globalThis as { window?: unknown }).window = prevWindow
+      }
     }
   })
 })

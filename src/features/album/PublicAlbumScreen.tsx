@@ -62,6 +62,7 @@ import AlbumLightbox from './AlbumLightbox'
 import AlbumPhotoFeed from './AlbumPhotoFeed'
 import AlbumPostSheet from './AlbumPostSheet'
 import {
+  clearAlbumDeviceToken,
   extractEventMonogram,
   formatRevealCountdown,
   formatRevealCountdownCompact,
@@ -146,7 +147,22 @@ export default function PublicAlbumScreen({
   initialPhotoId = null,
 }: PublicAlbumScreenProps) {
   const normalizedSlug = useMemo(() => normalizeAlbumSlug(slug), [slug])
-  const deviceToken = useMemo(() => getOrCreateAlbumDeviceToken(normalizedSlug), [normalizedSlug])
+  const normalizedInvite = inviteToken?.trim() || null
+  const scopeKey = `${normalizedSlug}::${normalizedInvite ?? ''}`
+  const [tokenState, setTokenState] = useState(() => ({
+    scopeKey,
+    token: getOrCreateAlbumDeviceToken(normalizedSlug, normalizedInvite),
+  }))
+  const deviceToken =
+    tokenState.scopeKey === scopeKey
+      ? tokenState.token
+      : getOrCreateAlbumDeviceToken(normalizedSlug, normalizedInvite)
+
+  useEffect(() => {
+    if (tokenState.scopeKey !== scopeKey) {
+      setTokenState({ scopeKey, token: deviceToken })
+    }
+  }, [deviceToken, scopeKey, tokenState.scopeKey])
   const requestedPhotoId = useMemo(() => {
     const explicit = initialPhotoId?.trim()
     if (explicit) return explicit
@@ -222,10 +238,12 @@ export default function PublicAlbumScreen({
     inFlight: false,
   })
 
-  // Penjaga urutan permintaan agar respons lambat dari slug/permintaan lama tidak pernah menimpa state baru
+  // Penjaga urutan permintaan agar respons lambat dari slug/invite lama tidak pernah menimpa state baru
   const mountedRef = useRef(true)
   const activeSlugRef = useRef(normalizedSlug)
   activeSlugRef.current = normalizedSlug
+  const activeScopeRef = useRef(scopeKey)
+  activeScopeRef.current = scopeKey
   const activeEventIdRef = useRef<string | null>(null)
   activeEventIdRef.current = album?.config.eventId ?? null
   const albumReqSeqRef = useRef(0)
@@ -302,11 +320,12 @@ export default function PublicAlbumScreen({
     document.title = `${conciseTitle} — Album Acara`
   }, [album, conciseTitle])
 
-  // Muat informasi album publik berdasarkan slug ternormalisasi + penjaga sequence.
+  // Muat informasi album publik berdasarkan slug + invite ternormalisasi dengan penjaga sequence.
   useEffect(() => {
     let cancelled = false
     const reqSeq = ++albumReqSeqRef.current
     const targetSlug = normalizedSlug
+    const targetScope = scopeKey
 
     myPhotosReqSeqRef.current += 1
     sharedPhotosReqSeqRef.current += 1
@@ -342,9 +361,9 @@ export default function PublicAlbumScreen({
     sharedPhotosLoadedRef.current = false
     autoRevealStateRef.current = { key: '', attempts: 0, inFlight: false }
 
-    void fetchPublicAlbum({ slug: targetSlug, deviceToken, inviteToken }).then((res) => {
+    void fetchPublicAlbum({ slug: targetSlug, deviceToken, inviteToken: normalizedInvite }).then((res) => {
       if (cancelled || !mountedRef.current || albumReqSeqRef.current !== reqSeq) return
-      if (activeSlugRef.current !== targetSlug) return
+      if (activeSlugRef.current !== targetSlug || activeScopeRef.current !== targetScope) return
 
       setLoading(false)
       if (!res.ok) {
@@ -362,7 +381,7 @@ export default function PublicAlbumScreen({
     return () => {
       cancelled = true
     }
-  }, [normalizedSlug, deviceToken, inviteToken, reloadNonce])
+  }, [normalizedSlug, normalizedInvite, scopeKey, deviceToken, reloadNonce])
 
   const participantId = album?.participant?.id ?? null
   const resolvedSlug = album?.config.slug ?? null
@@ -505,7 +524,7 @@ export default function PublicAlbumScreen({
       const res = await fetchPublicAlbum({
         slug: resolvedSlug,
         deviceToken,
-        inviteToken,
+        inviteToken: normalizedInvite,
       })
       if (cancelled || !mountedRef.current || albumReqSeqRef.current !== reqSeq) return
       tracker.inFlight = false
@@ -667,6 +686,7 @@ export default function PublicAlbumScreen({
     }
 
     const targetSlug = album.config.slug
+    const targetScope = scopeKey
     setJoinBusy(true)
     setJoinError(null)
 
@@ -674,10 +694,12 @@ export default function PublicAlbumScreen({
       slug: targetSlug,
       displayName: cleanName,
       deviceToken,
-      inviteToken,
+      inviteToken: normalizedInvite,
     })
 
-    if (!mountedRef.current || activeSlugRef.current !== targetSlug) return
+    if (!mountedRef.current || activeSlugRef.current !== targetSlug || activeScopeRef.current !== targetScope) {
+      return
+    }
     setJoinBusy(false)
 
     if (!res.ok) {
@@ -756,6 +778,37 @@ export default function PublicAlbumScreen({
     setViewMode(next)
     writeAlbumViewMode(next)
   }
+
+  const handleSwitchIdentity = useCallback(() => {
+    clearAlbumDeviceToken(normalizedSlug, normalizedInvite)
+    if (normalizedInvite) {
+      clearAlbumDeviceToken(normalizedSlug, null)
+    }
+
+    setInfoSheetOpen(false)
+    setMobileZipWarningOpen(false)
+    setPostSheetOpen(false)
+    setLightboxState(null)
+    setCameraOpen(false)
+
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      const url = new URL(window.location.href)
+      if (url.searchParams.has('invite')) {
+        url.searchParams.delete('invite')
+        window.history.replaceState(
+          window.history.state,
+          '',
+          `${url.pathname}${url.search}${url.hash}`,
+        )
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      }
+    }
+
+    // Cetak token anonim baru agar pengguna tanpa ?invite pun langsung kembali ke onboarding.
+    const freshAnonToken = getOrCreateAlbumDeviceToken(normalizedSlug, null)
+    setTokenState({ scopeKey: `${normalizedSlug}::`, token: freshAnonToken })
+    setReloadNonce((n) => n + 1)
+  }, [normalizedSlug, normalizedInvite])
 
   // Daftar tamu kontributor lain untuk Stories Strip (tanpa menduplikasi diri sendiri).
   const storyContributors = useMemo(() => {
@@ -2359,6 +2412,7 @@ export default function PublicAlbumScreen({
           setInfoSheetOpen(false)
           setMobileZipWarningOpen(false)
         }}
+        onSwitchIdentity={handleSwitchIdentity}
       />
 
       {/* ==================== KAMERA BROWSER (PRATINJAU FILTER OPSIONAL) ==================== */}

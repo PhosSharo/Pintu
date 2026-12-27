@@ -22,6 +22,22 @@ export interface ConsoleIdentity {
   name: string
 }
 
+export interface ConsolePendingActivationCode {
+  id: string
+  code_display: string | null
+  expires_at: string | null
+  label: string | null
+  created_at: string
+}
+
+export interface ConsoleTenantEventCode {
+  id: string
+  name: string
+  date: string | null
+  status: 'aktif' | 'arsip'
+  event_code: string | null
+}
+
 export interface ConsoleTenant {
   id: string
   name: string
@@ -33,7 +49,10 @@ export interface ConsoleTenant {
   total_guests: number
   total_staff: number
   pending_codes: number
+  redeemed_codes?: number
   last_activity_at: string | null
+  activation_codes?: ConsolePendingActivationCode[]
+  event_codes?: ConsoleTenantEventCode[]
 }
 
 export interface ModuleFlags {
@@ -53,6 +72,7 @@ export interface ConsoleEvent {
   updated_at: string
   guest_count: number
   arrived_count: number
+  event_code?: string | null
 }
 
 export interface ConsoleSupportRow {
@@ -669,4 +689,79 @@ export function normalizeModuleFlags(raw: unknown): ModuleFlags {
     album: Boolean(row.album),
     tips: Boolean(row.tips),
   }
+}
+
+export type ConsoleTenantLifecycle = 'aktif' | 'belum_dipakai' | 'nonaktif'
+export type ConsoleTenantStatusFilter = 'semua' | ConsoleTenantLifecycle
+
+/** Kelompokkan kode aktivasi ke blok 4 karakter (`XXXX-XXXX-...`) agar mudah dibaca. */
+export function formatActivationCode(raw: string): string {
+  const clean = raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+  if (!clean) return ''
+  return clean.match(/.{1,4}/g)?.join('-') ?? clean
+}
+
+/** Menyusun tautan aktivasi akun vendor (`/#/aktivasi?kode=XXXX-XXXX-...`). */
+export function buildActivationLink(code: string | null | undefined, origin?: string): string {
+  const cleanOrigin = (origin ?? '').replace(/\/+$/, '')
+  const formatted = code ? formatActivationCode(code) : ''
+  const hash = formatted ? `#/aktivasi?kode=${encodeURIComponent(formatted)}` : '#/aktivasi'
+  return cleanOrigin ? `${cleanOrigin}/${hash}` : `/${hash}`
+}
+
+/** True bila `valid_until` terisi dan sudah melewati waktu sekarang. */
+export function isTenantExpired(
+  validUntil: string | null | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!validUntil) return false
+  const ts = Date.parse(validUntil)
+  if (Number.isNaN(ts)) return false
+  return ts < nowMs
+}
+
+/**
+ * Mengklasifikasikan status siklus hidup instansi untuk filter & lencana konsol:
+ * - `nonaktif`: ditangguhkan (`suspended`) atau masa aktif berakhir (`Selesai`).
+ * - `belum_dipakai`: aktif, memiliki kode aktivasi belum terpakai, dan belum digunakan.
+ * - `aktif`: instansi aktif & sudah berjalan (atau tidak lagi menunggu aktivasi awal).
+ */
+export function getTenantLifecycleStatus(
+  tenant: Pick<
+    ConsoleTenant,
+    'status' | 'valid_until' | 'pending_codes' | 'used_events' | 'redeemed_codes'
+  >,
+  nowMs: number = Date.now(),
+): ConsoleTenantLifecycle {
+  if (tenant.status === 'suspended' || isTenantExpired(tenant.valid_until, nowMs)) {
+    return 'nonaktif'
+  }
+  const hasUsage = tenant.used_events > 0 || (tenant.redeemed_codes ?? 0) > 0
+  if (tenant.pending_codes > 0 && !hasUsage) {
+    return 'belum_dipakai'
+  }
+  return 'aktif'
+}
+
+/** Pencarian instan sisi klien pada nama instansi, kode aktivasi, nama acara, & Kode Acara. */
+export function matchesConsoleTenantQuery(tenant: ConsoleTenant, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase()
+  if (!q) return true
+  if (tenant.name.toLowerCase().includes(q)) return true
+
+  const qCompact = q.replace(/[^a-z0-9]/g, '')
+  if (qCompact) {
+    for (const c of tenant.activation_codes ?? []) {
+      const display = (c.code_display ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+      if (display && display.includes(qCompact)) return true
+    }
+  }
+
+  for (const ev of tenant.event_codes ?? []) {
+    if (ev.name.toLowerCase().includes(q)) return true
+    const evCode = (ev.event_code ?? '').toLowerCase()
+    if (evCode && (evCode.includes(q) || (qCompact && evCode.includes(qCompact)))) return true
+  }
+
+  return false
 }

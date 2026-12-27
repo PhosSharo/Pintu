@@ -131,6 +131,14 @@ function Header({ title, subtitle }: { title: string; subtitle: string }) {
   )
 }
 
+function readInitialActivationCode(): string {
+  if (typeof location === 'undefined') return ''
+  const query = location.hash.includes('?') ? location.hash.split('?')[1] : location.search.replace(/^\?/, '')
+  if (!query) return ''
+  const raw = new URLSearchParams(query).get('kode') ?? new URLSearchParams(query).get('code') ?? ''
+  return raw.trim().toUpperCase()
+}
+
 function ActivateScreen({
   onBack,
   onSignIn,
@@ -140,7 +148,7 @@ function ActivateScreen({
   onSignIn: () => void
   onSuccess: () => void
 }) {
-  const [code, setCode] = useState('')
+  const [code, setCode] = useState(readInitialActivationCode)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)

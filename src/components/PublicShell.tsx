@@ -109,7 +109,11 @@ function renderPublic(route: PublicRouteMatch) {
   if (route.kind === 'album') {
     return (
       <Suspense fallback={<AlbumFallback />}>
-        <PublicAlbumScreen key={route.slug} slug={route.slug} inviteToken={route.inviteToken} />
+        <PublicAlbumScreen
+          key={`${route.slug}:${route.inviteToken ?? 'anon'}`}
+          slug={route.slug}
+          inviteToken={route.inviteToken}
+        />
       </Suspense>
     )
   }

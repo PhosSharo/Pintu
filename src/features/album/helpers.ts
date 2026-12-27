@@ -117,14 +117,39 @@ function generateSafeUuid(): string {
 }
 
 /**
- * Mengambil atau membuat `device_token` stabil per slug album pada `localStorage`
- * dengan kunci `pintu_album_device_<normalizedSlug>`, tanpa fallback kunci bersama
- * antar slug (mengembalikan string kosong bila slug tidak valid).
+ * Kunci penyimpanan `device_token` — terisolasi per slug dan identitas tamu.
+ * - Alur undangan: `pintu_album_device:<slug>:invite:<token>`
+ * - QR meja / anonim: `pintu_album_device:<slug>:anon`
  */
-export function getOrCreateAlbumDeviceToken(slug: string): string {
+export function albumDeviceStorageKey(slug: string, inviteToken?: string | null): string {
   const cleanSlug = normalizeAlbumSlug(slug)
   if (!cleanSlug) return ''
-  const storageKey = `pintu_album_device_${cleanSlug}`
+  const invite = inviteToken?.trim()
+  if (invite) return `pintu_album_device:${cleanSlug}:invite:${invite}`
+  return `pintu_album_device:${cleanSlug}:anon`
+}
+
+/** Menghapus sesi perangkat hanya untuk cakupan slug + undangan yang aktif. */
+export function clearAlbumDeviceToken(slug: string, inviteToken?: string | null): void {
+  const storageKey = albumDeviceStorageKey(slug, inviteToken)
+  if (!storageKey) return
+  memoryDeviceTokens.delete(storageKey)
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.removeItem(storageKey)
+  } catch {
+    // Abaikan jika localStorage diblokir
+  }
+}
+
+/**
+ * Mengambil atau membuat `device_token` stabil per cakupan album pada `localStorage`,
+ * tanpa fallback kunci bersama antar slug maupun antar tamu undangan.
+ */
+export function getOrCreateAlbumDeviceToken(slug: string, inviteToken?: string | null): string {
+  const cleanSlug = normalizeAlbumSlug(slug)
+  if (!cleanSlug) return ''
+  const storageKey = albumDeviceStorageKey(slug, inviteToken)
 
   let storageAvailable = false
   if (typeof window !== 'undefined') {

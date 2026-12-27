@@ -253,7 +253,7 @@ describe('enterEventWithCode & switchEventSession (handoff sesi & ganti acara)',
   })
 
   it('Ganti Acara membersihkan sesi, pasangan aktif, & cache acara tanpa merusak data luring lain', async () => {
-    await storage.set('pintu_album_device_shefa-adel', 'keep-album-token')
+    await storage.set('pintu_album_device:shefa-adel:anon', 'keep-album-token')
     await setPairedDevice({
       tenantId: 'tn-1',
       eventId: 'ev-1',
@@ -276,7 +276,7 @@ describe('enterEventWithCode & switchEventSession (handoff sesi & ganti acara)',
     expect(mockSignOut).toHaveBeenCalledTimes(1)
     expect(removeQueries).toHaveBeenCalledWith({ queryKey: ['event'] })
     // Penyimpanan luring lain tidak ikut terhapus
-    expect(await storage.get('pintu_album_device_shefa-adel')).toBe('keep-album-token')
+    expect(await storage.get('pintu_album_device:shefa-adel:anon')).toBe('keep-album-token')
   })
 })
 
