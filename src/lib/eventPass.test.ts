@@ -6,10 +6,14 @@ import {
   buildCrewAccessUrl,
   buildZeroConfigEventDefaults,
   enterEventWithCode,
+  formatLicenseCodeInput,
   generateEventCode,
+  isActivationLocation,
   isValidEventCodeFormat,
   normalizeEventCode,
+  parseActivationCodeFromLocation,
   parseCrewCodeFromLocation,
+  stripActivationCodeFromUrl,
   stripCrewCodeFromUrl,
   switchEventSession,
 } from './eventPass'
@@ -90,41 +94,91 @@ describe('normalizeEventCode & validasi Kode Acara', () => {
   })
 })
 
-describe('parseCrewCodeFromLocation, buildCrewAccessUrl, & stripCrewCodeFromUrl', () => {
-  it('mengurai parameter ?kode=... dan ?code=... dari query string maupun hash', () => {
+describe('parseCrewCodeFromLocation, pemisahan ?aktivasi= vs ?acara=, & strip URL', () => {
+  it('memicu auto-login kru dari ?acara=... dan tautan lama non-aktivasi ?kode=... / ?code=...', () => {
+    expect(parseCrewCodeFromLocation('?acara=armando26')).toBe('ARMANDO26')
+    expect(parseCrewCodeFromLocation('?foo=1&acara=%20shf-26k%20')).toBe('SHF26K')
+    expect(parseCrewCodeFromLocation('', '#/?acara=aruna26')).toBe('ARUNA26')
     expect(parseCrewCodeFromLocation('?kode=armando26')).toBe('ARMANDO26')
-    expect(parseCrewCodeFromLocation('?foo=1&kode=%20shf-26k%20')).toBe('SHF26K')
     expect(parseCrewCodeFromLocation('?code=bima26')).toBe('BIMA26')
     expect(parseCrewCodeFromLocation('', '#/?kode=aruna26')).toBe('ARUNA26')
     expect(parseCrewCodeFromLocation('', '#/pintu?kode=shefa26')).toBe('SHEFA26')
   })
 
+  it('TIDAK PERNAH memicu crew eventCode auto-login untuk ?aktivasi=... maupun tautan lama /#/aktivasi?kode=...', () => {
+    // Format baru ?aktivasi=XXXX-XXXX (8 karakter) dan format lama 24 karakter
+    expect(parseCrewCodeFromLocation('?aktivasi=W3WS-E2NF')).toBeNull()
+    expect(parseCrewCodeFromLocation('?aktivasi=W3WSE2NF')).toBeNull()
+    expect(parseCrewCodeFromLocation('?aktivasi=')).toBeNull()
+    expect(parseCrewCodeFromLocation('?aktivasi=W3WS-E2NF&kode=ARMA26K7')).toBeNull()
+    expect(parseCrewCodeFromLocation('?aktivasi=W3WS-E2NF&acara=ARMA26K7')).toBeNull()
+
+    // Format lama /#/aktivasi?kode=... tidak boleh dicegat ke crew-login
+    expect(
+      parseCrewCodeFromLocation('', '#/aktivasi?kode=W3WS-E2NF-TMCY-CVWW-DS9P-GDTX'),
+    ).toBeNull()
+    expect(parseCrewCodeFromLocation('', '#/aktivasi?kode=W3WS-E2NF')).toBeNull()
+    expect(parseCrewCodeFromLocation('', '#/onboarding?kode=W3WS-E2NF')).toBeNull()
+    expect(parseCrewCodeFromLocation('?kode=ARMA26K7', '#/aktivasi')).toBeNull()
+
+    // Sementara itu, parser aktivasi mengenali dan mengekstrak kode lisensi dengan tepat
+    expect(isActivationLocation('?aktivasi=W3WS-E2NF', '')).toBe(true)
+    expect(isActivationLocation('?aktivasi', '')).toBe(true)
+    expect(isActivationLocation('', '#/aktivasi?kode=W3WS-E2NF')).toBe(true)
+    expect(isActivationLocation('?acara=ARMA26K7', '')).toBe(false)
+    expect(isActivationLocation('?kode=ARMA26K7', '')).toBe(false)
+
+    expect(parseActivationCodeFromLocation('?aktivasi=w3wse2nf', '')).toBe('W3WS-E2NF')
+    expect(parseActivationCodeFromLocation('?aktivasi=W3WS-E2NF', '')).toBe('W3WS-E2NF')
+    expect(parseActivationCodeFromLocation('?aktivasi=', '')).toBeNull()
+    expect(
+      parseActivationCodeFromLocation('', '#/aktivasi?kode=W3WS-E2NF-TMCY-CVWW-DS9P-GDTX'),
+    ).toBe('W3WS-E2NF-TMCY-CVWW-DS9P-GDTX')
+    expect(parseActivationCodeFromLocation('', '#/aktivasi?kode=w3ws-e2nf')).toBe('W3WS-E2NF')
+    expect(formatLicenseCodeInput(' w3ws e2nf ')).toBe('W3WS-E2NF')
+  })
+
   it('mengembalikan null untuk kode kosong atau terlalu pendek', () => {
     expect(parseCrewCodeFromLocation('')).toBeNull()
+    expect(parseCrewCodeFromLocation('?acara=ab')).toBeNull()
     expect(parseCrewCodeFromLocation('?kode=ab')).toBeNull()
     expect(parseCrewCodeFromLocation('?other=armando26')).toBeNull()
   })
 
-  it('menyusun tautan kru 1-ketuk yang dapat diparsing balik dengan akurat', () => {
+  it('menyusun tautan kru 1-ketuk (?acara=...) yang dapat diparsing balik dengan akurat', () => {
     const url = buildCrewAccessUrl(' armando-26 ', 'https://pintu.id/')
-    expect(url).toBe('https://pintu.id/?kode=ARMANDO26')
+    expect(url).toBe('https://pintu.id/?acara=ARMANDO26')
 
     const parsed = new URL(url)
     expect(parseCrewCodeFromLocation(parsed.search, parsed.hash)).toBe('ARMANDO26')
-    expect(buildCrewAccessUrl('shf26k')).toBe('/?kode=SHF26K')
+    expect(isActivationLocation(parsed.search, parsed.hash)).toBe(false)
+    expect(buildCrewAccessUrl('shf26k')).toBe('/?acara=SHF26K')
     expect(buildCrewAccessUrl('   ')).toBe('')
   })
 
-  it('menghapus parameter ?kode dari URL tanpa mengubah path atau parameter lain', () => {
+  it('menghapus parameter ?acara / ?kode dari URL tanpa menyentuh parameter lain atau ?aktivasi', () => {
     const replaceState = vi.fn()
     const prevWindow = (globalThis as { window?: unknown }).window
     ;(globalThis as { window?: unknown }).window = {
-      location: { href: 'https://pintu.id/?kode=ARMANDO26&ref=wa#/pintu' },
+      location: { href: 'https://pintu.id/?acara=ARMANDO26&ref=wa#/pintu' },
       history: { state: { a: 1 }, replaceState },
     }
     try {
       stripCrewCodeFromUrl()
       expect(replaceState).toHaveBeenCalledWith({ a: 1 }, '', '/?ref=wa#/pintu')
+
+      // Jangan hapus apa pun saat berada di tautan aktivasi
+      replaceState.mockClear()
+      ;(globalThis as { window?: unknown }).window = {
+        location: { href: 'https://pintu.id/?aktivasi=W3WS-E2NF' },
+        history: { state: null, replaceState },
+      }
+      stripCrewCodeFromUrl()
+      expect(replaceState).not.toHaveBeenCalled()
+
+      // stripActivationCodeFromUrl membersihkan ?aktivasi dan mengarahkan hash tujuan
+      stripActivationCodeFromUrl('#/admin')
+      expect(replaceState).toHaveBeenCalledWith(null, '', '/#/admin')
     } finally {
       if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window
       else (globalThis as { window?: unknown }).window = prevWindow
@@ -250,6 +304,24 @@ describe('enterEventWithCode & switchEventSession (handoff sesi & ganti acara)',
       message: 'Terlalu banyak percobaan salah.',
       lockedForSeconds: 45,
     })
+  })
+
+  it('berhenti bersih lewat timeout / AbortSignal bila jaringan macet agar tidak pernah menggantung', async () => {
+    mockInvoke = () => new Promise(() => {})
+
+    const timedOut = await enterEventWithCode('ARMA26K7', { timeoutMs: 25 })
+    expect(timedOut.ok).toBe(false)
+    expect(timedOut.message).toMatch(/tidak merespons/i)
+
+    const controller = new AbortController()
+    const pending = enterEventWithCode('ARMA26K7', {
+      signal: controller.signal,
+      timeoutMs: 5000,
+    })
+    controller.abort()
+    const aborted = await pending
+    expect(aborted.ok).toBe(false)
+    expect(aborted.message).toMatch(/dibatalkan/i)
   })
 
   it('Ganti Acara membersihkan sesi, pasangan aktif, & cache acara tanpa merusak data luring lain', async () => {

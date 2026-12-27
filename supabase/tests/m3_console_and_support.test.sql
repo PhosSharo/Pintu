@@ -204,10 +204,9 @@ select set_config(
   true
 );
 
-select is(
-  length(current_setting('t.c3')::jsonb ->> 'activation_code'),
-  24,
-  'Pembuatan instansi mengembalikan kode aktivasi mentah 24 karakter'
+select ok(
+  (current_setting('t.c3')::jsonb ->> 'activation_code') ~ '^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}$',
+  'Pembuatan instansi mengembalikan kode lisensi ringkas 8 karakter (XXXX-XXXX)'
 );
 
 reset role;
@@ -230,8 +229,8 @@ select set_config(
 
 select ok(
   ((current_setting('t.c4')::jsonb ->> 'revoked_count')::int >= 1)
-  and length(current_setting('t.c4')::jsonb ->> 'activation_code') = 24,
-  'Menerbitkan kode baru mencabut kode lama yang belum terpakai'
+  and (current_setting('t.c4')::jsonb ->> 'activation_code') ~ '^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}$',
+  'Menerbitkan kode baru mencabut kode lama yang belum terpakai dan memakai format XXXX-XXXX'
 );
 
 select is(

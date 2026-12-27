@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { getSupabase } from '../lib/supabase'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -35,7 +34,6 @@ import {
 import { accountLabel, useAuth, roleLabel, signOut } from '../lib/session'
 import { switchEventSession } from '../lib/eventPass'
 import { useAdminEvents } from '../lib/adminEvents'
-import { usePairedDevice } from '../data/device'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEventRealtime } from '../data/realtime'
 import { formatDate, formatTime } from '../lib/guests'
@@ -46,7 +44,6 @@ import RundownScreen from './RundownScreen'
 import { AdminConsole } from '../components/OnboardingFlow'
 import Settings from './Settings'
 import { ConfirmDialog, LoadingBlock, Modal, useToast } from '../components/ui'
-import { RingsIcon } from '../icons'
 
 type AdminTab = 'staf' | 'rundown' | 'log' | 'pengaturan' | 'acara'
 
@@ -69,10 +66,10 @@ export default function AdminScreen() {
   }
 
   // Keluar dari akun TIDAK pernah meminta PIN: keluar berarti keluar. Tablet
-  // langsung kembali ke layar kunci petugas, tanpa singgah di gerbang admin.
+  // langsung kembali ke pintu depan (`Kode Acara` atau layar PIN bila terpasang).
   const leaveAdmin = async () => {
     await signOut()
-    location.hash = '/pintu'
+    location.hash = '/'
   }
 
   // Panel admin juga berlangganan Realtime agar daftar staf, rundown, dan
@@ -99,7 +96,11 @@ export default function AdminScreen() {
   }
 
   if (!session || claims.role !== 'customer_admin') {
-    return <AdminSignIn />
+    return (
+      <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
+        <LoadingBlock label="Mengarahkan ke Portal Admin…" />
+      </main>
+    )
   }
 
   if (adminEvents.loading || (adminEvents.events.length > 0 && !adminEvents.selectedEventId)) {
@@ -389,206 +390,6 @@ function EventSwitcher({ currentName }: { currentName?: string }) {
         </div>
       )}
     </div>
-  )
-}
-
-/**
- * Layar masuk admin.
- *
- * Tablet yang sudah dipasangkan ke acara (mode petugas) memakai numpad PIN —
- * satu tablet di lantai tidak boleh menyimpan kredensial admin untuk diisikan
- * otomatis ke petugas berikutnya. Perangkat baru / belum dipasangkan tetap
- * memakai email + kata sandi, karena di sanalah akun admin dibuat.
- */
-function AdminSignIn() {
-  const paired = usePairedDevice()
-  // PIN Admin OPSIONAL. Bila instansi belum pernah membuat PIN, numpad tidak
-  // berguna — tablet langsung menawarkan email + kata sandi supaya admin tidak
-  // terjebak di layar PIN yang pasti ditolak.
-  const [pinAvailable, setPinAvailable] = useState<boolean | null>(() => (paired ? null : false))
-  const [byEmail, setByEmail] = useState(() => !paired)
-  const [pinOpen, setPinOpen] = useState(false)
-
-  useEffect(() => {
-    if (!paired) return
-    let cancelled = false
-    void isAdminPinSet().then((set) => {
-      if (cancelled) return
-      setPinAvailable(set)
-      setByEmail(!set)
-      setPinOpen(set)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [paired])
-
-  if (paired && !byEmail) {
-    return (
-      <main className="flex min-h-dvh items-center justify-center overflow-y-auto bg-canvas p-6">
-        <div className="card w-full max-w-md space-y-5 p-7">
-          <div className="flex items-center justify-between">
-            <a href="#/pintu" className="btn-soft !min-h-[44px] !px-3.5 text-sm">
-              <ArrowLeft size={18} aria-hidden /> Kembali
-            </a>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1 text-xs font-bold text-ink">
-              <ShieldCheck size={15} aria-hidden /> Ruang Admin
-            </span>
-          </div>
-
-          <div className="text-center">
-            <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-              <RingsIcon size={30} />
-            </span>
-            <h1 className="font-display text-3xl font-semibold text-ink">Masuk Admin</h1>
-            <p className="mt-1 text-sm text-mute">
-              {pinAvailable === null ? 'Memeriksa PIN Admin…' : 'Masukkan PIN Admin 6 angka untuk tablet ini.'}
-            </p>
-          </div>
-
-          <div className="flex flex-col items-center gap-2">
-            <button
-              type="button"
-              className="btn-primary min-h-[52px] w-full !text-base"
-              onClick={() => setPinOpen(true)}
-              disabled={pinAvailable === null}
-            >
-              <KeyRound size={20} aria-hidden /> Masukkan PIN Admin
-            </button>
-            <button
-              type="button"
-              onClick={() => setByEmail(true)}
-              className="rounded-lg px-2 py-1 text-xs font-semibold text-mute underline underline-offset-2 hover:text-ink"
-            >
-              Masuk dengan Email
-            </button>
-          </div>
-
-          <AdminPinModal
-            open={pinOpen}
-            mode="masuk"
-            tenantId={paired.tenantId}
-            onClose={() => setPinOpen(false)}
-            onVerified={() => {
-              setPinOpen(false)
-              location.hash = '/admin'
-            }}
-            title="Masuk Panel Admin"
-          />
-        </div>
-      </main>
-    )
-  }
-
-  return <AdminEmailSignIn onBack={paired ? () => setByEmail(false) : undefined} />
-}
-
-/** Masuk admin dengan email + kata sandi (perangkat baru atau pemulihan PIN). */
-function AdminEmailSignIn({ onBack }: { onBack?: () => void }) {
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    const supabase = getSupabase()
-    const { error: authError } = await supabase.auth.signInWithPassword({ email: email.trim(), password })
-    if (authError) {
-      setBusy(false)
-      setError(
-        authError.message.toLowerCase().includes('invalid')
-          ? 'Email atau kata sandi salah.'
-          : authError.message,
-      )
-    }
-  }
-
-  return (
-    <main className="flex min-h-dvh items-center justify-center overflow-y-auto bg-canvas p-6">
-      <div className="card w-full max-w-md space-y-5 p-7">
-        <div className="flex items-center justify-between">
-          <a href="#/" className="btn-soft !min-h-[44px] !px-3.5 text-sm">
-            <ArrowLeft size={18} aria-hidden /> Kembali
-          </a>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1 text-xs font-bold text-ink">
-            <ShieldCheck size={15} aria-hidden /> Ruang Admin
-          </span>
-        </div>
-
-        <div className="text-center">
-          <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-            <RingsIcon size={30} />
-          </span>
-          <h1 className="font-display text-3xl font-semibold text-ink">Masuk Admin</h1>
-          <p className="mt-1 text-sm text-mute">Gunakan email dan kata sandi akun penyelenggara Anda.</p>
-        </div>
-
-        <form className="space-y-4" onSubmit={submit}>
-          <div>
-            <label className="label" htmlFor="admin-email">
-              Email
-            </label>
-            <input
-              id="admin-email"
-              type="email"
-              autoComplete="username"
-              className="field"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="nama@layanan.id"
-              required
-            />
-          </div>
-          <div>
-            <label className="label" htmlFor="admin-pass">
-              Kata sandi
-            </label>
-            <input
-              id="admin-pass"
-              type="password"
-              autoComplete="current-password"
-              className="field"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-          </div>
-          {error && (
-            <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2 text-sm font-semibold text-warn-text">
-              {error}
-            </p>
-          )}
-          <button type="submit" className="btn-primary min-h-[52px] w-full !text-base" disabled={busy}>
-            <ShieldCheck size={20} aria-hidden /> {busy ? 'Memeriksa…' : 'Masuk sebagai Admin'}
-          </button>
-        </form>
-
-        {onBack ? (
-          <div className="text-center">
-            <button
-              type="button"
-              onClick={onBack}
-              className="text-xs font-semibold text-mute underline underline-offset-2 hover:text-ink"
-            >
-              Kembali ke PIN Admin
-            </button>
-          </div>
-        ) : (
-          <div className="border-t border-line pt-4 text-center">
-            <a
-              href="#/aktivasi"
-              className="inline-flex min-h-[40px] items-center justify-center text-xs font-semibold text-mute underline underline-offset-4 transition-colors hover:text-ink"
-            >
-              Pelanggan baru? Aktifkan akun dengan kode lisensi
-            </a>
-          </div>
-        )}
-      </div>
-    </main>
   )
 }
 

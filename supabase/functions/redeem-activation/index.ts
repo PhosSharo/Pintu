@@ -35,9 +35,9 @@ async function sha256Hex(value: string): Promise<string> {
     .join('')
 }
 
-/** Kunci pembatas per IP + sidik kode, agar tebakan tidak dapat dibanjiri. */
-async function attemptKey(ip: string, code: string): Promise<string> {
-  return sha256Hex(`${ip}::${code.slice(0, 4)}`)
+/** Kunci pembatas per IP agar tebakan kode lisensi 8 karakter tidak dapat dibanjiri. */
+async function attemptKey(ip: string): Promise<string> {
+  return sha256Hex(`redeem::${ip}`)
 }
 
 function clientIp(req: Request): string {
@@ -67,12 +67,15 @@ Deno.serve(async (req: Request) => {
   const email = (body.email ?? '').trim().toLowerCase()
   const password = body.password ?? ''
 
-  if (code.length < 16) return json({ message: 'Format kode aktivasi tidak valid.' }, 400)
+  // Terima kode lisensi ringkas baru (8 karakter, XXXX-XXXX) maupun kode lama (16/24 karakter).
+  if (code.length < 8 || code.length > 32) {
+    return json({ message: 'Format kode lisensi tidak valid.' }, 400)
+  }
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ message: 'Alamat email tidak valid.' }, 400)
   if (password.length < 8) return json({ message: 'Kata sandi minimal 8 karakter.' }, 400)
 
   const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } })
-  const key = await attemptKey(clientIp(req), code)
+  const key = await attemptKey(clientIp(req))
 
   // ----- Pembatasan percobaan (rate limit) -----
   const since = new Date(Date.now() - WINDOW_MINUTES * 60_000).toISOString()

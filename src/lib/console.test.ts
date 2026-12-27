@@ -89,12 +89,15 @@ describe('formatActivationCode & buildActivationLink', () => {
     expect(formatActivationCode('   ')).toBe('')
   })
 
-  it('menyusun tautan aktivasi dengan parameter kode ter-encode', () => {
+  it('menyusun tautan aktivasi lisensi dengan parameter ?aktivasi= ter-encode tanpa bentrok hash', () => {
     expect(buildActivationLink('ABCD1234', 'https://pintu.id/')).toBe(
-      'https://pintu.id/#/aktivasi?kode=ABCD-1234',
+      'https://pintu.id/?aktivasi=ABCD-1234',
     )
-    expect(buildActivationLink(null, 'https://pintu.id')).toBe('https://pintu.id/#/aktivasi')
-    expect(buildActivationLink('ABCD1234')).toBe('/#/aktivasi?kode=ABCD-1234')
+    expect(buildActivationLink('w3ws-e2nf', 'https://pintu.id')).toBe(
+      'https://pintu.id/?aktivasi=W3WS-E2NF',
+    )
+    expect(buildActivationLink(null, 'https://pintu.id')).toBe('https://pintu.id/?aktivasi')
+    expect(buildActivationLink('ABCD1234')).toBe('/?aktivasi=ABCD-1234')
   })
 })
 

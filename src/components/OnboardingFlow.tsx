@@ -1,14 +1,13 @@
 /**
- * Aktivasi lisensi vendor (pelanggan baru) & Konsol Kelola Acara Admin.
+ * Konsol Kelola Acara Admin (`AdminConsole`).
  *
- * - Jalur utama kru WO kini langsung lewat layar `Kode Acara` di `LoginGate`.
- * - `#/aktivasi` tetap tersedia dari tautan tenang di halaman Masuk Admin
- *   untuk pelanggan vendor baru yang menukar kode lisensi.
+ * - Pintu masuk admin & aktivasi lisensi kini terpusat di satu layar terpadu
+ *   pada `LoginGate.tsx` (tidak ada lagi formulir `Masuk Admin` duplikat di sini).
  * - Pembuatan acara di `AdminConsole` dirancang zero-config: cukup Nama Acara /
  *   Pasangan + Tanggal Acara (opsional preset jenis), lalu Kode Acara, Kartu QR,
  *   dan Album Acara langsung aktif otomatis beserta kartu Akses Kru Hari-H.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   ArrowLeft,
   Check,
@@ -16,27 +15,17 @@ import {
   ChevronUp,
   LayoutGrid,
   Loader2,
-  Lock,
   Plus,
   QrCode,
   Smartphone,
 } from 'lucide-react'
 import { pairDeviceToEvent } from '../lib/pairing'
-import { redeemActivationCode, signInAdmin } from '../lib/onboarding'
 import { accountLabel, signOut, useAuth, roleLabel } from '../lib/session'
 import { createEvent, EVENT_TYPE_PRESETS, type EventRecord, type EventType } from '../data/repository'
 import { useAdminEvents } from '../lib/adminEvents'
 import { setPairedDevice, usePairedDevice } from '../data/device'
-import { RingsIcon } from '../icons'
 import CrewAccessCard from './CrewAccessCard'
 import { LoadingBlock, useToast } from './ui'
-
-type Path = 'activate' | 'signin'
-
-/** Panel admin lengkap menjadi tujuan setelah login/aktivasi berhasil. */
-function goToAdminPanel(): void {
-  location.hash = '/admin'
-}
 
 function todayDateInput(): string {
   const now = new Date()
@@ -46,282 +35,11 @@ function todayDateInput(): string {
   return `${y}-${m}-${d}`
 }
 
-export default function OnboardingFlow() {
-  const { ready, session, claims } = useAuth()
-  const [path, setPath] = useState<Path>('activate')
-
-  const [explicitRoute] = useState(
-    () => (typeof location === 'undefined' ? '' : location.hash.replace(/^#\/?/, '').split('?')[0]) === 'aktivasi',
-  )
-  const [leaveRequested] = useState(explicitRoute)
-
-  useEffect(() => {
-    if (!leaveRequested && ready && session && claims.role === 'customer_admin') goToAdminPanel()
-  }, [ready, session, claims.role, leaveRequested])
-
-  if (!ready) {
-    return (
-      <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
-        <LoadingBlock label="Memeriksa sesi…" />
-      </main>
-    )
-  }
-
-  if (!session || leaveRequested) {
-    if (path === 'signin') {
-      return (
-        <SignInScreen
-          onBack={() => setPath('activate')}
-          onSuccess={goToAdminPanel}
-        />
-      )
-    }
-    return (
-      <ActivateScreen
-        onBack={() => {
-          location.hash = '/admin'
-        }}
-        onSignIn={() => setPath('signin')}
-        onSuccess={goToAdminPanel}
-      />
-    )
-  }
-
-  if (claims.role !== 'customer_admin') {
-    return (
-      <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
-        <div className="card max-w-md space-y-4 p-7 text-center">
-          <Lock size={32} className="mx-auto text-warn-text" aria-hidden />
-          <h1 className="font-display text-2xl font-semibold text-ink">Sesi ini bukan admin</h1>
-          <p className="text-base text-mute">
-            Halaman aktivasi khusus untuk akun penyelenggara. Keluar lalu masuk dengan akun admin.
-          </p>
-          <button type="button" className="btn-primary w-full" onClick={() => void signOut()}>
-            Keluar dari sesi ini
-          </button>
-        </div>
-      </main>
-    )
-  }
-
-  return (
-    <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
-      <LoadingBlock label="Menyiapkan Panel Admin…" />
-    </main>
-  )
-}
-
 function Shell({ children }: { children: React.ReactNode }) {
   return (
     <main className="flex min-h-dvh items-center justify-center overflow-y-auto bg-canvas p-6">
       <div className="w-full max-w-md space-y-5">{children}</div>
     </main>
-  )
-}
-
-function Header({ title, subtitle }: { title: string; subtitle: string }) {
-  return (
-    <div className="text-center">
-      <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-        <RingsIcon size={32} />
-      </span>
-      <h1 className="font-display text-3xl font-semibold text-ink">{title}</h1>
-      <p className="mt-1 text-base text-mute">{subtitle}</p>
-    </div>
-  )
-}
-
-function readInitialActivationCode(): string {
-  if (typeof location === 'undefined') return ''
-  const query = location.hash.includes('?') ? location.hash.split('?')[1] : location.search.replace(/^\?/, '')
-  if (!query) return ''
-  const raw = new URLSearchParams(query).get('kode') ?? new URLSearchParams(query).get('code') ?? ''
-  return raw.trim().toUpperCase()
-}
-
-function ActivateScreen({
-  onBack,
-  onSignIn,
-  onSuccess,
-}: {
-  onBack: () => void
-  onSignIn: () => void
-  onSuccess: () => void
-}) {
-  const [code, setCode] = useState(readInitialActivationCode)
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    const res = await redeemActivationCode({ code, email, password })
-    if (!res.ok) {
-      setBusy(false)
-      setError(res.message ?? 'Kode aktivasi tidak dapat diproses.')
-      return
-    }
-    const signIn = await signInAdmin(email, password)
-    if (!signIn.ok) {
-      setBusy(false)
-      setError(signIn.message ?? 'Akun dibuat, tetapi gagal masuk. Coba masuk manual.')
-      return
-    }
-    onSuccess()
-  }
-
-  return (
-    <Shell>
-      <Header title="Aktivasi Akun Vendor" subtitle="Masukkan kode lisensi yang Anda terima dari penyedia." />
-      <form className="card space-y-4 p-6" onSubmit={submit}>
-        <div>
-          <label className="label" htmlFor="act-code">
-            Kode Lisensi
-          </label>
-          <input
-            id="act-code"
-            className="field text-lg font-bold uppercase tracking-[0.18em]"
-            value={code}
-            onChange={(e) => setCode(e.target.value.toUpperCase())}
-            placeholder="XXXX-XXXX-XXXX-XXXX"
-            autoComplete="off"
-            spellCheck={false}
-            required
-          />
-        </div>
-        <div>
-          <label className="label" htmlFor="act-email">
-            Email Admin
-          </label>
-          <input
-            id="act-email"
-            type="email"
-            className="field"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="nama@layanan.id"
-            autoComplete="username"
-            required
-          />
-        </div>
-        <div>
-          <label className="label" htmlFor="act-pass">
-            Kata Sandi Baru
-          </label>
-          <input
-            id="act-pass"
-            type="password"
-            className="field"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Minimal 8 karakter"
-            autoComplete="new-password"
-            minLength={8}
-            required
-          />
-        </div>
-        {error && (
-          <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text">
-            {error}
-          </p>
-        )}
-        <div className="flex justify-between gap-2 border-t border-line pt-3.5">
-          <button type="button" className="btn-soft" onClick={onBack} disabled={busy}>
-            <ArrowLeft size={18} aria-hidden /> Kembali
-          </button>
-          <button type="submit" className="btn-primary" disabled={busy || !code.trim() || !email.trim()}>
-            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Check size={18} aria-hidden />}
-            {busy ? 'Memproses…' : 'Aktifkan & Masuk'}
-          </button>
-        </div>
-      </form>
-      <p className="text-center text-xs text-mute">
-        Sudah punya akun?{' '}
-        <button
-          type="button"
-          onClick={onSignIn}
-          className="font-semibold text-primary-text underline underline-offset-2"
-        >
-          Masuk dengan email
-        </button>
-      </p>
-    </Shell>
-  )
-}
-
-function SignInScreen({ onBack, onSuccess }: { onBack: () => void; onSuccess: () => void }) {
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  return (
-    <Shell>
-      <Header title="Masuk Admin" subtitle="Gunakan email dan kata sandi akun penyelenggara Anda." />
-      <form
-        className="card space-y-4 p-6"
-        onSubmit={async (e) => {
-          e.preventDefault()
-          if (busy) return
-          setBusy(true)
-          setError(null)
-          const res = await signInAdmin(email, password)
-          if (!res.ok) {
-            setBusy(false)
-            setError(res.message ?? 'Gagal masuk.')
-          } else {
-            onSuccess()
-          }
-        }}
-      >
-        <div>
-          <label className="label" htmlFor="in-email">
-            Email
-          </label>
-          <input
-            id="in-email"
-            type="email"
-            className="field"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            autoComplete="username"
-            required
-          />
-        </div>
-        <div>
-          <label className="label" htmlFor="in-pass">
-            Kata sandi
-          </label>
-          <input
-            id="in-pass"
-            type="password"
-            className="field"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            required
-          />
-        </div>
-        {error && (
-          <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text">
-            {error}
-          </p>
-        )}
-        <div className="flex justify-between gap-2 border-t border-line pt-3.5">
-          <button type="button" className="btn-soft" onClick={onBack} disabled={busy}>
-            <ArrowLeft size={18} aria-hidden /> Kembali
-          </button>
-          <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Lock size={18} aria-hidden />}
-            {busy ? 'Memeriksa…' : 'Masuk'}
-          </button>
-        </div>
-      </form>
-    </Shell>
   )
 }
 

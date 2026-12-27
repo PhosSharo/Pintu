@@ -580,8 +580,8 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
                     className="field !min-h-[42px] !pl-9 !pr-9 text-sm [&::-webkit-search-cancel-button]:hidden"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Cari instansi, kode aktivasi, atau Kode Acara…"
-                    aria-label="Cari instansi, kode aktivasi, atau Kode Acara"
+                    placeholder="Cari instansi, kode lisensi, atau Kode Acara…"
+                    aria-label="Cari instansi, kode lisensi, atau Kode Acara"
                   />
                   {query && (
                     <button
@@ -690,7 +690,7 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
                     <thead>
                       <tr className="border-b border-line bg-canvas/75 text-xs font-semibold text-mute">
                         <th className="px-5 py-3">Instansi</th>
-                        <th className="px-4 py-3">Kode Aktivasi &amp; Kode Acara</th>
+                        <th className="px-4 py-3">Lisensi &amp; Kode Acara</th>
                         <th className="px-4 py-3">Kuota &amp; Aktivitas</th>
                         <th className="px-5 py-3 text-right">Aksi</th>
                       </tr>
@@ -1025,14 +1025,16 @@ function TenantCodesSummary({
 
   return (
     <div className="space-y-2">
-      {/* Kode Aktivasi yang masih aktif */}
+      {/* Kode Lisensi (aktivasi vendor -> /?aktivasi=...) */}
       {primaryPending ? (
         primaryPending.code_display?.trim() ? (
           <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line bg-canvas px-2.5 py-2">
-            <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-medium text-mute">Kode aktivasi</p>
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line bg-subtle px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-ink">
+                <KeyRound size={10} aria-hidden /> Lisensi
+              </span>
               <code
-                className="block select-all break-all font-mono text-xs font-bold tracking-[0.08em] text-ink"
+                className="select-all break-all font-mono text-xs font-bold tracking-[0.12em] text-ink tabular-nums"
                 translate="no"
               >
                 {formatActivationCode(primaryPending.code_display)}
@@ -1042,12 +1044,12 @@ function TenantCodesSummary({
               <InlineCopyButton
                 value={formatActivationCode(primaryPending.code_display)}
                 label="Salin Kode"
-                toastMessage="Kode aktivasi disalin"
+                toastMessage="Kode Lisensi disalin"
               />
               <InlineCopyButton
                 value={buildActivationLink(primaryPending.code_display, origin)}
                 label="Salin Link"
-                toastMessage="Link aktivasi disalin"
+                toastMessage="Link aktivasi lisensi disalin"
                 icon="link"
                 variant="tint"
               />
@@ -1060,7 +1062,7 @@ function TenantCodesSummary({
         <LegacyCodeInlineRow busy={regenBusy} onRegenerate={onRegenerate} />
       ) : null}
 
-      {/* Kode Acara (Event Pass) */}
+      {/* Kode Acara (akses kru -> /?acara=...) */}
       {visibleEvents.length > 0 && (
         <div className="space-y-1.5">
           {visibleEvents.map((ev) => (
@@ -1083,8 +1085,8 @@ function TenantCodesSummary({
         <div className="flex flex-wrap items-center gap-2 text-xs text-mute">
           <span>
             {(tenant.redeemed_codes ?? 0) > 0
-              ? 'Kode aktivasi sudah dipakai · belum ada acara'
-              : 'Belum ada kode aktivasi aktif'}
+              ? 'Lisensi sudah aktif · belum ada acara'
+              : 'Belum ada kode lisensi aktif'}
           </span>
           <button
             type="button"
@@ -1093,7 +1095,7 @@ function TenantCodesSummary({
             className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-[11px] font-semibold text-ink transition-colors hover:bg-subtle disabled:opacity-45"
           >
             {regenBusy ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <KeyRound size={12} aria-hidden />}
-            Buat Kode
+            Buat Lisensi
           </button>
         </div>
       )}
@@ -1139,11 +1141,14 @@ function EventCodeInlineChip({
   const crewLink = buildCrewAccessUrl(code, origin)
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line/85 bg-surface px-2.5 py-1.5">
+    <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-primary-solid/25 bg-surface px-2.5 py-1.5">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
+          <span className="inline-flex shrink-0 items-center rounded-md bg-primary-bg px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-primary-text">
+            Acara
+          </span>
           <code
-            className="select-all font-mono text-xs font-bold tracking-[0.12em] text-ink"
+            className="select-all font-mono text-xs font-bold tracking-[0.12em] text-ink tabular-nums"
             translate="no"
           >
             {code}
@@ -1159,7 +1164,7 @@ function EventCodeInlineChip({
           <InlineCopyButton
             value={crewLink}
             label="Salin Link"
-            toastMessage={`Link kru ${code} disalin`}
+            toastMessage={`Link acara ${code} disalin`}
             icon="link"
             variant="tint"
           />
@@ -1196,13 +1201,13 @@ function CreateTenantModal({
       <ConsoleModal title="Instansi berhasil dibuat" onClose={onClose}>
         <div className="space-y-4">
           <div className="rounded-xl bg-primary-bg px-4 py-3 text-sm text-primary-text">
-            Instansi <strong>{created.tenantName}</strong> siap digunakan. Kode aktivasi berikut tersimpan dan tetap
+            Instansi <strong>{created.tenantName}</strong> siap digunakan. Kode lisensi berikut tersimpan dan tetap
             dapat dilihat serta disalin ulang kapan saja dari daftar instansi.
           </div>
           <ActivationCodeCard
             code={created.activationCode}
             expiresAt={created.codeExpiresAt}
-            label="Kode Aktivasi"
+            label="Lisensi"
             origin={origin}
           />
           <div className="flex justify-end">
@@ -1326,12 +1331,17 @@ function PendingActivationCodeRow({
       {hasDisplay ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <code
-              className="select-all break-all font-mono text-sm font-bold tracking-[0.1em] text-ink"
-              translate="no"
-            >
-              {grouped}
-            </code>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line bg-subtle px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-ink">
+                <KeyRound size={10} aria-hidden /> Lisensi
+              </span>
+              <code
+                className="select-all break-all font-mono text-sm font-bold tracking-[0.12em] text-ink tabular-nums"
+                translate="no"
+              >
+                {grouped}
+              </code>
+            </div>
             <p className="mt-1 text-xs text-mute">
               {entry.label?.trim() ? `${entry.label.trim()} · ` : ''}
               Berlaku sampai {formatConsoleDateTime(entry.expires_at)} · sekali pakai
@@ -1342,13 +1352,13 @@ function PendingActivationCodeRow({
               size="sm"
               value={grouped}
               label="Salin Kode"
-              toastMessage="Kode aktivasi disalin"
+              toastMessage="Kode Lisensi disalin"
             />
             <InlineCopyButton
               size="sm"
               value={buildActivationLink(grouped, origin)}
               label="Salin Link"
-              toastMessage="Link aktivasi disalin"
+              toastMessage="Link aktivasi lisensi disalin"
               icon="link"
               variant="tint"
             />
@@ -1393,10 +1403,15 @@ function ActivationCodeCard({
 
   return (
     <div className="rounded-2xl border border-line bg-canvas p-4">
-      <p className="text-xs font-semibold text-mute">{label}</p>
+      <div className="flex items-center gap-2">
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line bg-subtle px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-ink">
+          <KeyRound size={10} aria-hidden /> {label}
+        </span>
+        <span className="text-xs text-mute">Aktivasi akun admin vendor</span>
+      </div>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
         <code
-          className="select-all break-all font-mono text-base font-bold tracking-[0.12em] text-ink sm:text-lg"
+          className="select-all break-all font-mono text-base font-bold tracking-[0.14em] text-ink tabular-nums sm:text-lg"
           translate="no"
         >
           {grouped}
@@ -1406,13 +1421,13 @@ function ActivationCodeCard({
             size="sm"
             value={grouped}
             label="Salin Kode"
-            toastMessage="Kode aktivasi disalin"
+            toastMessage="Kode Lisensi disalin"
           />
           <InlineCopyButton
             size="sm"
             value={buildActivationLink(grouped, origin)}
             label="Salin Link"
-            toastMessage="Link aktivasi disalin"
+            toastMessage="Link aktivasi lisensi disalin"
             icon="link"
             variant="tint"
           />
@@ -1566,12 +1581,12 @@ function TenantDetailModal({
 
         <section className="rounded-2xl border border-line p-4">
           <h3 className="flex items-center gap-2 font-display text-lg font-semibold text-ink">
-            <KeyRound size={18} className="text-primary-text" aria-hidden /> Kode Aktivasi
+            <KeyRound size={18} className="text-primary-text" aria-hidden /> Kode Lisensi Vendor
           </h3>
           <p className="mt-0.5 text-xs text-mute">
             {tenant.pending_codes > 0
               ? `${tenant.pending_codes} kode belum dipakai. Membuat ulang kode akan mencabut kode lama.`
-              : 'Tidak ada kode aktif. Buat kode baru bila pelanggan perlu mengaktifkan akun admin.'}
+              : 'Tidak ada kode lisensi aktif. Buat kode baru bila pelanggan perlu mengaktifkan akun admin.'}
           </p>
 
           {pendingCodes.length > 0 ? (
@@ -1602,7 +1617,7 @@ function TenantDetailModal({
                 <ActivationCodeCard
                   code={issued.code}
                   expiresAt={issued.expiresAt}
-                  label="Kode Aktivasi Baru"
+                  label="Lisensi Baru"
                   origin={origin}
                 />
               </div>
@@ -1620,7 +1635,7 @@ function TenantDetailModal({
               ) : (
                 <RefreshCw size={14} aria-hidden />
               )}
-              {tenant.pending_codes > 0 ? 'Buat Ulang Kode' : 'Buat Kode Aktivasi'}
+              {tenant.pending_codes > 0 ? 'Buat Ulang Lisensi' : 'Buat Kode Lisensi'}
             </button>
             {tenant.pending_codes > 0 && (
               <TwoTapConfirmButton
@@ -1675,11 +1690,13 @@ function TenantDetailModal({
                       </div>
                     </div>
                     {eventCode ? (
-                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2">
-                        <div className="min-w-0">
-                          <span className="text-[11px] font-medium text-mute">Kode Acara </span>
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary-solid/25 bg-surface px-3 py-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="inline-flex shrink-0 items-center rounded-md bg-primary-bg px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-primary-text">
+                            Acara
+                          </span>
                           <code
-                            className="ml-1 select-all font-mono text-sm font-bold tracking-[0.14em] text-ink"
+                            className="select-all font-mono text-sm font-bold tracking-[0.14em] text-ink tabular-nums"
                             translate="no"
                           >
                             {eventCode}
@@ -1697,7 +1714,7 @@ function TenantDetailModal({
                               size="sm"
                               value={crewUrl}
                               label="Salin Link"
-                              toastMessage={`Link kru ${eventCode} disalin`}
+                              toastMessage={`Link acara ${eventCode} disalin`}
                               icon="link"
                               variant="tint"
                             />

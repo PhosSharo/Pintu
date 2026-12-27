@@ -24,12 +24,15 @@ vi.mock('../../lib/supabase', () => ({
   }),
 }))
 import {
+  ALBUM_CONTRIBUTOR_STRIP_CAP,
+  buildAlbumContributors,
   buildInvitationAlbumUrl,
   buildSinglePhotoDownloadName,
   clampMasonryAspectRatio,
   clampPhotoAspectRatio,
   distributeMasonryColumns,
   extractEventMonogram,
+  filterAlbumContributors,
   formatRevealCountdown,
   formatRevealCountdownCompact,
   formatSocialPostTime,
@@ -38,6 +41,7 @@ import {
   getOrCreateAlbumDeviceToken,
   isAlbumRevealed,
   normalizeAlbumSlug,
+  partitionContributorStrip,
   readAlbumViewMode,
   remainingQuota,
 } from './helpers'
@@ -1501,5 +1505,103 @@ describe('Album Wall Proyektor (/a/:slug/layar, tata letak Polaroid, & deep-link
       'https://pintu.example/a/shefa-adel',
     )
     expect(buildAlbumPhotoDeepLinkUrl('   !!!   ', 'p-1', 'https://pintu.example')).toBe('')
+  })
+})
+
+describe('strip kontributor skalabel 50–150 tamu (maks 8 + overflow + cari tamu)', () => {
+  it('hanya memasukkan tamu dengan >= 1 foto, mengecualikan diri sendiri, dan mengurutkan terbaru/teraktif', () => {
+    const photos: AlbumPhoto[] = [
+      makeHostPhoto({
+        id: 'p-self',
+        participantId: 'me',
+        participantName: 'Saya Sendiri',
+        createdAt: '2026-12-27T14:00:00Z',
+      }),
+      makeHostPhoto({
+        id: 'p-a1',
+        participantId: 'guest-a',
+        participantName: 'Andi Pratama',
+        thumbPath: 'ev-1/thumbs/p-a1.webp',
+        createdAt: '2026-12-27T12:00:00Z',
+      }),
+      makeHostPhoto({
+        id: 'p-a2',
+        participantId: 'guest-a',
+        participantName: 'Andi Pratama',
+        thumbPath: 'ev-1/thumbs/p-a2.webp',
+        createdAt: '2026-12-27T13:30:00Z',
+      }),
+      makeHostPhoto({
+        id: 'p-b1',
+        participantId: 'guest-b',
+        participantName: 'Bpk. Budi Santoso',
+        thumbPath: 'ev-1/thumbs/p-b1.webp',
+        createdAt: '2026-12-27T13:45:00Z',
+      }),
+    ]
+
+    const contributors = buildAlbumContributors(photos, 'me')
+    expect(contributors).toHaveLength(2)
+    expect(contributors.map((c) => c.id)).toEqual(['guest-b', 'guest-a'])
+    expect(contributors[0]).toMatchObject({
+      id: 'guest-b',
+      shortName: 'Budi',
+      photoCount: 1,
+    })
+    expect(contributors[1]).toMatchObject({
+      id: 'guest-a',
+      shortName: 'Andi',
+      photoCount: 2,
+      latestThumbPath: 'ev-1/thumbs/p-a2.webp',
+    })
+  })
+
+  it('membatasi strip utama maksimal 8 kontributor, menghitung +N overflow, dan mengangkat tamu terpilih dari luar top-8', () => {
+    expect(ALBUM_CONTRIBUTOR_STRIP_CAP).toBe(8)
+
+    const manyContributors = Array.from({ length: 150 }, (_, idx) => ({
+      id: `guest-${idx + 1}`,
+      name: idx === 74 ? 'Réné Wijaya' : `Tamu Ke-${idx + 1}`,
+      shortName: idx === 74 ? 'Réné' : `Tamu${idx + 1}`,
+      photoCount: idx % 5 === 0 ? 4 : 1,
+    }))
+    // Sisipkan tamu pasif (0 foto) untuk memastikan ia tidak pernah dirender
+    const withSilent = [
+      ...manyContributors,
+      { id: 'silent-1', name: 'Tamu Pasif', shortName: 'Pasif', photoCount: 0 },
+    ]
+
+    const defaultStrip = partitionContributorStrip(withSilent)
+    expect(defaultStrip.visible).toHaveLength(8)
+    expect(defaultStrip.overflowCount).toBe(142)
+    expect(defaultStrip.selectedOverflow).toBeNull()
+    expect(defaultStrip.visible.every((c) => c.photoCount >= 1)).toBe(true)
+
+    // Memilih tamu di dalam top-8 tidak menduplikasinya ke selectedOverflow
+    const topSelected = partitionContributorStrip(withSilent, { activeParticipantId: 'guest-3' })
+    expect(topSelected.selectedOverflow).toBeNull()
+
+    // Memilih tamu #75 dari lembar Pilih Tamu menampilkannya sebagai bubble aktif terpisah
+    const overflowSelected = partitionContributorStrip(withSilent, {
+      activeParticipantId: 'guest-75',
+    })
+    expect(overflowSelected.visible).toHaveLength(8)
+    expect(overflowSelected.overflowCount).toBe(142)
+    expect(overflowSelected.selectedOverflow?.id).toBe('guest-75')
+    expect(overflowSelected.selectedOverflow?.name).toBe('Réné Wijaya')
+
+    // Saat <= 8 kontributor, tidak ada bubble overflow (+0)
+    const smallStrip = partitionContributorStrip(manyContributors.slice(0, 6))
+    expect(smallStrip.visible).toHaveLength(6)
+    expect(smallStrip.overflowCount).toBe(0)
+    expect(smallStrip.selectedOverflow).toBeNull()
+
+    // Pencarian sheet Pilih Tamu mendukung 150 tamu, bebas kapital & diakritik
+    expect(filterAlbumContributors(manyContributors, '')).toHaveLength(150)
+    expect(filterAlbumContributors(manyContributors, 'rene').map((c) => c.id)).toEqual(['guest-75'])
+    expect(filterAlbumContributors(manyContributors, 'Tamu Ke-149').map((c) => c.id)).toEqual([
+      'guest-149',
+    ])
+    expect(filterAlbumContributors(manyContributors, 'tidak-ada-nama')).toEqual([])
   })
 })

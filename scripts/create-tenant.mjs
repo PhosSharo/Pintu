@@ -57,13 +57,13 @@ if (!looksLikeServiceRole(serviceKey)) {
   process.exit(1)
 }
 
-/** Kode 32 karakter base32 tanpa huruf mirip (0/O, 1/I/L) agar mudah dibaca. */
+/** Kode 8 karakter (XXXX-XXXX) tanpa huruf mirip (0/O, 1/I/L) agar mudah dibaca. */
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 
 export function generateActivationCode() {
-  const bytes = randomBytes(24)
+  const bytes = randomBytes(8)
   let out = ''
-  for (let i = 0; i < 24; i++) out += ALPHABET[bytes[i] % ALPHABET.length]
+  for (let i = 0; i < 8; i++) out += ALPHABET[bytes[i] % ALPHABET.length]
   return out
 }
 
@@ -92,9 +92,11 @@ if (tenantError) {
 }
 
 const code = generateActivationCode()
+const displayCode = formatCode(code)
 const { error: codeError } = await supabase.from('activation_codes').insert({
   tenant_id: tenant.id,
   code_hash: hashCode(code),
+  code_display: displayCode,
   label: values.label,
   max_redemptions: 1,
   expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString(),

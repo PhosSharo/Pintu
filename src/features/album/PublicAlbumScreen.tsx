@@ -7,7 +7,7 @@
  * - Onboarding editorial 1 langkah dengan mosaik kapsul ala Glimpse.
  * - Mobile (`< 768px`): sampul atmosferik dengan fade halus ke kanvas, judul `Fraunces` italic,
  *   statistik 3 kolom berbatas garis rambut, 1 baris aksi (`Ambil Foto` + 3 ikon), strip tamu
- *   dengan `+` di kiri, 2 tab ikon (`Galeri` / `Feed`), dan dock pill putih 3 ikon melayang.
+ *   skalabel (maks 8 + `+N Lainnya`), 2 tab ikon (`Galeri` / `Feed`), dan dock pill putih 3 ikon melayang.
  * - Desktop (`>= 768px`): banner split editorial terpusat `max-w-5xl`, galeri 3–4 kolom atau
  *   Feed 2 kolom dengan sidebar kenangan sticky di kanan, tanpa dock melayang.
  */
@@ -25,6 +25,7 @@ import {
   AlertCircle,
   Archive,
   Camera,
+  Check,
   CheckSquare,
   Clock,
   Download,
@@ -38,6 +39,7 @@ import {
   RefreshCw,
   RotateCcw,
   Rows3,
+  Search,
   SlidersHorizontal,
   Square,
   User,
@@ -62,14 +64,17 @@ import AlbumLightbox from './AlbumLightbox'
 import AlbumPhotoFeed from './AlbumPhotoFeed'
 import AlbumPostSheet from './AlbumPostSheet'
 import {
+  ALBUM_CONTRIBUTOR_STRIP_CAP,
+  buildAlbumContributors,
   clearAlbumDeviceToken,
   extractEventMonogram,
+  filterAlbumContributors,
   formatRevealCountdown,
   formatRevealCountdownCompact,
-  getContributorShortName,
   getOrCreateAlbumDeviceToken,
   isAlbumRevealed,
   normalizeAlbumSlug,
+  partitionContributorStrip,
   readAlbumViewMode,
   remainingQuota,
   stripEventTitlePrefixes,
@@ -211,6 +216,7 @@ export default function PublicAlbumScreen({
   const [selectedFilter, setSelectedFilter] = useState<AlbumFilterId>('warm')
   const [postSheetOpen, setPostSheetOpen] = useState(false)
   const [infoSheetOpen, setInfoSheetOpen] = useState(false)
+  const [contributorSheetOpen, setContributorSheetOpen] = useState(false)
   const [cameraOpen, setCameraOpen] = useState(false)
   const [lightboxState, setLightboxState] = useState<{
     photos: AlbumPhoto[]
@@ -353,6 +359,7 @@ export default function PublicAlbumScreen({
     setLightboxState(null)
     setPostSheetOpen(false)
     setInfoSheetOpen(false)
+    setContributorSheetOpen(false)
     setCameraOpen(false)
     setJoinError(null)
     handledDeepLinkPhotoRef.current = null
@@ -786,6 +793,7 @@ export default function PublicAlbumScreen({
     }
 
     setInfoSheetOpen(false)
+    setContributorSheetOpen(false)
     setMobileZipWarningOpen(false)
     setPostSheetOpen(false)
     setLightboxState(null)
@@ -810,29 +818,26 @@ export default function PublicAlbumScreen({
     setReloadNonce((n) => n + 1)
   }, [normalizedSlug, normalizedInvite])
 
-  // Daftar tamu kontributor lain untuk Stories Strip (tanpa menduplikasi diri sendiri).
-  const storyContributors = useMemo(() => {
-    const map = new Map<
-      string,
-      { id: string; name: string; shortName: string; latestThumbUrl: string | null; count: number }
-    >()
-    for (const photo of sharedPhotos) {
-      if (participantId && photo.participantId === participantId) continue
-      const existing = map.get(photo.participantId)
-      if (existing) {
-        existing.count += 1
-      } else {
-        map.set(photo.participantId, {
-          id: photo.participantId,
-          name: photo.participantName,
-          shortName: getContributorShortName(photo.participantName),
-          latestThumbUrl: safePublicAssetUrl(photo.thumbPath),
-          count: 1,
-        })
-      }
-    }
-    return Array.from(map.values())
-  }, [participantId, sharedPhotos])
+  // Daftar tamu kontributor (>= 1 foto) diurutkan dari pengunggah terbaru/teraktif,
+  // tanpa menduplikasi diri sendiri (sudah ada di bubble Foto Saya).
+  const storyContributors = useMemo(
+    () =>
+      buildAlbumContributors(sharedPhotos, participantId).map((entry) => ({
+        ...entry,
+        latestThumbUrl: safePublicAssetUrl(entry.latestThumbPath),
+      })),
+    [participantId, sharedPhotos],
+  )
+
+  const contributorStrip = useMemo(
+    () =>
+      partitionContributorStrip(storyContributors, {
+        cap: ALBUM_CONTRIBUTOR_STRIP_CAP,
+        activeParticipantId:
+          activeFilter.kind === 'contributor' ? activeFilter.participantId : null,
+      }),
+    [activeFilter, storyContributors],
+  )
 
   useEffect(() => {
     if (activeFilter.kind !== 'contributor') return
@@ -1593,7 +1598,8 @@ export default function PublicAlbumScreen({
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  const overlayLocked = cameraOpen || lightboxState !== null || postSheetOpen || infoSheetOpen
+  const overlayLocked =
+    cameraOpen || lightboxState !== null || postSheetOpen || infoSheetOpen || contributorSheetOpen
 
   const totalVisibleCount =
     activeFilter.kind === 'all' && canViewShared
@@ -1962,26 +1968,11 @@ export default function PublicAlbumScreen({
       </header>
 
       {/* ===================================================================== */}
-      {/* B. GLIMPSE-STYLE CONTRIBUTOR STORIES STRIP (+ DI KIRI, RING TAK TERPOTONG) */}
+      {/* B. STRIP KONTRIBUTOR SKALABEL (MAKS 8 TAMU + +N LAINNYA -> PILIH TAMU) */}
       {/* ===================================================================== */}
-      <section aria-label="Kontributor dan unggah cepat">
+      <section aria-label="Saring foto berdasarkan tamu">
         <div className="mx-auto max-w-5xl px-4 pt-1 md:px-6 md:pt-2">
           <div className="album-stories-strip">
-            {/* Tombol + bulat tajam di paling kiri (ala Glimpse) */}
-            <button
-              type="button"
-              onClick={() => setPostSheetOpen(true)}
-              aria-label="Tambah atau bagikan foto"
-              className="album-press flex w-[62px] shrink-0 flex-col items-center rounded-xl text-center"
-            >
-              <span className="flex h-[52px] w-[52px] items-center justify-center rounded-full border border-dashed border-ink/30 bg-surface text-ink transition-[background-color,border-color,color] duration-150 hover:border-primary-solid hover:bg-primary-bg/45 hover:text-primary-text">
-                <Plus size={20} strokeWidth={1.85} aria-hidden />
-              </span>
-              <span className="mt-1.5 w-full truncate text-[11.5px] font-medium leading-tight text-mute">
-                Tambah
-              </span>
-            </button>
-
             {canViewShared && (
               <StoryBubble
                 label="Semua"
@@ -2003,15 +1994,30 @@ export default function PublicAlbumScreen({
               onClick={() => setActiveFilter({ kind: 'mine' })}
             />
 
+            {/* Tamu terpilih dari luar 8 teratas tampil menonjol & bisa dibersihkan 1 ketukan */}
+            {canViewShared && contributorStrip.selectedOverflow && (
+              <StoryBubble
+                key={`selected-${contributorStrip.selectedOverflow.id}`}
+                label={contributorStrip.selectedOverflow.shortName}
+                subLabel={`${contributorStrip.selectedOverflow.photoCount} foto`}
+                fullName={`${contributorStrip.selectedOverflow.name} (${contributorStrip.selectedOverflow.photoCount} foto) — ketuk untuk hapus filter`}
+                thumbUrl={contributorStrip.selectedOverflow.latestThumbUrl}
+                fallbackInitials={initials(contributorStrip.selectedOverflow.name) || 'T'}
+                active
+                clearable
+                onClick={() => setActiveFilter({ kind: 'all' })}
+              />
+            )}
+
             {canViewShared &&
-              storyContributors.map((c) => {
+              contributorStrip.visible.map((c) => {
                 const isActive =
                   activeFilter.kind === 'contributor' && activeFilter.participantId === c.id
                 return (
                   <StoryBubble
                     key={c.id}
                     label={c.shortName}
-                    fullName={c.name}
+                    fullName={`${c.name} (${c.photoCount} foto)`}
                     thumbUrl={c.latestThumbUrl}
                     fallbackInitials={initials(c.name) || 'T'}
                     active={isActive}
@@ -2025,6 +2031,30 @@ export default function PublicAlbumScreen({
                   />
                 )
               })}
+
+            {canViewShared && contributorStrip.overflowCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setContributorSheetOpen(true)}
+                aria-label={`Lihat ${contributorStrip.overflowCount} tamu lainnya`}
+                aria-haspopup="dialog"
+                aria-expanded={contributorSheetOpen}
+                className="album-press flex w-[62px] shrink-0 flex-col items-center rounded-xl text-center"
+              >
+                <span
+                  className={`flex h-[52px] w-[52px] items-center justify-center rounded-full border text-sm font-semibold tabular-nums transition-[background-color,border-color,color] duration-150 ${
+                    contributorStrip.selectedOverflow
+                      ? 'border-primary-solid/50 bg-primary-bg/65 text-primary-text'
+                      : 'border-line bg-surface text-ink hover:border-primary-solid/55 hover:bg-subtle'
+                  }`}
+                >
+                  +{contributorStrip.overflowCount}
+                </span>
+                <span className="mt-1.5 w-full truncate text-[11.5px] font-medium leading-tight text-mute">
+                  Lainnya
+                </span>
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -2415,6 +2445,24 @@ export default function PublicAlbumScreen({
         onSwitchIdentity={handleSwitchIdentity}
       />
 
+      {/* ==================== LEMBAR / MODAL PILIH TAMU (OVERFLOW > 8) ==================== */}
+      <ContributorPickerSheet
+        open={contributorSheetOpen}
+        contributors={storyContributors}
+        activeParticipantId={
+          activeFilter.kind === 'contributor' ? activeFilter.participantId : null
+        }
+        onSelectAll={() => {
+          setActiveFilter({ kind: 'all' })
+          setContributorSheetOpen(false)
+        }}
+        onSelectContributor={(id) => {
+          setActiveFilter({ kind: 'contributor', participantId: id })
+          setContributorSheetOpen(false)
+        }}
+        onClose={() => setContributorSheetOpen(false)}
+      />
+
       {/* ==================== KAMERA BROWSER (PRATINJAU FILTER OPSIONAL) ==================== */}
       <AlbumCameraView
         open={cameraOpen}
@@ -2734,6 +2782,7 @@ function StoryBubble({
   fallbackInitials,
   fallbackIcon,
   active,
+  clearable = false,
   onClick,
 }: {
   label: string
@@ -2743,6 +2792,7 @@ function StoryBubble({
   fallbackInitials?: string
   fallbackIcon?: ReactNode
   active: boolean
+  clearable?: boolean
   onClick: () => void
 }) {
   return (
@@ -2773,6 +2823,14 @@ function StoryBubble({
             fallbackInitials ?? fallbackIcon ?? 'T'
           )}
         </span>
+        {clearable && (
+          <span
+            aria-hidden
+            className="absolute -right-0.5 -top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-primary-solid text-white ring-2 ring-canvas"
+          >
+            <X size={10} strokeWidth={2.5} />
+          </span>
+        )}
       </span>
       <span
         className={`mt-1.5 w-full truncate text-[11.5px] leading-tight ${
@@ -2787,5 +2845,231 @@ function StoryBubble({
         </span>
       )}
     </button>
+  )
+}
+
+interface ContributorPickerItem {
+  id: string
+  name: string
+  shortName: string
+  latestThumbUrl: string | null
+  photoCount: number
+}
+
+/** Lembar / modal pencarian `Pilih Tamu` agar strip kontributor nyaman untuk 50–150+ tamu. */
+function ContributorPickerSheet({
+  open,
+  contributors,
+  activeParticipantId,
+  onSelectAll,
+  onSelectContributor,
+  onClose,
+}: {
+  open: boolean
+  contributors: readonly ContributorPickerItem[]
+  activeParticipantId: string | null
+  onSelectAll: () => void
+  onSelectContributor: (participantId: string) => void
+  onClose: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!open) {
+      setQuery('')
+      return
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose, open])
+
+  const filtered = useMemo(
+    () => filterAlbumContributors(contributors, query),
+    [contributors, query],
+  )
+
+  if (!open) return null
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center md:items-center md:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="album-contributor-sheet-title"
+    >
+      <button
+        type="button"
+        aria-label="Tutup daftar tamu"
+        onClick={onClose}
+        className="album-sheet-backdrop absolute inset-0 bg-ink/45"
+      />
+
+      <div
+        className="album-sheet-panel album-modal-panel relative z-10 flex max-h-[82dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[24px] border-t border-line bg-surface shadow-soft md:rounded-[24px] md:border"
+        style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+      >
+        <div className="flex justify-center pt-2.5 md:hidden" aria-hidden>
+          <span className="h-1 w-9 rounded-full bg-line" />
+        </div>
+
+        {/* Kepala */}
+        <div className="flex items-start justify-between gap-3 px-5 pb-3 pt-3.5 md:pt-5">
+          <div className="min-w-0 flex-1">
+            <h2
+              id="album-contributor-sheet-title"
+              className="font-display text-xl font-normal leading-snug text-ink"
+            >
+              Pilih Tamu
+            </h2>
+            <p className="mt-0.5 text-xs font-medium tabular-nums text-mute">
+              {contributors.length} tamu telah membagikan foto
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup"
+            className="album-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line/90 bg-canvas text-mute transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink"
+          >
+            <X size={16} aria-hidden />
+          </button>
+        </div>
+
+        {/* Kolom cari instan */}
+        <div className="border-b border-line/80 px-5 pb-3.5">
+          <div className="relative">
+            <Search
+              size={15}
+              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-mute"
+              aria-hidden
+            />
+            <input
+              ref={inputRef}
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Cari nama tamu…"
+              aria-label="Cari nama tamu"
+              className="min-h-[44px] w-full rounded-xl border border-line bg-canvas pl-9 pr-9 text-sm text-ink placeholder:text-mute/75 transition-[border-color,background-color] duration-150 focus:border-primary-solid focus:bg-surface [&::-webkit-search-cancel-button]:hidden"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('')
+                  inputRef.current?.focus()
+                }}
+                aria-label="Hapus pencarian"
+                className="album-press absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg bg-subtle text-ink transition-colors hover:bg-line/70"
+              >
+                <X size={13} aria-hidden />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Daftar kontributor bergulir */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2 [overscroll-behavior:contain]">
+          {activeParticipantId && !query.trim() && (
+            <button
+              type="button"
+              onClick={onSelectAll}
+              className="album-press mb-1.5 flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border border-line/80 bg-canvas/80 px-3 text-left transition-[transform,background-color] duration-150 hover:bg-subtle"
+            >
+              <span className="inline-flex min-w-0 items-center gap-2.5 text-xs font-semibold text-primary-text">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-bg text-primary-text">
+                  <Images size={15} aria-hidden />
+                </span>
+                <span>Tampilkan Semua Tamu</span>
+              </span>
+              <span className="text-[11px] font-semibold text-mute">Reset</span>
+            </button>
+          )}
+
+          {filtered.length === 0 ? (
+            <div className="px-4 py-10 text-center">
+              <p className="text-sm font-semibold text-ink">Tamu tidak ditemukan</p>
+              <p className="mt-1 text-xs text-mute">
+                Tidak ada pengunggah foto yang cocok dengan &ldquo;{query.trim()}&rdquo;.
+              </p>
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                className="album-press mt-3 inline-flex min-h-[38px] items-center rounded-full border border-line bg-canvas px-4 text-xs font-semibold text-ink hover:bg-subtle"
+              >
+                Tampilkan Semua
+              </button>
+            </div>
+          ) : (
+            <ul className="space-y-1" role="listbox" aria-label="Daftar tamu pengunggah foto">
+              {filtered.map((contributor) => {
+                const selected = contributor.id === activeParticipantId
+                return (
+                  <li key={contributor.id} className="cv-row">
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      onClick={() => onSelectContributor(contributor.id)}
+                      className={`album-press flex min-h-[54px] w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left transition-[transform,background-color] duration-150 ${
+                        selected
+                          ? 'bg-primary-bg/70 text-primary-text'
+                          : 'text-ink hover:bg-subtle/75'
+                      }`}
+                    >
+                      <span
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-semibold ${
+                          selected
+                            ? 'bg-primary-solid text-white ring-2 ring-primary-solid/35'
+                            : 'bg-primary-bg/85 text-primary-text ring-1 ring-line'
+                        }`}
+                      >
+                        {contributor.latestThumbUrl ? (
+                          <img
+                            src={contributor.latestThumbUrl}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          initials(contributor.name) || 'T'
+                        )}
+                      </span>
+
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold leading-snug text-ink">
+                          {contributor.name}
+                        </span>
+                      </span>
+
+                      <span className="inline-flex shrink-0 items-center gap-1.5">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                            selected
+                              ? 'bg-surface text-primary-text'
+                              : 'bg-canvas text-mute'
+                          }`}
+                        >
+                          {contributor.photoCount} foto
+                        </span>
+                        {selected && <Check size={15} className="text-primary-text" aria-hidden />}
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+      </div>
+    </div>
   )
 }

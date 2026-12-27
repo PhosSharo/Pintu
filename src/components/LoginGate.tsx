@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, Check, ClipboardCheck, Compass, Loader2, MapPin, WifiOff } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ClipboardCheck, Compass, Loader2, Lock, MapPin, WifiOff } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEventSnapshot, useStaff, useStaffCounts } from '../data/hooks'
 import { usePairedDevice } from '../data/device'
@@ -7,12 +7,16 @@ import { useSession, useAuth, signOut, roleLabel } from '../lib/session'
 import { loginStaffWithPin } from '../lib/staffAuth'
 import { isAdminPinSet } from '../lib/adminPin'
 import { takePairNotice } from '../lib/pairing'
+import { redeemActivationCode, signInAdmin } from '../lib/onboarding'
 import {
   EVENT_CODE_MAX_LEN,
   EVENT_CODE_MIN_LEN,
   enterEventWithCode,
+  isActivationLocation,
   normalizeEventCode,
+  parseActivationCodeFromLocation,
   parseCrewCodeFromLocation,
+  stripActivationCodeFromUrl,
   stripCrewCodeFromUrl,
   switchEventSession,
 } from '../lib/eventPass'
@@ -22,26 +26,42 @@ import { AdminPinModal } from './AdminPinModal'
 import { LoadingBlock, useToast } from './ui'
 import { RingsIcon } from '../icons'
 
-// Konsol Developer, Panel Admin, dan Aktivasi Vendor adalah alat pengelolaan,
-// bukan layar operasional. Semuanya diunduh malas hanya bila rutenya dibuka,
-// supaya tablet kru di pintu memuat secepat mungkin.
+// Konsol Developer dan Panel Admin adalah alat pengelolaan, bukan layar
+// operasional. Keduanya diunduh malas hanya bila rutenya benar-benar dibuka
+// oleh sesi yang berhak, supaya tablet kru di pintu memuat secepat mungkin.
 const AdminScreen = lazy(() => import('../screens/AdminScreen'))
 const ConsoleScreen = lazy(() => import('../screens/ConsoleScreen'))
-const OnboardingFlow = lazy(() => import('./OnboardingFlow'))
+
+type FrontDoorView = 'crew' | 'admin'
+type AdminPortalTab = 'masuk' | 'aktivasi'
 
 function readUrlCrewCode(): string | null {
   if (typeof location === 'undefined') return null
   return parseCrewCodeFromLocation(location.search, location.hash)
 }
 
+function readUrlActivationState(): { active: boolean; code: string } {
+  if (typeof location === 'undefined') return { active: false, code: '' }
+  const active = isActivationLocation(location.search, location.hash)
+  if (!active) return { active: false, code: '' }
+  return {
+    active: true,
+    code: parseActivationCodeFromLocation(location.search, location.hash) ?? '',
+  }
+}
+
 /**
- * Gerbang masuk aplikasi (WO Crew First):
- * - Tautan 1-ketuk `/?kode=<KODE>` otomatis memvalidasi, mengikat perangkat,
- *   dan mendarat langsung di layar `Pintu`.
- * - Layar bawaan: satu kolom `Kode Acara` + satu tombol `Masuk ke Acara`, dengan
- *   tautan tenang `Masuk sebagai Admin / Vendor` di bagian bawah.
- * - Layar `#/console` adalah Konsol Developer internal (tidak pernah ditautkan).
- * - Layar `/admin` (atau `#/admin`) khusus sesi admin/vendor.
+ * Gerbang masuk aplikasi terpadu (satu state machine, tanpa layar duplikat):
+ * - View A (`crew`, bawaan): Pintu wordmark + `MASUK KE ACARA` + satu input
+ *   `Kode Acara` + `Masuk ke Acara`, serta satu tautan tenang `Portal Admin / Vendor`.
+ * - View B (`admin`): satu kartu Portal Admin / Vendor dengan tombol `← Kembali`
+ *   dan kontrol 2 tab (`Masuk` | `Aktivasi`).
+ * - Pemisahan parameter URL ketat:
+ *   - `/?aktivasi=<KODE>` dan tautan lama `/#/aktivasi?kode=<KODE>` langsung
+ *     membuka View B tab `Aktivasi` dengan kode terisi (tidak pernah memicu `crew-login`).
+ *   - `/?acara=<KODE>` (dan tautan lama non-aktivasi `/?kode=<KODE>`) otomatis
+ *     memvalidasi `crew-login` dengan batas waktu ketat lalu mendarat di `Pintu`.
+ * - `#/console` adalah Konsol Superadmin internal (tidak pernah ditautkan).
  */
 export default function LoginGate({ children }: { children: ReactNode }) {
   const { ready, claims } = useAuth()
@@ -52,6 +72,14 @@ export default function LoginGate({ children }: { children: ReactNode }) {
 
   const [adminRoute, setAdminRoute] = useState(isAdminRoute)
   const [route, setRoute] = useState(hashRoute)
+  const [activationState, setActivationState] = useState(readUrlActivationState)
+  const [frontDoorView, setFrontDoorView] = useState<FrontDoorView>(() =>
+    readUrlActivationState().active || isAdminRoute() ? 'admin' : 'crew',
+  )
+  const [adminTab, setAdminTab] = useState<AdminPortalTab>(() =>
+    readUrlActivationState().active ? 'aktivasi' : 'masuk',
+  )
+  const [prefilledLicenseCode, setPrefilledLicenseCode] = useState(() => readUrlActivationState().code)
   const [urlCrewCode, setUrlCrewCode] = useState<string | null>(readUrlCrewCode)
   const [pairNotice, setPairNotice] = useState<string | null>(() => takePairNotice())
   const [autoEntryBusy, setAutoEntryBusy] = useState(false)
@@ -60,8 +88,28 @@ export default function LoginGate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const sync = () => {
-      setAdminRoute(isAdminRoute())
-      setRoute(hashRoute())
+      const nextAdminRoute = isAdminRoute()
+      const nextRoute = hashRoute()
+      const nextActivation = readUrlActivationState()
+
+      setAdminRoute(nextAdminRoute)
+      setRoute(nextRoute)
+      setActivationState(nextActivation)
+
+      if (nextActivation.active) {
+        setUrlCrewCode(null)
+        setFrontDoorView('admin')
+        setAdminTab('aktivasi')
+        if (nextActivation.code) setPrefilledLicenseCode(nextActivation.code)
+        return
+      }
+
+      if (nextAdminRoute) {
+        setFrontDoorView('admin')
+        setAdminTab('masuk')
+        return
+      }
+
       const nextCode = readUrlCrewCode()
       if (nextCode) setUrlCrewCode(nextCode)
     }
@@ -73,10 +121,10 @@ export default function LoginGate({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  // Auto-entry 1-ketuk lewat tautan kru / QR (`/?kode=<EVENT_CODE>`).
+  // Auto-entry 1-ketuk lewat tautan kru / QR (`/?acara=<KODE>` atau `/?kode=<KODE>` non-aktivasi).
   useEffect(() => {
     if (!ready || !urlCrewCode) return
-    if (route === 'console' || adminRoute) return
+    if (route === 'console' || adminRoute || activationState.active) return
     if (handledUrlCodeRef.current === urlCrewCode) return
     handledUrlCodeRef.current = urlCrewCode
 
@@ -88,53 +136,112 @@ export default function LoginGate({ children }: { children: ReactNode }) {
       return
     }
 
-    let cancelled = false
+    const controller = new AbortController()
+    let active = true
     setAutoEntryBusy(true)
     setAutoEntryFailure(null)
 
-    void enterEventWithCode(urlCrewCode).then((res) => {
-      if (cancelled) return
-      stripCrewCodeFromUrl()
-      setUrlCrewCode(null)
-      setAutoEntryBusy(false)
+    void (async () => {
+      try {
+        const res = await enterEventWithCode(urlCrewCode, { signal: controller.signal })
+        if (!active) return
+        stripCrewCodeFromUrl()
+        setUrlCrewCode(null)
 
-      if (!res.ok) {
+        if (!res.ok) {
+          setAutoEntryFailure({
+            code: urlCrewCode,
+            message: res.message ?? 'Kode Acara tidak ditemukan. Periksa kembali kode dari koordinator acara.',
+          })
+          setFrontDoorView('crew')
+          return
+        }
+
+        queryClient.removeQueries({ queryKey: ['event'] })
+        location.hash = '/pintu'
+        toast(res.eventName ? `Terhubung ke ${res.eventName}` : 'Berhasil masuk ke acara')
+      } catch {
+        if (!active) return
+        stripCrewCodeFromUrl()
+        setUrlCrewCode(null)
         setAutoEntryFailure({
           code: urlCrewCode,
-          message: res.message ?? 'Kode Acara tidak ditemukan. Periksa kembali kode dari koordinator acara.',
+          message: 'Gagal menghubungkan perangkat. Periksa sambungan internet lalu coba lagi.',
         })
-        return
+        setFrontDoorView('crew')
+      } finally {
+        if (active) setAutoEntryBusy(false)
       }
-
-      queryClient.removeQueries({ queryKey: ['event'] })
-      location.hash = '/pintu'
-      toast(res.eventName ? `Terhubung ke ${res.eventName}` : 'Berhasil masuk ke acara')
-    })
+    })()
 
     return () => {
-      cancelled = true
+      active = false
+      controller.abort()
     }
-  }, [ready, urlCrewCode, route, adminRoute, session, paired?.eventCode, queryClient, toast])
+  }, [ready, urlCrewCode, route, adminRoute, activationState.active, session, paired?.eventCode, queryClient, toast])
+
+  const isCustomerAdmin = Boolean(session && claims.role === 'customer_admin')
 
   const shouldRedirectAdmin = Boolean(
     ready &&
       !paired &&
       !urlCrewCode &&
       !autoEntryBusy &&
+      !activationState.active &&
       route === '' &&
       !adminRoute &&
-      session &&
-      claims.role === 'customer_admin',
+      isCustomerAdmin,
   )
   useEffect(() => {
     if (shouldRedirectAdmin) location.hash = '/admin'
   }, [shouldRedirectAdmin])
+
+  const openAdminPortal = (tab: AdminPortalTab) => {
+    setAdminTab(tab)
+    setFrontDoorView('admin')
+  }
+
+  const returnFromAdminPortal = () => {
+    stripActivationCodeFromUrl(session ? '#/pintu' : '')
+    setActivationState({ active: false, code: '' })
+    setFrontDoorView('crew')
+    setAdminRoute(false)
+    if (session) {
+      location.hash = '/pintu'
+    } else if (location.pathname.replace(/\/+$/, '') === '/admin') {
+      window.history.replaceState(window.history.state, '', '/')
+    } else if (location.hash) {
+      location.hash = ''
+    }
+  }
+
+  const completeAdminAuth = () => {
+    stripActivationCodeFromUrl('#/admin')
+    setActivationState({ active: false, code: '' })
+    setAdminRoute(true)
+    setFrontDoorView('admin')
+    location.hash = '/admin'
+  }
 
   if (route === 'console') {
     return (
       <Suspense fallback={<GateLoading label="Menyiapkan Konsol…" />}>
         <ConsoleScreen />
       </Suspense>
+    )
+  }
+
+  // Tautan aktivasi (`/?aktivasi=...` atau `/#/aktivasi?kode=...`) SELALU
+  // mendarat instan di View B tab Aktivasi — tidak pernah dicegat ke `crew-login`.
+  if (activationState.active) {
+    return (
+      <AdminPortalCard
+        tab={adminTab}
+        initialLicenseCode={prefilledLicenseCode || activationState.code}
+        onTabChange={setAdminTab}
+        onBack={returnFromAdminPortal}
+        onSuccess={completeAdminAuth}
+      />
     )
   }
 
@@ -146,35 +253,58 @@ export default function LoginGate({ children }: { children: ReactNode }) {
     return <GateLoading label={shouldRedirectAdmin ? 'Menyiapkan Panel Admin…' : 'Memeriksa sesi…'} />
   }
 
-  if (route === 'aktivasi' || route === 'onboarding') {
-    return (
-      <Suspense fallback={<GateLoading label="Menyiapkan aktivasi…" />}>
-        <OnboardingFlow />
-      </Suspense>
-    )
-  }
-
   if (adminRoute) {
+    if (isCustomerAdmin) {
+      return (
+        <Suspense fallback={<GateLoading label="Menyiapkan Panel Admin…" />}>
+          <AdminScreen />
+        </Suspense>
+      )
+    }
     return (
-      <Suspense fallback={<GateLoading label="Menyiapkan Panel Admin…" />}>
-        <AdminScreen />
-      </Suspense>
+      <AdminPortalCard
+        tab={adminTab}
+        initialLicenseCode={prefilledLicenseCode}
+        onTabChange={setAdminTab}
+        onBack={returnFromAdminPortal}
+        onSuccess={completeAdminAuth}
+      />
     )
   }
 
   // Sesi aktif (kru Kode Acara, staf PIN, atau admin) langsung masuk ke ruang kerja (Pintu).
   if (session) return <>{children}</>
 
+  // View B saat pengguna menekan `Portal Admin / Vendor` dari pintu depan.
+  if (frontDoorView === 'admin') {
+    return (
+      <AdminPortalCard
+        tab={adminTab}
+        initialLicenseCode={prefilledLicenseCode}
+        onTabChange={setAdminTab}
+        onBack={returnFromAdminPortal}
+        onSuccess={completeAdminAuth}
+      />
+    )
+  }
+
   // Hanya tampilkan layar PIN jika admin secara eksplisit memasangkan tablet dalam mode PIN.
   if (paired && paired.authMode === 'pin') {
     if (pairNotice) return <PairSuccessScreen eventName={paired.eventName} onContinue={() => setPairNotice(null)} />
-    return <StaffPinEntry eventId={paired.eventId} eventName={paired.eventName} />
+    return (
+      <StaffPinEntry
+        eventId={paired.eventId}
+        eventName={paired.eventName}
+        onOpenAdminPortal={() => openAdminPortal('masuk')}
+      />
+    )
   }
 
   return (
     <CrewEventEntry
       initialCode={autoEntryFailure?.code ?? paired?.eventCode ?? ''}
       initialError={autoEntryFailure?.message ?? null}
+      onOpenAdminPortal={() => openAdminPortal('masuk')}
     />
   )
 }
@@ -207,13 +337,15 @@ function AutoEntryLoading({ code }: { code: string }) {
   )
 }
 
-/** Pintu depan utama untuk kru WO: satu kolom Kode Acara, satu tombol utama, nol pelatihan. */
+/** View A (`crew`, bawaan): satu kolom Kode Acara, satu tombol utama, satu tautan portal admin. */
 function CrewEventEntry({
   initialCode = '',
   initialError = null,
+  onOpenAdminPortal,
 }: {
   initialCode?: string
   initialError?: string | null
+  onOpenAdminPortal: () => void
 }) {
   const queryClient = useQueryClient()
   const toast = useToast()
@@ -299,7 +431,7 @@ function CrewEventEntry({
                 setCode(normalizeEventCode(e.target.value))
                 if (error) setError(null)
               }}
-              placeholder="ARMANDO26"
+              placeholder="ARMA26K7"
               disabled={busy}
               className="min-h-[60px] w-full rounded-2xl border border-line bg-canvas/55 px-4 text-center text-xl font-bold uppercase tracking-[0.18em] text-ink tabular-nums placeholder:font-medium placeholder:tracking-[0.14em] placeholder:text-mute/50 transition-[border-color,background-color] duration-150 hover:border-[#CFC3B6] focus:border-primary-solid focus:bg-surface disabled:opacity-55"
             />
@@ -350,13 +482,366 @@ function CrewEventEntry({
         <div className="mt-6 text-center">
           <button
             type="button"
-            onClick={() => {
-              location.hash = '/admin'
-            }}
+            onClick={onOpenAdminPortal}
             className="inline-flex min-h-[44px] items-center justify-center rounded-xl px-3 text-xs font-semibold text-mute transition-colors duration-150 hover:text-ink"
           >
-            Masuk sebagai Admin / Vendor
+            Portal Admin / Vendor
           </button>
+        </div>
+      </div>
+    </main>
+  )
+}
+
+/**
+ * View B (`admin`): satu kartu Portal Admin / Vendor terpadu dengan tombol
+ * `← Kembali` dan saklar 2 tab (`Masuk` | `Aktivasi`). Satu-satunya formulir
+ * masuk admin & aktivasi lisensi di seluruh aplikasi.
+ */
+function AdminPortalCard({
+  tab,
+  initialLicenseCode,
+  onTabChange,
+  onBack,
+  onSuccess,
+}: {
+  tab: AdminPortalTab
+  initialLicenseCode: string
+  onTabChange: (tab: AdminPortalTab) => void
+  onBack: () => void
+  onSuccess: () => void
+}) {
+  const connection = useConnection()
+  const offline = connection.network === 'offline'
+
+  // Tab Masuk
+  const [loginEmail, setLoginEmail] = useState('')
+  const [loginPassword, setLoginPassword] = useState('')
+  const [loginBusy, setLoginBusy] = useState(false)
+  const [loginError, setLoginError] = useState<string | null>(null)
+
+  // Tab Aktivasi
+  const [licenseCode, setLicenseCode] = useState(initialLicenseCode)
+  const [actEmail, setActEmail] = useState('')
+  const [actPassword, setActPassword] = useState('')
+  const [actBusy, setActBusy] = useState(false)
+  const [actError, setActError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (initialLicenseCode) setLicenseCode(initialLicenseCode)
+  }, [initialLicenseCode])
+
+  const busy = loginBusy || actBusy
+
+  const handleSignInSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (busy || offline) return
+    setLoginBusy(true)
+    setLoginError(null)
+    try {
+      const res = await signInAdmin(loginEmail, loginPassword)
+      if (!res.ok) {
+        setLoginError(res.message ?? 'Email atau kata sandi salah.')
+        return
+      }
+      onSuccess()
+    } catch {
+      setLoginError('Gagal menghubungi server. Periksa sambungan internet lalu coba lagi.')
+    } finally {
+      setLoginBusy(false)
+    }
+  }
+
+  const handleActivateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (busy || offline) return
+    const cleanCode = licenseCode.trim()
+    if (!cleanCode) return
+
+    setActBusy(true)
+    setActError(null)
+    try {
+      const redeemed = await redeemActivationCode({
+        code: cleanCode,
+        email: actEmail.trim(),
+        password: actPassword,
+      })
+      if (!redeemed.ok) {
+        setActError(redeemed.message ?? 'Kode lisensi tidak dapat diproses.')
+        return
+      }
+      const signed = await signInAdmin(actEmail.trim(), actPassword)
+      if (!signed.ok) {
+        setActError(signed.message ?? 'Akun sudah aktif, tetapi gagal masuk otomatis. Silakan masuk di tab Masuk.')
+        return
+      }
+      onSuccess()
+    } catch {
+      setActError('Gagal menghubungi server aktivasi. Periksa sambungan internet lalu coba lagi.')
+    } finally {
+      setActBusy(false)
+    }
+  }
+
+  return (
+    <main className="flex min-h-dvh flex-col items-center justify-center overflow-y-auto bg-canvas px-5 py-10 [overscroll-behavior:contain]">
+      <div className="w-full max-w-[440px]">
+        <div className="mb-6 text-center">
+          <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
+            <RingsIcon size={30} />
+          </span>
+          <p className="font-display text-3xl font-semibold tracking-tight text-ink">Pintu</p>
+          <p className="mt-1.5 text-[11px] font-bold uppercase tracking-[0.22em] text-primary-text">
+            PORTAL ADMIN / VENDOR
+          </p>
+        </div>
+
+        <div className="card animate-pop space-y-5 rounded-3xl p-6 sm:p-7">
+          {/* Bilah atas tunggal: Kembali + segmen 2 tab (Masuk | Aktivasi) */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <button
+              type="button"
+              onClick={onBack}
+              disabled={busy}
+              className="btn-soft !min-h-[42px] !rounded-xl !px-3.5 text-xs font-bold"
+            >
+              <ArrowLeft size={16} aria-hidden />
+              <span>Kembali</span>
+            </button>
+
+            <div
+              role="tablist"
+              aria-label="Mode portal admin dan vendor"
+              className="grid min-w-[196px] flex-1 grid-cols-2 gap-1 rounded-xl bg-subtle p-1 sm:flex-none"
+            >
+              {(
+                [
+                  { id: 'masuk' as const, label: 'Masuk' },
+                  { id: 'aktivasi' as const, label: 'Aktivasi' },
+                ] as const
+              ).map((item) => {
+                const active = tab === item.id
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    id={`admin-portal-tab-${item.id}`}
+                    aria-selected={active}
+                    aria-controls={`admin-portal-panel-${item.id}`}
+                    disabled={busy}
+                    onClick={() => {
+                      onTabChange(item.id)
+                      setLoginError(null)
+                      setActError(null)
+                    }}
+                    className={`min-h-[36px] select-none rounded-lg px-3.5 text-xs transition-[transform,background-color,color] duration-150 active:scale-[0.97] ${
+                      active
+                        ? 'bg-surface font-bold text-primary-text shadow-soft'
+                        : 'font-semibold text-mute hover:text-ink'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {offline && (
+            <p
+              role="status"
+              className="flex items-center justify-center gap-2 rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text"
+            >
+              <WifiOff size={16} className="shrink-0" aria-hidden />
+              <span>Sambungkan perangkat ke internet untuk melanjutkan.</span>
+            </p>
+          )}
+
+          {tab === 'masuk' ? (
+            <form
+              id="admin-portal-panel-masuk"
+              role="tabpanel"
+              aria-labelledby="admin-portal-tab-masuk"
+              className="space-y-4"
+              onSubmit={handleSignInSubmit}
+            >
+              <div>
+                <h1 className="font-display text-2xl font-semibold text-ink">Masuk Admin</h1>
+                <p className="mt-0.5 text-sm text-mute">
+                  Gunakan email dan kata sandi akun penyelenggara Anda.
+                </p>
+              </div>
+
+              <div>
+                <label className="label" htmlFor="portal-login-email">
+                  Email
+                </label>
+                <input
+                  id="portal-login-email"
+                  type="email"
+                  className="field"
+                  value={loginEmail}
+                  onChange={(e) => {
+                    setLoginEmail(e.target.value)
+                    if (loginError) setLoginError(null)
+                  }}
+                  placeholder="nama@layanan.id"
+                  autoComplete="username"
+                  disabled={busy}
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="label" htmlFor="portal-login-pass">
+                  Kata sandi
+                </label>
+                <input
+                  id="portal-login-pass"
+                  type="password"
+                  className="field"
+                  value={loginPassword}
+                  onChange={(e) => {
+                    setLoginPassword(e.target.value)
+                    if (loginError) setLoginError(null)
+                  }}
+                  autoComplete="current-password"
+                  disabled={busy}
+                  required
+                />
+              </div>
+
+              {loginError && (
+                <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text">
+                  {loginError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={busy || offline || !loginEmail.trim() || !loginPassword}
+                className="btn-primary min-h-[52px] w-full rounded-2xl text-base font-bold"
+              >
+                {loginBusy ? (
+                  <>
+                    <Loader2 size={18} className="animate-spin" aria-hidden />
+                    <span>Memeriksa…</span>
+                  </>
+                ) : (
+                  <>
+                    <Lock size={18} aria-hidden />
+                    <span>Masuk</span>
+                  </>
+                )}
+              </button>
+            </form>
+          ) : (
+            <form
+              id="admin-portal-panel-aktivasi"
+              role="tabpanel"
+              aria-labelledby="admin-portal-tab-aktivasi"
+              className="space-y-4"
+              onSubmit={handleActivateSubmit}
+            >
+              <div>
+                <h1 className="font-display text-2xl font-semibold text-ink">Aktivasi Akun Vendor</h1>
+                <p className="mt-0.5 text-sm text-mute">
+                  Masukkan kode lisensi yang Anda terima untuk membuat akun admin.
+                </p>
+              </div>
+
+              <div>
+                <label className="label" htmlFor="portal-act-code">
+                  Kode Lisensi
+                </label>
+                <input
+                  id="portal-act-code"
+                  type="text"
+                  inputMode="text"
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={32}
+                  className="field font-mono text-base font-bold uppercase tracking-[0.16em] tabular-nums"
+                  value={licenseCode}
+                  onChange={(e) => {
+                    setLicenseCode(e.target.value.toUpperCase())
+                    if (actError) setActError(null)
+                  }}
+                  placeholder="ABCD-EFGH"
+                  disabled={busy}
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="label" htmlFor="portal-act-email">
+                  Email Admin
+                </label>
+                <input
+                  id="portal-act-email"
+                  type="email"
+                  className="field"
+                  value={actEmail}
+                  onChange={(e) => {
+                    setActEmail(e.target.value)
+                    if (actError) setActError(null)
+                  }}
+                  placeholder="nama@layanan.id"
+                  autoComplete="username"
+                  disabled={busy}
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="label" htmlFor="portal-act-pass">
+                  Kata Sandi Baru
+                </label>
+                <input
+                  id="portal-act-pass"
+                  type="password"
+                  className="field"
+                  value={actPassword}
+                  onChange={(e) => {
+                    setActPassword(e.target.value)
+                    if (actError) setActError(null)
+                  }}
+                  placeholder="Minimal 8 karakter"
+                  autoComplete="new-password"
+                  minLength={8}
+                  disabled={busy}
+                  required
+                />
+              </div>
+
+              {actError && (
+                <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text">
+                  {actError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={busy || offline || !licenseCode.trim() || !actEmail.trim() || actPassword.length < 8}
+                className="btn-primary min-h-[52px] w-full rounded-2xl text-base font-bold"
+              >
+                {actBusy ? (
+                  <>
+                    <Loader2 size={18} className="animate-spin" aria-hidden />
+                    <span>Mengaktifkan…</span>
+                  </>
+                ) : (
+                  <>
+                    <Check size={18} aria-hidden />
+                    <span>Aktifkan &amp; Masuk</span>
+                  </>
+                )}
+              </button>
+            </form>
+          )}
         </div>
       </div>
     </main>
@@ -406,7 +891,15 @@ export function isAdminRoute(): boolean {
 }
 
 /** Perangkat terpasang mode PIN: pilih peran lalu masukkan PIN pribadi staf. */
-function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: string }) {
+function StaffPinEntry({
+  eventId,
+  eventName,
+  onOpenAdminPortal,
+}: {
+  eventId: string
+  eventName: string
+  onOpenAdminPortal: () => void
+}) {
   const queryClient = useQueryClient()
   const toast = useToast()
   const connection = useConnection()
@@ -417,7 +910,7 @@ function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: str
   const [busy, setBusy] = useState(false)
   const [lockSeconds, setLockSeconds] = useState(0)
   const [adminGateOpen, setAdminGateOpen] = useState(false)
-  // PIN Admin opsional: tanpa PIN, gerbang admin langsung memakai email.
+  // PIN Admin opsional: tanpa PIN, gerbang admin langsung membuka Portal Admin.
   const [adminPinAvailable, setAdminPinAvailable] = useState<boolean | null>(null)
 
   useEffect(() => {
@@ -426,13 +919,16 @@ function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: str
     void isAdminPinSet().then((set) => {
       if (cancelled) return
       setAdminPinAvailable(set)
-      // Belum ada PIN → langsung ke jalur email, jangan tinggalkan numpad mati.
-      if (!set) location.hash = '/admin'
+      // Belum ada PIN → langsung ke Portal Admin terpadu, jangan tinggalkan numpad mati.
+      if (!set) {
+        setAdminGateOpen(false)
+        onOpenAdminPortal()
+      }
     })
     return () => {
       cancelled = true
     }
-  }, [adminGateOpen])
+  }, [adminGateOpen, onOpenAdminPortal])
 
   const offline = connection.network === 'offline'
   const resolvedName = snapshot?.event.name ?? eventName
@@ -632,14 +1128,14 @@ function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: str
             onClick={() => setAdminGateOpen(true)}
             className="font-semibold text-mute underline underline-offset-2 hover:text-ink"
           >
-            Masuk sebagai Admin / Vendor
+            Portal Admin / Vendor
           </button>
         </div>
       </div>
 
       {/* Numpad PIN Admin: tablet tidak pernah menampilkan kolom email/kata sandi
           admin, jadi peramban tidak punya kredensial untuk disimpan atau diisikan.
-          Bila instansi belum membuat PIN (opsional), yang muncul langsung email. */}
+          Bila instansi belum membuat PIN (opsional), langsung membuka Portal Admin. */}
       <AdminPinModal
         open={adminGateOpen && adminPinAvailable !== false}
         mode="masuk"
@@ -653,7 +1149,7 @@ function StaffPinEntry({ eventId, eventName }: { eventId: string; eventName: str
             type="button"
             onClick={() => {
               setAdminGateOpen(false)
-              location.hash = '/admin'
+              onOpenAdminPortal()
             }}
             className="text-xs font-semibold text-mute underline underline-offset-2 hover:text-ink"
           >

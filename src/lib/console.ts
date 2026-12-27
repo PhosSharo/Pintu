@@ -701,12 +701,12 @@ export function formatActivationCode(raw: string): string {
   return clean.match(/.{1,4}/g)?.join('-') ?? clean
 }
 
-/** Menyusun tautan aktivasi akun vendor (`/#/aktivasi?kode=XXXX-XXXX-...`). */
+/** Menyusun tautan aktivasi lisensi vendor (`/?aktivasi=XXXX-XXXX`). */
 export function buildActivationLink(code: string | null | undefined, origin?: string): string {
   const cleanOrigin = (origin ?? '').replace(/\/+$/, '')
   const formatted = code ? formatActivationCode(code) : ''
-  const hash = formatted ? `#/aktivasi?kode=${encodeURIComponent(formatted)}` : '#/aktivasi'
-  return cleanOrigin ? `${cleanOrigin}/${hash}` : `/${hash}`
+  const query = formatted ? `?aktivasi=${encodeURIComponent(formatted)}` : '?aktivasi'
+  return cleanOrigin ? `${cleanOrigin}/${query}` : `/${query}`
 }
 
 /** True bila `valid_until` terisi dan sudah melewati waktu sekarang. */

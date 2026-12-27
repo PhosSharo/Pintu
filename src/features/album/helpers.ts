@@ -1,4 +1,4 @@
-import type { AlbumConfig } from './types'
+import type { AlbumConfig, AlbumPhoto } from './types'
 import { normalizeAlbumSlug } from './slug'
 import {
   buildInvitationAlbumUrl,
@@ -284,6 +284,116 @@ export function getContributorShortName(name: string): string {
     return parts[1]
   }
   return parts[0]
+}
+
+export const ALBUM_CONTRIBUTOR_STRIP_CAP = 8
+
+export interface AlbumContributorEntry {
+  id: string
+  name: string
+  shortName: string
+  latestThumbPath: string | null
+  photoCount: number
+  latestUploadedAt: string
+}
+
+export interface ContributorStripLayout<T extends { id: string; photoCount: number }> {
+  visible: T[]
+  overflowCount: number
+  selectedOverflow: T | null
+}
+
+/**
+ * Menyusun daftar kontributor yang sudah mengunggah minimal 1 foto (tidak pernah
+ * memasukkan tamu pasif), diurutkan dari unggahan paling baru lalu jumlah foto
+ * terbanyak agar 8 pengunggah paling baru/aktif selalu tampil di strip utama.
+ */
+export function buildAlbumContributors(
+  photos: readonly Pick<AlbumPhoto, 'participantId' | 'participantName' | 'thumbPath' | 'createdAt'>[],
+  excludeParticipantId?: string | null,
+): AlbumContributorEntry[] {
+  const map = new Map<string, AlbumContributorEntry>()
+
+  for (const photo of photos) {
+    const pid = photo.participantId?.trim()
+    if (!pid) continue
+    if (excludeParticipantId && pid === excludeParticipantId) continue
+
+    const existing = map.get(pid)
+    if (existing) {
+      existing.photoCount += 1
+      if (photo.createdAt > existing.latestUploadedAt) {
+        existing.latestUploadedAt = photo.createdAt
+        existing.latestThumbPath = photo.thumbPath
+      }
+    } else {
+      map.set(pid, {
+        id: pid,
+        name: photo.participantName,
+        shortName: getContributorShortName(photo.participantName),
+        latestThumbPath: photo.thumbPath,
+        photoCount: 1,
+        latestUploadedAt: photo.createdAt,
+      })
+    }
+  }
+
+  return Array.from(map.values())
+    .filter((entry) => entry.photoCount >= 1)
+    .sort((a, b) => {
+      if (b.latestUploadedAt !== a.latestUploadedAt) {
+        return b.latestUploadedAt.localeCompare(a.latestUploadedAt)
+      }
+      if (b.photoCount !== a.photoCount) {
+        return b.photoCount - a.photoCount
+      }
+      return a.name.localeCompare(b.name, 'id')
+    })
+}
+
+/**
+ * Membatasi bubble kontributor tampil maksimal `cap` (bawaan 8) tamu dengan >= 1
+ * foto, menghitung sisa `+N`, serta mengangkat tamu aktif dari luar top-8 agar
+ * filter selalu terlihat jelas dan mudah dibersihkan dalam 1 ketukan.
+ */
+export function partitionContributorStrip<T extends { id: string; photoCount: number }>(
+  contributors: readonly T[],
+  options?: { cap?: number; activeParticipantId?: string | null },
+): ContributorStripLayout<T> {
+  const cap = Math.max(1, Math.floor(options?.cap ?? ALBUM_CONTRIBUTOR_STRIP_CAP))
+  const eligible = contributors.filter((c) => c.photoCount >= 1)
+  const visible = eligible.slice(0, cap)
+  const overflowCount = Math.max(0, eligible.length - visible.length)
+
+  const activeId = options?.activeParticipantId?.trim() || null
+  let selectedOverflow: T | null = null
+  if (activeId && !visible.some((c) => c.id === activeId)) {
+    selectedOverflow = eligible.find((c) => c.id === activeId) ?? null
+  }
+
+  return { visible, overflowCount, selectedOverflow }
+}
+
+function normalizeContributorQuery(raw: string): string {
+  return raw
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+}
+
+/** Menyaring daftar kontributor di lembar `Pilih Tamu` secara cepat dan bebas diakritik. */
+export function filterAlbumContributors<T extends { name: string; shortName?: string }>(
+  contributors: readonly T[],
+  rawQuery: string,
+): T[] {
+  const q = normalizeContributorQuery(rawQuery)
+  if (!q) return [...contributors]
+  return contributors.filter((entry) => {
+    if (normalizeContributorQuery(entry.name).includes(q)) return true
+    if (entry.shortName && normalizeContributorQuery(entry.shortName).includes(q)) return true
+    return false
+  })
 }
 
 /** Format waktu singkat ala linimasa sosial (`Baru saja`, `5 mnt`, `21.23`, atau `23 Des`). */
