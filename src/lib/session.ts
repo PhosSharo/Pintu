@@ -8,6 +8,7 @@
 import { useSyncExternalStore } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { getSupabase } from './supabase'
+import { formatIndonesianPhoneDisplay } from './adminIdentity'
 import type { ActiveSession, Role, TenantStatus } from '../data/types'
 
 export type { Role } from '../data/types'
@@ -146,8 +147,18 @@ export function accountLabel(session: Session | null, fallback = 'Admin'): strin
   const name = typeof meta.staff_name === 'string' ? meta.staff_name.trim() : ''
   if (name) return name
   const email = (session.user.email ?? '').trim()
-  if (!email || email.toLowerCase().endsWith('@pintu.local')) return fallback
-  return email
+  if (email && !email.toLowerCase().endsWith('@pintu.local')) return email
+  const metaPhone = typeof meta.phone === 'string' ? meta.phone.trim() : ''
+  if (metaPhone) {
+    const formatted = formatIndonesianPhoneDisplay(metaPhone)
+    if (formatted) return formatted
+  }
+  const waMatch = email.toLowerCase().match(/^wa\.(62\d{8,13})@pintu\.local$/)
+  if (waMatch) {
+    const formatted = formatIndonesianPhoneDisplay(waMatch[1])
+    if (formatted) return formatted
+  }
+  return fallback
 }
 
 /** Benar bila sesi ini berhak mengubah tata letak denah (admin atau Usher Utama). */

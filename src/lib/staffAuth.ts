@@ -7,6 +7,7 @@
  * penyegaran token bekerja native tanpa JWT kustom di peramban.
  */
 import { getSupabase } from './supabase'
+import { parseEdgeFunctionError } from './edgeError'
 import type { Role } from '../data/types'
 
 export interface StaffLoginResult {
@@ -57,17 +58,12 @@ export async function loginStaffWithPin(params: { eventId: string; role: Role; p
   }
 
   if (error) {
-    // Edge Function mengembalikan pesan ramah pada body galat bila tersedia.
-    let message = 'Gagal masuk. Periksa kembali PIN Anda.'
-    let lockedForSeconds: number | undefined
-    const context = (error as { context?: { body?: unknown } }).context
-    const body = context?.body
-    if (body && typeof body === 'object') {
-      const record = body as Record<string, unknown>
-      if (typeof record.message === 'string') message = record.message
-      if (typeof record.locked_for_seconds === 'number') lockedForSeconds = record.locked_for_seconds
+    const parsed = await parseEdgeFunctionError(error)
+    return {
+      ok: false,
+      message: parsed.message ?? 'Gagal masuk. Periksa kembali PIN Anda.',
+      lockedForSeconds: parsed.lockedForSeconds,
     }
-    return { ok: false, message, lockedForSeconds }
   }
 
   const payload = (data ?? {}) as { access_token?: string; refresh_token?: string }

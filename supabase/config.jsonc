@@ -465,6 +465,26 @@
     // },
   },
 
+  // Endpoint autentikasi & aktivasi tanpa sesi JWT sebelumnya (verifikasi identitas
+  // dan pembatasan percobaan berjalan di dalam masing-masing Edge Function).
+  "functions": {
+    "crew-login": {
+      "verify_jwt": false
+    },
+    "staff-login": {
+      "verify_jwt": false
+    },
+    "admin-pin-login": {
+      "verify_jwt": false
+    },
+    "redeem-activation": {
+      "verify_jwt": false
+    },
+    "admin-login": {
+      "verify_jwt": false
+    }
+  },
+
   "analytics": {
     "enabled": true,
     "port": 54327,

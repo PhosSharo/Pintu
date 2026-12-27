@@ -515,14 +515,14 @@ function AdminPortalCard({
   const offline = connection.network === 'offline'
 
   // Tab Masuk
-  const [loginEmail, setLoginEmail] = useState('')
+  const [loginIdentifier, setLoginIdentifier] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
   const [loginBusy, setLoginBusy] = useState(false)
   const [loginError, setLoginError] = useState<string | null>(null)
 
   // Tab Aktivasi
   const [licenseCode, setLicenseCode] = useState(initialLicenseCode)
-  const [actEmail, setActEmail] = useState('')
+  const [actIdentifier, setActIdentifier] = useState('')
   const [actPassword, setActPassword] = useState('')
   const [actBusy, setActBusy] = useState(false)
   const [actError, setActError] = useState<string | null>(null)
@@ -539,9 +539,9 @@ function AdminPortalCard({
     setLoginBusy(true)
     setLoginError(null)
     try {
-      const res = await signInAdmin(loginEmail, loginPassword)
+      const res = await signInAdmin(loginIdentifier, loginPassword)
       if (!res.ok) {
-        setLoginError(res.message ?? 'Email atau kata sandi salah.')
+        setLoginError(res.message ?? 'Email/Nomor HP atau kata sandi salah.')
         return
       }
       onSuccess()
@@ -556,21 +556,22 @@ function AdminPortalCard({
     e.preventDefault()
     if (busy || offline) return
     const cleanCode = licenseCode.trim()
-    if (!cleanCode) return
+    const cleanIdentifier = actIdentifier.trim()
+    if (!cleanCode || !cleanIdentifier) return
 
     setActBusy(true)
     setActError(null)
     try {
       const redeemed = await redeemActivationCode({
         code: cleanCode,
-        email: actEmail.trim(),
+        identifier: cleanIdentifier,
         password: actPassword,
       })
       if (!redeemed.ok) {
         setActError(redeemed.message ?? 'Kode lisensi tidak dapat diproses.')
         return
       }
-      const signed = await signInAdmin(actEmail.trim(), actPassword)
+      const signed = await signInAdmin(cleanIdentifier, actPassword)
       if (!signed.ok) {
         setActError(signed.message ?? 'Akun sudah aktif, tetapi gagal masuk otomatis. Silakan masuk di tab Masuk.')
         return
@@ -669,25 +670,29 @@ function AdminPortalCard({
               <div>
                 <h1 className="font-display text-2xl font-semibold text-ink">Masuk Admin</h1>
                 <p className="mt-0.5 text-sm text-mute">
-                  Gunakan email dan kata sandi akun penyelenggara Anda.
+                  Gunakan email atau nomor HP dan kata sandi akun penyelenggara Anda.
                 </p>
               </div>
 
               <div>
-                <label className="label" htmlFor="portal-login-email">
-                  Email
+                <label className="label" htmlFor="portal-login-identifier">
+                  Email atau Nomor HP
                 </label>
                 <input
-                  id="portal-login-email"
-                  type="email"
+                  id="portal-login-identifier"
+                  type="text"
+                  inputMode="text"
                   className="field"
-                  value={loginEmail}
+                  value={loginIdentifier}
                   onChange={(e) => {
-                    setLoginEmail(e.target.value)
+                    setLoginIdentifier(e.target.value)
                     if (loginError) setLoginError(null)
                   }}
-                  placeholder="nama@layanan.id"
+                  placeholder="nama@layanan.id atau 081234567890"
                   autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   disabled={busy}
                   required
                 />
@@ -720,7 +725,7 @@ function AdminPortalCard({
 
               <button
                 type="submit"
-                disabled={busy || offline || !loginEmail.trim() || !loginPassword}
+                disabled={busy || offline || !loginIdentifier.trim() || !loginPassword}
                 className="btn-primary min-h-[52px] w-full rounded-2xl text-base font-bold"
               >
                 {loginBusy ? (
@@ -777,23 +782,30 @@ function AdminPortalCard({
               </div>
 
               <div>
-                <label className="label" htmlFor="portal-act-email">
-                  Email Admin
+                <label className="label" htmlFor="portal-act-identifier">
+                  Email atau Nomor HP
                 </label>
                 <input
-                  id="portal-act-email"
-                  type="email"
+                  id="portal-act-identifier"
+                  type="text"
+                  inputMode="text"
                   className="field"
-                  value={actEmail}
+                  value={actIdentifier}
                   onChange={(e) => {
-                    setActEmail(e.target.value)
+                    setActIdentifier(e.target.value)
                     if (actError) setActError(null)
                   }}
-                  placeholder="nama@layanan.id"
+                  placeholder="nama@layanan.id atau 081234567890"
                   autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   disabled={busy}
                   required
                 />
+                <p className="mt-1 text-xs text-mute">
+                  Bisa memakai email atau nomor WhatsApp (tanpa biaya SMS OTP).
+                </p>
               </div>
 
               <div>
@@ -825,7 +837,7 @@ function AdminPortalCard({
 
               <button
                 type="submit"
-                disabled={busy || offline || !licenseCode.trim() || !actEmail.trim() || actPassword.length < 8}
+                disabled={busy || offline || !licenseCode.trim() || !actIdentifier.trim() || actPassword.length < 8}
                 className="btn-primary min-h-[52px] w-full rounded-2xl text-base font-bold"
               >
                 {actBusy ? (

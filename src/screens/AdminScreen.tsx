@@ -8,7 +8,10 @@ import {
   Check,
   ChevronDown,
   Clock,
+  Copy,
   Crown,
+  Eye,
+  EyeOff,
   History,
   KeyRound,
   LogOut,
@@ -39,7 +42,12 @@ import { useEventRealtime } from '../data/realtime'
 import { formatDate, formatTime } from '../lib/guests'
 import PinPad from '../components/PinPad'
 import { AdminPinModal } from '../components/AdminPinModal'
-import { isAdminPinSet } from '../lib/adminPin'
+import {
+  getAdminPinState,
+  resolveAdminPinToggleAction,
+  setAdminPinEnabled,
+  type AdminPinState,
+} from '../lib/adminPin'
 import RundownScreen from './RundownScreen'
 import { AdminConsole } from '../components/OnboardingFlow'
 import Settings from './Settings'
@@ -395,61 +403,204 @@ function EventSwitcher({ currentName }: { currentName?: string }) {
 
 /* -------------------------------- PIN Admin -------------------------------- */
 
+async function copyPinText(value: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value)
+      return true
+    }
+    const area = document.createElement('textarea')
+    area.value = value
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    const ok = document.execCommand('copy')
+    area.remove()
+    return ok
+  } catch {
+    return false
+  }
+}
+
 /**
- * Kartu ringkas status PIN Admin. PIN sendiri tidak pernah ditampilkan —
- * kartu ini hanya memberi tahu apakah pintu masuk panel sudah terkunci PIN.
+ * Kartu PIN Admin: saklar aktif/nonaktif, tombol lihat/sembunyikan + salin 1-ketuk,
+ * serta tombol ubah PIN. Saat nonaktif, admin langsung masuk tanpa diminta PIN.
  */
 function AdminPinCard() {
   const { claims } = useAuth()
   const toast = useToast()
-  const [isSet, setIsSet] = useState<boolean | null>(null)
+  const [pinState, setPinState] = useState<AdminPinState | null>(null)
   const [open, setOpen] = useState(false)
+  const [toggling, setToggling] = useState(false)
+  const [revealed, setRevealed] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
+
+  useEffect(() => () => clearTimeout(copyTimerRef.current), [])
 
   const refresh = async () => {
-    setIsSet(await isAdminPinSet())
+    setPinState(await getAdminPinState())
   }
 
   useEffect(() => {
     void refresh()
   }, [claims.tenantId])
 
-  const active = isSet === true
+  const loading = pinState === null
+  const enabled = pinState?.enabled === true
+  const hasPin = pinState?.hasPin === true
+  const pinDisplay = pinState?.pinDisplay ?? null
+
+  const handleToggle = async () => {
+    if (!pinState || toggling) return
+    const nextEnabled = !pinState.enabled
+    if (resolveAdminPinToggleAction(pinState, nextEnabled) === 'setup_required') {
+      setOpen(true)
+      return
+    }
+    setToggling(true)
+    const res = await setAdminPinEnabled(nextEnabled)
+    setToggling(false)
+    if (!res.ok) {
+      toast(res.message ?? 'Gagal mengubah status PIN Admin.')
+      return
+    }
+    if (res.state) setPinState(res.state)
+    else await refresh()
+    if (!nextEnabled) setRevealed(false)
+    toast(nextEnabled ? 'PIN Admin diaktifkan' : 'PIN Admin dinonaktifkan')
+  }
+
+  const handleCopy = async () => {
+    if (!pinDisplay) return
+    const ok = await copyPinText(pinDisplay)
+    if (!ok) {
+      toast('Peramban menolak papan klip. Salin PIN secara manual.')
+      return
+    }
+    setCopied(true)
+    toast('PIN Admin disalin')
+    clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => setCopied(false), 2000)
+  }
 
   return (
-    <section className="card flex flex-wrap items-center justify-between gap-4 p-5">
-      <div className="flex min-w-0 items-start gap-3">
-        <span
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
-            active ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-mute'
-          }`}
-        >
-          <KeyRound size={21} aria-hidden />
-        </span>
-        <div className="min-w-0">
-          <h2 className="font-display text-xl font-semibold text-ink">PIN Admin</h2>
-          <p className="mt-0.5 text-sm text-mute">
-            Login dengan PIN untuk kemudahan.
-          </p>
+    <section className="card space-y-4 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <span
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl transition-colors duration-150 ${
+              enabled ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-mute'
+            }`}
+          >
+            <KeyRound size={21} aria-hidden />
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-xl font-semibold text-ink">PIN Admin</h2>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                  enabled ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-mute'
+                }`}
+              >
+                {loading ? 'Memeriksa…' : enabled ? 'Aktif' : 'Nonaktif'}
+              </span>
+            </div>
+            <p className="mt-0.5 text-sm text-mute">
+              {enabled
+                ? 'Kunci opsional 6 angka untuk membuka Panel Admin dengan cepat di tablet.'
+                : 'PIN Admin nonaktif — Anda langsung masuk ke Panel Admin & Pengaturan tanpa diminta PIN.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enabled}
+            aria-label={enabled ? 'Nonaktifkan PIN Admin' : 'Aktifkan PIN Admin'}
+            disabled={loading || toggling}
+            onClick={() => void handleToggle()}
+            className="inline-flex min-h-[44px] select-none items-center gap-2.5 rounded-xl border border-line bg-canvas px-3 text-xs font-bold text-ink transition-[transform,background-color,border-color] duration-150 hover:bg-subtle active:scale-[0.98] disabled:opacity-50"
+          >
+            <span>{enabled ? 'PIN Admin Aktif' : 'PIN Admin Nonaktif'}</span>
+            <span
+              aria-hidden
+              className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-150 ${
+                enabled ? 'bg-primary-solid' : 'bg-line'
+              }`}
+            >
+              <span
+                className={`h-5 w-5 rounded-full bg-surface shadow-soft transition-transform duration-150 ${
+                  enabled ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            disabled={loading || toggling}
+            className={`!min-h-[44px] !px-4 text-sm ${hasPin ? 'btn-soft' : 'btn-primary'}`}
+          >
+            <KeyRound size={16} aria-hidden /> {hasPin ? 'Ubah PIN' : 'Atur PIN'}
+          </button>
         </div>
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
-        <span
-          className={`rounded-full px-3 py-1 text-xs font-bold ${
-            active ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-mute'
-          }`}
-        >
-          {isSet === null ? 'Memeriksa…' : active ? 'PIN Admin aktif' : 'Tanpa PIN'}
-        </span>
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          disabled={isSet === null}
-          className={`!min-h-[44px] !px-4 text-sm ${active ? 'btn-soft' : 'btn-primary'}`}
-        >
-          <KeyRound size={16} aria-hidden /> {active ? 'Ubah PIN' : 'Aktifkan PIN'}
-        </button>
-      </div>
+      {enabled && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-canvas px-4 py-3">
+          {pinDisplay ? (
+            <>
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-semibold text-mute">PIN saat ini</span>
+                <code
+                  className="font-mono text-base font-bold tracking-[0.22em] text-ink tabular-nums"
+                  translate="no"
+                >
+                  {revealed ? pinDisplay : '••••••'}
+                </code>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setRevealed((v) => !v)}
+                  aria-pressed={revealed}
+                  aria-label={revealed ? 'Sembunyikan PIN Admin' : 'Tampilkan PIN Admin'}
+                  className="btn-soft !min-h-[38px] !px-3 text-xs"
+                >
+                  {revealed ? <EyeOff size={15} aria-hidden /> : <Eye size={15} aria-hidden />}
+                  <span>{revealed ? 'Sembunyikan' : 'Lihat'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy()}
+                  className={`!min-h-[38px] !px-3 text-xs ${copied ? 'btn-tint' : 'btn-soft'}`}
+                >
+                  {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
+                  <span>{copied ? 'Tersalin' : 'Salin'}</span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-medium text-mute">
+                <strong className="text-ink">PIN lama</strong> (Reset untuk melihat dan menyalin PIN)
+              </p>
+              <button
+                type="button"
+                onClick={() => setOpen(true)}
+                className="btn-tint !min-h-[36px] !px-3 text-xs"
+              >
+                Perbarui PIN
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       <AdminPinModal
         open={open}
@@ -458,9 +609,9 @@ function AdminPinCard() {
         onClose={() => setOpen(false)}
         onSaved={() => {
           void refresh()
-          toast(active ? 'PIN Admin diperbarui' : 'PIN Admin aktif')
+          toast(hasPin ? 'PIN Admin diperbarui' : 'PIN Admin aktif')
         }}
-        title={active ? 'Ubah PIN Admin' : 'Atur PIN Admin'}
+        title={hasPin ? 'Ubah PIN Admin' : 'Atur PIN Admin'}
       />
     </section>
   )
@@ -483,6 +634,33 @@ function StaffManagementPanel({ onOpenEventsTab }: { onOpenEventsTab: () => void
 
   const [resetTarget, setResetTarget] = useState<StaffMember | null>(null)
   const [deleting, setDeleting] = useState<StaffMember | null>(null)
+  const [revealedPinIds, setRevealedPinIds] = useState<Set<string>>(() => new Set())
+  const [copiedStaffId, setCopiedStaffId] = useState<string | null>(null)
+  const staffCopyTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
+
+  useEffect(() => () => clearTimeout(staffCopyTimerRef.current), [])
+
+  const toggleStaffPinVisible = (staffId: string) => {
+    setRevealedPinIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(staffId)) next.delete(staffId)
+      else next.add(staffId)
+      return next
+    })
+  }
+
+  const copyStaffPin = async (member: StaffMember) => {
+    if (!member.pinDisplay) return
+    const ok = await copyPinText(member.pinDisplay)
+    if (!ok) {
+      toast('Peramban menolak papan klip. Salin PIN secara manual.')
+      return
+    }
+    setCopiedStaffId(member.id)
+    toast(`PIN ${member.name} disalin`)
+    clearTimeout(staffCopyTimerRef.current)
+    staffCopyTimerRef.current = setTimeout(() => setCopiedStaffId(null), 2000)
+  }
 
   const handleAddStaff = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -538,8 +716,7 @@ function StaffManagementPanel({ onOpenEventsTab }: { onOpenEventsTab: () => void
             <h2 className="font-display text-2xl font-semibold">Tambah Staf Acara</h2>
           </div>
           <p className="text-sm text-mute">
-            Setiap staf memiliki PIN unik (4–6 angka). Saat masuk di tablet, staf cukup memasukkan PIN tanpa mengetik
-            nama. PIN disimpan sebagai hash di server.
+            Setiap staf memiliki PIN unik (4–6 angka) untuk masuk cepat di tablet.
           </p>
 
           <form onSubmit={handleAddStaff} className="space-y-4">
@@ -656,78 +833,125 @@ function StaffManagementPanel({ onOpenEventsTab }: { onOpenEventsTab: () => void
           </div>
 
           <div className="space-y-2.5">
-            {staff.map((s) => (
-              <div key={s.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3">
-                <div className="min-w-0">
-                  <p className="truncate text-base font-bold text-ink">{s.name}</p>
-                  <div className="mt-1 flex items-center gap-1.5">
-                    <span
-                      className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                        s.role === 'usher' ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-ink'
-                      }`}
-                    >
-                      {roleLabel(s.role)}
-                    </span>
-                    {s.isLeadUsher && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-vip-bg px-2.5 py-0.5 text-xs font-bold text-vip-text">
-                        <Crown size={12} aria-hidden /> Usher Utama
-                      </span>
-                    )}
-                    {!s.active && (
-                      <span className="inline-flex rounded-full bg-warn-bg px-2 py-0.5 text-xs font-bold text-warn-text">
-                        Nonaktif
+            {staff.map((s) => {
+              const pinRevealed = revealedPinIds.has(s.id)
+              const pinCopied = copiedStaffId === s.id
+              return (
+                <div key={s.id} className="space-y-2.5 rounded-2xl border border-line bg-surface px-4 py-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-base font-bold text-ink">{s.name}</p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                            s.role === 'usher' ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-ink'
+                          }`}
+                        >
+                          {roleLabel(s.role)}
+                        </span>
+                        {s.isLeadUsher && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-vip-bg px-2.5 py-0.5 text-xs font-bold text-vip-text">
+                            <Crown size={12} aria-hidden /> Usher Utama
+                          </span>
+                        )}
+                        {!s.active && (
+                          <span className="inline-flex rounded-full bg-warn-bg px-2 py-0.5 text-xs font-bold text-warn-text">
+                            Nonaktif
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {s.role === 'usher' && s.active && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await updateStaffMember(s.id, { isLeadUsher: !s.isLeadUsher })
+                            toast(
+                              res.ok
+                                ? s.isLeadUsher
+                                  ? `${s.name} bukan lagi Usher Utama`
+                                  : `${s.name} kini Usher Utama`
+                                : res.message,
+                            )
+                          }}
+                          className={`btn-soft !min-h-[44px] !px-3.5 text-sm ${
+                            s.isLeadUsher ? '!border-primary-solid !bg-primary-bg !text-primary-text' : ''
+                          }`}
+                        >
+                          <Crown size={15} aria-hidden /> {s.isLeadUsher ? 'Cabut Utama' : 'Jadikan Utama'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void updateStaffMember(s.id, { active: !s.active })}
+                        className="btn-soft !min-h-[44px] !px-3.5 text-sm"
+                      >
+                        {s.active ? <X size={15} aria-hidden /> : <Check size={15} aria-hidden />}
+                        {s.active ? ' Nonaktifkan' : ' Aktifkan'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setResetTarget(s)}
+                        className="btn-soft !min-h-[44px] !px-3.5 text-sm"
+                      >
+                        <KeyRound size={16} aria-hidden /> Reset PIN
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleting(s)}
+                        aria-label={`Hapus ${s.name}`}
+                        className="btn-danger !min-h-[44px] !px-3.5 text-sm"
+                      >
+                        <Trash2 size={16} aria-hidden />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Baris PIN staf: lihat/sembunyikan + salin 1-ketuk untuk dibagikan ke kru */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line/80 bg-canvas px-3 py-2">
+                    {s.pinDisplay ? (
+                      <>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-mute">PIN</span>
+                          <code
+                            className="font-mono text-sm font-bold tracking-[0.2em] text-ink tabular-nums"
+                            translate="no"
+                          >
+                            {pinRevealed ? s.pinDisplay : '•'.repeat(s.pinDisplay.length)}
+                          </code>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleStaffPinVisible(s.id)}
+                            aria-pressed={pinRevealed}
+                            aria-label={pinRevealed ? `Sembunyikan PIN ${s.name}` : `Tampilkan PIN ${s.name}`}
+                            className="btn-soft !min-h-[34px] !px-2.5 text-xs"
+                          >
+                            {pinRevealed ? <EyeOff size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
+                            <span>{pinRevealed ? 'Tutup' : 'Lihat'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void copyStaffPin(s)}
+                            className={`!min-h-[34px] !px-2.5 text-xs ${pinCopied ? 'btn-tint' : 'btn-soft'}`}
+                          >
+                            {pinCopied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+                            <span>{pinCopied ? 'Tersalin' : 'Salin'}</span>
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <span className="text-xs font-medium text-mute">
+                        PIN lama (Reset untuk melihat)
                       </span>
                     )}
                   </div>
                 </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {s.role === 'usher' && s.active && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const res = await updateStaffMember(s.id, { isLeadUsher: !s.isLeadUsher })
-                        toast(
-                          res.ok
-                            ? s.isLeadUsher
-                              ? `${s.name} bukan lagi Usher Utama`
-                              : `${s.name} kini Usher Utama`
-                            : res.message,
-                        )
-                      }}
-                      className={`btn-soft !min-h-[44px] !px-3.5 text-sm ${
-                        s.isLeadUsher ? '!border-primary-solid !bg-primary-bg !text-primary-text' : ''
-                      }`}
-                    >
-                      <Crown size={15} aria-hidden /> {s.isLeadUsher ? 'Cabut Utama' : 'Jadikan Utama'}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void updateStaffMember(s.id, { active: !s.active })}
-                    className="btn-soft !min-h-[44px] !px-3.5 text-sm"
-                  >
-                    {s.active ? <X size={15} aria-hidden /> : <Check size={15} aria-hidden />}
-                    {s.active ? ' Nonaktifkan' : ' Aktifkan'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setResetTarget(s)}
-                    className="btn-soft !min-h-[44px] !px-3.5 text-sm"
-                  >
-                    <KeyRound size={16} aria-hidden /> Reset PIN
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleting(s)}
-                    aria-label={`Hapus ${s.name}`}
-                    className="btn-danger !min-h-[44px] !px-3.5 text-sm"
-                  >
-                    <Trash2 size={16} aria-hidden />
-                  </button>
-                </div>
-              </div>
-            ))}
+              )
+            })}
             {staff.length === 0 && (
               <p className="rounded-xl border border-dashed border-line px-4 py-8 text-center text-sm text-mute">
                 Belum ada staf. Tambahkan Meja Registrasi dan Usher agar tablet dapat dipakai di pintu.

@@ -10,6 +10,7 @@ import {
   generateEventCode,
   isActivationLocation,
   isValidEventCodeFormat,
+  mapCrewLoginError,
   normalizeEventCode,
   parseActivationCodeFromLocation,
   parseCrewCodeFromLocation,
@@ -301,9 +302,87 @@ describe('enterEventWithCode & switchEventSession (handoff sesi & ganti acara)',
     const lockedRes = await enterEventWithCode('SALAH99')
     expect(lockedRes).toEqual({
       ok: false,
+      errorCode: 'rate_limited',
       message: 'Terlalu banyak percobaan salah.',
       lockedForSeconds: 45,
     })
+  })
+
+  it('membedakan secara tegas code_not_found vs galat server/JWT/jaringan (termasuk Fetch Response ReadableStream)', async () => {
+    // 1. Kode benar-benar tidak ditemukan (Response asli dengan body ReadableStream)
+    mockInvoke = async () => ({
+      data: null,
+      error: {
+        name: 'FunctionsHttpError',
+        context: new Response(
+          JSON.stringify({
+            code: 'code_not_found',
+            message: 'Kode Acara tidak ditemukan. Periksa kembali kode dari koordinator acara.',
+          }),
+          { status: 404, headers: { 'Content-Type': 'application/json' } },
+        ),
+      },
+    })
+    const notFoundRes = await enterEventWithCode('SHEF267W')
+    expect(notFoundRes.ok).toBe(false)
+    expect(notFoundRes.errorCode).toBe('code_not_found')
+    expect(notFoundRes.message).toContain('Kode Acara tidak ditemukan')
+
+    // 2. Gateway 401 Invalid JWT TIDAK boleh menyamar sebagai "Kode Acara tidak ditemukan"
+    mockInvoke = async () => ({
+      data: null,
+      error: {
+        name: 'FunctionsHttpError',
+        context: new Response(JSON.stringify({ code: 401, message: 'Invalid JWT' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      },
+    })
+    const jwtErrRes = await enterEventWithCode('SHEF267W')
+    expect(jwtErrRes.ok).toBe(false)
+    expect(jwtErrRes.errorCode).toBe('auth_config_error')
+    expect(jwtErrRes.message).not.toMatch(/kode acara tidak ditemukan/i)
+    expect(jwtErrRes.message).toContain('401')
+
+    // 3. Server 500 TIDAK boleh menyamar sebagai "Kode Acara tidak ditemukan"
+    mockInvoke = async () => ({
+      data: null,
+      error: {
+        name: 'FunctionsHttpError',
+        context: new Response(
+          JSON.stringify({ code: 'server_error', message: 'Gagal mengaktifkan sesi tablet. Coba lagi.' }),
+          { status: 500, headers: { 'Content-Type': 'application/json' } },
+        ),
+      },
+    })
+    const serverErrRes = await enterEventWithCode('SHEF267W')
+    expect(serverErrRes.ok).toBe(false)
+    expect(serverErrRes.errorCode).toBe('server_error')
+    expect(serverErrRes.message).toBe('Gagal mengaktifkan sesi tablet. Coba lagi.')
+
+    // 4. Galat jaringan / FunctionsFetchError
+    mockInvoke = async () => ({
+      data: null,
+      error: {
+        name: 'FunctionsFetchError',
+        message: 'Failed to send a request to the Edge Function',
+      },
+    })
+    const netErrRes = await enterEventWithCode('SHEF267W')
+    expect(netErrRes.ok).toBe(false)
+    expect(netErrRes.errorCode).toBe('network_error')
+    expect(netErrRes.message).toMatch(/sambungan internet/i)
+
+    // 5. Pemetaan murni untuk 404 tanpa code_not_found (fungsi belum terpasang)
+    const missingFn = mapCrewLoginError({
+      status: 404,
+      code: 'NOT_FOUND',
+      message: 'Requested function was not found',
+      isNetworkError: false,
+    })
+    expect(missingFn.errorCode).toBe('function_not_found')
+    expect(missingFn.message).toContain('404')
   })
 
   it('berhenti bersih lewat timeout / AbortSignal bila jaringan macet agar tidak pernah menggantung', async () => {

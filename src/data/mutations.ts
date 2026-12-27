@@ -1502,6 +1502,7 @@ export async function addStaffMember(input: {
     role: input.role,
     active: true,
     isLeadUsher: isLead,
+    pinDisplay: input.pin,
     createdAt: new Date().toISOString(),
   }
   optimisticPatch((snapshot) => {
@@ -1519,7 +1520,12 @@ export async function addStaffMember(input: {
 
 export async function resetStaffPin(staffId: string, pin: string): Promise<ActionResult> {
   const { error } = await getSupabase().rpc('reset_staff_pin', { p_staff_id: staffId, p_pin: pin })
-  return error ? fail(error) : done(undefined)
+  if (error) return fail(error)
+  optimisticPatch((snapshot) => ({
+    ...snapshot,
+    staff: snapshot.staff.map((s) => (s.id === staffId ? { ...s, pinDisplay: pin } : s)),
+  }))
+  return done(undefined)
 }
 
 export async function removeStaffMember(staffId: string): Promise<ActionResult> {

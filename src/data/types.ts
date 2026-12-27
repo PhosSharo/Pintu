@@ -225,6 +225,8 @@ export interface StaffMember {
   active: boolean
   /** Penjaga tata letak denah: satu-satunya usher yang boleh mengubah geometri. */
   isLeadUsher: boolean
+  /** PIN tampilan khusus admin instansi; `null` untuk staf lama sebelum migrasi. */
+  pinDisplay: string | null
   createdAt: string
 }
 

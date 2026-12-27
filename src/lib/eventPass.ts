@@ -15,6 +15,7 @@
  */
 import type { QueryClient } from '@tanstack/react-query'
 import { getSupabase } from './supabase'
+import { parseEdgeFunctionError, type ParsedEdgeError } from './edgeError'
 import { formatDate } from './format'
 import { signOut } from './session'
 import { setAdminEvent, setPairedDevice } from '../data/device'
@@ -348,14 +349,128 @@ export function buildZeroConfigEventDefaults(input: {
   }
 }
 
+export type CrewEntryErrorCode =
+  | 'invalid_format'
+  | 'code_not_found'
+  | 'rate_limited'
+  | 'event_archived'
+  | 'tenant_suspended'
+  | 'auth_config_error'
+  | 'function_not_found'
+  | 'server_error'
+  | 'network_error'
+  | 'aborted'
+
 export interface CrewEntryResult {
   ok: boolean
+  errorCode?: CrewEntryErrorCode
   message?: string
   lockedForSeconds?: number
   eventId?: string
   tenantId?: string
   eventName?: string
   eventCode?: string
+}
+
+/**
+ * Memetakan galat Edge Function `crew-login` secara jujur:
+ * HANYA menampilkan "Kode Acara tidak ditemukan" bila server secara eksplisit
+ * mengembalikan `code_not_found` / `invalid_code`. Galat konfigurasi JWT (401),
+ * fungsi belum terpasang (404 tanpa kode), 429, 500, atau jaringan ditampilkan
+ * apa adanya agar bug server tidak pernah menyamar sebagai kode salah.
+ */
+export function mapCrewLoginError(parsed: ParsedEdgeError): {
+  errorCode: CrewEntryErrorCode
+  message: string
+  lockedForSeconds?: number
+} {
+  if (parsed.isNetworkError) {
+    return {
+      errorCode: 'network_error',
+      message: 'Gagal menghubungi server. Periksa sambungan internet lalu coba lagi.',
+    }
+  }
+
+  const code = (parsed.code ?? '').toLowerCase()
+  const rawMsg = parsed.message
+
+  if (code === 'code_not_found' || code === 'invalid_code') {
+    return {
+      errorCode: 'code_not_found',
+      message: rawMsg ?? 'Kode Acara tidak ditemukan. Periksa kembali kode dari koordinator acara.',
+    }
+  }
+
+  if (code === 'invalid_format') {
+    return {
+      errorCode: 'invalid_format',
+      message: rawMsg ?? 'Kode Acara minimal 4 karakter huruf atau angka.',
+    }
+  }
+
+  if (code === 'rate_limited' || parsed.status === 429 || parsed.lockedForSeconds) {
+    return {
+      errorCode: 'rate_limited',
+      message: rawMsg ?? 'Terlalu banyak percobaan salah. Tunggu sebentar lalu coba lagi.',
+      lockedForSeconds: parsed.lockedForSeconds,
+    }
+  }
+
+  if (code === 'event_archived') {
+    return {
+      errorCode: 'event_archived',
+      message: rawMsg ?? 'Acara ini sudah diarsipkan dan tidak lagi menerima akses kru.',
+    }
+  }
+
+  if (code === 'tenant_suspended') {
+    return {
+      errorCode: 'tenant_suspended',
+      message: rawMsg ?? 'Akun penyelenggara sedang tidak aktif. Hubungi koordinator acara.',
+    }
+  }
+
+  // Kompatibilitas respons lama `crew-login` sebelum field `code` ditambahkan:
+  // hanya anggap kode tidak ditemukan bila pesan server eksplisit menyebut "Kode Acara tidak ditemukan".
+  if (rawMsg && /kode acara tidak ditemukan/i.test(rawMsg)) {
+    return { errorCode: 'code_not_found', message: rawMsg }
+  }
+
+  if (parsed.status === 401 || (rawMsg && /invalid jwt|missing authorization/i.test(rawMsg))) {
+    return {
+      errorCode: 'auth_config_error',
+      message:
+        'Layanan masuk kru menolak otorisasi server (401). Hubungi pengelola untuk memperbarui konfigurasi crew-login.',
+    }
+  }
+
+  if (parsed.status === 403) {
+    return {
+      errorCode: 'tenant_suspended',
+      message: rawMsg ?? 'Akses ke acara ini sedang dibatasi. Hubungi koordinator acara.',
+    }
+  }
+
+  if (parsed.status === 404 || code === 'not_found') {
+    return {
+      errorCode: 'function_not_found',
+      message: 'Layanan masuk kru belum tersedia di server (404). Hubungi pengelola sistem.',
+    }
+  }
+
+  if (parsed.status !== null && parsed.status >= 500) {
+    return {
+      errorCode: 'server_error',
+      message:
+        rawMsg ??
+        `Terjadi gangguan pada server saat membuka acara (${parsed.status}). Coba lagi sebentar lagi.`,
+    }
+  }
+
+  return {
+    errorCode: 'server_error',
+    message: rawMsg ?? 'Gagal memverifikasi Kode Acara karena gangguan server. Coba lagi sebentar lagi.',
+  }
 }
 
 export interface CrewEntryOptions {
@@ -399,7 +514,11 @@ export async function enterEventWithCode(
 ): Promise<CrewEntryResult> {
   const code = normalizeEventCode(rawCode)
   if (code.length < EVENT_CODE_MIN_LEN) {
-    return { ok: false, message: 'Kode Acara minimal 4 karakter huruf atau angka.' }
+    return {
+      ok: false,
+      errorCode: 'invalid_format',
+      message: 'Kode Acara minimal 4 karakter huruf atau angka.',
+    }
   }
 
   const timeoutMs = options?.timeoutMs ?? LOGIN_TIMEOUT_MS
@@ -420,11 +539,12 @@ export async function enterEventWithCode(
     error = res.error
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
-      return { ok: false, message: 'Proses masuk dibatalkan.' }
+      return { ok: false, errorCode: 'aborted', message: 'Proses masuk dibatalkan.' }
     }
     const isTimeout = err instanceof Error && err.message === 'timeout'
     return {
       ok: false,
+      errorCode: 'network_error',
       message: isTimeout
         ? 'Server tidak merespons tepat waktu. Periksa sambungan internet lalu coba lagi.'
         : 'Gagal menghubungi server. Periksa sambungan internet lalu coba lagi.',
@@ -432,24 +552,14 @@ export async function enterEventWithCode(
   }
 
   if (error) {
-    let message = 'Kode Acara tidak ditemukan. Periksa kembali kode dari koordinator acara.'
-    let lockedForSeconds: number | undefined
-    const context = (error as { context?: { body?: unknown; json?: () => Promise<unknown> } }).context
-    const body = context?.body
-    if (body && typeof body === 'object') {
-      const record = body as Record<string, unknown>
-      if (typeof record.message === 'string') message = record.message
-      if (typeof record.locked_for_seconds === 'number') lockedForSeconds = record.locked_for_seconds
-    } else if (typeof context?.json === 'function') {
-      try {
-        const parsed = (await context.json()) as Record<string, unknown>
-        if (typeof parsed.message === 'string') message = parsed.message
-        if (typeof parsed.locked_for_seconds === 'number') lockedForSeconds = parsed.locked_for_seconds
-      } catch {
-        /* pakai pesan bawaan */
-      }
+    const parsed = await parseEdgeFunctionError(error)
+    const mapped = mapCrewLoginError(parsed)
+    return {
+      ok: false,
+      errorCode: mapped.errorCode,
+      message: mapped.message,
+      lockedForSeconds: mapped.lockedForSeconds,
     }
-    return { ok: false, message, lockedForSeconds }
   }
 
   const payload = (data ?? {}) as {

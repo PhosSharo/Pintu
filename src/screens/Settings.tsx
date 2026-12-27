@@ -12,6 +12,7 @@ import {
   KeyRound,
   Monitor,
   Pencil,
+  Phone,
   Plus,
   Printer,
   SlidersHorizontal,
@@ -48,6 +49,8 @@ import { useCan } from '../lib/permissions'
 import { usePairedDevice } from '../data/device'
 import { unpairDevice } from '../lib/pairing'
 import { signOut, fetchTenantInfo } from '../lib/session'
+import { getMyAdminProfile, updateMyAdminPhone, type AdminProfileInfo } from '../lib/onboarding'
+import { formatIndonesianPhoneDisplay } from '../lib/adminIdentity'
 import { formatDate } from '../lib/guests'
 import { publicInvitationUrl } from '../lib/inviteToken'
 import {
@@ -780,6 +783,8 @@ export default function Settings() {
 
       <ReportTiles />
 
+      {canManageEvent && <AdminPhoneLoginCard />}
+
       {/* Pengaturan Lanjutan (terlipat secara bawaan agar layar tetap tenang) */}
       <section className="card min-w-0 overflow-hidden">
         <button
@@ -975,12 +980,131 @@ export default function Settings() {
         <ConfirmDialog
           title="Keluar dari akun?"
           confirmLabel="Ya, Keluar"
-          message="Anda perlu masuk kembali dengan email dan kata sandi untuk mengelola acara."
+          message="Anda perlu masuk kembali dengan email atau nomor HP dan kata sandi untuk mengelola acara."
           onClose={() => setSignOutOpen(false)}
           onConfirm={() => signOut()}
         />
       )}
     </div>
+  )
+}
+
+/**
+ * Pengaturan Nomor HP Login Admin: memungkinkan admin berbasis email untuk
+ * menambahkan/memperbarui nomor WhatsApp sehingga bisa masuk lewat Email ATAU Nomor HP.
+ */
+function AdminPhoneLoginCard() {
+  const toast = useToast()
+  const [profile, setProfile] = useState<AdminProfileInfo | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [phoneInput, setPhoneInput] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void getMyAdminProfile().then((res) => {
+      if (cancelled) return
+      setProfile(res)
+      setPhoneInput(res?.phone ? formatIndonesianPhoneDisplay(res.phone) : '')
+      setLoading(false)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  if (loading || !profile) return null
+
+  const savedDisplay = profile.phone ? formatIndonesianPhoneDisplay(profile.phone) : ''
+  const dirty = phoneInput.trim() !== savedDisplay
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (saving) return
+    setSaving(true)
+    setError(null)
+    const res = await updateMyAdminPhone(phoneInput)
+    setSaving(false)
+    if (!res.ok) {
+      setError(res.message ?? 'Gagal menyimpan nomor HP.')
+      return
+    }
+    if (res.profile) {
+      setProfile(res.profile)
+      setPhoneInput(res.profile.phone ? formatIndonesianPhoneDisplay(res.profile.phone) : '')
+    }
+    toast(res.profile?.phone ? 'Nomor HP login disimpan' : 'Nomor HP login dihapus')
+  }
+
+  return (
+    <section className="card min-w-0 p-4 sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <span className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
+            <Phone size={20} aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 className="font-display text-2xl font-semibold text-ink">Akun &amp; Login Nomor HP</h2>
+            <p className="mt-1 text-sm text-mute">
+              Tambahkan nomor HP (WhatsApp) agar Anda bisa masuk dengan Email atau Nomor HP menggunakan kata sandi yang sama.
+            </p>
+          </div>
+        </div>
+        {savedDisplay && (
+          <span className="inline-flex items-center rounded-full bg-primary-bg px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-primary-text">
+            {savedDisplay}
+          </span>
+        )}
+      </div>
+
+      {profile.isShadowPinSession ? (
+        <p className="mt-4 rounded-xl bg-subtle px-4 py-3 text-sm text-mute">
+          Anda sedang masuk lewat sesi PIN Admin. Keluar lalu masuk dengan email atau nomor HP Anda untuk menambahkan atau mengubah nomor HP akun.
+        </p>
+      ) : (
+        <form className="mt-4 space-y-3" onSubmit={(e) => void handleSave(e)}>
+          {profile.email && (
+            <p className="text-xs text-mute">
+              Email terdaftar: <strong className="text-ink">{profile.email}</strong>
+            </p>
+          )}
+          <div className="flex flex-wrap items-end gap-2.5">
+            <div className="min-w-[14rem] flex-1">
+              <label className="label" htmlFor="admin-login-phone">
+                Nomor HP (WhatsApp)
+              </label>
+              <input
+                id="admin-login-phone"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                className="field tabular-nums"
+                value={phoneInput}
+                onChange={(e) => {
+                  setPhoneInput(e.target.value)
+                  if (error) setError(null)
+                }}
+                placeholder="081234567890 atau +6281234567890"
+                disabled={saving}
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={saving || !dirty}
+              className="btn-primary !min-h-[52px] shrink-0"
+            >
+              <Check size={18} aria-hidden /> {saving ? 'Menyimpan…' : 'Simpan Nomor HP'}
+            </button>
+          </div>
+          {error && (
+            <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text">
+              {error}
+            </p>
+          )}
+        </form>
+      )}
+    </section>
   )
 }
 

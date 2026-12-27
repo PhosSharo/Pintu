@@ -234,6 +234,7 @@ export const mapStaff = (r: Raw): StaffMember => ({
   role: r.role === 'usher' ? 'usher' : 'registration',
   active: Boolean(r.active),
   isLeadUsher: Boolean(r.is_lead_usher),
+  pinDisplay: typeof r.pin_display === 'string' && r.pin_display.trim() ? r.pin_display.trim() : null,
   createdAt: String(r.created_at),
 })
 

@@ -87,13 +87,20 @@ async function listAuthUsers(
   return { users, truncated: true }
 }
 
+function isShadowInternalEmail(email: string): boolean {
+  const lower = email.toLowerCase()
+  if (!lower.endsWith(SHADOW_DOMAIN)) return false
+  // Akun berbasis nomor HP (`wa.62...@pintu.local`) adalah Admin EO asli, bukan akun bayangan PIN/kru.
+  return !lower.startsWith('wa.')
+}
+
 function isEoAdmin(user: AuthUser): boolean {
   const meta = user.app_metadata ?? {}
   return (
     meta.role === 'customer_admin' &&
     typeof meta.tenant_id === 'string' &&
     meta.tenant_id.length > 0 &&
-    !(user.email ?? '').toLowerCase().endsWith(SHADOW_DOMAIN)
+    !isShadowInternalEmail(user.email ?? '')
   )
 }
 
