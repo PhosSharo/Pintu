@@ -11,7 +11,19 @@
  *   letak setiap kali sinyal tenda goyang.
  */
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { AlertTriangle, ArrowRightLeft, LogOut, Minimize2, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react'
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRightLeft,
+  Loader2,
+  Lock,
+  LogOut,
+  Minimize2,
+  ShieldAlert,
+  ShieldCheck,
+  UserCheck,
+  WifiOff,
+} from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEvent, useEventSnapshot, useRundownItems, useStaff, useStaffCounts } from './data/repository'
 import { useSession, useRole, signOut, roleLabel, type Role } from './lib/session'
@@ -19,6 +31,7 @@ import { canDo } from './lib/permissions'
 import { loginStaffWithPin } from './lib/staffAuth'
 import { switchEventSession } from './lib/eventPass'
 import { isAdminPinSet, resolveTenantId } from './lib/adminPin'
+import { signInAdmin } from './lib/onboarding'
 import { useConnection } from './lib/connection'
 import { formatDateShort } from './lib/format'
 import MobileBlocker from './components/MobileBlocker'
@@ -484,7 +497,11 @@ function AppShell() {
         }
       />
 
-      <AdminGateSheet open={adminGateOpen} onClose={() => setAdminGateOpen(false)} />
+      <AdminGateSheet
+        open={adminGateOpen}
+        eventName={event?.name ?? paired?.eventName}
+        onClose={() => setAdminGateOpen(false)}
+      />
 
       {switchEventOpen && (
         <Modal title="Ganti Acara?" onClose={() => !switchingEvent && setSwitchEventOpen(false)}>
@@ -535,65 +552,218 @@ function AppShell() {
  *
  * - Bila instansi mengaktifkan PIN Admin, tampilkan numpad 6 angka terlebih dulu
  *   supaya peramban tablet tidak menawarkan autofill kredensial admin.
- * - Bila PIN belum disetel atau petugas memilih "Masuk dengan Email", langsung
- *   mengarah ke satu Portal Admin terpadu (`#/admin` di `LoginGate`).
+ * - Bila PIN tidak aktif atau petugas menekan "Lupa PIN? Masuk dengan Email atau
+ *   Nomor HP", beralih di tempat ke formulir `Masuk Admin` tanpa keluar dari
+ *   Layar Petugas dan tanpa pernah menampilkan tab `Aktivasi`.
  */
-function AdminGateSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+function AdminGateSheet({
+  open,
+  eventName,
+  onClose,
+}: {
+  open: boolean
+  eventName?: string
+  onClose: () => void
+}) {
+  const connection = useConnection()
+  const offline = connection.network === 'offline'
+
   const [tenantId, setTenantId] = useState<string | null>(null)
   const [pinAvailable, setPinAvailable] = useState<boolean | null>(null)
+  const [mode, setMode] = useState<'pin' | 'password'>('pin')
+  const [identifier, setIdentifier] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!open) return
     let cancelled = false
     setTenantId(null)
     setPinAvailable(null)
+    setMode('pin')
+    setIdentifier('')
+    setPassword('')
+    setBusy(false)
+    setError(null)
     void resolveTenantId().then((id) => {
       if (cancelled) return
       setTenantId(id)
       if (!id) {
         setPinAvailable(false)
-        onClose()
-        location.hash = '/admin'
+        setMode('password')
         return
       }
       void isAdminPinSet(id).then((hasPin) => {
         if (cancelled) return
         setPinAvailable(hasPin)
-        if (!hasPin) {
-          onClose()
-          location.hash = '/admin'
-        }
+        if (!hasPin) setMode('password')
       })
     })
     return () => {
       cancelled = true
     }
-  }, [open, onClose])
+  }, [open])
+
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (busy || offline || !identifier.trim() || !password) return
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await signInAdmin(identifier, password)
+      if (!res.ok) {
+        setError(res.message ?? 'Email/Nomor HP atau kata sandi salah.')
+        return
+      }
+      onClose()
+      location.hash = '/admin'
+    } catch {
+      setError('Gagal menghubungi server. Periksa sambungan internet lalu coba lagi.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!open) return null
+
+  if (pinAvailable === true && mode === 'pin') {
+    return (
+      <AdminPinModal
+        open
+        mode="masuk"
+        tenantId={tenantId}
+        onClose={onClose}
+        onVerified={() => {
+          onClose()
+          location.hash = '/admin'
+        }}
+        title="Masuk Panel Admin"
+        footer={
+          <button
+            type="button"
+            onClick={() => {
+              setError(null)
+              setMode('password')
+            }}
+            className="text-xs font-semibold text-mute underline underline-offset-2 transition-colors hover:text-ink"
+          >
+            Lupa PIN? Masuk dengan Email atau Nomor HP
+          </button>
+        }
+      />
+    )
+  }
+
+  if (pinAvailable === null) return null
 
   return (
-    <AdminPinModal
-      open={open && pinAvailable === true}
-      mode="masuk"
-      tenantId={tenantId}
-      onClose={onClose}
-      onVerified={() => {
-        onClose()
-        location.hash = '/admin'
-      }}
-      title="Masuk Panel Admin"
-      footer={
-        <button
-          type="button"
-          onClick={() => {
-            onClose()
-            location.hash = '/admin'
-          }}
-          className="text-xs font-semibold text-mute underline underline-offset-2 hover:text-ink"
-        >
-          Lupa PIN? Masuk dengan Email atau Nomor HP
-        </button>
-      }
-    />
+    <Modal title="Masuk Admin" onClose={() => !busy && onClose()} dismissOnBackdrop={!busy}>
+      <form className="space-y-4" onSubmit={handlePasswordSubmit}>
+        <p className="text-sm text-mute">
+          {eventName
+            ? `Masuk dengan email atau nomor HP dan kata sandi untuk mengelola ${eventName}.`
+            : 'Masuk dengan email atau nomor HP dan kata sandi akun penyelenggara Anda.'}
+        </p>
+
+        {offline && (
+          <p
+            role="status"
+            className="flex items-center gap-2 rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text"
+          >
+            <WifiOff size={16} className="shrink-0" aria-hidden />
+            <span>Sambungkan perangkat ke internet untuk melanjutkan.</span>
+          </p>
+        )}
+
+        <div>
+          <label className="label" htmlFor="inapp-admin-identifier">
+            Email atau Nomor HP
+          </label>
+          <input
+            id="inapp-admin-identifier"
+            type="text"
+            inputMode="text"
+            className="field"
+            value={identifier}
+            onChange={(e) => {
+              setIdentifier(e.target.value)
+              if (error) setError(null)
+            }}
+            placeholder="nama@layanan.id atau 081234567890"
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            disabled={busy}
+            autoFocus
+            required
+          />
+        </div>
+
+        <div>
+          <label className="label" htmlFor="inapp-admin-password">
+            Kata sandi
+          </label>
+          <input
+            id="inapp-admin-password"
+            type="password"
+            className="field"
+            value={password}
+            onChange={(e) => {
+              setPassword(e.target.value)
+              if (error) setError(null)
+            }}
+            autoComplete="current-password"
+            disabled={busy}
+            required
+          />
+        </div>
+
+        {error && (
+          <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text">
+            {error}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3.5">
+          {pinAvailable ? (
+            <button
+              type="button"
+              className="btn-soft"
+              onClick={() => {
+                setError(null)
+                setMode('pin')
+              }}
+              disabled={busy}
+            >
+              <ArrowLeft size={16} aria-hidden /> Kembali ke PIN
+            </button>
+          ) : (
+            <button type="button" className="btn-soft" onClick={onClose} disabled={busy}>
+              Batal
+            </button>
+          )}
+          <button
+            type="submit"
+            className="btn-primary flex-1 sm:flex-none"
+            disabled={busy || offline || !identifier.trim() || !password}
+          >
+            {busy ? (
+              <>
+                <Loader2 size={17} className="animate-spin" aria-hidden />
+                <span>Memeriksa…</span>
+              </>
+            ) : (
+              <>
+                <Lock size={17} aria-hidden />
+                <span>Masuk</span>
+              </>
+            )}
+          </button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 

@@ -300,9 +300,13 @@ export default function LoginGate({ children }: { children: ReactNode }) {
         </Suspense>
       )
     }
+    const inEventAdminContext = Boolean(paired || session)
     return (
       <AdminPortalCard
-        context={paired ? 'paired_event' : 'front_door'}
+        context={inEventAdminContext ? 'paired_event' : 'front_door'}
+        hasPairedDevice={Boolean(paired)}
+        hasActiveStaffSession={Boolean(session)}
+        isInAppSwitch={Boolean(session)}
         eventName={paired?.eventName}
         tab={adminTab}
         initialLicenseCode={prefilledLicenseCode}
@@ -327,6 +331,7 @@ export default function LoginGate({ children }: { children: ReactNode }) {
     return (
       <AdminPortalCard
         context={destination === 'paired_event_admin_login' ? 'paired_event' : 'front_door'}
+        hasPairedDevice={Boolean(paired)}
         eventName={destination === 'paired_event_admin_login' ? paired?.eventName : undefined}
         tab={adminTab}
         initialLicenseCode={prefilledLicenseCode}
@@ -563,6 +568,9 @@ function CrewEventEntry({
 function AdminPortalCard({
   context,
   isActivationLink = false,
+  hasPairedDevice = false,
+  hasActiveStaffSession = false,
+  isInAppSwitch = false,
   eventName,
   tab,
   initialLicenseCode,
@@ -572,6 +580,9 @@ function AdminPortalCard({
 }: {
   context: AdminEntryContext
   isActivationLink?: boolean
+  hasPairedDevice?: boolean
+  hasActiveStaffSession?: boolean
+  isInAppSwitch?: boolean
   eventName?: string | null
   tab: AdminPortalTab
   initialLicenseCode: string
@@ -583,6 +594,9 @@ function AdminPortalCard({
   const offline = connection.network === 'offline'
   const presentation = resolveAdminPortalPresentation({
     context,
+    hasPairedDevice,
+    hasActiveStaffSession,
+    isInAppSwitch,
     requestedTab: tab,
     isActivationLink,
   })

@@ -587,6 +587,45 @@ describe('konteks Masuk Admin vs Portal Admin / Vendor (scope tab Aktivasi)', ()
     ).toBe('paired_role_gate')
   })
 
+  it('TIDAK PERNAH menampilkan tab Aktivasi saat Lupa PIN? atau Masuk Admin dibuka dari sesi petugas aktif (meski device_binding kosong)', () => {
+    // Petugas aktif di Layar Petugas (sesi registration/usher) tanpa device_binding
+    // mengakses #/admin atau Lupa PIN? -> harus tetap terkunci ke Masuk Admin saja
+    const fromActiveStaffSession = resolveAdminPortalPresentation({
+      context: 'front_door',
+      hasPairedDevice: false,
+      hasActiveStaffSession: true,
+      requestedTab: 'masuk',
+    })
+    expect(fromActiveStaffSession).toEqual({
+      context: 'paired_event',
+      showActivationTab: false,
+      activeTab: 'masuk',
+      eyebrow: 'MASUK ADMIN',
+    })
+
+    // Perpindahan dalam aplikasi (isInAppSwitch, mis. Lupa PIN? / StaffSwitcherSheet)
+    // tidak pernah menampilkan Aktivasi walau requestedTab='aktivasi'
+    const fromInAppSwitch = resolveAdminPortalPresentation({
+      context: 'front_door',
+      hasPairedDevice: false,
+      isInAppSwitch: true,
+      requestedTab: 'aktivasi',
+    })
+    expect(fromInAppSwitch.showActivationTab).toBe(false)
+    expect(fromInAppSwitch.activeTab).toBe('masuk')
+    expect(fromInAppSwitch.eyebrow).toBe('MASUK ADMIN')
+
+    // Perangkat yang masih memiliki pairedDevice tidak pernah menampilkan Aktivasi
+    // tanpa tautan ?aktivasi= eksplisit
+    const withPairedBinding = resolveAdminPortalPresentation({
+      context: 'front_door',
+      hasPairedDevice: true,
+      requestedTab: 'aktivasi',
+    })
+    expect(withPairedBinding.showActivationTab).toBe(false)
+    expect(withPairedBinding.activeTab).toBe('masuk')
+  })
+
   it('menampilkan kontrol Masuk | Aktivasi pada Portal Admin / Vendor di pintu depan dan tautan ?aktivasi=', () => {
     const frontDoorMasuk = resolveAdminPortalPresentation({
       context: 'front_door',

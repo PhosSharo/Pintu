@@ -662,14 +662,19 @@ export interface AdminPortalPresentation {
 
 /**
  * Menentukan tampilan formulir Portal Admin berdasarkan konteks masuk:
- * - Pintu depan (`front_door`, termasuk tautan `/?aktivasi=...`): tampilkan
- *   kontrol 2 tab `Masuk | Aktivasi`.
- * - Dari dalam acara terpasang (`paired_event`, tombol `Masuk Admin` di layar
- *   `Pilih peran` / `#/admin` saat tablet terpasang): sembunyikan tab `Aktivasi`
- *   sepenuhnya agar pengguna hanya melihat formulir `Masuk Admin`.
+ * - Tautan aktivasi (`/?aktivasi=...`) atau pintu depan bersih (`front_door`
+ *   tanpa `device_binding`, tanpa sesi staf aktif, dan bukan perpindahan dalam
+ *   aplikasi): tampilkan kontrol 2 tab `Masuk | Aktivasi`.
+ * - Konteks acara terpasang (`paired_event`), perangkat yang masih memiliki
+ *   `device_binding`, sesi petugas aktif, atau perpindahan dari dalam aplikasi
+ *   (`Lupa PIN?` / `Masuk Admin` dari Layar Petugas / `#/admin` saat bertugas):
+ *   sembunyikan tab `Aktivasi` sepenuhnya agar hanya tampil `Masuk Admin`.
  */
 export function resolveAdminPortalPresentation(params: {
   context: AdminEntryContext
+  hasPairedDevice?: boolean
+  hasActiveStaffSession?: boolean
+  isInAppSwitch?: boolean
   requestedTab?: 'masuk' | 'aktivasi'
   isActivationLink?: boolean
 }): AdminPortalPresentation {
@@ -681,7 +686,12 @@ export function resolveAdminPortalPresentation(params: {
       eyebrow: 'PORTAL ADMIN / VENDOR',
     }
   }
-  if (params.context === 'paired_event') {
+  const inEventContext =
+    params.context === 'paired_event' ||
+    Boolean(params.hasPairedDevice) ||
+    Boolean(params.hasActiveStaffSession) ||
+    Boolean(params.isInAppSwitch)
+  if (inEventContext) {
     return {
       context: 'paired_event',
       showActivationTab: false,
