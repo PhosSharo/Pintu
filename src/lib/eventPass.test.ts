@@ -6,12 +6,14 @@ import {
   buildCrewAccessUrl,
   buildZeroConfigEventDefaults,
   enterEventWithCode,
+  evaluateRoleAvailability,
   formatLicenseCodeInput,
   generateEventCode,
   isActivationLocation,
   isValidEventCodeFormat,
   mapCrewLoginError,
   normalizeEventCode,
+  pairEventWithCode,
   parseActivationCodeFromLocation,
   parseCrewCodeFromLocation,
   stripActivationCodeFromUrl,
@@ -245,18 +247,27 @@ describe('enterEventWithCode & switchEventSession (handoff sesi & ganti acara)',
     mockInvoke = null
   })
 
-  it('memvalidasi Kode Acara, memasang sesi Supabase, dan mengikat perangkat dalam satu langkah', async () => {
+  it('memvalidasi Kode Acara secara pair-first (tanpa sesi Pintu langsung) dan memasangkan perangkat ke Gerbang Peran & PIN', async () => {
+    await setAdminEvent({
+      tenantId: 'tn-old',
+      eventId: 'ev-old',
+      eventName: 'Acara Lama',
+      eventCode: 'LAMA26K1',
+    })
+
     mockInvoke = async (fnName, opts) => {
       expect(fnName).toBe('crew-login')
-      expect(opts?.body).toEqual({ event_code: 'ARMANDO26' })
+      expect(opts?.body).toEqual({ event_code: 'ARMANDO26', mode: 'pair' })
       return {
         data: {
-          access_token: 'tok-access',
-          refresh_token: 'tok-refresh',
+          mode: 'pair',
           event_id: 'ev-123',
           tenant_id: 'tn-456',
           event_name: 'Armando & Citra',
           event_code: 'ARMANDO26',
+          registration_staff_count: 2,
+          usher_staff_count: 1,
+          admin_pin_enabled: true,
         },
         error: null,
       }
@@ -269,17 +280,71 @@ describe('enterEventWithCode & switchEventSession (handoff sesi & ganti acara)',
       tenantId: 'tn-456',
       eventName: 'Armando & Citra',
       eventCode: 'ARMANDO26',
+      registrationStaffCount: 2,
+      usherStaffCount: 1,
+      adminPinEnabled: true,
     })
-    expect(mockSetSession).toHaveBeenCalledWith({
-      access_token: 'tok-access',
-      refresh_token: 'tok-refresh',
-    })
+    expect(mockSetSession).not.toHaveBeenCalled()
+    expect(mockSignOut).toHaveBeenCalledTimes(1)
+    expect(getAdminEvent()).toBeNull()
     expect(getPairedDevice()).toEqual({
       tenantId: 'tn-456',
       eventId: 'ev-123',
       eventName: 'Armando & Citra',
       eventCode: 'ARMANDO26',
-      authMode: 'event_code',
+      authMode: 'pin',
+    })
+  })
+
+  it('acara dengan 0 petugas tetap memasangkan perangkat ke Gerbang Peran & PIN dan tidak pernah melewati PIN ke Pintu', async () => {
+    mockInvoke = async (fnName, opts) => {
+      expect(fnName).toBe('crew-login')
+      expect(opts?.body).toEqual({ event_code: 'SHEF26DG', mode: 'pair' })
+      return {
+        data: {
+          mode: 'pair',
+          event_id: 'ev-zero',
+          tenant_id: 'tn-zero',
+          event_name: 'Resepsi Shefa & Adel',
+          event_code: 'SHEF26DG',
+          registration_staff_count: 0,
+          usher_staff_count: 0,
+          admin_pin_enabled: false,
+        },
+        error: null,
+      }
+    }
+
+    const res = await pairEventWithCode('shef26dg')
+    expect(res).toEqual({
+      ok: true,
+      eventId: 'ev-zero',
+      tenantId: 'tn-zero',
+      eventName: 'Resepsi Shefa & Adel',
+      eventCode: 'SHEF26DG',
+      registrationStaffCount: 0,
+      usherStaffCount: 0,
+      adminPinEnabled: false,
+    })
+    expect(mockSetSession).not.toHaveBeenCalled()
+    expect(getPairedDevice()).toEqual({
+      tenantId: 'tn-zero',
+      eventId: 'ev-zero',
+      eventName: 'Resepsi Shefa & Adel',
+      eventCode: 'SHEF26DG',
+      authMode: 'pin',
+    })
+
+    const availability = evaluateRoleAvailability({
+      registration: res.registrationStaffCount ?? 0,
+      usher: res.usherStaffCount ?? 0,
+    })
+    expect(availability).toEqual({
+      registration: 0,
+      usher: 0,
+      hasAnyStaff: false,
+      canSelectRegistration: false,
+      canSelectUsher: false,
     })
   })
 
@@ -428,6 +493,53 @@ describe('enterEventWithCode & switchEventSession (handoff sesi & ganti acara)',
     expect(removeQueries).toHaveBeenCalledWith({ queryKey: ['event'] })
     // Penyimpanan luring lain tidak ikut terhapus
     expect(await storage.get('pintu_album_device:shefa-adel:anon')).toBe('keep-album-token')
+  })
+})
+
+describe('evaluateRoleAvailability (ketersediaan peran 0 vs >0 petugas)', () => {
+  it('menonaktifkan peran dengan 0 petugas dan mengaktifkan peran yang memiliki petugas', () => {
+    expect(evaluateRoleAvailability({ registration: 0, usher: 0 })).toEqual({
+      registration: 0,
+      usher: 0,
+      hasAnyStaff: false,
+      canSelectRegistration: false,
+      canSelectUsher: false,
+    })
+    expect(evaluateRoleAvailability({ registration: 2, usher: 0 })).toEqual({
+      registration: 2,
+      usher: 0,
+      hasAnyStaff: true,
+      canSelectRegistration: true,
+      canSelectUsher: false,
+    })
+    expect(evaluateRoleAvailability({ registration: 0, usher: 3 })).toEqual({
+      registration: 0,
+      usher: 3,
+      hasAnyStaff: true,
+      canSelectRegistration: false,
+      canSelectUsher: true,
+    })
+    expect(evaluateRoleAvailability({ registration: 2, usher: 3 })).toEqual({
+      registration: 2,
+      usher: 3,
+      hasAnyStaff: true,
+      canSelectRegistration: true,
+      canSelectUsher: true,
+    })
+    expect(evaluateRoleAvailability(null)).toEqual({
+      registration: 0,
+      usher: 0,
+      hasAnyStaff: false,
+      canSelectRegistration: false,
+      canSelectUsher: false,
+    })
+    expect(evaluateRoleAvailability({ registration: -2, usher: 1.9 })).toEqual({
+      registration: 0,
+      usher: 1,
+      hasAnyStaff: true,
+      canSelectRegistration: false,
+      canSelectUsher: true,
+    })
   })
 })
 

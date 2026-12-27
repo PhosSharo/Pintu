@@ -169,7 +169,6 @@ export function EventRail({
   role,
   onNavigate,
   onSwitchStaff,
-  onSwitchEvent,
   onOpenAdmin,
   canOpenAdmin,
 }: {
@@ -184,7 +183,6 @@ export function EventRail({
   role: Role | null
   onNavigate: (tab: Tab) => void
   onSwitchStaff: () => void
-  onSwitchEvent?: () => void
   onOpenAdmin: () => void
   canOpenAdmin: boolean
 }) {
@@ -313,21 +311,6 @@ export function EventRail({
           {isFullScreen ? <Minimize2 size={17} aria-hidden /> : <Maximize2 size={17} aria-hidden />}
           {!collapsed && <span className="flex-1 text-left">{isFullScreen ? 'Keluar layar penuh' : 'Layar penuh'}</span>}
         </button>
-
-        {onSwitchEvent && (
-          <button
-            type="button"
-            onClick={onSwitchEvent}
-            title="Ganti Acara"
-            aria-label="Ganti Acara"
-            className={`flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-mute transition-colors hover:bg-subtle hover:text-ink ${
-              collapsed ? 'justify-center px-0' : ''
-            }`}
-          >
-            <ArrowRightLeft size={17} aria-hidden />
-            {!collapsed && <span className="flex-1 text-left">Ganti Acara</span>}
-          </button>
-        )}
 
         <button
           type="button"
@@ -644,7 +627,21 @@ export function StaffSwitcherSheet({
   const [lockSeconds, setLockSeconds] = useState(0)
   const [mode, setMode] = useState<'pilih' | 'pin'>('pilih')
 
-  // Peran default mengikuti petugas yang sedang bertugas agar satu ketukan lebih hemat.
+  const regCount = useMemo(() => {
+    const people = staff.filter((s) => s.role === 'registration').length
+    return people > 0 ? people : staffCounts ? staffCounts.registration : null
+  }, [staff, staffCounts])
+
+  const usherCount = useMemo(() => {
+    const people = staff.filter((s) => s.role === 'usher').length
+    return people > 0 ? people : staffCounts ? staffCounts.usher : null
+  }, [staff, staffCounts])
+
+  const countForRole = (r: Extract<Role, 'registration' | 'usher'>) =>
+    r === 'registration' ? regCount : usherCount
+
+  // Peran default mengikuti petugas yang sedang bertugas bila tersedia; bila
+  // peran itu belum punya petugas, alihkan ke peran lain yang punya petugas.
   useEffect(() => {
     if (!open) return
     setMode('pilih')
@@ -652,8 +649,22 @@ export function StaffSwitcherSheet({
     setError(null)
     setLockSeconds(0)
     setBusy(false)
-    if (currentRole === 'usher' || currentRole === 'registration') setRole(currentRole)
-  }, [open, currentRole])
+    const preferred: Extract<Role, 'registration' | 'usher'> =
+      currentRole === 'usher' ? 'usher' : 'registration'
+    const other: Extract<Role, 'registration' | 'usher'> =
+      preferred === 'usher' ? 'registration' : 'usher'
+    const prefCount = preferred === 'registration' ? regCount : usherCount
+    const otherCount = other === 'registration' ? regCount : usherCount
+    if (prefCount === 0 && otherCount !== null && otherCount > 0) {
+      setRole(other)
+    } else {
+      setRole(preferred)
+    }
+  }, [open, currentRole, regCount, usherCount])
+
+  const selectedCount = countForRole(role)
+  const bothRolesEmpty = regCount === 0 && usherCount === 0
+  const showAdminEntry = Boolean(onAdminEntry && currentRole !== 'customer_admin')
 
   useEffect(() => {
     if (lockSeconds <= 0) return
@@ -707,39 +718,57 @@ export function StaffSwitcherSheet({
       title="Ganti petugas"
       hint={mode === 'pilih' ? 'Tablet tetap terpasang ke acara ini.' : 'Masukkan PIN 4–6 angka milik Anda.'}
     >
-      <div className="mb-4 flex items-center gap-3 rounded-2xl border border-line bg-canvas px-3.5 py-3">
-        <StaffAvatar name={currentName} size={40} />
-        <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-semibold text-mute">Sedang bertugas</p>
-          <p className="truncate text-base font-bold text-ink">{currentName}</p>
-          <p className="truncate text-xs font-semibold text-primary-text">
-            {currentRole ? roleLabel(currentRole) : 'Petugas'}
-            {eventCode ? ` · ${eventCode}` : ''}
-          </p>
+      <div className="mb-4 rounded-2xl border border-line bg-canvas px-3.5 py-3">
+        <div className="flex items-center gap-3">
+          <StaffAvatar name={currentName} size={40} />
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-semibold text-mute">Sedang bertugas</p>
+            <p className="truncate text-base font-bold text-ink">{currentName}</p>
+            <p className="truncate text-xs font-semibold text-primary-text">
+              {currentRole ? roleLabel(currentRole) : 'Petugas'}
+            </p>
+          </div>
+          {canLock && (
+            <button
+              type="button"
+              onClick={() => {
+                onLock()
+                onClose()
+              }}
+              className="btn-soft !min-h-[42px] shrink-0 !px-3 text-xs"
+            >
+              <LogOut size={15} aria-hidden /> Kunci
+            </button>
+          )}
         </div>
-        {canLock ? (
-          <button
-            type="button"
-            onClick={() => {
-              onLock()
-              onClose()
-            }}
-            className="btn-soft !min-h-[44px] shrink-0 !px-3 text-xs"
-          >
-            <LogOut size={15} aria-hidden /> Kunci
-          </button>
-        ) : onSwitchEvent ? (
-          <button
-            type="button"
-            onClick={() => {
-              onClose()
-              onSwitchEvent()
-            }}
-            className="btn-soft !min-h-[44px] shrink-0 !px-3 text-xs"
-          >
-            <ArrowRightLeft size={15} aria-hidden /> Ganti Acara
-          </button>
-        ) : null}
+
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line/80 pt-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {eventCode && (
+              <span
+                className="inline-flex shrink-0 items-center rounded-md border border-line bg-surface px-2 py-0.5 font-mono text-[11px] font-bold tracking-[0.12em] text-ink tabular-nums"
+                translate="no"
+              >
+                {eventCode}
+              </span>
+            )}
+            <span className="min-w-0 truncate text-xs font-semibold text-mute" translate="no">
+              {eventName}
+            </span>
+          </div>
+          {onSwitchEvent && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose()
+                onSwitchEvent()
+              }}
+              className="btn-soft !min-h-[38px] shrink-0 !px-2.5 text-xs"
+            >
+              <ArrowRightLeft size={14} aria-hidden /> Ganti Acara
+            </button>
+          )}
+        </div>
       </div>
 
       {mode === 'pilih' ? (
@@ -752,16 +781,17 @@ export function StaffSwitcherSheet({
                 { id: 'usher', label: 'Usher', hint: 'Denah, kursi, meja', Icon: MapIcon },
               ] as const
             ).map((opt) => {
-              const active = role === opt.id
-              const people = staff.filter((s) => s.role === opt.id)
-              const count = people.length > 0 ? people.length : staffCounts ? staffCounts[opt.id] : null
+              const count = countForRole(opt.id)
+              const empty = count === 0
+              const active = role === opt.id && !empty
               return (
                 <button
                   key={opt.id}
                   type="button"
+                  disabled={empty}
                   aria-pressed={active}
                   onClick={() => setRole(opt.id)}
-                  className={`flex min-h-[88px] select-none flex-col items-start justify-center gap-1 rounded-2xl border-2 px-3.5 text-left transition-[background-color,border-color,transform] active:scale-[0.98] ${
+                  className={`flex min-h-[88px] select-none flex-col items-start justify-center gap-1 rounded-2xl border-2 px-3.5 text-left transition-[background-color,border-color,transform] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-55 disabled:active:scale-100 ${
                     active ? 'border-primary-solid bg-primary-bg' : 'border-line bg-surface hover:bg-subtle'
                   }`}
                 >
@@ -783,57 +813,58 @@ export function StaffSwitcherSheet({
             })}
           </div>
 
-          {staffForRole.length > 0 && (
-            <div className="mt-4">
-              <p className="mb-1.5 text-[11px] font-semibold text-mute">
-                Petugas {roleLabel(role)} di acara ini
+          {bothRolesEmpty ? (
+            <div className="mt-4 rounded-xl border border-line bg-canvas px-4 py-3 text-center">
+              <p className="text-xs font-medium leading-relaxed text-mute">
+                Belum ada petugas terdaftar untuk acara ini.
+                {currentRole === 'customer_admin'
+                  ? ' Tambahkan petugas di Panel Admin pada tab Staf & PIN.'
+                  : ' Hubungi Admin untuk menambahkan petugas.'}
               </p>
-              <ul className="space-y-1">
-                {staffForRole.map((s) => (
-                  <li
-                    key={s.id}
-                    className="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2"
-                  >
-                    <StaffAvatar name={s.name} size={28} />
-                    <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{s.name}</span>
-                  </li>
-                ))}
-              </ul>
             </div>
+          ) : (
+            <>
+              {staffForRole.length > 0 && (
+                <div className="mt-4">
+                  <p className="mb-1.5 text-[11px] font-semibold text-mute">
+                    Petugas {roleLabel(role)} di acara ini
+                  </p>
+                  <ul className="space-y-1">
+                    {staffForRole.map((s) => (
+                      <li
+                        key={s.id}
+                        className="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2"
+                      >
+                        <StaffAvatar name={s.name} size={28} />
+                        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{s.name}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={selectedCount === 0}
+                onClick={() => setMode('pin')}
+                className="btn-primary mt-4 w-full !min-h-[56px]"
+              >
+                <KeyRound size={19} aria-hidden /> Masukkan PIN {roleLabel(role)}
+              </button>
+            </>
           )}
 
-          <button type="button" onClick={() => setMode('pin')} className="btn-primary mt-4 w-full !min-h-[56px]">
-            <KeyRound size={19} aria-hidden /> Masukkan PIN {roleLabel(role)}
-          </button>
-
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <p className="min-w-0 truncate text-xs text-mute">
-              Bertugas di <strong className="text-ink">{eventName}</strong>
-            </p>
-            <div className="flex shrink-0 items-center gap-2">
-              {canLock && onSwitchEvent && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose()
-                    onSwitchEvent()
-                  }}
-                  className="rounded-lg px-2 py-1 text-xs font-semibold text-primary-text underline underline-offset-2 hover:text-ink"
-                >
-                  Ganti Acara
-                </button>
-              )}
-              {onAdminEntry && (
-                <button
-                  type="button"
-                  onClick={onAdminEntry}
-                  className="rounded-lg px-2 py-1 text-xs font-semibold text-mute underline underline-offset-2 hover:text-ink"
-                >
-                  Masuk Admin
-                </button>
-              )}
+          {showAdminEntry && (
+            <div className="mt-3 flex justify-end border-t border-line/80 pt-2.5">
+              <button
+                type="button"
+                onClick={onAdminEntry}
+                className="rounded-lg px-2 py-1 text-xs font-semibold text-mute underline underline-offset-2 transition-colors hover:text-ink"
+              >
+                Masuk Admin
+              </button>
             </div>
-          </div>
+          )}
         </>
       ) : (
         <PinPanel

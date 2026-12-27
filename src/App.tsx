@@ -384,7 +384,6 @@ function AppShell() {
             role={role}
             onNavigate={go}
             onSwitchStaff={() => setSwitcherOpen(true)}
-            onSwitchEvent={() => setSwitchEventOpen(true)}
             onOpenAdmin={openAdmin}
             canOpenAdmin={isAdmin}
           />
@@ -433,7 +432,7 @@ function AppShell() {
                 onClick={exitFullScreen}
                 aria-label="Keluar Layar Penuh"
                 title="Keluar Layar Penuh"
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface/80 text-ink shadow-soft backdrop-blur-sm transition-colors hover:bg-surface active:scale-95"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-ink shadow-soft transition-[background-color,transform] hover:bg-subtle active:scale-95"
               >
                 <Minimize2 size={18} aria-hidden />
               </button>
@@ -475,10 +474,14 @@ function AppShell() {
         }}
         onLock={() => void signOut()}
         onSwitchEvent={() => setSwitchEventOpen(true)}
-        onAdminEntry={() => {
-          setSwitcherOpen(false)
-          openAdmin()
-        }}
+        onAdminEntry={
+          isAdmin
+            ? undefined
+            : () => {
+                setSwitcherOpen(false)
+                openAdmin()
+              }
+        }
       />
 
       <AdminGateSheet open={adminGateOpen} onClose={() => setAdminGateOpen(false)} />

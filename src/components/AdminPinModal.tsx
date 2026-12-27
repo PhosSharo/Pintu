@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import PinPad from './PinPad'
 import { Modal } from './ui'
-import { loginAdminWithPin, resolveTenantId, setAdminPin } from '../lib/adminPin'
+import { loginAdminWithPin, resolveTenantId, setAdminPin, type AdminPinState } from '../lib/adminPin'
 
 type Stage = 'create' | 'confirm'
 
@@ -30,8 +30,8 @@ export function AdminPinModal({
   onClose: () => void
   /** Dipanggil setelah sesi admin berhasil dipulihkan (mode masuk). */
   onVerified?: () => void
-  /** Dipanggil setelah PIN baru tersimpan (mode atur). */
-  onSaved?: () => void
+  /** Dipanggil setelah PIN baru tersimpan (mode atur), membawa status terbaru. */
+  onSaved?: (state?: AdminPinState) => void
   title?: string
   /** Tautan sekunder di bawah numpad (mis. jalan keluar "Lupa PIN?"). */
   footer?: React.ReactNode
@@ -115,7 +115,7 @@ export function AdminPinModal({
       setStage('create')
       return
     }
-    onSaved?.()
+    onSaved?.(res.state)
     onClose()
   }
 

@@ -56,6 +56,7 @@ import {
   updateTenantDetails,
   useConsoleAuth,
   type ConsoleActivity,
+  type ConsoleCreatedTenant,
   type ConsoleEoAdmin,
   type ConsoleEvent,
   type ConsolePendingActivationCode,
@@ -443,6 +444,13 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
     })
   }, [tenants, statusFilter, query])
 
+  const patchTenant = useCallback(
+    (tenantId: string, updater: (prev: ConsoleTenant) => ConsoleTenant) => {
+      setTenants((prev) => prev.map((t) => (t.id === tenantId ? updater(t) : t)))
+    },
+    [],
+  )
+
   const handleRegenerateCode = useCallback(
     async (tenant: ConsoleTenant) => {
       const key = `regen:${tenant.id}`
@@ -454,14 +462,28 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
         setError(res.message)
         return
       }
+      const nowIso = new Date().toISOString()
+      patchTenant(tenant.id, (prev) => ({
+        ...prev,
+        pending_codes: 1,
+        activation_codes: [
+          {
+            id: `issued-${tenant.id}-${Date.now()}`,
+            code_display: res.data.activation_code,
+            expires_at: res.data.code_expires_at,
+            label: null,
+            created_at: nowIso,
+          },
+        ],
+      }))
       toast(
         res.data.revoked_count > 0
           ? `Kode baru dibuat untuk ${tenant.name}; ${res.data.revoked_count} kode lama dicabut`
           : `Kode baru dibuat untuk ${tenant.name}`,
       )
-      await loadTenants()
+      void loadTenants()
     },
-    [loadTenants, toast],
+    [loadTenants, patchTenant, toast],
   )
 
   const handleQuickDeleteZeroEventTenant = useCallback(
@@ -476,12 +498,13 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
         return
       }
       if (selected?.id === tenant.id) setSelected(null)
+      setTenants((prev) => prev.filter((t) => t.id !== tenant.id))
       toast(
         res.data.deleted_accounts > 0
           ? `${res.data.tenant_name || tenant.name} dihapus beserta ${res.data.deleted_accounts} akun admin`
           : `${res.data.tenant_name || tenant.name} dihapus permanen`,
       )
-      await loadTenants()
+      void loadTenants()
     },
     [loadTenants, selected?.id, toast],
   )
@@ -878,9 +901,35 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
         <CreateTenantModal
           origin={origin}
           onClose={() => setCreating(false)}
-          onCreated={async () => {
-            await loadTenants()
+          onCreated={(created) => {
+            const nowIso = new Date().toISOString()
+            const nextTenant: ConsoleTenant = {
+              id: created.tenant_id,
+              name: created.tenant_name,
+              status: 'active',
+              max_events: created.max_events,
+              valid_until: created.valid_until,
+              created_at: nowIso,
+              used_events: 0,
+              total_guests: 0,
+              total_staff: 0,
+              pending_codes: 1,
+              redeemed_codes: 0,
+              last_activity_at: null,
+              activation_codes: [
+                {
+                  id: `new-${created.tenant_id}`,
+                  code_display: created.activation_code,
+                  expires_at: created.code_expires_at,
+                  label: null,
+                  created_at: nowIso,
+                },
+              ],
+              event_codes: [],
+            }
+            setTenants((prev) => [nextTenant, ...prev.filter((t) => t.id !== created.tenant_id)])
             toast('Instansi baru dibuat')
+            void loadTenants()
           }}
         />
       )}
@@ -889,10 +938,18 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
         <EditTenantModal
           tenant={tenants.find((t) => t.id === editing.id) ?? editing}
           onClose={() => setEditing(null)}
-          onSaved={async () => {
+          onSaved={(patch) => {
+            const targetId = editing.id
             setEditing(null)
-            await loadTenants()
+            patchTenant(targetId, (prev) => ({
+              ...prev,
+              name: patch.name,
+              max_events: patch.max_events,
+              valid_until: patch.valid_until,
+              status: patch.status,
+            }))
             toast('Data instansi diperbarui')
+            void loadTenants()
           }}
         />
       )}
@@ -901,15 +958,17 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
         <DeleteTenantDialog
           tenant={deleting}
           onClose={() => setDeleting(null)}
-          onDeleted={async (result) => {
+          onDeleted={(result) => {
+            const targetId = deleting.id
             setDeleting(null)
             setSelected(null)
-            await loadTenants()
+            setTenants((prev) => prev.filter((t) => t.id !== targetId))
             toast(
               result.deleted_accounts > 0
                 ? `${result.tenant_name} dihapus permanen beserta ${result.deleted_accounts} akun admin`
                 : `${result.tenant_name} dihapus permanen`,
             )
+            void loadTenants()
           }}
         />
       )}
@@ -923,8 +982,9 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
             const current = tenants.find((t) => t.id === selected.id) ?? selected
             setEditing(current)
           }}
-          onChanged={async () => {
-            await loadTenants()
+          onPatchTenant={patchTenant}
+          onChanged={() => {
+            void loadTenants()
           }}
           onToast={toast}
         />
@@ -1183,7 +1243,7 @@ function CreateTenantModal({
 }: {
   origin: string
   onClose: () => void
-  onCreated: () => Promise<void>
+  onCreated: (created: ConsoleCreatedTenant) => void
 }) {
   const [name, setName] = useState('')
   const [maxEvents, setMaxEvents] = useState(1)
@@ -1240,7 +1300,7 @@ function CreateTenantModal({
             activationCode: res.data.activation_code,
             codeExpiresAt: res.data.code_expires_at,
           })
-          await onCreated()
+          onCreated(res.data)
         }}
       >
         <div>
@@ -1445,6 +1505,7 @@ function TenantDetailModal({
   origin,
   onClose,
   onEdit,
+  onPatchTenant,
   onChanged,
   onToast,
 }: {
@@ -1452,7 +1513,8 @@ function TenantDetailModal({
   origin: string
   onClose: () => void
   onEdit: () => void
-  onChanged: () => Promise<void>
+  onPatchTenant: (tenantId: string, updater: (prev: ConsoleTenant) => ConsoleTenant) => void
+  onChanged: () => void | Promise<void>
   onToast: (message: string) => void
 }) {
   const [events, setEvents] = useState<ConsoleEvent[]>([])
@@ -1485,12 +1547,26 @@ function TenantDetailModal({
       return
     }
     setIssued({ code: res.data.activation_code, expiresAt: res.data.code_expires_at })
+    const nowIso = new Date().toISOString()
+    onPatchTenant(tenant.id, (prev) => ({
+      ...prev,
+      pending_codes: 1,
+      activation_codes: [
+        {
+          id: `issued-${tenant.id}-${Date.now()}`,
+          code_display: res.data.activation_code,
+          expires_at: res.data.code_expires_at,
+          label: null,
+          created_at: nowIso,
+        },
+      ],
+    }))
     onToast(
       res.data.revoked_count > 0
         ? `Kode baru dibuat; ${res.data.revoked_count} kode lama dicabut`
         : 'Kode aktivasi baru dibuat',
     )
-    await onChanged()
+    void onChanged()
   }
 
   const handleRevokeCodes = async () => {
@@ -1503,8 +1579,13 @@ function TenantDetailModal({
       return
     }
     setIssued(null)
+    onPatchTenant(tenant.id, (prev) => ({
+      ...prev,
+      pending_codes: 0,
+      activation_codes: [],
+    }))
     onToast(`${res.data} kode aktivasi dicabut`)
-    await onChanged()
+    void onChanged()
   }
 
   const handleToggleStatus = async (nextStatus: 'active' | 'suspended') => {
@@ -1516,8 +1597,12 @@ function TenantDetailModal({
       setError(res.message)
       return
     }
+    onPatchTenant(tenant.id, (prev) => ({
+      ...prev,
+      status: nextStatus,
+    }))
     onToast(nextStatus === 'suspended' ? `${tenant.name} dinonaktifkan` : `${tenant.name} diaktifkan kembali`)
-    await onChanged()
+    void onChanged()
   }
 
   const pendingCodes = tenant.activation_codes ?? []
@@ -1756,7 +1841,12 @@ function EditTenantModal({
 }: {
   tenant: ConsoleTenant
   onClose: () => void
-  onSaved: () => void | Promise<void>
+  onSaved: (patch: {
+    name: string
+    max_events: number
+    valid_until: string | null
+    status: 'active' | 'suspended'
+  }) => void
 }) {
   const [name, setName] = useState(tenant.name)
   const [maxEvents, setMaxEvents] = useState(tenant.max_events)
@@ -1781,18 +1871,26 @@ function EditTenantModal({
           if (busy || !dirty) return
           setBusy(true)
           setError(null)
+          let nextName = name.trim()
+          let nextMaxEvents = maxEvents
+          let nextValidUntil: string | null = validUntil
+            ? new Date(`${validUntil}T23:59:59`).toISOString()
+            : null
           if (detailsChanged) {
             const res = await updateTenantDetails({
               tenantId: tenant.id,
               name,
               maxEvents,
-              validUntil: validUntil ? new Date(`${validUntil}T23:59:59`).toISOString() : null,
+              validUntil: nextValidUntil,
             })
             if (!res.ok) {
               setBusy(false)
               setError(res.message)
               return
             }
+            nextName = res.data.name
+            nextMaxEvents = res.data.max_events
+            nextValidUntil = res.data.valid_until
           }
           if (statusChanged) {
             const statusRes = await consoleApi.setTenantStatus(tenant.id, status)
@@ -1803,7 +1901,12 @@ function EditTenantModal({
             }
           }
           setBusy(false)
-          await onSaved()
+          onSaved({
+            name: nextName,
+            max_events: nextMaxEvents,
+            valid_until: nextValidUntil,
+            status,
+          })
         }}
       >
         <div>
@@ -2090,6 +2193,7 @@ function EoAdminSection({
   const [admins, setAdmins] = useState<ConsoleEoAdmin[]>([])
   const [truncated, setTruncated] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [tenantFilter, setTenantFilter] = useState('')
@@ -2098,9 +2202,11 @@ function EoAdminSection({
   const [resetting, setResetting] = useState<ConsoleEoAdmin | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setRefreshing(true)
     const res = await listEoAdmins()
     setLoading(false)
+    setRefreshing(false)
     if (!res.ok) {
       setError(res.message)
       return
@@ -2144,9 +2250,10 @@ function EoAdminSection({
       setError(res.message)
       return
     }
+    setAdmins((prev) => prev.filter((a) => a.user_id !== admin.user_id))
     toast(`Akun ${admin.name || admin.email} dihapus`)
-    await load()
-    await onChanged()
+    void load()
+    void onChanged()
   }
 
   return (
@@ -2184,8 +2291,14 @@ function EoAdminSection({
                 options={tenantOptions}
               />
             </div>
-            <button type="button" className="btn-soft !min-h-[40px] !px-3 text-sm" onClick={() => void load()}>
-              <RefreshCw size={15} aria-hidden />
+            <button
+              type="button"
+              className="btn-soft !min-h-[40px] !px-3 text-sm"
+              disabled={refreshing}
+              onClick={() => void load(true)}
+              aria-label="Muat ulang akun Admin EO"
+            >
+              <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} aria-hidden />
             </button>
             <button
               type="button"
@@ -2334,11 +2447,12 @@ function EoAdminSection({
           tenants={tenants}
           defaultTenantId={tenantFilter || tenants[0]?.id || ''}
           onClose={() => setCreating(false)}
-          onSaved={async () => {
+          onSaved={(createdAdmin) => {
             setCreating(false)
-            await load()
-            await onChanged()
+            setAdmins((prev) => [createdAdmin, ...prev.filter((a) => a.user_id !== createdAdmin.user_id)])
             toast('Akun Admin EO dibuat')
+            void load()
+            void onChanged()
           }}
         />
       )}
@@ -2348,10 +2462,11 @@ function EoAdminSection({
           admin={editing}
           tenants={tenants}
           onClose={() => setEditing(null)}
-          onSaved={async () => {
+          onSaved={(updatedAdmin) => {
             setEditing(null)
-            await load()
+            setAdmins((prev) => prev.map((a) => (a.user_id === updatedAdmin.user_id ? updatedAdmin : a)))
             toast('Akun Admin EO diperbarui')
+            void load()
           }}
         />
       )}
@@ -2448,7 +2563,7 @@ function CreateEoAdminModal({
   tenants: ConsoleTenant[]
   defaultTenantId: string
   onClose: () => void
-  onSaved: () => void | Promise<void>
+  onSaved: (admin: ConsoleEoAdmin) => void
 }) {
   const [tenantId, setTenantId] = useState(defaultTenantId)
   const [name, setName] = useState('')
@@ -2472,7 +2587,7 @@ function CreateEoAdminModal({
             setError(res.message)
             return
           }
-          await onSaved()
+          onSaved(res.data.admin)
         }}
       >
         <div>
@@ -2554,7 +2669,7 @@ function EditEoAdminModal({
   admin: ConsoleEoAdmin
   tenants: ConsoleTenant[]
   onClose: () => void
-  onSaved: () => void | Promise<void>
+  onSaved: (admin: ConsoleEoAdmin) => void
 }) {
   const [name, setName] = useState(admin.name)
   const [tenantId, setTenantId] = useState(admin.tenant_id)
@@ -2578,7 +2693,7 @@ function EditEoAdminModal({
             setError(res.message)
             return
           }
-          await onSaved()
+          onSaved(res.data.admin)
         }}
       >
         <div className="rounded-xl bg-subtle px-4 py-3 text-sm text-ink">
@@ -2701,6 +2816,7 @@ function SupportAndAudit({ tenants }: { tenants: ConsoleTenant[] }) {
   const [sessions, setSessions] = useState<ConsoleSupportRow[]>([])
   const [activity, setActivity] = useState<ConsoleActivity[]>([])
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const toast = useToast()
@@ -2734,12 +2850,14 @@ function SupportAndAudit({ tenants }: { tenants: ConsoleTenant[] }) {
     }
   }, [supportTenantId])
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setRefreshing(true)
     const [sessionRes, activityRes] = await Promise.all([
       consoleApi.listSupportSessions(),
       consoleApi.listRecentActivity(),
     ])
     setLoading(false)
+    setRefreshing(false)
     if (!sessionRes.ok) {
       setError(sessionRes.message)
       return
@@ -2764,8 +2882,13 @@ function SupportAndAudit({ tenants }: { tenants: ConsoleTenant[] }) {
           <h2 className="font-display text-xl font-semibold text-ink">Riwayat Mode Dukungan</h2>
           <p className="text-sm text-mute">Masuk, mutasi, dan keluar dicatat dengan aktor superadmin serta alasannya.</p>
         </div>
-        <button type="button" className="btn-soft !min-h-[40px] !px-3.5 text-sm" onClick={() => void load()}>
-          <RefreshCw size={15} aria-hidden /> Muat Ulang
+        <button
+          type="button"
+          className="btn-soft !min-h-[40px] !px-3.5 text-sm"
+          disabled={refreshing}
+          onClick={() => void load(true)}
+        >
+          <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} aria-hidden /> Muat Ulang
         </button>
       </div>
 
@@ -2855,8 +2978,16 @@ function SupportAndAudit({ tenants }: { tenants: ConsoleTenant[] }) {
                         setBusyId(s.id)
                         const res = await endSupportSessionFromConsole(s.id)
                         setBusyId(null)
-                        toast(res.ok ? 'Sesi dukungan diakhiri' : res.message)
-                        await load()
+                        if (res.ok) {
+                          const endedIso = new Date().toISOString()
+                          setSessions((prev) =>
+                            prev.map((row) => (row.id === s.id ? { ...row, ended_at: endedIso } : row)),
+                          )
+                          toast('Sesi dukungan diakhiri')
+                          void load()
+                        } else {
+                          toast(res.message)
+                        }
                       }}
                     />
                   ) : (

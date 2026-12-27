@@ -171,8 +171,8 @@ export default function CrewAccessCard({
               )}
             </div>
             <p className="mt-1 text-sm text-mute">
-              Bagikan ke tablet kru WO untuk <strong className="text-ink">{eventName}</strong> — langsung masuk ke{' '}
-              <strong className="text-ink">Pintu</strong> tanpa akun atau kata sandi.
+              Bagikan ke tablet kru WO untuk <strong className="text-ink">{eventName}</strong> — pasangkan tablet ke
+              acara ini, lalu masuk dengan PIN petugas atau Admin.
             </p>
           </div>
         </div>

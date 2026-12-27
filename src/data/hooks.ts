@@ -3,7 +3,7 @@
  * Semua layar berbagi data yang sama sehingga jumlah permintaan tetap kecil.
  */
 import { useEffect, useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { fetchEventSnapshot, fetchEventStaffCounts, type EventSnapshot, type StaffRoleCounts } from './queries'
 import { useAdminEvent, usePairedDevice } from './device'
 import { useAuth, useRole, useSession } from '../lib/session'
@@ -59,6 +59,7 @@ export function useEventSnapshot(opts?: { includeStaff?: boolean; includeAudit?:
     queryKey: [...eventSnapshotKey(eventId ?? 'none'), { s: includeStaff, a: includeAudit }],
     queryFn: () => fetchEventSnapshot(eventId as string, { includeStaff, includeAudit }),
     enabled: ready && Boolean(session) && Boolean(eventId),
+    placeholderData: keepPreviousData,
     staleTime: 15_000,
     retry: 1,
   })
@@ -74,7 +75,7 @@ export function useEventSnapshot(opts?: { includeStaff?: boolean; includeAudit?:
 
   return {
     snapshot: query.data,
-    isLoading: query.isPending,
+    isLoading: query.isPending && query.data === undefined,
     error: (query.error as Error | null) ?? null,
     eventId,
     isStale: connection.network === 'offline' || connection.realtime === 'disconnected',
@@ -185,6 +186,7 @@ export function useStaffCounts(eventIdOverride?: string | null): StaffRoleCounts
       Boolean(targetEventId) &&
       connection.network !== 'offline' &&
       !(isAdmin && ready && adminSnapshot.snapshot !== undefined),
+    placeholderData: keepPreviousData,
     staleTime: 15_000,
     retry: 1,
   })

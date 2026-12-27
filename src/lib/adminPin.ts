@@ -85,12 +85,23 @@ export async function resolveTenantId(): Promise<string | null> {
 }
 
 /**
- * Apakah instansi dari sesi aktif memiliki PIN Admin yang sedang AKTIF.
- * Mengembalikan `false` jika PIN belum dibuat atau sedang dimatikan oleh admin.
+ * Apakah instansi memiliki PIN Admin yang sedang AKTIF.
+ * - Bila `tenantId` diberikan (mis. tablet terpasang sebelum sesi staf mulai),
+ *   memeriksa lewat RPC publik `tenant_admin_pin_enabled` (boolean saja).
+ * - Bila tanpa argumen, memeriksa instansi dari JWT aktif lewat `admin_pin_is_set`.
  */
-export async function isAdminPinSet(): Promise<boolean> {
+export async function isAdminPinSet(tenantId?: string | null): Promise<boolean> {
+  const supabase = getSupabase()
+  if (tenantId) {
+    try {
+      const { data, error } = await supabase.rpc('tenant_admin_pin_enabled', { p_tenant_id: tenantId })
+      if (!error) return Boolean(data)
+    } catch {
+      /* fallback ke admin_pin_is_set bila migrasi belum diterapkan */
+    }
+  }
   try {
-    const { data, error } = await getSupabase().rpc('admin_pin_is_set')
+    const { data, error } = await supabase.rpc('admin_pin_is_set')
     if (error) return false
     return Boolean(data)
   } catch {

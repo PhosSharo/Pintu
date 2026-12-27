@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
-  ArrowRightLeft,
   Building2 as BuildingIcon,
   CalendarClock,
   Check,
@@ -14,6 +13,7 @@ import {
   EyeOff,
   History,
   KeyRound,
+  Loader2,
   LogOut,
   Plus,
   Settings as SettingsIcon,
@@ -35,7 +35,6 @@ import {
   type StaffMember,
 } from '../data/repository'
 import { accountLabel, useAuth, roleLabel, signOut } from '../lib/session'
-import { switchEventSession } from '../lib/eventPass'
 import { useAdminEvents } from '../lib/adminEvents'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEventRealtime } from '../data/realtime'
@@ -63,7 +62,6 @@ export default function AdminScreen() {
   const { session, claims, ready } = useAuth()
   const event = useEvent()
   const [tab, setTab] = useState<AdminTab>('staf')
-  const [confirmSwitchEvent, setConfirmSwitchEvent] = useState(false)
   // Menentukan acara yang sedang dibuka admin untuk SELURUH tab panel.
   const adminEvents = useAdminEvents()
   // "Ke Layar Petugas" langsung berpindah layar. PIN Admin bersifat OPSIONAL:
@@ -85,15 +83,6 @@ export default function AdminScreen() {
   const eventId = useEventId()
   const queryClient = useQueryClient()
   useEventRealtime(eventId, queryClient)
-
-  /**
-   * Ganti acara: akhiri sesi aktif dan bersihkan pasangan perangkat secara aman,
-   * lalu kembali ke layar `Kode Acara`.
-   */
-  const switchEvent = async () => {
-    setConfirmSwitchEvent(false)
-    await switchEventSession(queryClient)
-  }
 
   if (!ready) {
     return (
@@ -178,15 +167,6 @@ export default function AdminScreen() {
           >
             <ArrowLeft size={18} aria-hidden /> <span className="flex-1 text-left">Ke Layar Petugas</span>
           </button>
-          {/* Kembali ke gerbang "Masukkan kode aktivasi" untuk masuk dengan akun
-              atau acara lain. */}
-          <button
-            type="button"
-            onClick={() => setConfirmSwitchEvent(true)}
-            className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-mute transition-colors hover:bg-subtle hover:text-ink"
-          >
-            <ArrowRightLeft size={17} aria-hidden /> <span className="flex-1 text-left">Ganti acara</span>
-          </button>
           <button
             type="button"
             onClick={() => void leaveAdmin()}
@@ -219,13 +199,6 @@ export default function AdminScreen() {
                 className="btn-soft !min-h-[44px] !px-3 text-xs lg:hidden"
               >
                 <ArrowLeft size={16} aria-hidden /> Ke Layar Petugas
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmSwitchEvent(true)}
-                className="btn-soft !min-h-[44px] !px-3 text-xs lg:hidden"
-              >
-                <ArrowRightLeft size={16} aria-hidden /> Ganti acara
               </button>
               <button
                 type="button"
@@ -282,26 +255,6 @@ export default function AdminScreen() {
           )}
         </main>
       </div>
-
-      {confirmSwitchEvent && (
-        <Modal title="Ganti Acara?" onClose={() => setConfirmSwitchEvent(false)}>
-          <p className="text-base leading-relaxed text-ink">
-            Perangkat ini akan keluar dari sesi aktif dan kembali ke layar <strong>Kode Acara</strong> agar dapat
-            terhubung ke acara lain.
-          </p>
-          <p className="mt-2 text-sm text-mute">
-            Seluruh data acara tetap tersimpan aman di server.
-          </p>
-          <div className="mt-5 flex justify-end gap-3">
-            <button className="btn-soft" onClick={() => setConfirmSwitchEvent(false)} autoFocus>
-              Batal
-            </button>
-            <button className="btn-primary" onClick={() => void switchEvent()}>
-              <ArrowRightLeft size={17} aria-hidden /> Ganti Acara
-            </button>
-          </div>
-        </Modal>
-      )}
     </div>
   )
 }
@@ -607,8 +560,9 @@ function AdminPinCard() {
         mode="atur"
         tenantId={claims.tenantId}
         onClose={() => setOpen(false)}
-        onSaved={() => {
-          void refresh()
+        onSaved={(nextState) => {
+          if (nextState) setPinState(nextState)
+          else void refresh()
           toast(hasPin ? 'PIN Admin diperbarui' : 'PIN Admin aktif')
         }}
         title={hasPin ? 'Ubah PIN Admin' : 'Atur PIN Admin'}
@@ -634,6 +588,7 @@ function StaffManagementPanel({ onOpenEventsTab }: { onOpenEventsTab: () => void
 
   const [resetTarget, setResetTarget] = useState<StaffMember | null>(null)
   const [deleting, setDeleting] = useState<StaffMember | null>(null)
+  const [rowBusyKey, setRowBusyKey] = useState<string | null>(null)
   const [revealedPinIds, setRevealedPinIds] = useState<Set<string>>(() => new Set())
   const [copiedStaffId, setCopiedStaffId] = useState<string | null>(null)
   const staffCopyTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -822,7 +777,8 @@ function StaffManagementPanel({ onOpenEventsTab }: { onOpenEventsTab: () => void
               className="btn-primary w-full"
               disabled={!hasEvent || !name.trim() || pin.length < 4 || busy}
             >
-              <Plus size={20} aria-hidden /> {busy ? 'Menyimpan…' : 'Simpan Staf Baru'}
+              {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Plus size={20} aria-hidden />}{' '}
+              {busy ? 'Menyimpan…' : 'Simpan Staf Baru'}
             </button>
           </form>
         </section>
@@ -866,8 +822,12 @@ function StaffManagementPanel({ onOpenEventsTab }: { onOpenEventsTab: () => void
                       {s.role === 'usher' && s.active && (
                         <button
                           type="button"
+                          disabled={rowBusyKey === `lead:${s.id}`}
                           onClick={async () => {
+                            const key = `lead:${s.id}`
+                            setRowBusyKey(key)
                             const res = await updateStaffMember(s.id, { isLeadUsher: !s.isLeadUsher })
+                            setRowBusyKey(null)
                             toast(
                               res.ok
                                 ? s.isLeadUsher
@@ -880,15 +840,33 @@ function StaffManagementPanel({ onOpenEventsTab }: { onOpenEventsTab: () => void
                             s.isLeadUsher ? '!border-primary-solid !bg-primary-bg !text-primary-text' : ''
                           }`}
                         >
-                          <Crown size={15} aria-hidden /> {s.isLeadUsher ? 'Cabut Utama' : 'Jadikan Utama'}
+                          {rowBusyKey === `lead:${s.id}` ? (
+                            <Loader2 size={15} className="animate-spin" aria-hidden />
+                          ) : (
+                            <Crown size={15} aria-hidden />
+                          )}{' '}
+                          {s.isLeadUsher ? 'Cabut Utama' : 'Jadikan Utama'}
                         </button>
                       )}
                       <button
                         type="button"
-                        onClick={() => void updateStaffMember(s.id, { active: !s.active })}
+                        disabled={rowBusyKey === `active:${s.id}`}
+                        onClick={async () => {
+                          const key = `active:${s.id}`
+                          setRowBusyKey(key)
+                          const res = await updateStaffMember(s.id, { active: !s.active })
+                          setRowBusyKey(null)
+                          if (!res.ok) toast(res.message)
+                        }}
                         className="btn-soft !min-h-[44px] !px-3.5 text-sm"
                       >
-                        {s.active ? <X size={15} aria-hidden /> : <Check size={15} aria-hidden />}
+                        {rowBusyKey === `active:${s.id}` ? (
+                          <Loader2 size={15} className="animate-spin" aria-hidden />
+                        ) : s.active ? (
+                          <X size={15} aria-hidden />
+                        ) : (
+                          <Check size={15} aria-hidden />
+                        )}
                         {s.active ? ' Nonaktifkan' : ' Aktifkan'}
                       </button>
                       <button

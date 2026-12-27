@@ -19,7 +19,6 @@ import {
   QrCode,
   Smartphone,
 } from 'lucide-react'
-import { pairDeviceToEvent } from '../lib/pairing'
 import { accountLabel, signOut, useAuth, roleLabel } from '../lib/session'
 import { createEvent, EVENT_TYPE_PRESETS, type EventRecord, type EventType } from '../data/repository'
 import { useAdminEvents } from '../lib/adminEvents'
@@ -173,7 +172,7 @@ export function AdminConsole({
   const { session } = useAuth()
   const paired = usePairedDevice()
   const toast = useToast()
-  const { events, usage, loading, error, reload: load, openEvent, selectedEventId } = useAdminEvents()
+  const { events, usage, loading, error, reload: load, upsertEvent, openEvent, selectedEventId } = useAdminEvents()
 
   const [creating, setCreating] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
@@ -196,8 +195,9 @@ export function AdminConsole({
     setCreating(false)
     setJustCreated(res.data.event)
     setExpandedCrewId(null)
+    upsertEvent(res.data.event)
     await openEvent(res.data.event)
-    await load()
+    void load()
     toast(`Acara "${res.data.event.name}" siap dipakai`)
   }
 
@@ -266,7 +266,7 @@ export function AdminConsole({
         />
       )}
 
-      {loading ? (
+      {loading && events.length === 0 ? (
         <LoadingBlock rows={3} label="Memuat daftar acara" />
       ) : events.length === 0 ? (
         <ZeroConfigCreateEventForm
@@ -364,43 +364,23 @@ export function AdminConsole({
                       eventName={ev.name}
                       eventCode={ev.eventCode}
                       footer={
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs text-mute">
-                            Butuh mode kunci PIN per petugas di tablet ini?
-                          </span>
-                          <div className="flex flex-wrap items-center gap-2">
-                            {isPairedToThis ? (
-                              <button
-                                type="button"
-                                className="btn-soft !min-h-[38px] !px-3 text-xs"
-                                onClick={async () => {
-                                  await setPairedDevice(null)
-                                  toast(`Pasangan tablet untuk ${ev.name} dilepas`)
-                                }}
-                              >
-                                Lepas Tablet Ini
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className="btn-soft !min-h-[38px] !px-3 text-xs"
-                                onClick={async () => {
-                                  await pairDeviceToEvent({
-                                    tenantId: ev.tenantId,
-                                    eventId: ev.id,
-                                    eventName: ev.name,
-                                    eventCode: ev.eventCode,
-                                    authMode: 'pin',
-                                  })
-                                  location.hash = '/'
-                                  window.location.reload()
-                                }}
-                              >
-                                <Smartphone size={14} aria-hidden /> Pasangkan Mode PIN
-                              </button>
-                            )}
+                        isPairedToThis ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs text-mute">
+                              Tablet ini sedang terpasang pada acara ini.
+                            </span>
+                            <button
+                              type="button"
+                              className="btn-soft !min-h-[38px] !px-3 text-xs"
+                              onClick={async () => {
+                                await setPairedDevice(null)
+                                toast(`Pasangan tablet untuk ${ev.name} dilepas`)
+                              }}
+                            >
+                              Lepas Tablet
+                            </button>
                           </div>
-                        </div>
+                        ) : undefined
                       }
                     />
                   </div>

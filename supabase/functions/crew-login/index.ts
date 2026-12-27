@@ -1,16 +1,12 @@
-// Edge Function: crew-login
-// Menukar `Kode Acara` (event_code) menjadi sesi Supabase ASLI yang terkunci
-// pada satu acara (`event_id`) untuk tablet kru WO (tidak membutuhkan staf PIN).
+// Edge Function: crew-login (Pair-First Event Code Validation)
+// Memvalidasi `Kode Acara` (event_code) untuk memasangkan tablet ke sebuah acara
+// dan mengembalikan metadata pemasangan + jumlah petugas aktif per peran
+// (`registration_staff_count`, `usher_staff_count`) serta `admin_pin_enabled`.
 //
-// Ramah multi-tablet:
-// - Akun bayangan kru memakai kata sandi deterministik berbasis SHA-256(serviceKey, event_id)
-//   yang tidak pernah dirotasi setiap kali tablet baru masuk, sehingga banyak tablet dapat
-//   memakai `Kode Acara` yang sama secara bersamaan tanpa saling memutus sesi.
-// - Untuk akun bayangan lama yang sempat dibuat dengan kata sandi acak, fungsi mencoba
-//   `generateLink` + `verifyOtp` lebih dulu dan menyelaraskan kata sandi deterministik
-//   sekali saja bila diperlukan.
-// - Setiap galat menyertakan `code` terstruktur agar klien tidak pernah menyamarkan
-//   galat server/otorisasi sebagai "Kode Acara tidak ditemukan".
+// Penting: fungsi ini TIDAK lagi menerbitkan sesi kru generik langsung ke `Pintu`.
+// Setelah tablet terpasang, petugas wajib memilih peran (`Meja Registrasi` atau
+// `Usher`) lalu masuk menggunakan PIN pribadi lewat `staff-login`, atau Admin
+// masuk menggunakan PIN Admin / Email / Nomor HP.
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
@@ -22,6 +18,7 @@ const corsHeaders = {
 
 interface Payload {
   event_code?: string
+  mode?: string
 }
 
 function json(body: unknown, status = 200): Response {
@@ -55,44 +52,13 @@ function clientIp(req: Request): string {
   )
 }
 
-async function deriveCrewShadowPassword(serviceKey: string, eventId: string): Promise<string> {
-  // Panjang 54 karakter (aman di bawah batas 72 byte bcrypt) dan deterministik per acara.
-  const digest = await sha256Hex(`${serviceKey}::pintu-crew-shadow::${eventId}`)
-  return `pintu-${digest.slice(0, 48)}`
-}
-
-async function findShadowUser(
-  admin: {
-    auth: {
-      admin: {
-        listUsers: (opts: { page: number; perPage: number }) => Promise<{
-          data: { users: { id: string; email?: string | null }[] } | null
-          error: unknown
-        }>
-      }
-    }
-  },
-  email: string,
-): Promise<string | null> {
-  const target = email.toLowerCase()
-  for (let page = 1; page <= 20; page++) {
-    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 200 })
-    if (error || !data) return null
-    const hit = data.users.find((u) => (u.email ?? '').toLowerCase() === target)
-    if (hit) return hit.id
-    if (data.users.length < 200) return null
-  }
-  return null
-}
-
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   if (req.method !== 'POST') return json({ code: 'method_not_allowed', message: 'Metode tidak didukung.' }, 405)
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
-  const anonKey = Deno.env.get('SUPABASE_ANON_KEY')
-  if (!supabaseUrl || !serviceKey || !anonKey) {
+  if (!supabaseUrl || !serviceKey) {
     return json({ code: 'server_error', message: 'Konfigurasi server belum lengkap.' }, 500)
   }
 
@@ -114,7 +80,7 @@ Deno.serve(async (req: Request) => {
   const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } })
   const attemptKey = await sha256Hex(`crew::${clientIp(req)}`)
 
-  // 1. Verifikasi Kode Acara di database (rate limit berjalan di sana; acara dengan 0 staf tetap sah).
+  // 1. Verifikasi Kode Acara di database (rate limit berjalan di sana; acara 0 staf tetap valid untuk pairing).
   const { data: check, error: checkError } = await admin.schema('public').rpc('verify_event_code', {
     p_code: eventCode,
     p_attempt_key: attemptKey,
@@ -134,6 +100,9 @@ Deno.serve(async (req: Request) => {
     event_name?: string
     event_date?: string | null
     event_code?: string
+    registration_staff_count?: number
+    usher_staff_count?: number
+    admin_pin_enabled?: boolean
   }
 
   if (result.status === 'invalid_format') {
@@ -171,7 +140,6 @@ Deno.serve(async (req: Request) => {
     )
   }
   if (result.status !== 'ok' || !result.event_id || !result.tenant_id) {
-    // Kembalikan 404 + `code_not_found` (bukan 401) agar tidak pernah bertabrakan dengan 401 Invalid JWT.
     return json(
       {
         code: 'code_not_found',
@@ -181,134 +149,39 @@ Deno.serve(async (req: Request) => {
     )
   }
 
-  // 2. Pastikan akun bayangan kru siap dengan klaim RLS ketat pada satu acara ini.
-  const crewEmail = `kru.${result.event_id}@pintu.local`
-  const appMetadata = {
-    tenant_id: result.tenant_id,
-    event_id: result.event_id,
-    role: 'usher',
-    staff_name: 'Kru Acara',
-    auth_method: 'event_code',
-  }
-  const stablePassword = await deriveCrewShadowPassword(serviceKey, result.event_id)
-  const authClient = createClient(supabaseUrl, anonKey, { auth: { persistSession: false } })
+  // 2. Pastikan jumlah petugas aktif & status PIN Admin selalu tersedia
+  //    (termasuk sebelum migrasi SQL terbaru dijalankan).
+  let regCount = typeof result.registration_staff_count === 'number' ? result.registration_staff_count : null
+  let usherCount = typeof result.usher_staff_count === 'number' ? result.usher_staff_count : null
+  let adminPinEnabled = typeof result.admin_pin_enabled === 'boolean' ? result.admin_pin_enabled : null
 
-  // Jalur cepat multi-tablet: jika akun bayangan sudah memakai kata sandi deterministik,
-  // langsung terbitkan sesi baru tanpa mengubah kata sandi (sesi tablet lain tetap hidup).
-  let sessionData: { session: { access_token: string; refresh_token: string } | null; user?: { id: string } | null } | null = null
-  let authUserId: string | null = null
-
-  const directSignIn = await authClient.auth.signInWithPassword({
-    email: crewEmail,
-    password: stablePassword,
-  })
-
-  if (!directSignIn.error && directSignIn.data?.session) {
-    sessionData = directSignIn.data
-    authUserId = directSignIn.data.user?.id ?? null
-  } else {
-    // Buat akun bayangan bila belum ada, atau selaraskan akun bayangan lama.
-    const { data: created, error: createError } = await admin.auth.admin.createUser({
-      email: crewEmail,
-      password: stablePassword,
-      email_confirm: true,
-      app_metadata: appMetadata,
+  if (regCount === null || usherCount === null) {
+    const { data: counts } = await admin.schema('public').rpc('event_staff_counts', {
+      p_event_id: result.event_id,
     })
-
-    if (!createError && created.user) {
-      authUserId = created.user.id
-      const freshSignIn = await authClient.auth.signInWithPassword({
-        email: crewEmail,
-        password: stablePassword,
-      })
-      if (!freshSignIn.error && freshSignIn.data?.session) {
-        sessionData = freshSignIn.data
-      }
-    } else {
-      const existingId = await findShadowUser(admin, crewEmail)
-      if (!existingId) {
-        console.error('crew shadow user lookup failed', createError)
-        return json({ code: 'server_error', message: 'Gagal menyiapkan akses kru.' }, 500)
-      }
-      authUserId = existingId
-
-      // Coba magiclink OTP lebih dulu untuk akun bayangan lama agar tidak memutus tablet lain.
-      const { error: metaErr } = await admin.auth.admin.updateUserById(existingId, {
-        app_metadata: appMetadata,
-        email_confirm: true,
-      })
-      if (metaErr) {
-        console.error('crew shadow metadata update failed', metaErr)
-        return json({ code: 'server_error', message: 'Gagal menyiapkan akses kru.' }, 500)
-      }
-
-      const { data: linkData } = await admin.auth.admin.generateLink({
-        type: 'magiclink',
-        email: crewEmail,
-      })
-      const tokenHash = linkData?.properties?.hashed_token
-      if (tokenHash) {
-        const otpTry = await authClient.auth.verifyOtp({ token_hash: tokenHash, type: 'magiclink' })
-        if (!otpTry.error && otpTry.data?.session) {
-          sessionData = otpTry.data
-        } else {
-          const otpEmailTry = await authClient.auth.verifyOtp({ token_hash: tokenHash, type: 'email' })
-          if (!otpEmailTry.error && otpEmailTry.data?.session) {
-            sessionData = otpEmailTry.data
-          }
-        }
-      }
-
-      // Fallback final: selaraskan sekali ke kata sandi deterministik lalu masuk.
-      if (!sessionData?.session) {
-        const { error: syncErr } = await admin.auth.admin.updateUserById(existingId, {
-          password: stablePassword,
-          app_metadata: appMetadata,
-          email_confirm: true,
-        })
-        if (syncErr) {
-          console.error('crew shadow password sync failed', syncErr)
-          return json({ code: 'server_error', message: 'Gagal mengaktifkan sesi kru.' }, 500)
-        }
-        const retrySignIn = await authClient.auth.signInWithPassword({
-          email: crewEmail,
-          password: stablePassword,
-        })
-        if (!retrySignIn.error && retrySignIn.data?.session) {
-          sessionData = retrySignIn.data
-        }
-      }
-    }
+    const row = (counts ?? {}) as { registration?: number; usher?: number }
+    regCount = Math.max(0, Number(row.registration ?? 0) || 0)
+    usherCount = Math.max(0, Number(row.usher ?? 0) || 0)
   }
 
-  if (!sessionData?.session) {
-    console.error('crew session creation failed', { eventId: result.event_id })
-    return json({ code: 'server_error', message: 'Gagal mengaktifkan sesi tablet. Coba lagi.' }, 500)
-  }
-
-  // 3. Catat akses kru di audit log acara (non-blocking).
-  try {
-    await admin.from('audit_logs').insert({
-      tenant_id: result.tenant_id,
-      event_id: result.event_id,
-      actor_id: authUserId,
-      actor_name: 'Kru Acara',
-      actor_role: 'usher',
-      action: 'crew_login',
-      target_type: 'system',
-      summary: `Tablet kru masuk dengan Kode Acara ${result.event_code ?? eventCode}`,
-    })
-  } catch (auditErr) {
-    console.error('crew_login audit insert failed', auditErr)
+  if (adminPinEnabled === null) {
+    const { data: pinRow } = await admin
+      .from('admin_pins')
+      .select('enabled')
+      .eq('tenant_id', result.tenant_id)
+      .maybeSingle()
+    adminPinEnabled = Boolean(pinRow && (pinRow.enabled ?? true))
   }
 
   return json({
-    access_token: sessionData.session.access_token,
-    refresh_token: sessionData.session.refresh_token,
+    mode: 'pair',
     event_id: result.event_id,
     tenant_id: result.tenant_id,
     event_name: result.event_name ?? '',
     event_date: result.event_date ?? null,
     event_code: result.event_code ?? eventCode,
+    registration_staff_count: regCount,
+    usher_staff_count: usherCount,
+    admin_pin_enabled: adminPinEnabled,
   })
 })

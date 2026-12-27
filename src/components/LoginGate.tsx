@@ -1,9 +1,21 @@
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, Check, ClipboardCheck, Compass, Loader2, Lock, MapPin, WifiOff } from 'lucide-react'
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowRightLeft,
+  Check,
+  ClipboardCheck,
+  Compass,
+  Loader2,
+  Lock,
+  MapPin,
+  ShieldCheck,
+  WifiOff,
+} from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEventSnapshot, useStaff, useStaffCounts } from '../data/hooks'
 import { usePairedDevice } from '../data/device'
-import { useSession, useAuth, signOut, roleLabel } from '../lib/session'
+import { useSession, useAuth, roleLabel } from '../lib/session'
 import { loginStaffWithPin } from '../lib/staffAuth'
 import { isAdminPinSet } from '../lib/adminPin'
 import { takePairNotice } from '../lib/pairing'
@@ -12,6 +24,7 @@ import {
   EVENT_CODE_MAX_LEN,
   EVENT_CODE_MIN_LEN,
   enterEventWithCode,
+  evaluateRoleAvailability,
   isActivationLocation,
   normalizeEventCode,
   parseActivationCodeFromLocation,
@@ -60,7 +73,8 @@ function readUrlActivationState(): { active: boolean; code: string } {
  *   - `/?aktivasi=<KODE>` dan tautan lama `/#/aktivasi?kode=<KODE>` langsung
  *     membuka View B tab `Aktivasi` dengan kode terisi (tidak pernah memicu `crew-login`).
  *   - `/?acara=<KODE>` (dan tautan lama non-aktivasi `/?kode=<KODE>`) otomatis
- *     memvalidasi `crew-login` dengan batas waktu ketat lalu mendarat di `Pintu`.
+ *     memvalidasi `crew-login` (mode pair-first) lalu memasangkan perangkat ke
+ *     Gerbang Peran & PIN (`Meja Registrasi` | `Usher`).
  * - `#/console` adalah Konsol Superadmin internal (tidak pernah ditautkan).
  */
 export default function LoginGate({ children }: { children: ReactNode }) {
@@ -128,11 +142,13 @@ export default function LoginGate({ children }: { children: ReactNode }) {
     if (handledUrlCodeRef.current === urlCrewCode) return
     handledUrlCodeRef.current = urlCrewCode
 
-    // Bila tablet sudah aktif pada Kode Acara yang sama, langsung masuk ke Pintu.
-    if (session && paired?.eventCode && normalizeEventCode(paired.eventCode) === urlCrewCode) {
+    // Bila tablet sudah terpasang pada Kode Acara yang sama:
+    // - jika sesi aktif sudah ada -> langsung ke Pintu
+    // - jika belum masuk -> tetap di Gerbang Peran & PIN tanpa memanggil ulang server
+    if (paired?.eventCode && normalizeEventCode(paired.eventCode) === urlCrewCode) {
       stripCrewCodeFromUrl()
       setUrlCrewCode(null)
-      location.hash = '/pintu'
+      location.hash = session ? '/pintu' : '/'
       return
     }
 
@@ -158,8 +174,18 @@ export default function LoginGate({ children }: { children: ReactNode }) {
         }
 
         queryClient.removeQueries({ queryKey: ['event'] })
-        location.hash = '/pintu'
-        toast(res.eventName ? `Terhubung ke ${res.eventName}` : 'Berhasil masuk ke acara')
+        if (
+          res.eventId &&
+          res.registrationStaffCount !== undefined &&
+          res.usherStaffCount !== undefined
+        ) {
+          queryClient.setQueryData(['event', res.eventId, 'staff-counts'], {
+            registration: res.registrationStaffCount,
+            usher: res.usherStaffCount,
+          })
+        }
+        location.hash = '/'
+        toast(res.eventName ? `Tablet terhubung ke ${res.eventName}` : 'Tablet berhasil dipasangkan ke acara')
       } catch {
         if (!active) return
         stripCrewCodeFromUrl()
@@ -288,13 +314,16 @@ export default function LoginGate({ children }: { children: ReactNode }) {
     )
   }
 
-  // Hanya tampilkan layar PIN jika admin secara eksplisit memasangkan tablet dalam mode PIN.
-  if (paired && paired.authMode === 'pin') {
+  // Perangkat yang sudah dipasangkan ke acara mendarat di Gerbang Peran & PIN
+  // (tidak pernah melewati PIN langsung masuk ke Pintu tanpa sesi petugas/admin).
+  if (paired) {
     if (pairNotice) return <PairSuccessScreen eventName={paired.eventName} onContinue={() => setPairNotice(null)} />
     return (
       <StaffPinEntry
+        tenantId={paired.tenantId}
         eventId={paired.eventId}
         eventName={paired.eventName}
+        eventCode={paired.eventCode}
         onOpenAdminPortal={() => openAdminPortal('masuk')}
       />
     )
@@ -302,7 +331,7 @@ export default function LoginGate({ children }: { children: ReactNode }) {
 
   return (
     <CrewEventEntry
-      initialCode={autoEntryFailure?.code ?? paired?.eventCode ?? ''}
+      initialCode={autoEntryFailure?.code ?? ''}
       initialError={autoEntryFailure?.message ?? null}
       onOpenAdminPortal={() => openAdminPortal('masuk')}
     />
@@ -330,7 +359,7 @@ function AutoEntryLoading({ code }: { code: string }) {
         </div>
         <div className="flex items-center justify-center gap-2 text-sm font-medium text-mute" role="status" aria-live="polite">
           <Loader2 size={17} className="animate-spin text-primary-solid" aria-hidden />
-          <span>Menghubungkan perangkat ke Pintu</span>
+          <span>Memasangkan perangkat ke acara</span>
         </div>
       </div>
     </main>
@@ -387,9 +416,19 @@ function CrewEventEntry({
         return
       }
       queryClient.removeQueries({ queryKey: ['event'] })
+      if (
+        res.eventId &&
+        res.registrationStaffCount !== undefined &&
+        res.usherStaffCount !== undefined
+      ) {
+        queryClient.setQueryData(['event', res.eventId, 'staff-counts'], {
+          registration: res.registrationStaffCount,
+          usher: res.usherStaffCount,
+        })
+      }
       stripCrewCodeFromUrl()
-      location.hash = '/pintu'
-      toast(res.eventName ? `Terhubung ke ${res.eventName}` : 'Berhasil masuk ke acara')
+      location.hash = '/'
+      toast(res.eventName ? `Tablet terhubung ke ${res.eventName}` : 'Tablet berhasil dipasangkan ke acara')
     } catch {
       setError('Gagal masuk ke acara. Periksa sambungan internet lalu coba lagi.')
     } finally {
@@ -436,7 +475,7 @@ function CrewEventEntry({
               className="min-h-[60px] w-full rounded-2xl border border-line bg-canvas/55 px-4 text-center text-xl font-bold uppercase tracking-[0.18em] text-ink tabular-nums placeholder:font-medium placeholder:tracking-[0.14em] placeholder:text-mute/50 transition-[border-color,background-color] duration-150 hover:border-[#CFC3B6] focus:border-primary-solid focus:bg-surface disabled:opacity-55"
             />
             <p className="text-center text-xs leading-relaxed text-mute">
-              Masukkan kode dari koordinator acara, atau pindai QR akses tablet untuk masuk otomatis.
+              Masukkan Kode Acara dari koordinator atau pindai QR untuk memasangkan tablet ke acara ini.
             </p>
           </div>
 
@@ -902,14 +941,18 @@ export function isAdminRoute(): boolean {
   return path === '/admin' || hash === 'admin'
 }
 
-/** Perangkat terpasang mode PIN: pilih peran lalu masukkan PIN pribadi staf. */
+/** Perangkat terpasang: Gerbang Peran (`Meja Registrasi` | `Usher`) & PIN pribadi staf. */
 function StaffPinEntry({
+  tenantId,
   eventId,
   eventName,
+  eventCode,
   onOpenAdminPortal,
 }: {
+  tenantId: string
   eventId: string
   eventName: string
+  eventCode?: string | null
   onOpenAdminPortal: () => void
 }) {
   const queryClient = useQueryClient()
@@ -922,31 +965,15 @@ function StaffPinEntry({
   const [busy, setBusy] = useState(false)
   const [lockSeconds, setLockSeconds] = useState(0)
   const [adminGateOpen, setAdminGateOpen] = useState(false)
-  // PIN Admin opsional: tanpa PIN, gerbang admin langsung membuka Portal Admin.
-  const [adminPinAvailable, setAdminPinAvailable] = useState<boolean | null>(null)
-
-  useEffect(() => {
-    if (!adminGateOpen) return
-    let cancelled = false
-    void isAdminPinSet().then((set) => {
-      if (cancelled) return
-      setAdminPinAvailable(set)
-      // Belum ada PIN → langsung ke Portal Admin terpadu, jangan tinggalkan numpad mati.
-      if (!set) {
-        setAdminGateOpen(false)
-        onOpenAdminPortal()
-      }
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [adminGateOpen, onOpenAdminPortal])
+  const [checkingAdminPin, setCheckingAdminPin] = useState(false)
 
   const offline = connection.network === 'offline'
   const resolvedName = snapshot?.event.name ?? eventName
+  const resolvedCode = snapshot?.event.eventCode ?? eventCode ?? null
   const staff = useStaff()
   const staffCounts = useStaffCounts(eventId)
-  const registered: { registration: number | null; usher: number | null } =
+
+  const resolvedCounts: { registration: number; usher: number } | null =
     staff.length > 0
       ? {
           registration: staff.filter((s) => s.role === 'registration' && s.active).length,
@@ -957,13 +984,29 @@ function StaffPinEntry({
             registration: staffCounts.registration,
             usher: staffCounts.usher,
           }
-        : { registration: null, usher: null }
+        : null
+
+  const availability = resolvedCounts ? evaluateRoleAvailability(resolvedCounts) : null
+  const countsLoaded = availability !== null
+  const noStaffAtAll = countsLoaded && !availability.hasAnyStaff
 
   useEffect(() => {
     if (lockSeconds <= 0) return
     const id = window.setTimeout(() => setLockSeconds((s) => Math.max(0, s - 1)), 1000)
     return () => window.clearTimeout(id)
   }, [lockSeconds])
+
+  const handleOpenAdmin = async () => {
+    if (checkingAdminPin) return
+    setCheckingAdminPin(true)
+    const pinActive = await isAdminPinSet(tenantId)
+    setCheckingAdminPin(false)
+    if (pinActive) {
+      setAdminGateOpen(true)
+    } else {
+      onOpenAdminPortal()
+    }
+  }
 
   const submit = async () => {
     if (!role || busy) return
@@ -977,9 +1020,9 @@ function StaffPinEntry({
         setPin('')
         return
       }
+      location.hash = '/pintu'
       toast(`Selamat bertugas, ${roleLabel(role)}`)
     } catch {
-      // Jaring terakhir: kegagalan tak terduga tetap terlihat, tidak menggantung.
       setError('Gagal masuk. Periksa sambungan lalu coba lagi.')
     } finally {
       setBusy(false)
@@ -987,79 +1030,133 @@ function StaffPinEntry({
   }
 
   return (
-    <main className="flex min-h-dvh items-center justify-center overflow-y-auto bg-canvas p-6 [overscroll-behavior:contain]">
+    <main className="flex min-h-dvh items-center justify-center overflow-y-auto bg-canvas px-5 py-8 [overscroll-behavior:contain]">
       <div className="w-full max-w-2xl">
-        <div className="mb-6 text-center">
-          <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-            <RingsIcon size={32} />
-          </span>
-          <h1 className="font-display text-3xl font-semibold text-ink xl:text-4xl" translate="no">
-            {resolvedName}
-          </h1>
-          <p className="mt-1 flex items-center justify-center gap-1.5 text-base text-mute">
-            <MapPin size={15} aria-hidden />
-            {role ? `Masukkan PIN ${roleLabel(role)} Anda (4–6 angka)` : 'Pilih peran Anda untuk bertugas'}
-          </p>
-          {offline && (
-            <p className="mx-auto mt-3 inline-flex items-center gap-2 rounded-full bg-warn-bg px-3 py-1 text-sm font-semibold text-warn-text">
-              <WifiOff size={15} aria-hidden /> Tidak ada koneksi. Sambungkan tablet untuk masuk.
+        {/* Kepala acara terpasang + Kode Acara + tombol tenang Ganti Acara */}
+        <div className="mb-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-mute">
+              <span className="h-2 w-2 rounded-full bg-primary-solid" aria-hidden />
+              <span>Tablet terpasang</span>
+              {resolvedCode && (
+                <code
+                  className="rounded-md bg-subtle px-1.5 py-0.5 font-mono text-[11px] font-bold tracking-[0.14em] text-ink tabular-nums"
+                  translate="no"
+                >
+                  {resolvedCode}
+                </code>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void switchEventSession(queryClient)}
+              className="btn-soft !min-h-[40px] !rounded-xl !px-3 text-xs font-semibold"
+            >
+              <ArrowRightLeft size={14} aria-hidden />
+              <span>Ganti Acara</span>
+            </button>
+          </div>
+
+          <div className="text-center">
+            <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
+              <RingsIcon size={32} />
+            </span>
+            <h1 className="font-display text-3xl font-semibold text-ink xl:text-4xl" translate="no">
+              {resolvedName}
+            </h1>
+            <p className="mt-1 flex items-center justify-center gap-1.5 text-base text-mute">
+              <MapPin size={15} aria-hidden />
+              {role ? `Masukkan PIN ${roleLabel(role)} Anda (4–6 angka)` : 'Pilih peran Anda untuk bertugas'}
             </p>
-          )}
+            {offline && (
+              <p className="mx-auto mt-3 inline-flex items-center gap-2 rounded-full bg-warn-bg px-3 py-1 text-sm font-semibold text-warn-text">
+                <WifiOff size={15} aria-hidden /> Tidak ada koneksi. Sambungkan tablet untuk masuk.
+              </p>
+            )}
+          </div>
         </div>
 
         {!role ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="group" aria-label="Pilih peran">
-            {(
-              [
-                {
-                  id: 'registration' as const,
-                  label: 'Meja Registrasi',
-                  hint: 'Sambut tamu di pintu, catat kehadiran dan walk-in, arahkan ke meja.',
-                  Icon: ClipboardCheck,
-                },
-                {
-                  id: 'usher' as const,
-                  label: 'Usher',
-                  hint: 'Antar tamu ke kursi, pantau denah, dan atur tempat duduk di lantai.',
-                  Icon: Compass,
-                },
-              ] as const
-            ).map((opt) => {
-              const count = registered[opt.id]
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    setRole(opt.id)
-                    setPin('')
-                    setError(null)
-                  }}
-                  className="card group flex min-h-[168px] select-none flex-col justify-between gap-4 p-5 text-left transition-[transform,border-color,background-color] duration-150 hover:border-primary-solid hover:bg-subtle/40 active:scale-[0.985] [touch-action:manipulation]"
-                >
-                  <span className="flex items-center justify-between gap-2">
-                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-bg text-primary-text transition-colors group-hover:bg-primary-solid group-hover:text-white">
-                      <opt.Icon size={26} aria-hidden />
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="group" aria-label="Pilih peran">
+              {(
+                [
+                  {
+                    id: 'registration' as const,
+                    label: 'Meja Registrasi',
+                    hint: 'Sambut tamu di pintu, catat kehadiran dan walk-in, arahkan ke meja.',
+                    Icon: ClipboardCheck,
+                  },
+                  {
+                    id: 'usher' as const,
+                    label: 'Usher',
+                    hint: 'Antar tamu ke kursi, pantau denah, dan atur tempat duduk di lantai.',
+                    Icon: Compass,
+                  },
+                ] as const
+              ).map((opt) => {
+                const count = resolvedCounts ? resolvedCounts[opt.id] : null
+                const disabled = count === 0
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={disabled}
+                    aria-disabled={disabled}
+                    onClick={() => {
+                      if (disabled) return
+                      setRole(opt.id)
+                      setPin('')
+                      setError(null)
+                    }}
+                    className={`card group flex min-h-[168px] select-none flex-col justify-between gap-4 p-5 text-left transition-[transform,border-color,background-color] duration-150 [touch-action:manipulation] ${
+                      disabled
+                        ? 'cursor-not-allowed opacity-60'
+                        : 'hover:border-primary-solid hover:bg-subtle/40 active:scale-[0.985]'
+                    }`}
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <span
+                        className={`flex h-12 w-12 items-center justify-center rounded-2xl transition-colors ${
+                          disabled
+                            ? 'bg-subtle text-mute'
+                            : 'bg-primary-bg text-primary-text group-hover:bg-primary-solid group-hover:text-white'
+                        }`}
+                      >
+                        <opt.Icon size={26} aria-hidden />
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                          count === null
+                            ? 'bg-subtle text-mute'
+                            : count > 0
+                              ? 'bg-primary-bg text-primary-text'
+                              : 'bg-warn-bg text-warn-text'
+                        }`}
+                      >
+                        {count === null ? 'Memeriksa…' : count > 0 ? `${count} petugas` : 'Belum ada petugas'}
+                      </span>
                     </span>
-                    <span
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                        count === null
-                          ? 'bg-subtle text-mute'
-                          : count > 0
-                            ? 'bg-primary-bg text-primary-text'
-                            : 'bg-warn-bg text-warn-text'
-                      }`}
-                    >
-                      {count === null ? 'Masukkan PIN' : count > 0 ? `${count} petugas` : 'Belum ada petugas'}
+                    <span>
+                      <span className="block font-display text-xl font-semibold text-ink">{opt.label}</span>
+                      <span className="mt-1 block text-sm leading-snug text-mute">{opt.hint}</span>
                     </span>
-                  </span>
-                  <span>
-                    <span className="block font-display text-xl font-semibold text-ink">{opt.label}</span>
-                    <span className="mt-1 block text-sm leading-snug text-mute">{opt.hint}</span>
-                  </span>
-                </button>
-              )
-            })}
+                  </button>
+                )
+              })}
+            </div>
+
+            {noStaffAtAll && (
+              <div
+                role="status"
+                className="rounded-2xl border border-line bg-surface px-5 py-4 text-center"
+              >
+                <p className="text-sm font-medium leading-relaxed text-mute">
+                  Belum ada petugas terdaftar untuk acara ini. Masuk sebagai Admin untuk menambahkan petugas.
+                </p>
+              </div>
+            )}
           </div>
         ) : (
           <div className="card mx-auto max-w-md space-y-4 p-6">
@@ -1079,16 +1176,18 @@ function StaffPinEntry({
               <div className="inline-flex rounded-xl bg-subtle p-1" role="group" aria-label="Ganti peran masuk">
                 {(['registration', 'usher'] as const).map((r) => {
                   const active = role === r
+                  const roleDisabled = resolvedCounts ? resolvedCounts[r] === 0 : false
                   return (
                     <button
                       key={r}
                       type="button"
+                      disabled={roleDisabled}
                       aria-pressed={active}
                       onClick={() => {
                         setRole(r)
                         setError(null)
                       }}
-                      className={`min-h-[34px] rounded-lg px-2.5 text-xs font-bold transition-colors ${
+                      className={`min-h-[34px] rounded-lg px-2.5 text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
                         active ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
                       }`}
                     >
@@ -1119,38 +1218,28 @@ function StaffPinEntry({
           </div>
         )}
 
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-mute">
-          <span>Sesi tetap aktif saat tablet dimuat ulang.</span>
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
-            className="font-semibold text-primary-text underline underline-offset-2"
-            onClick={() => void switchEventSession(queryClient)}
+            disabled={checkingAdminPin}
+            onClick={() => void handleOpenAdmin()}
+            className={noStaffAtAll ? 'btn-primary !min-h-[46px] !px-5 text-sm' : 'btn-soft !min-h-[44px] !px-4 text-xs font-semibold'}
           >
-            Ganti Acara
-          </button>
-          <button
-            type="button"
-            className="font-semibold text-mute underline underline-offset-2 hover:text-ink"
-            onClick={() => void signOut()}
-          >
-            Kunci layar
-          </button>
-          <button
-            type="button"
-            onClick={() => setAdminGateOpen(true)}
-            className="font-semibold text-mute underline underline-offset-2 hover:text-ink"
-          >
-            Portal Admin / Vendor
+            {checkingAdminPin ? (
+              <Loader2 size={15} className="animate-spin" aria-hidden />
+            ) : (
+              <ShieldCheck size={16} aria-hidden />
+            )}
+            <span>Masuk Admin</span>
           </button>
         </div>
       </div>
 
-      {/* Numpad PIN Admin: tablet tidak pernah menampilkan kolom email/kata sandi
-          admin, jadi peramban tidak punya kredensial untuk disimpan atau diisikan.
-          Bila instansi belum membuat PIN (opsional), langsung membuka Portal Admin. */}
+      {/* Numpad PIN Admin bila PIN Admin diaktifkan pada acara/instansi ini. */}
       <AdminPinModal
-        open={adminGateOpen && adminPinAvailable !== false}
+        open={adminGateOpen}
         mode="masuk"
+        tenantId={tenantId}
         onClose={() => setAdminGateOpen(false)}
         onVerified={() => {
           location.hash = '/admin'
@@ -1165,7 +1254,7 @@ function StaffPinEntry({
             }}
             className="text-xs font-semibold text-mute underline underline-offset-2 hover:text-ink"
           >
-            {adminPinAvailable ? 'Lupa PIN? Masuk dengan Email' : 'Masuk dengan Email'}
+            Lupa PIN? Masuk dengan Email atau Nomor HP
           </button>
         }
       />

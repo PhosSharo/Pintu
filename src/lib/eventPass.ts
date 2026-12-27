@@ -370,6 +370,35 @@ export interface CrewEntryResult {
   tenantId?: string
   eventName?: string
   eventCode?: string
+  registrationStaffCount?: number
+  usherStaffCount?: number
+  adminPinEnabled?: boolean
+}
+
+export interface StaffRoleAvailability {
+  registration: number
+  usher: number
+  hasAnyStaff: boolean
+  canSelectRegistration: boolean
+  canSelectUsher: boolean
+}
+
+/**
+ * Mengevaluasi ketersediaan peran pada Gerbang Peran & PIN setelah pemasangan:
+ * peran dengan 0 petugas dinonaktifkan agar tidak ada yang bisa melewati PIN.
+ */
+export function evaluateRoleAvailability(
+  counts: { registration: number; usher: number } | null | undefined,
+): StaffRoleAvailability {
+  const registration = Math.max(0, Math.floor(counts?.registration ?? 0))
+  const usher = Math.max(0, Math.floor(counts?.usher ?? 0))
+  return {
+    registration,
+    usher,
+    hasAnyStaff: registration > 0 || usher > 0,
+    canSelectRegistration: registration > 0,
+    canSelectUsher: usher > 0,
+  }
 }
 
 /**
@@ -504,9 +533,11 @@ function raceWithTimeoutAndAbort<T>(
 }
 
 /**
- * Masuk langsung ke acara menggunakan `Kode Acara` dalam satu langkah:
- * memverifikasi kode di server, memasang sesi Supabase yang terkunci ke acara
- * tersebut (RLS native), mengikat metadata perangkat, dan siap mendarat di Pintu.
+ * Memasangkan perangkat ke acara menggunakan `Kode Acara` (Pair-First):
+ * memvalidasi kode di server dan mengambil jumlah petugas aktif per peran,
+ * lalu menyimpan ikatan perangkat lokal agar tablet mendarat di layar
+ * **Gerbang Peran & PIN** (`Meja Registrasi` | `Usher`) — TIDAK menerbitkan
+ * sesi kru generik langsung ke `Pintu`.
  */
 export async function enterEventWithCode(
   rawCode: string,
@@ -530,7 +561,7 @@ export async function enterEventWithCode(
   try {
     const res = await raceWithTimeoutAndAbort(
       supabase.functions.invoke('crew-login', {
-        body: { event_code: code },
+        body: { event_code: code, mode: 'pair' },
       }),
       timeoutMs,
       signal,
@@ -539,7 +570,7 @@ export async function enterEventWithCode(
     error = res.error
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
-      return { ok: false, errorCode: 'aborted', message: 'Proses masuk dibatalkan.' }
+      return { ok: false, errorCode: 'aborted', message: 'Proses pemasangan dibatalkan.' }
     }
     const isTimeout = err instanceof Error && err.message === 'timeout'
     return {
@@ -563,50 +594,46 @@ export async function enterEventWithCode(
   }
 
   const payload = (data ?? {}) as {
-    access_token?: string
-    refresh_token?: string
     event_id?: string
     tenant_id?: string
     event_name?: string
     event_code?: string
+    registration_staff_count?: number
+    usher_staff_count?: number
+    admin_pin_enabled?: boolean
   }
 
-  if (!payload.access_token || !payload.refresh_token || !payload.event_id || !payload.tenant_id) {
-    return { ok: false, message: 'Respons server tidak lengkap. Coba lagi.' }
-  }
-
-  try {
-    const { error: sessionError } = await raceWithTimeoutAndAbort(
-      supabase.auth.setSession({
-        access_token: payload.access_token,
-        refresh_token: payload.refresh_token,
-      }),
-      timeoutMs,
-      signal,
-    )
-    if (sessionError) {
-      return { ok: false, message: sessionError.message }
-    }
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      return { ok: false, message: 'Proses masuk dibatalkan.' }
-    }
-    return {
-      ok: false,
-      message: 'Gagal mengaktifkan sesi perangkat tepat waktu. Coba lagi.',
-    }
+  if (!payload.event_id || !payload.tenant_id) {
+    return { ok: false, errorCode: 'server_error', message: 'Respons server tidak lengkap. Coba lagi.' }
   }
 
   const eventName = payload.event_name ?? ''
   const eventCode = normalizeEventCode(payload.event_code ?? code)
+  const registrationStaffCount =
+    typeof payload.registration_staff_count === 'number'
+      ? Math.max(0, Math.floor(payload.registration_staff_count))
+      : undefined
+  const usherStaffCount =
+    typeof payload.usher_staff_count === 'number'
+      ? Math.max(0, Math.floor(payload.usher_staff_count))
+      : undefined
+  const adminPinEnabled =
+    typeof payload.admin_pin_enabled === 'boolean' ? payload.admin_pin_enabled : undefined
 
+  // Pasangkan perangkat dalam mode Gerbang Peran & PIN; jangan biarkan sesi lama
+  // dari acara lain tetap terbuka melewati gerbang PIN.
   await setAdminEvent(null)
+  try {
+    await signOut()
+  } catch {
+    /* aman bila sebelumnya belum ada sesi */
+  }
   await setPairedDevice({
     tenantId: payload.tenant_id,
     eventId: payload.event_id,
     eventName,
     eventCode,
-    authMode: 'event_code',
+    authMode: 'pin',
   })
 
   return {
@@ -615,8 +642,13 @@ export async function enterEventWithCode(
     tenantId: payload.tenant_id,
     eventName,
     eventCode,
+    registrationStaffCount,
+    usherStaffCount,
+    adminPinEnabled,
   }
 }
+
+export const pairEventWithCode = enterEventWithCode
 
 /**
  * Putuskan perangkat dari acara aktif dengan aman dan kembali ke layar `Kode Acara`.
