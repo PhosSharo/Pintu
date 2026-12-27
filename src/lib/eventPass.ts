@@ -15,11 +15,12 @@
  */
 import { useSyncExternalStore } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
-import { getSupabase } from './supabase'
+import { getSupabase, SUPABASE_AUTH_STORAGE_KEY } from './supabase'
 import { parseEdgeFunctionError, type ParsedEdgeError } from './edgeError'
 import { formatDate } from './format'
-import { signOut } from './session'
+import { getAuthSnapshot, signOut } from './session'
 import { setAdminEvent, setPairedDevice } from '../data/device'
+import { readLocalSync } from '../services/storage'
 import { normalizeAlbumSlug } from '../features/album/slug'
 import type { EventType, InvitationConfig, ModuleFlags } from '../data/types'
 import type { AlbumFilterId, AlbumRevealMode } from '../features/album/types'
@@ -33,7 +34,13 @@ const EVENT_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 const EVENT_PREFIX_RE =
   /^\s*(the\s+wedding\s+of|wedding\s+of|resepsi\s+pernikahan|resepsi\s+keluarga|resepsi|pernikahan|akad\s+nikah|walimatul\s+ursy|keluarga|acara)\s+/i
 
-const LOGIN_TIMEOUT_MS = 10_000
+export const PAIR_TIMEOUT_MS = 8_000
+const LOCAL_SIGNOUT_GUARD_MS = 1_500
+const SESSION_PROBE_GUARD_MS = 400
+const AUTH_STORAGE_KEY = SUPABASE_AUTH_STORAGE_KEY || 'pintu:auth:v1'
+
+export const DEFAULT_PAIR_ERROR_MESSAGE =
+  'Gagal memasangkan perangkat ke acara. Periksa Kode Acara atau sambungan internet lalu coba lagi.'
 
 /**
  * Menormalkan input `Kode Acara`: huruf besar, bebas diakritik/spasi/tanda hubung,
@@ -533,6 +540,52 @@ function raceWithTimeoutAndAbort<T>(
   })
 }
 
+async function runWithTimeoutGuard<T>(task: () => Promise<T>, guardMs: number): Promise<T | null> {
+  let timerId: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      Promise.resolve()
+        .then(task)
+        .catch(() => null),
+      new Promise<null>((resolve) => {
+        timerId = setTimeout(() => resolve(null), guardMs)
+      }),
+    ])
+  } catch {
+    return null
+  } finally {
+    if (timerId !== undefined) clearTimeout(timerId)
+  }
+}
+
+/**
+ * Memeriksa apakah perangkat benar-benar memiliki sesi Supabase aktif/tersimpan
+ * tanpa memicu auth-lock GoTrue pada tablet bersih saat cold-boot.
+ */
+async function hasExistingAuthSession(
+  supabase: ReturnType<typeof getSupabase>,
+): Promise<boolean> {
+  const auth = getAuthSnapshot()
+  if (auth.session) return true
+  if (auth.ready) return false
+
+  // Di peramban (cold-boot sebelum listener selesai), cukup cek kunci penyimpanan lokal.
+  if (typeof localStorage !== 'undefined') {
+    const stored = readLocalSync(AUTH_STORAGE_KEY)
+    return Boolean(stored && stored !== 'null')
+  }
+
+  // Fallback lingkungan non-peramban (mis. unit test Node) bila tersedia `auth.getSession`.
+  const getSessionFn = (supabase.auth as { getSession?: () => Promise<{ data?: { session?: unknown } }> })
+    ?.getSession
+  if (typeof getSessionFn === 'function') {
+    const res = await runWithTimeoutGuard(() => getSessionFn.call(supabase.auth), SESSION_PROBE_GUARD_MS)
+    return Boolean(res?.data?.session)
+  }
+
+  return false
+}
+
 /**
  * Memasangkan perangkat ke acara menggunakan `Kode Acara` (Pair-First):
  * memvalidasi kode di server dan mengambil jumlah petugas aktif per peran,
@@ -553,7 +606,7 @@ export async function enterEventWithCode(
     }
   }
 
-  const timeoutMs = options?.timeoutMs ?? LOGIN_TIMEOUT_MS
+  const timeoutMs = options?.timeoutMs ?? PAIR_TIMEOUT_MS
   const signal = options?.signal
   const supabase = getSupabase()
 
@@ -608,6 +661,10 @@ export async function enterEventWithCode(
     return { ok: false, errorCode: 'server_error', message: 'Respons server tidak lengkap. Coba lagi.' }
   }
 
+  if (signal?.aborted) {
+    return { ok: false, errorCode: 'aborted', message: 'Proses pemasangan dibatalkan.' }
+  }
+
   const eventName = payload.event_name ?? ''
   const eventCode = normalizeEventCode(payload.event_code ?? code)
   const registrationStaffCount =
@@ -621,13 +678,12 @@ export async function enterEventWithCode(
   const adminPinEnabled =
     typeof payload.admin_pin_enabled === 'boolean' ? payload.admin_pin_enabled : undefined
 
-  // Pasangkan perangkat dalam mode Gerbang Peran & PIN; jangan biarkan sesi lama
-  // dari acara lain tetap terbuka melewati gerbang PIN.
+  // Pasangkan perangkat dalam mode Gerbang Peran & PIN; hanya bersihkan sesi lokal
+  // bila sesi lama benar-benar ada agar tablet baru tidak pernah tertahan oleh
+  // lock/network `auth.signOut()` saat cold-boot.
   await setAdminEvent(null)
-  try {
-    await signOut()
-  } catch {
-    /* aman bila sebelumnya belum ada sesi */
+  if (await hasExistingAuthSession(supabase)) {
+    await runWithTimeoutGuard(() => signOut({ scope: 'local' }), LOCAL_SIGNOUT_GUARD_MS)
   }
   await setPairedDevice({
     tenantId: payload.tenant_id,
@@ -650,6 +706,93 @@ export async function enterEventWithCode(
 }
 
 export const pairEventWithCode = enterEventWithCode
+
+export interface CrewPairingRunResult {
+  ok: boolean
+  result: CrewEntryResult
+  /** Kode yang tetap terisi di kolom Kode Acara saat gagal/timeout agar 1-ketuk Coba Lagi. */
+  prefilledCode: string
+  /** Pesan galat ramah pengguna (null bila pemasangan berhasil). */
+  errorMessage: string | null
+  lockedForSeconds: number
+  /** Status tunggu auto-entry yang selalu false setelah handler selesai. */
+  autoEntering: false
+  /** Kode URL yang sudah selesai diproses (selalu null setelah selesai). */
+  pendingUrlCode: null
+}
+
+/**
+ * Handler pemasangan terpadu yang dipakai bersama oleh auto-entry tautan
+ * (`/?acara=<KODE>`) dan pengiriman manual formulir `Kode Acara`:
+ * - Menegakkan batas waktu ketat (`PAIR_TIMEOUT_MS` = 8 detik).
+ * - TIDAK menghapus parameter `?acara=` dari URL sampai pemasangan benar-benar selesai.
+ * - Pada galat/timeout, selalu mengosongkan status muat (`autoEntering: false`,
+ *   `pendingUrlCode: null`) dan mempertahankan `prefilledCode` untuk 1-ketuk `Coba Lagi`.
+ */
+export async function runCrewEventPairing(
+  rawCode: string,
+  deps?: {
+    pairFn?: (code: string, options?: CrewEntryOptions) => Promise<CrewEntryResult>
+    stripUrl?: () => void
+    timeoutMs?: number
+    queryClient?: {
+      removeQueries: (filters: { queryKey: readonly unknown[] }) => void
+      setQueryData: (queryKey: readonly unknown[], data: unknown) => unknown
+    }
+  },
+): Promise<CrewPairingRunResult> {
+  const normalized = normalizeEventCode(rawCode)
+  const pairFn = deps?.pairFn ?? pairEventWithCode
+  const stripUrl = deps?.stripUrl ?? stripCrewCodeFromUrl
+  const timeoutMs = deps?.timeoutMs ?? PAIR_TIMEOUT_MS
+
+  let result: CrewEntryResult
+  try {
+    result = await pairFn(normalized, { timeoutMs })
+  } catch {
+    result = {
+      ok: false,
+      errorCode: 'network_error',
+      message: 'Gagal menghubungkan perangkat. Periksa sambungan internet lalu coba lagi.',
+    }
+  }
+
+  stripUrl()
+
+  if (!result.ok) {
+    return {
+      ok: false,
+      result,
+      prefilledCode: normalized,
+      errorMessage: result.message ?? DEFAULT_PAIR_ERROR_MESSAGE,
+      lockedForSeconds: result.lockedForSeconds ?? 0,
+      autoEntering: false,
+      pendingUrlCode: null,
+    }
+  }
+
+  deps?.queryClient?.removeQueries({ queryKey: ['event'] })
+  if (
+    result.eventId &&
+    result.registrationStaffCount !== undefined &&
+    result.usherStaffCount !== undefined
+  ) {
+    deps?.queryClient?.setQueryData(['event', result.eventId, 'staff-counts'], {
+      registration: result.registrationStaffCount,
+      usher: result.usherStaffCount,
+    })
+  }
+
+  return {
+    ok: true,
+    result,
+    prefilledCode: '',
+    errorMessage: null,
+    lockedForSeconds: 0,
+    autoEntering: false,
+    pendingUrlCode: null,
+  }
+}
 
 export type AdminEntryContext = 'front_door' | 'paired_event'
 

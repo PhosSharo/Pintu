@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,6 +8,7 @@ import {
   Loader2,
   Lock,
   MapPin,
+  RotateCw,
   ShieldCheck,
   WifiOff,
 } from 'lucide-react'
@@ -20,9 +21,10 @@ import { isAdminPinSet } from '../lib/adminPin'
 import { takePairNotice } from '../lib/pairing'
 import { redeemActivationCode, signInAdmin } from '../lib/onboarding'
 import {
+  DEFAULT_PAIR_ERROR_MESSAGE,
   EVENT_CODE_MAX_LEN,
   EVENT_CODE_MIN_LEN,
-  enterEventWithCode,
+  PAIR_TIMEOUT_MS,
   evaluateRoleAvailability,
   isActivationLocation,
   normalizeEventCode,
@@ -30,11 +32,13 @@ import {
   parseCrewCodeFromLocation,
   resolveAdminPortalPresentation,
   resolveUnauthenticatedView,
+  runCrewEventPairing,
   stripActivationCodeFromUrl,
   stripCrewCodeFromUrl,
   switchEventSession,
   useResettingToFrontDoor,
   type AdminEntryContext,
+  type CrewPairingRunResult,
 } from '../lib/eventPass'
 import { useConnection } from '../lib/connection'
 import PinPad from './PinPad'
@@ -87,6 +91,7 @@ export default function LoginGate({ children }: { children: ReactNode }) {
   const resettingToFrontDoor = useResettingToFrontDoor()
   const queryClient = useQueryClient()
   const toast = useToast()
+  const connection = useConnection()
 
   const [adminRoute, setAdminRoute] = useState(isAdminRoute)
   const [route, setRoute] = useState(hashRoute)
@@ -99,10 +104,35 @@ export default function LoginGate({ children }: { children: ReactNode }) {
   )
   const [prefilledLicenseCode, setPrefilledLicenseCode] = useState(() => readUrlActivationState().code)
   const [urlCrewCode, setUrlCrewCode] = useState<string | null>(readUrlCrewCode)
+  const [autoEntryCode, setAutoEntryCode] = useState<string>(() => readUrlCrewCode() ?? '')
   const [pairNotice, setPairNotice] = useState<string | null>(() => takePairNotice())
-  const [autoEntryBusy, setAutoEntryBusy] = useState(false)
-  const [autoEntryFailure, setAutoEntryFailure] = useState<{ code: string; message: string } | null>(null)
-  const handledUrlCodeRef = useRef<string | null>(null)
+  const [autoEntering, setAutoEntering] = useState(false)
+  const [autoEntryFailure, setAutoEntryFailure] = useState<{
+    code: string
+    message: string
+    lockedForSeconds: number
+  } | null>(null)
+
+  const mountedRef = useRef(true)
+  const activePairCodeRef = useRef<string | null>(null)
+  const handledAutoCodeRef = useRef<string | null>(null)
+  const pairAttemptSeqRef = useRef(0)
+  const activeSessionRef = useRef(Boolean(session))
+  const pairedCodeRef = useRef<string | null>(
+    paired?.eventCode ? normalizeEventCode(paired.eventCode) : null,
+  )
+  const offlineRef = useRef(connection.network === 'offline')
+
+  activeSessionRef.current = Boolean(session)
+  pairedCodeRef.current = paired?.eventCode ? normalizeEventCode(paired.eventCode) : null
+  offlineRef.current = connection.network === 'offline'
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   useEffect(() => {
     const sync = () => {
@@ -116,6 +146,8 @@ export default function LoginGate({ children }: { children: ReactNode }) {
 
       if (nextActivation.active) {
         setUrlCrewCode(null)
+        setAutoEntering(false)
+        setAutoEntryFailure(null)
         setFrontDoorView('admin')
         setAdminTab('aktivasi')
         if (nextActivation.code) setPrefilledLicenseCode(nextActivation.code)
@@ -131,7 +163,12 @@ export default function LoginGate({ children }: { children: ReactNode }) {
       setFrontDoorView('crew')
 
       const nextCode = readUrlCrewCode()
-      if (nextCode) setUrlCrewCode(nextCode)
+      if (nextCode) {
+        handledAutoCodeRef.current = null
+        setAutoEntryFailure(null)
+        setAutoEntryCode(nextCode)
+        setUrlCrewCode(nextCode)
+      }
     }
     window.addEventListener('hashchange', sync)
     window.addEventListener('popstate', sync)
@@ -141,76 +178,139 @@ export default function LoginGate({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  // Satu handler pemasangan terpadu untuk auto-entry URL (`/?acara=...`) maupun
+  // pengiriman manual formulir `Kode Acara`, agar nol perbedaan perilaku antar jalur.
+  const handlePairWithCode = useCallback(
+    async (rawCode: string, options?: { isAutoEntry?: boolean }): Promise<CrewPairingRunResult> => {
+      const normalized = normalizeEventCode(rawCode)
+      const isAuto = Boolean(options?.isAutoEntry)
+      const attemptSeq = ++pairAttemptSeqRef.current
+
+      activePairCodeRef.current = normalized
+      if (isAuto) {
+        setAutoEntryCode(normalized)
+        setAutoEntering(true)
+        setAutoEntryFailure(null)
+      }
+
+      const outcome = await runCrewEventPairing(normalized, {
+        queryClient,
+        timeoutMs: PAIR_TIMEOUT_MS,
+      })
+
+      if (activePairCodeRef.current === normalized) {
+        activePairCodeRef.current = null
+      }
+      if (isAuto) {
+        handledAutoCodeRef.current = normalized
+      }
+
+      if (!mountedRef.current || attemptSeq !== pairAttemptSeqRef.current) {
+        return outcome
+      }
+
+      setUrlCrewCode(outcome.pendingUrlCode)
+      setAutoEntering(outcome.autoEntering)
+
+      if (!outcome.ok) {
+        const nextFailure = {
+          code: outcome.prefilledCode,
+          message: outcome.errorMessage ?? DEFAULT_PAIR_ERROR_MESSAGE,
+          lockedForSeconds: outcome.lockedForSeconds,
+        }
+        if (isAuto) {
+          setAutoEntryFailure(nextFailure)
+          setFrontDoorView('crew')
+        } else {
+          setAutoEntryFailure((prev) => (prev ? nextFailure : null))
+        }
+        return outcome
+      }
+
+      setAutoEntryFailure(null)
+      location.hash = '/'
+      toast(
+        outcome.result.eventName
+          ? `Tablet terhubung ke ${outcome.result.eventName}`
+          : 'Tablet berhasil dipasangkan ke acara',
+      )
+      return outcome
+    },
+    [queryClient, toast],
+  )
+
   // Auto-entry 1-ketuk lewat tautan kru / QR (`/?acara=<KODE>` atau `/?kode=<KODE>` non-aktivasi).
+  // Tanpa cleanup pembatalan di useEffect agar re-render / StrictMode / perubahan `paired`
+  // saat pemasangan berjalan tidak pernah menjebak layar di spinner.
   useEffect(() => {
     if (!ready || !urlCrewCode) return
     if (route === 'console' || adminRoute || activationState.active) return
-    if (handledUrlCodeRef.current === urlCrewCode) return
-    handledUrlCodeRef.current = urlCrewCode
+    if (activePairCodeRef.current === urlCrewCode) return
+    if (handledAutoCodeRef.current === urlCrewCode) {
+      setUrlCrewCode(null)
+      setAutoEntering(false)
+      return
+    }
 
     // Bila tablet sudah terpasang pada Kode Acara yang sama:
     // - jika sesi aktif sudah ada -> langsung ke Pintu
     // - jika belum masuk -> tetap di Gerbang Peran & PIN tanpa memanggil ulang server
-    if (paired?.eventCode && normalizeEventCode(paired.eventCode) === urlCrewCode) {
+    if (pairedCodeRef.current && pairedCodeRef.current === urlCrewCode) {
+      handledAutoCodeRef.current = urlCrewCode
       stripCrewCodeFromUrl()
       setUrlCrewCode(null)
-      location.hash = session ? '/pintu' : '/'
+      setAutoEntering(false)
+      location.hash = activeSessionRef.current ? '/pintu' : '/'
       return
     }
 
-    const controller = new AbortController()
-    let active = true
-    setAutoEntryBusy(true)
-    setAutoEntryFailure(null)
-
-    void (async () => {
-      try {
-        const res = await enterEventWithCode(urlCrewCode, { signal: controller.signal })
-        if (!active) return
-        stripCrewCodeFromUrl()
-        setUrlCrewCode(null)
-
-        if (!res.ok) {
-          setAutoEntryFailure({
-            code: urlCrewCode,
-            message: res.message ?? 'Kode Acara tidak ditemukan. Periksa kembali kode dari koordinator acara.',
-          })
-          setFrontDoorView('crew')
-          return
-        }
-
-        queryClient.removeQueries({ queryKey: ['event'] })
-        if (
-          res.eventId &&
-          res.registrationStaffCount !== undefined &&
-          res.usherStaffCount !== undefined
-        ) {
-          queryClient.setQueryData(['event', res.eventId, 'staff-counts'], {
-            registration: res.registrationStaffCount,
-            usher: res.usherStaffCount,
-          })
-        }
-        location.hash = '/'
-        toast(res.eventName ? `Tablet terhubung ke ${res.eventName}` : 'Tablet berhasil dipasangkan ke acara')
-      } catch {
-        if (!active) return
-        stripCrewCodeFromUrl()
-        setUrlCrewCode(null)
-        setAutoEntryFailure({
-          code: urlCrewCode,
-          message: 'Gagal menghubungkan perangkat. Periksa sambungan internet lalu coba lagi.',
-        })
-        setFrontDoorView('crew')
-      } finally {
-        if (active) setAutoEntryBusy(false)
-      }
-    })()
-
-    return () => {
-      active = false
-      controller.abort()
+    // Bila tablet sedang luring, langsung jatuhkan ke formulir Kode Acara dengan
+    // kode sudah terisi agar pengguna tidak menunggu batas waktu di layar tunggu.
+    if (offlineRef.current) {
+      handledAutoCodeRef.current = urlCrewCode
+      stripCrewCodeFromUrl()
+      setUrlCrewCode(null)
+      setAutoEntering(false)
+      setAutoEntryFailure({
+        code: urlCrewCode,
+        message: 'Tablet sedang tidak tersambung ke internet. Sambungkan jaringan lalu tekan Coba Lagi.',
+        lockedForSeconds: 0,
+      })
+      setFrontDoorView('crew')
+      return
     }
-  }, [ready, urlCrewCode, route, adminRoute, activationState.active, session, paired?.eventCode, queryClient, toast])
+
+    void handlePairWithCode(urlCrewCode, { isAutoEntry: true })
+  }, [ready, urlCrewCode, route, adminRoute, activationState.active, handlePairWithCode])
+
+  const showingAutoEntryLoading = Boolean(
+    route !== 'console' &&
+      !resettingToFrontDoor &&
+      !activationState.active &&
+      (autoEntering || (urlCrewCode && ready && !adminRoute)),
+  )
+
+  // Failsafe keras UI: layar tunggu auto-entry tidak boleh pernah bertahan melebihi batas waktu.
+  useEffect(() => {
+    if (!showingAutoEntryLoading) return
+    const codeSnapshot = normalizeEventCode(urlCrewCode ?? autoEntryCode)
+    const timerId = window.setTimeout(() => {
+      pairAttemptSeqRef.current += 1
+      activePairCodeRef.current = null
+      if (codeSnapshot) handledAutoCodeRef.current = codeSnapshot
+      stripCrewCodeFromUrl()
+      setUrlCrewCode(null)
+      setAutoEntering(false)
+      setAutoEntryFailure({
+        code: codeSnapshot,
+        message: 'Server tidak merespons tepat waktu. Periksa sambungan internet lalu coba lagi.',
+        lockedForSeconds: 0,
+      })
+      setFrontDoorView('crew')
+    }, PAIR_TIMEOUT_MS + 1_500)
+
+    return () => window.clearTimeout(timerId)
+  }, [showingAutoEntryLoading, urlCrewCode, autoEntryCode])
 
   const isCustomerAdmin = Boolean(session && claims.role === 'customer_admin')
 
@@ -219,7 +319,8 @@ export default function LoginGate({ children }: { children: ReactNode }) {
       !resettingToFrontDoor &&
       !paired &&
       !urlCrewCode &&
-      !autoEntryBusy &&
+      !autoEntering &&
+      !autoEntryFailure &&
       !activationState.active &&
       route === '' &&
       !adminRoute &&
@@ -232,14 +333,18 @@ export default function LoginGate({ children }: { children: ReactNode }) {
   const openAdminPortal = (tab: AdminPortalTab) => {
     setAdminTab(tab)
     setFrontDoorView('admin')
+    if (session) {
+      setAdminRoute(true)
+      location.hash = '/admin'
+    }
   }
 
   const returnFromAdminPortal = () => {
-    stripActivationCodeFromUrl(session ? '#/pintu' : '')
+    stripActivationCodeFromUrl(session && !autoEntryFailure ? '#/pintu' : '')
     setActivationState({ active: false, code: '' })
     setFrontDoorView('crew')
     setAdminRoute(false)
-    if (session) {
+    if (session && !autoEntryFailure) {
       location.hash = '/pintu'
     } else if (location.pathname.replace(/\/+$/, '') === '/admin') {
       window.history.replaceState(window.history.state, '', '/')
@@ -251,6 +356,7 @@ export default function LoginGate({ children }: { children: ReactNode }) {
   const completeAdminAuth = () => {
     stripActivationCodeFromUrl('#/admin')
     setActivationState({ active: false, code: '' })
+    setAutoEntryFailure(null)
     setAdminRoute(true)
     setFrontDoorView('admin')
     location.hash = '/admin'
@@ -284,8 +390,8 @@ export default function LoginGate({ children }: { children: ReactNode }) {
     )
   }
 
-  if (autoEntryBusy || (urlCrewCode && ready && !adminRoute)) {
-    return <AutoEntryLoading code={urlCrewCode ?? handledUrlCodeRef.current ?? ''} />
+  if (showingAutoEntryLoading) {
+    return <AutoEntryLoading code={urlCrewCode ?? autoEntryCode} />
   }
 
   if (!ready || shouldRedirectAdmin) {
@@ -313,6 +419,20 @@ export default function LoginGate({ children }: { children: ReactNode }) {
         onTabChange={setAdminTab}
         onBack={returnFromAdminPortal}
         onSuccess={completeAdminAuth}
+      />
+    )
+  }
+
+  // Jika auto-entry dari tautan `/?acara=...` gagal atau timeout, selalu tampilkan
+  // formulir Kode Acara dengan kode sudah terisi + pesan jelas + tombol 1-ketuk Coba Lagi.
+  if (autoEntryFailure && frontDoorView === 'crew') {
+    return (
+      <CrewEventEntry
+        initialCode={autoEntryFailure.code}
+        initialError={autoEntryFailure.message}
+        initialLockSeconds={autoEntryFailure.lockedForSeconds}
+        onPairWithCode={(code) => handlePairWithCode(code, { isAutoEntry: false })}
+        onOpenAdminPortal={() => openAdminPortal('masuk')}
       />
     )
   }
@@ -357,8 +477,9 @@ export default function LoginGate({ children }: { children: ReactNode }) {
 
   return (
     <CrewEventEntry
-      initialCode={autoEntryFailure?.code ?? ''}
-      initialError={autoEntryFailure?.message ?? null}
+      initialCode=""
+      initialError={null}
+      onPairWithCode={(code) => handlePairWithCode(code, { isAutoEntry: false })}
       onOpenAdminPortal={() => openAdminPortal('masuk')}
     />
   )
@@ -396,21 +517,23 @@ function AutoEntryLoading({ code }: { code: string }) {
 function CrewEventEntry({
   initialCode = '',
   initialError = null,
+  initialLockSeconds = 0,
+  onPairWithCode,
   onOpenAdminPortal,
 }: {
   initialCode?: string
   initialError?: string | null
+  initialLockSeconds?: number
+  onPairWithCode: (code: string) => Promise<CrewPairingRunResult>
   onOpenAdminPortal: () => void
 }) {
-  const queryClient = useQueryClient()
-  const toast = useToast()
   const connection = useConnection()
   const offline = connection.network === 'offline'
 
   const [code, setCode] = useState(() => normalizeEventCode(initialCode))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(initialError)
-  const [lockSeconds, setLockSeconds] = useState(0)
+  const [lockSeconds, setLockSeconds] = useState(initialLockSeconds)
 
   useEffect(() => {
     if (initialCode) setCode(normalizeEventCode(initialCode))
@@ -419,6 +542,10 @@ function CrewEventEntry({
   useEffect(() => {
     if (initialError) setError(initialError)
   }, [initialError])
+
+  useEffect(() => {
+    if (initialLockSeconds > 0) setLockSeconds(initialLockSeconds)
+  }, [initialLockSeconds])
 
   useEffect(() => {
     if (lockSeconds <= 0) return
@@ -435,26 +562,11 @@ function CrewEventEntry({
     setBusy(true)
     setError(null)
     try {
-      const res = await enterEventWithCode(normalized)
-      if (!res.ok) {
-        setError(res.message ?? 'Kode Acara tidak ditemukan. Periksa kembali kode dari koordinator acara.')
-        if (res.lockedForSeconds) setLockSeconds(res.lockedForSeconds)
-        return
+      const outcome = await onPairWithCode(normalized)
+      if (!outcome.ok) {
+        setError(outcome.errorMessage ?? DEFAULT_PAIR_ERROR_MESSAGE)
+        if (outcome.lockedForSeconds > 0) setLockSeconds(outcome.lockedForSeconds)
       }
-      queryClient.removeQueries({ queryKey: ['event'] })
-      if (
-        res.eventId &&
-        res.registrationStaffCount !== undefined &&
-        res.usherStaffCount !== undefined
-      ) {
-        queryClient.setQueryData(['event', res.eventId, 'staff-counts'], {
-          registration: res.registrationStaffCount,
-          usher: res.usherStaffCount,
-        })
-      }
-      stripCrewCodeFromUrl()
-      location.hash = '/'
-      toast(res.eventName ? `Tablet terhubung ke ${res.eventName}` : 'Tablet berhasil dipasangkan ke acara')
     } catch {
       setError('Gagal masuk ke acara. Periksa sambungan internet lalu coba lagi.')
     } finally {
@@ -535,6 +647,11 @@ function CrewEventEntry({
               </>
             ) : lockSeconds > 0 ? (
               <span>Tunggu {lockSeconds} detik</span>
+            ) : error ? (
+              <>
+                <RotateCw size={18} aria-hidden />
+                <span>Coba Lagi</span>
+              </>
             ) : (
               <>
                 <span>Masuk ke Acara</span>

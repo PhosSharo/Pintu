@@ -63,6 +63,7 @@ import {
   computeSmartTableLayout,
   computeTableUnitBounds,
   DEFAULT_CHAIR_SIZE,
+  deriveTableChairMixFromChairs,
   flipAngle,
   getChairFreeSlotCount,
   getChairSlots,
@@ -2724,11 +2725,15 @@ export default function FloorPlanScreen({
 
   const handleDuplicateTable = async (t: SeatTable) => {
     await pushUndoSnapshot()
+    const childChairs = allChairs.filter((c) => c.tableId === t.id)
+    const mix = deriveTableChairMixFromChairs(childChairs, t.capacity)
     const res = await bulkAddSeatingElements({
       includeTable: true,
       tableName: nextDuplicateTableName(t.name, allTables),
       tableShape: t.shape,
-      chairCount: t.capacity,
+      singleChairCount: mix.singleChairCount,
+      benchCount: mix.benchCount,
+      benchSeatCount: mix.benchSeatCount,
       roomId: activeRoomId,
       originX: t.x + t.width / 2 + 48,
       originY: t.y + t.height / 2 + 48,

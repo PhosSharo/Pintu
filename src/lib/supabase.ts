@@ -9,6 +9,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 
 export const SUPABASE_URL: string = (import.meta.env.VITE_SUPABASE_URL ?? '').trim()
 export const SUPABASE_ANON_KEY: string = (import.meta.env.VITE_SUPABASE_ANON_KEY ?? '').trim()
+export const SUPABASE_AUTH_STORAGE_KEY = 'pintu:auth:v1'
 
 export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY)
 
@@ -27,7 +28,7 @@ export function getSupabase(): SupabaseClient {
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: false,
-        storageKey: 'pintu:auth:v1',
+        storageKey: SUPABASE_AUTH_STORAGE_KEY,
       },
       realtime: { params: { eventsPerSecond: 20 } },
     })

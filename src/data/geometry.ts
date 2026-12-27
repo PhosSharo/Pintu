@@ -139,6 +139,164 @@ export interface ChairPlacement {
   rotation: number
 }
 
+export interface MixedTableSeatingSpec {
+  singleChairCount: number
+  benchCount: number
+  benchSeatCount?: number
+}
+
+export interface ResolvedTableChairMix {
+  singleChairCount: number
+  benchCount: number
+  benchSeatCount: number
+  totalUnits: number
+  totalSeats: number
+}
+
+export interface TableChairUnitSpec {
+  kind: ChairKind
+  seatCount: number
+  width: number
+  height: number
+}
+
+/**
+ * Selesaikan spesifikasi kursi campuran pada satu meja dengan kompatibilitas penuh
+ * terhadap meja lama (legacy `chairKind` / `chairCount` / `capacity`).
+ */
+export function resolveTableChairMix(input: {
+  singleChairCount?: number
+  benchCount?: number
+  benchSeatCount?: number
+  chairKind?: ChairKind
+  chairCount?: number
+  seatCountPerChair?: number
+  capacity?: number
+}): ResolvedTableChairMix {
+  const clampBenchSeats = (v: number | undefined) => Math.max(2, Math.min(12, Math.round(v ?? 3) || 3))
+
+  if (input.singleChairCount !== undefined || input.benchCount !== undefined) {
+    const singleChairCount = Math.max(0, Math.min(60, Math.round(input.singleChairCount ?? 0) || 0))
+    const benchCount = Math.max(0, Math.min(30, Math.round(input.benchCount ?? 0) || 0))
+    const benchSeatCount = clampBenchSeats(input.benchSeatCount ?? input.seatCountPerChair)
+    return {
+      singleChairCount,
+      benchCount,
+      benchSeatCount,
+      totalUnits: singleChairCount + benchCount,
+      totalSeats: singleChairCount + benchCount * benchSeatCount,
+    }
+  }
+
+  const kind: ChairKind = input.chairKind ?? 'single'
+  if (kind === 'sofa') {
+    const benchSeatCount = clampBenchSeats(input.seatCountPerChair ?? input.benchSeatCount)
+    const benchCount =
+      input.chairCount !== undefined
+        ? Math.max(0, Math.min(30, Math.round(input.chairCount) || 0))
+        : Math.max(0, Math.ceil((input.capacity ?? 0) / benchSeatCount))
+    return {
+      singleChairCount: 0,
+      benchCount,
+      benchSeatCount,
+      totalUnits: benchCount,
+      totalSeats: benchCount * benchSeatCount,
+    }
+  }
+
+  const singleChairCount =
+    input.chairCount !== undefined
+      ? Math.max(0, Math.min(60, Math.round(input.chairCount) || 0))
+      : Math.max(0, Math.min(60, Math.round(input.capacity ?? 0) || 0))
+  return {
+    singleChairCount,
+    benchCount: 0,
+    benchSeatCount: clampBenchSeats(input.benchSeatCount),
+    totalUnits: singleChairCount,
+    totalSeats: singleChairCount,
+  }
+}
+
+/** Turunkan komposisi kursi biasa + kursi panjang dari baris kursi anak sebuah meja. */
+export function deriveTableChairMixFromChairs(
+  childChairs: Pick<Chair, 'kind' | 'seatCount'>[],
+  fallbackCapacity = 0,
+): ResolvedTableChairMix {
+  if (childChairs.length === 0) {
+    const cap = Math.max(0, Math.round(fallbackCapacity || 0))
+    return {
+      singleChairCount: cap,
+      benchCount: 0,
+      benchSeatCount: 3,
+      totalUnits: cap,
+      totalSeats: cap,
+    }
+  }
+  let singleChairCount = 0
+  let benchCount = 0
+  let totalSeats = 0
+  const benchSeatFreq = new Map<number, number>()
+  for (const ch of childChairs) {
+    const seats = Math.max(1, Math.round(ch.seatCount || 1))
+    totalSeats += seats
+    if (ch.kind === 'sofa' || seats >= 2) {
+      benchCount++
+      benchSeatFreq.set(seats, (benchSeatFreq.get(seats) ?? 0) + 1)
+    } else {
+      singleChairCount++
+    }
+  }
+  let benchSeatCount = 3
+  let bestFreq = -1
+  for (const [seats, freq] of benchSeatFreq) {
+    if (freq > bestFreq) {
+      bestFreq = freq
+      benchSeatCount = seats
+    }
+  }
+  return {
+    singleChairCount,
+    benchCount,
+    benchSeatCount,
+    totalUnits: singleChairCount + benchCount,
+    totalSeats,
+  }
+}
+
+/** Susun daftar unit kursi fisik (kursi panjang lalu kursi biasa) dari spesifikasi campuran. */
+export function buildMixedChairUnits(mix: MixedTableSeatingSpec): TableChairUnitSpec[] {
+  const resolved = resolveTableChairMix(mix)
+  const units: TableChairUnitSpec[] = []
+  const sofaSize = sofaDimensionsForSeats(resolved.benchSeatCount)
+  for (let i = 0; i < resolved.benchCount; i++) {
+    units.push({
+      kind: 'sofa',
+      seatCount: resolved.benchSeatCount,
+      width: sofaSize.width,
+      height: sofaSize.height,
+    })
+  }
+  for (let i = 0; i < resolved.singleChairCount; i++) {
+    units.push({
+      kind: 'single',
+      seatCount: 1,
+      width: DEFAULT_CHAIR_SIZE.width,
+      height: DEFAULT_CHAIR_SIZE.height,
+    })
+  }
+  return units
+}
+
+/** Ringkasan kapasitas Bahasa Indonesia yang ringkas untuk pratinjau formulir & kartu meja. */
+export function formatMixedCapacitySummary(mix: MixedTableSeatingSpec): string {
+  const r = resolveTableChairMix(mix)
+  if (r.totalSeats === 0) return 'Meja saja (0 dudukan)'
+  const parts: string[] = []
+  if (r.singleChairCount > 0) parts.push(`${r.singleChairCount}×1D`)
+  if (r.benchCount > 0) parts.push(`${r.benchCount}×${r.benchSeatCount}D`)
+  return `${r.totalSeats} dudukan (${parts.join(' + ')})`
+}
+
 export interface SmartTableLayoutResult {
   tableX: number
   tableY: number
@@ -212,7 +370,15 @@ export function computeSmartTableLayout(params: {
   const count = chairSizes.length
   if (count === 0) return { tableX, tableY, tableWidth, tableHeight, placements: [] }
 
-  const specs = chairSizes.map((s) => ({ span: Math.max(s.width, s.height), depth: Math.min(s.width, s.height) }))
+  const specs = chairSizes.map((s, origIdx) => {
+    const span = Math.max(s.width, s.height)
+    const depth = Math.min(s.width, s.height)
+    return { origIdx, span, depth, isBench: span > 44 }
+  })
+  type IndexedSpec = (typeof specs)[number]
+  const benches = specs.filter((s) => s.isBench)
+  const singles = specs.filter((s) => !s.isBench)
+  const isMixed = benches.length > 0 && singles.length > 0
 
   const origCx = tableX + tableWidth / 2
   const origCy = tableY + tableHeight / 2
@@ -224,6 +390,12 @@ export function computeSmartTableLayout(params: {
   const edgeOffset = 10
   const calcSpan = (list: { span: number; depth: number }[]) =>
     list.length === 0 ? 0 : list.reduce((acc, c) => acc + c.span, 0) + (list.length - 1) * chairGap
+  const centerBenches = (bList: IndexedSpec[], sList: IndexedSpec[]): IndexedSpec[] => {
+    if (bList.length === 0) return sList
+    if (sList.length === 0) return bList
+    const half = Math.floor(sList.length / 2)
+    return [...sList.slice(0, half), ...bList, ...sList.slice(half)]
+  }
 
   let nextW = minW
   let nextH = minH
@@ -235,7 +407,7 @@ export function computeSmartTableLayout(params: {
     h: number
     rot: number
   }
-  const localPlacements: LocalPlacement[] = []
+  const localPlacements: LocalPlacement[] = Array.from({ length: count })
 
   const finalize = (tcx: number, tcy: number) => ({
     tableX: Math.round((origCx - nextW / 2) / 8) * 8,
@@ -255,24 +427,48 @@ export function computeSmartTableLayout(params: {
   })
 
   if (preset === 'one_side') {
-    const span = calcSpan(specs)
+    const ordered = isMixed ? centerBenches(benches, singles) : specs
+    const span = calcSpan(ordered)
     nextW = Math.max(minW, Math.ceil((span + 24) / 8) * 8)
     if (shape === 'round') nextH = nextW
     const nextX = Math.round((origCx - nextW / 2) / 8) * 8
     const nextY = Math.round((origCy - nextH / 2) / 8) * 8
     const tcx = nextX + nextW / 2
     let cursor = tcx - span / 2
-    for (const c of specs) {
-      localPlacements.push({ cx: cursor + c.span / 2, cy: nextY - edgeOffset - c.depth / 2, w: c.span, h: c.depth, rot: 180 })
+    for (const c of ordered) {
+      localPlacements[c.origIdx] = {
+        cx: cursor + c.span / 2,
+        cy: nextY - edgeOffset - c.depth / 2,
+        w: c.span,
+        h: c.depth,
+        rot: 180,
+      }
       cursor += c.span + chairGap
     }
     return finalize(tcx, nextY + nextH / 2)
   }
 
   if (preset === 'two_sides') {
-    const topCount = Math.ceil(count / 2)
-    const topList = specs.slice(0, topCount)
-    const bottomList = specs.slice(topCount)
+    let topList: IndexedSpec[]
+    let bottomList: IndexedSpec[]
+    if (isMixed) {
+      const topB = benches.slice(0, Math.ceil(benches.length / 2))
+      const botB = benches.slice(Math.ceil(benches.length / 2))
+      const topS: IndexedSpec[] = []
+      const botS: IndexedSpec[] = []
+      for (const s of singles) {
+        const tSpan = calcSpan([...topB, ...topS])
+        const bSpan = calcSpan([...botB, ...botS])
+        if (bSpan < tSpan || (bSpan === tSpan && botB.length < topB.length)) botS.push(s)
+        else topS.push(s)
+      }
+      topList = centerBenches(topB, topS)
+      bottomList = centerBenches(botB, botS)
+    } else {
+      const topCount = Math.ceil(count / 2)
+      topList = specs.slice(0, topCount)
+      bottomList = specs.slice(topCount)
+    }
     const topSpan = calcSpan(topList)
     const bottomSpan = calcSpan(bottomList)
     const maxSpan = Math.max(topSpan, bottomSpan)
@@ -285,18 +481,24 @@ export function computeSmartTableLayout(params: {
 
     let cursorTop = tcx - topSpan / 2
     for (const c of topList) {
-      localPlacements.push({ cx: cursorTop + c.span / 2, cy: nextY - edgeOffset - c.depth / 2, w: c.span, h: c.depth, rot: 180 })
+      localPlacements[c.origIdx] = {
+        cx: cursorTop + c.span / 2,
+        cy: nextY - edgeOffset - c.depth / 2,
+        w: c.span,
+        h: c.depth,
+        rot: 180,
+      }
       cursorTop += c.span + chairGap
     }
     let cursorBottom = tcx + bottomSpan / 2
     for (const c of bottomList) {
-      localPlacements.push({
+      localPlacements[c.origIdx] = {
         cx: cursorBottom - c.span / 2,
         cy: nextY + nextH + edgeOffset + c.depth / 2,
         w: c.span,
         h: c.depth,
         rot: 0,
-      })
+      }
       cursorBottom -= c.span + chairGap
     }
     return finalize(tcx, tcy)
@@ -311,7 +513,13 @@ export function computeSmartTableLayout(params: {
       const nextX = Math.round((origCx - nextW / 2) / 8) * 8
       const nextY = Math.round((origCy - nextH / 2) / 8) * 8
       const tcx = nextX + nextW / 2
-      localPlacements.push({ cx: tcx, cy: nextY - edgeOffset - c.depth / 2, w: c.span, h: c.depth, rot: 180 })
+      localPlacements[c.origIdx] = {
+        cx: tcx,
+        cy: nextY - edgeOffset - c.depth / 2,
+        w: c.span,
+        h: c.depth,
+        rot: 180,
+      }
       return finalize(tcx, nextY + nextH / 2)
     }
 
@@ -324,16 +532,105 @@ export function computeSmartTableLayout(params: {
       const nextY = Math.round((origCy - nextH / 2) / 8) * 8
       const tcx = nextX + nextW / 2
       const tcy = nextY + nextH / 2
-      localPlacements.push(
-        { cx: tcx, cy: nextY - edgeOffset - specs[0].depth / 2, w: specs[0].span, h: specs[0].depth, rot: 180 },
-        { cx: tcx, cy: nextY + nextH + edgeOffset + specs[1].depth / 2, w: specs[1].span, h: specs[1].depth, rot: 0 },
-      )
+      localPlacements[specs[0].origIdx] = {
+        cx: tcx,
+        cy: nextY - edgeOffset - specs[0].depth / 2,
+        w: specs[0].span,
+        h: specs[0].depth,
+        rot: 180,
+      }
+      localPlacements[specs[1].origIdx] = {
+        cx: tcx,
+        cy: nextY + nextH + edgeOffset + specs[1].depth / 2,
+        w: specs[1].span,
+        h: specs[1].depth,
+        rot: 0,
+      }
+      return finalize(tcx, tcy)
+    }
+
+    const halfAngleOf = (span: number, r: number) =>
+      Math.atan2((span + chairGap) / 2, Math.max(24, r + edgeOffset))
+
+    if (isMixed) {
+      // Campuran kursi panjang + kursi biasa di meja bundar:
+      // Tempatkan kursi panjang pada busur berseberangan yang seimbang (2π / B),
+      // lalu bagikan kursi biasa merata di busur kosong di antara kursi panjang tanpa bertumpuk.
+      const B = benches.length
+      const S = singles.length
+      const sector = (Math.PI * 2) / B
+      const arcSingles: IndexedSpec[][] = Array.from({ length: B }, () => [])
+      const basePerArc = Math.floor(S / B)
+      const extra = S % B
+      let sCursor = 0
+      for (let k = 0; k < B; k++) {
+        const take = basePerArc + (k < extra ? 1 : 0)
+        arcSingles[k] = singles.slice(sCursor, sCursor + take)
+        sCursor += take
+      }
+
+      const fitsAllArcs = (r: number) => {
+        for (let k = 0; k < B; k++) {
+          const nextK = (k + 1) % B
+          const b1 = halfAngleOf(benches[k].span, r)
+          const b2 = halfAngleOf(benches[nextK].span, r)
+          const sSum = arcSingles[k].reduce((acc, s) => acc + halfAngleOf(s.span, r) * 2, 0)
+          if (b1 + b2 + sSum > sector * 0.98) return false
+        }
+        return true
+      }
+
+      let radius = Math.max(minW, minH) / 2
+      while (!fitsAllArcs(radius) && radius < 1200) {
+        radius += 4
+      }
+      const neededDiam = Math.ceil((radius * 2) / 8) * 8
+      const d = Math.max(minW, minH, neededDiam)
+      nextW = d
+      nextH = d
+
+      const nextX = Math.round((origCx - nextW / 2) / 8) * 8
+      const nextY = Math.round((origCy - nextH / 2) / 8) * 8
+      const tcx = nextX + nextW / 2
+      const tcy = nextY + nextH / 2
+      const finalR = d / 2
+
+      const placeAtAngle = (c: IndexedSpec, angle: number) => {
+        const rx = nextW / 2 + c.depth / 2 + edgeOffset
+        const ry = nextH / 2 + c.depth / 2 + edgeOffset
+        localPlacements[c.origIdx] = {
+          cx: tcx + rx * Math.cos(angle),
+          cy: tcy + ry * Math.sin(angle),
+          w: c.span,
+          h: c.depth,
+          rot: normalizeAngle((angle * 180) / Math.PI - 90),
+        }
+      }
+
+      for (let k = 0; k < B; k++) {
+        const benchAng = -Math.PI / 2 + k * sector
+        placeAtAngle(benches[k], benchAng)
+
+        const list = arcSingles[k]
+        if (list.length === 0) continue
+        const nextK = (k + 1) % B
+        const arcStart = benchAng + halfAngleOf(benches[k].span, finalR)
+        const arcEnd = benchAng + sector - halfAngleOf(benches[nextK].span, finalR)
+        const sTotal = list.reduce((acc, s) => acc + halfAngleOf(s.span, finalR) * 2, 0)
+        const slack = Math.max(0, (arcEnd - arcStart - sTotal) / (list.length + 1))
+        let cursor = arcStart
+        for (const s of list) {
+          const hA = halfAngleOf(s.span, finalR)
+          const ang = cursor + slack + hA
+          placeAtAngle(s, ang)
+          cursor = ang + hA
+        }
+      }
       return finalize(tcx, tcy)
     }
 
     let radius = Math.max(minW, minH) / 2
-    const calcHalfAngles = (r: number) =>
-      specs.map((c) => Math.atan2((c.span + chairGap) / 2, Math.max(24, r + edgeOffset)))
+    const calcHalfAngles = (r: number) => specs.map((c) => halfAngleOf(c.span, r))
 
     let halfAngles = calcHalfAngles(radius)
     let totalNeededAngle = halfAngles.reduce((s, a) => s + a * 2, 0)
@@ -373,61 +670,119 @@ export function computeSmartTableLayout(params: {
       }
       const rx = nextW / 2 + c.depth / 2 + edgeOffset
       const ry = nextH / 2 + c.depth / 2 + edgeOffset
-      localPlacements.push({
+      localPlacements[c.origIdx] = {
         cx: tcx + rx * Math.cos(angle),
         cy: tcy + ry * Math.sin(angle),
         w: c.span,
         h: c.depth,
         rot: normalizeAngle((angle * 180) / Math.PI - 90),
-      })
+      }
     }
     return finalize(tcx, tcy)
   }
 
   // Persegi ('rect') atau Meja Panjang ('long')
-  let topCount = 0
-  let rightCount = 0
-  let bottomCount = 0
-  let leftCount = 0
+  let topList: IndexedSpec[] = []
+  let rightList: IndexedSpec[] = []
+  let bottomList: IndexedSpec[] = []
+  let leftList: IndexedSpec[] = []
 
-  if (count === 1) {
-    topCount = 1
-  } else if (count === 2) {
-    topCount = 1
-    bottomCount = 1
-  } else if (shape === 'long') {
-    const hasLongChairs = specs.some((s) => s.span > 44)
-    const allowEnds = hasLongChairs ? count >= 6 : count >= 8
-    const sideEnds = allowEnds ? (count >= 16 ? 2 : 1) : 0
-    const rem = Math.max(0, count - sideEnds * 2)
-    topCount = Math.ceil(rem / 2)
-    bottomCount = Math.floor(rem / 2)
-    rightCount = sideEnds
-    leftCount = count - topCount - bottomCount - rightCount
-  } else if (count === 3) {
-    topCount = 1
-    rightCount = 1
-    bottomCount = 1
-  } else if (count === 4) {
-    topCount = 1
-    rightCount = 1
-    bottomCount = 1
-    leftCount = 1
+  if (isMixed) {
+    // Kursi panjang selalu menempati sisi utama lurus (atas & bawah),
+    // sedangkan kursi biasa mengisi sisi ujung (kanan & kiri) lalu mengapit seimbang bila berlebih.
+    const topB = benches.slice(0, Math.ceil(benches.length / 2))
+    const botB = benches.slice(Math.ceil(benches.length / 2))
+    const topS: IndexedSpec[] = []
+    const botS: IndexedSpec[] = []
+    const rightS: IndexedSpec[] = []
+    const leftS: IndexedSpec[] = []
+
+    let idxS = 0
+    if (botB.length < topB.length) {
+      if (singles.length <= 2) {
+        botS.push(...singles)
+        idxS = singles.length
+      } else {
+        const endEach = singles.length >= 6 ? 2 : 1
+        for (let i = 0; i < endEach && idxS < singles.length; i++) rightS.push(singles[idxS++])
+        for (let i = 0; i < endEach && idxS < singles.length; i++) leftS.push(singles[idxS++])
+        const targetBotSpan = calcSpan(topB)
+        while (idxS < singles.length && calcSpan([...botB, ...botS]) < targetBotSpan) {
+          botS.push(singles[idxS++])
+        }
+        while (idxS < singles.length) {
+          const tSpan = calcSpan([...topB, ...topS])
+          const bSpan = calcSpan([...botB, ...botS])
+          if (bSpan <= tSpan) botS.push(singles[idxS++])
+          else topS.push(singles[idxS++])
+        }
+      }
+    } else {
+      const maxPerEnd = 2
+      const pairsForEnds = Math.min(maxPerEnd, Math.floor(singles.length / 2))
+      if (singles.length === 1) {
+        rightS.push(singles[idxS++])
+      } else {
+        for (let i = 0; i < pairsForEnds && idxS < singles.length; i++) rightS.push(singles[idxS++])
+        for (let i = 0; i < pairsForEnds && idxS < singles.length; i++) leftS.push(singles[idxS++])
+        while (idxS < singles.length) {
+          const tSpan = calcSpan([...topB, ...topS])
+          const bSpan = calcSpan([...botB, ...botS])
+          if (tSpan <= bSpan) topS.push(singles[idxS++])
+          else botS.push(singles[idxS++])
+        }
+      }
+    }
+
+    topList = centerBenches(topB, topS)
+    bottomList = centerBenches(botB, botS)
+    rightList = rightS
+    leftList = leftS
   } else {
-    const hasLongChairs = specs.some((s) => s.span > 44)
-    const allowEnds = hasLongChairs ? count >= 4 : count >= 6
-    const sideEnds = allowEnds ? (count >= 14 ? 2 : 1) : 0
-    const rem = Math.max(0, count - sideEnds * 2)
-    topCount = Math.ceil(rem / 2)
-    bottomCount = Math.floor(rem / 2)
-    rightCount = sideEnds
-    leftCount = Math.max(0, count - topCount - bottomCount - rightCount)
-  }
+    let topCount = 0
+    let rightCount = 0
+    let bottomCount = 0
+    let leftCount = 0
 
-  const topList = specs.slice(0, topCount)
-  const rightList = specs.slice(topCount, topCount + rightCount)
-  const bottomList = specs.slice(topCount + rightCount, topCount + rightCount + bottomCount)
-  const leftList = specs.slice(topCount + rightCount + bottomCount, topCount + rightCount + bottomCount + leftCount)
+    if (count === 1) {
+      topCount = 1
+    } else if (count === 2) {
+      topCount = 1
+      bottomCount = 1
+    } else if (shape === 'long') {
+      const hasLongChairs = specs.some((s) => s.span > 44)
+      const allowEnds = hasLongChairs ? count >= 6 : count >= 8
+      const sideEnds = allowEnds ? (count >= 16 ? 2 : 1) : 0
+      const rem = Math.max(0, count - sideEnds * 2)
+      topCount = Math.ceil(rem / 2)
+      bottomCount = Math.floor(rem / 2)
+      rightCount = sideEnds
+      leftCount = count - topCount - bottomCount - rightCount
+    } else if (count === 3) {
+      topCount = 1
+      rightCount = 1
+      bottomCount = 1
+    } else if (count === 4) {
+      topCount = 1
+      rightCount = 1
+      bottomCount = 1
+      leftCount = 1
+    } else {
+      const hasLongChairs = specs.some((s) => s.span > 44)
+      const allowEnds = hasLongChairs ? count >= 4 : count >= 6
+      const sideEnds = allowEnds ? (count >= 14 ? 2 : 1) : 0
+      const rem = Math.max(0, count - sideEnds * 2)
+      topCount = Math.ceil(rem / 2)
+      bottomCount = Math.floor(rem / 2)
+      rightCount = sideEnds
+      leftCount = Math.max(0, count - topCount - bottomCount - rightCount)
+    }
+
+    topList = specs.slice(0, topCount)
+    rightList = specs.slice(topCount, topCount + rightCount)
+    bottomList = specs.slice(topCount + rightCount, topCount + rightCount + bottomCount)
+    leftList = specs.slice(topCount + rightCount + bottomCount, topCount + rightCount + bottomCount + leftCount)
+  }
 
   const topSpan = calcSpan(topList)
   const bottomSpan = calcSpan(bottomList)
@@ -446,43 +801,49 @@ export function computeSmartTableLayout(params: {
 
   let cursorTop = tcx - topSpan / 2
   for (const c of topList) {
-    localPlacements.push({ cx: cursorTop + c.span / 2, cy: nextY - edgeOffset - c.depth / 2, w: c.span, h: c.depth, rot: 180 })
+    localPlacements[c.origIdx] = {
+      cx: cursorTop + c.span / 2,
+      cy: nextY - edgeOffset - c.depth / 2,
+      w: c.span,
+      h: c.depth,
+      rot: 180,
+    }
     cursorTop += c.span + chairGap
   }
 
   let cursorRight = tcy - rightSpan / 2
   for (const c of rightList) {
-    localPlacements.push({
+    localPlacements[c.origIdx] = {
       cx: nextX + nextW + edgeOffset + c.depth / 2,
       cy: cursorRight + c.span / 2,
       w: c.span,
       h: c.depth,
       rot: 270,
-    })
+    }
     cursorRight += c.span + chairGap
   }
 
   let cursorBottom = tcx + bottomSpan / 2
   for (const c of bottomList) {
-    localPlacements.push({
+    localPlacements[c.origIdx] = {
       cx: cursorBottom - c.span / 2,
       cy: nextY + nextH + edgeOffset + c.depth / 2,
       w: c.span,
       h: c.depth,
       rot: 0,
-    })
+    }
     cursorBottom -= c.span + chairGap
   }
 
   let cursorLeft = tcy + leftSpan / 2
   for (const c of leftList) {
-    localPlacements.push({
+    localPlacements[c.origIdx] = {
       cx: nextX - edgeOffset - c.depth / 2,
       cy: cursorLeft - c.span / 2,
       w: c.span,
       h: c.depth,
       rot: 90,
-    })
+    }
     cursorLeft -= c.span + chairGap
   }
 

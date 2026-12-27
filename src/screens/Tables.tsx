@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Armchair,
   ArrowRightLeft,
@@ -22,25 +22,20 @@ import {
 } from 'lucide-react'
 import {
   checkIn,
-  createChairs,
-  createTable,
   deleteTable,
   saveTable,
   useArrivals,
   useCategories,
   useChairs,
-  useEventId,
   useGuests,
   useRooms,
   useTables,
   useTiers,
-  type ChairKind,
   type Guest,
   type SeatTable,
   type SeatedState,
   type TableShape,
 } from '../data/repository'
-import { optimisticPatch } from '../data/optimistic'
 import {
   moveGuestTablePortion,
   seatGuestAtLooseChairs,
@@ -50,17 +45,12 @@ import {
 } from '../data/actions'
 import { useCan } from '../lib/permissions'
 import { DEFAULT_ROOM_ID } from '../lib/constants'
-import {
-  computeSmartTableLayout,
-  defaultTableDimensions,
-  getChairFreeSlotCount,
-  getChairSlots,
-  sofaDimensionsForSeats,
-  DEFAULT_CHAIR_SIZE,
-} from '../data/geometry'
+import { deriveTableChairMixFromChairs, getChairFreeSlotCount, getChairSlots } from '../data/geometry'
+import { groupLooseChairsByRow, type LooseChairRowGroup } from '../lib/seatingLayout'
 import { countGuestSeatsOnTable, seatsShortOf } from '../data/seating'
 import { useTapGuard } from '../lib/useTapGuard'
 import { computeTableLoads, fullName, matchesQuery } from '../lib/guests'
+const AddSeatingModal = lazy(() => import('../features/tables/AddSeatingModal'))
 import {
   EmptyState,
   Modal,
@@ -81,18 +71,12 @@ type GuestAttendanceFilter = 'all' | 'arrived' | 'pending' | 'absent'
 const GUEST_FILTER_ALL = 'all'
 
 const LOOSE_TARGET_ID = '__loose_chairs__'
+const LOOSE_ROW_PREFIX = '__loose_row__:'
 
 /** Seret-kartu hanya di tablet/lanskap lebar, tempat daftar tamu & meja tampil berdampingan. */
 function canDragCards(): boolean {
   if (typeof window === 'undefined' || !window.matchMedia) return false
   return window.matchMedia('(min-width: 1024px), (min-width: 768px) and (orientation: landscape)').matches
-}
-
-/** Posisi meja baru: grid rapi 4 kolom di bawah meja terpasang terakhir. */
-function nextTablePosition(tables: SeatTable[]): { x: number; y: number } {
-  const lastRow = tables.reduce((max, t) => Math.max(max, Math.floor((t.y - 208) / 240)), -1)
-  const index = (lastRow + 1) * 4 + (tables.length % 4)
-  return { x: 104 + (index % 4) * 256, y: 208 + Math.floor(index / 4) * 240 }
 }
 
 export default function Tables({
@@ -264,14 +248,20 @@ export default function Tables({
       const target = resolveTarget(ev.clientX, ev.clientY)
       setDragging(null)
       if (!target) return
-      if (target === LOOSE_TARGET_ID) {
+      if (target === LOOSE_TARGET_ID || target.startsWith(LOOSE_ROW_PREFIX)) {
+        const rowKey = target.startsWith(LOOSE_ROW_PREFIX) ? target.slice(LOOSE_ROW_PREFIX.length) : null
+        const rowGroup = rowKey
+          ? groupLooseChairsByRow(
+              chairs.filter((c) => !c.tableId && (roomFilter === 'all' || (c.roomId || DEFAULT_ROOM_ID) === roomFilter)),
+            ).find((rg) => rg.key === rowKey)
+          : undefined
         void (async () => {
           const need = Math.max(1, seatsShortOf(chairs, guest))
           const res = await seatGuestAtLooseChairs(
             { chairs, guests, tables },
             guest.id,
             roomFilter === 'all' ? null : roomFilter,
-            { headcount: need },
+            { headcount: need, chairIds: rowGroup?.chairIds },
           )
           flashNotice(res.message)
         })()
@@ -309,7 +299,7 @@ export default function Tables({
       window.removeEventListener('pointercancel', onCancel)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dragging?.guest.id, placeGuestHeadcount, chairs, loads])
+  }, [dragging?.guest.id, placeGuestHeadcount, chairs, loads, roomFilter])
 
   const unassigned = useMemo(() => guests.filter((g) => seatsShortOf(chairs, g) > 0), [guests, chairs])
   const filteredUnassigned = useMemo(
@@ -334,7 +324,28 @@ export default function Tables({
 
   const chairById = useMemo(() => new Map(chairs.map((c) => [c.id, c])), [chairs])
 
-  // Kelompok pintar: Kursi Mandiri / Tanpa Meja (terpisah dari Meja)
+  const tableMixSummaryById = useMemo(() => {
+    const byTable = new Map<string, typeof chairs>()
+    for (const c of chairs) {
+      if (!c.tableId) continue
+      const list = byTable.get(c.tableId)
+      if (list) list.push(c)
+      else byTable.set(c.tableId, [c])
+    }
+    const out = new Map<string, string>()
+    for (const [tid, list] of byTable) {
+      const mix = deriveTableChairMixFromChairs(list)
+      if (mix.benchCount > 0) {
+        const parts: string[] = []
+        if (mix.singleChairCount > 0) parts.push(`${mix.singleChairCount}×1D`)
+        parts.push(`${mix.benchCount}×${mix.benchSeatCount}D`)
+        out.set(tid, parts.join(' + '))
+      }
+    }
+    return out
+  }, [chairs])
+
+  // Kelompok pintar: Kursi Mandiri / Tanpa Meja (dikelompokkan rapi per baris/seksi agar 60–100 kursi tetap ringan dipindai)
   const looseSummary = useMemo(() => {
     const allLooseChairs = chairs.filter((c) => !c.tableId)
     const scopedLooseChairs =
@@ -354,6 +365,8 @@ export default function Tables({
       freeSeats += getChairFreeSlotCount(c)
     }
     const occupiedSeats = totalSeats - freeSeats
+
+    const rowGroups: LooseChairRowGroup[] = groupLooseChairsByRow(scopedLooseChairs)
 
     const looseChairIdsByGuest = new Map<string, string[]>()
     for (const c of allLooseChairs) {
@@ -413,6 +426,42 @@ export default function Tables({
         )
       : entries
 
+    // Pasangkan tamu yang duduk pada tiap baris agar mudah dipindai per baris/seksi.
+    const rowSections = rowGroups
+      .map((group) => {
+        const rowEntries = entries
+          .map((e) => {
+            const chairsInRow = e.chairs.filter((c) => group.chairIds.has(c.id))
+            if (chairsInRow.length === 0) return null
+            const seatsInRow = chairsInRow.reduce(
+              (sum, c) => sum + getChairSlots(c).filter((s) => s.guestId === e.guest.id).length,
+              0,
+            )
+            const rowChairSummary = chairsInRow
+              .map((c) => (c.kind === 'sofa' || (c.seatCount ?? 1) >= 2 ? `${c.label} (${c.seatCount}D)` : c.label))
+              .join(', ')
+            return {
+              ...e,
+              seatsInRow: Math.max(1, seatsInRow),
+              rowChairSummary,
+            }
+          })
+          .filter((item): item is NonNullable<typeof item> => Boolean(item))
+
+        const rowLabelMatches = q
+          ? matchesQuery({ title: null, name: group.label, category: 'Kursi', note: group.seatMixSummary }, q)
+          : true
+        const filteredRowEntries = q
+          ? rowLabelMatches
+            ? rowEntries
+            : rowEntries.filter((e) => matchesQuery(e.guest, q, `${e.rowChairSummary} ${group.label}`))
+          : rowEntries
+
+        const visible = !q || rowLabelMatches || filteredRowEntries.length > 0
+        return { group, entries: rowEntries, visibleEntries: filteredRowEntries, visible }
+      })
+      .filter((sec) => sec.visible)
+
     const hasAnyLoose = scopedLooseChairs.length > 0 || entries.length > 0
     let matchesCap = true
     if (tableCapFilter === 'available') matchesCap = freeSeats > 0
@@ -420,7 +469,8 @@ export default function Tables({
     else if (tableCapFilter === 'empty') matchesCap = scopedLooseChairs.length > 0 && entries.length === 0
 
     const groupMetaMatches = q
-      ? matchesQuery({ title: null, name: 'Kursi Tanpa Meja', category: 'Kursi', note: 'kursi saja mandiri sofa' }, q) ||
+      ? matchesQuery({ title: null, name: 'Kursi Tanpa Meja', category: 'Kursi', note: 'kursi saja mandiri sofa baris' }, q) ||
+        rowSections.length > 0 ||
         freeLooseChairs.some((c) => matchesQuery({ title: null, name: c.label, category: 'Kursi', note: '' }, q))
       : true
 
@@ -430,6 +480,8 @@ export default function Tables({
       showCard,
       scopedLooseChairs,
       freeLooseChairs,
+      rowGroups,
+      rowSections,
       entries,
       visibleEntries,
       totalSeats,
@@ -439,7 +491,12 @@ export default function Tables({
     }
   }, [chairs, guests, chairById, roomFilter, roomNameById, deferredTableQuery, tableCapFilter])
 
-  const isLooseActive = activeId === LOOSE_TARGET_ID
+  const activeLooseRow = useMemo(() => {
+    if (!activeId?.startsWith(LOOSE_ROW_PREFIX)) return null
+    const key = activeId.slice(LOOSE_ROW_PREFIX.length)
+    return looseSummary.rowGroups.find((rg) => rg.key === key) ?? null
+  }, [activeId, looseSummary.rowGroups])
+  const isLooseActive = activeId === LOOSE_TARGET_ID || Boolean(activeLooseRow)
 
   // Filter & Pencarian Meja (mencari nama meja, ruangan, maupun nama tamu yang duduk di meja tsb!)
   /** Filter status duduk per tamu; meja tetap tampil bila masih punya tamu yang cocok. */
@@ -488,7 +545,9 @@ export default function Tables({
    */
   const portraitSelectedId = useMemo(() => {
     if (!activeId) return null
-    if (activeId === LOOSE_TARGET_ID && looseSummary.showCard) return LOOSE_TARGET_ID
+    if ((activeId === LOOSE_TARGET_ID || activeId.startsWith(LOOSE_ROW_PREFIX)) && looseSummary.showCard) {
+      return LOOSE_TARGET_ID
+    }
     if (filteredLoads.some((l) => l.table.id === activeId)) return activeId
     return null
   }, [activeId, filteredLoads, looseSummary.showCard])
@@ -559,8 +618,14 @@ export default function Tables({
   }
 
   const seatToLoose = async (g: Guest) => {
-    if (looseSummary.freeLooseChairs.length === 0) {
-      flashNotice('Semua kursi tanpa meja penuh — tambah kursi di Denah atau lepas tamu lain')
+    const targetRow = activeLooseRow
+    const availableSeats = targetRow ? targetRow.freeSeats : looseSummary.freeSeats
+    if (availableSeats <= 0) {
+      flashNotice(
+        targetRow
+          ? `${targetRow.label} penuh — pilih baris lain atau lepas tamu lain`
+          : 'Semua kursi tanpa meja penuh — tambah kursi lewat + Meja / Kursi atau lepas tamu lain',
+      )
       return
     }
     const need = seatsShortOf(chairs, g)
@@ -568,10 +633,9 @@ export default function Tables({
       { chairs, guests, tables },
       g.id,
       roomFilter === 'all' ? null : roomFilter,
-      { headcount: need },
+      { headcount: need, chairIds: targetRow?.chairIds },
     )
-    if (!res.ok) flashNotice(res.message)
-    else flashNotice(res.message)
+    flashNotice(res.message)
   }
 
   const guestTierFilterOptions = useMemo(
@@ -780,7 +844,11 @@ export default function Tables({
             <span className="min-w-0 truncate">
               Ketuk tamu untuk masuk ke{' '}
               <strong className="font-bold">
-                {isLooseActive ? 'Kursi Tanpa Meja' : active?.table.name}
+                {activeLooseRow
+                  ? `Kursi Tanpa Meja · ${activeLooseRow.label}`
+                  : isLooseActive
+                    ? 'Kursi Tanpa Meja'
+                    : active?.table.name}
               </strong>
             </span>
             <button
@@ -992,7 +1060,7 @@ export default function Tables({
               className="btn-primary !min-h-[42px] !px-4 text-sm"
               onClick={() => setEditing('new')}
             >
-              <Plus size={18} aria-hidden /> Tambah Meja
+              <Plus size={18} aria-hidden /> Meja / Kursi
             </button>
           </div>
         </div>
@@ -1025,7 +1093,7 @@ export default function Tables({
             </button>
             <button
               type="button"
-              aria-label="Tambah meja"
+              aria-label="Tambah meja atau kursi"
               className="btn-primary !min-h-[42px] shrink-0 !px-3 text-xs font-bold"
               onClick={() => setEditing('new')}
             >
@@ -1280,11 +1348,24 @@ export default function Tables({
           </div>
         )}
 
-        {/* Dialog Modal Tambah / Ubah Meja (dengan pilihan Kursi Biasa / Kursi Panjang) */}
-        {editing !== null && (
-          <TableFormModal
-            key={editing === 'new' ? 'new' : editing.id}
-            table={editing === 'new' ? undefined : editing}
+        {/* Dialog Modal Terpadu Tambah (Meja | Kursi Mandiri) atau Ubah Meja */}
+        {editing === 'new' && (
+          <Suspense fallback={null}>
+            <AddSeatingModal
+              rooms={rooms}
+              defaultRoomId={roomFilter !== 'all' ? roomFilter : (rooms[0]?.id ?? DEFAULT_ROOM_ID)}
+              onClose={() => setEditing(null)}
+              onSaved={(msg) => {
+                setEditing(null)
+                flashNotice(msg)
+              }}
+            />
+          </Suspense>
+        )}
+        {editing !== null && editing !== 'new' && (
+          <EditTableModal
+            key={editing.id}
+            table={editing}
             rooms={rooms}
             defaultRoomId={roomFilter !== 'all' ? roomFilter : (rooms[0]?.id ?? DEFAULT_ROOM_ID)}
             onClose={() => setEditing(null)}
@@ -1337,8 +1418,13 @@ export default function Tables({
               >
                 <Armchair size={20} className="shrink-0" aria-hidden />
                 <p className="min-w-0 flex-1 text-xs font-semibold">
-                  Mode Pilih: <span className="font-bold">Kursi Tanpa Meja</span>
-                  <span className="ml-1 font-normal tabular-nums">(sisa {looseSummary.freeSeats} dudukan kosong)</span>
+                  Mode Pilih:{' '}
+                  <span className="font-bold">
+                    {activeLooseRow ? `Kursi Tanpa Meja · ${activeLooseRow.label}` : 'Kursi Tanpa Meja'}
+                  </span>
+                  <span className="ml-1 font-normal tabular-nums">
+                    (sisa {activeLooseRow ? activeLooseRow.freeSeats : looseSummary.freeSeats} dudukan kosong)
+                  </span>
                 </p>
                 <button
                   type="button"
@@ -1393,8 +1479,13 @@ export default function Tables({
             >
               <Armchair size={20} className="shrink-0" aria-hidden />
               <p className="min-w-0 flex-1 text-sm font-semibold">
-                Mode Pilih: <span className="font-bold">Kursi Tanpa Meja</span>
-                <span className="ml-1 font-normal tabular-nums">(sisa {looseSummary.freeSeats} dudukan kosong)</span>
+                Mode Pilih:{' '}
+                <span className="font-bold">
+                  {activeLooseRow ? `Kursi Tanpa Meja · ${activeLooseRow.label}` : 'Kursi Tanpa Meja'}
+                </span>
+                <span className="ml-1 font-normal tabular-nums">
+                  (sisa {activeLooseRow ? activeLooseRow.freeSeats : looseSummary.freeSeats} dudukan kosong)
+                </span>
               </p>
               <button
                 type="button"
@@ -1486,8 +1577,10 @@ export default function Tables({
                           <p className="truncate font-display text-lg font-semibold leading-snug text-ink sm:text-xl">
                             Kursi Tanpa Meja
                           </p>
-                          <span className="inline-flex items-center rounded-full border border-dashed border-primary-solid/50 bg-surface px-2 py-0.5 text-[11px] font-bold text-primary-text">
-                            Kursi Saja
+                          <span className="inline-flex items-center rounded-full border border-dashed border-primary-solid/50 bg-surface px-2 py-0.5 text-[11px] font-bold text-primary-text tabular-nums">
+                            {looseSummary.rowGroups.length > 1
+                              ? `Kursi Saja · ${looseSummary.rowGroups.length} kelompok`
+                              : 'Kursi Saja'}
                           </span>
                         </div>
                         <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-mute tabular-nums">
@@ -1532,100 +1625,141 @@ export default function Tables({
                 </div>
 
                 {!isCollapsed && (
-                  <div className="space-y-2.5 px-4 pb-3.5 pt-3">
-                    {looseSummary.visibleEntries.length > 0 ? (
-                      <ul className="space-y-2">
-                        {looseSummary.visibleEntries.map(({ guest: g, chairSummary, roomLabels }) => {
-                          const seatsLoose = countGuestSeatsOnTable(chairs, g.id, null)
-                          const isMovingThis = movePick?.guest.id === g.id && movePick.fromTableId === null
+                  <div className="space-y-2 px-4 pb-3.5 pt-3">
+                    {looseSummary.rowSections.length > 0 ? (
+                      <div className="space-y-2">
+                        {looseSummary.rowSections.map(({ group, visibleEntries: rowEntries }) => {
+                          const rowTargetId = `${LOOSE_ROW_PREFIX}${group.key}`
+                          const isRowSelected = activeId === rowTargetId
+                          const isRowDrop = dragging?.targetTableId === rowTargetId
+                          const rowFull = group.totalSeats > 0 && group.freeSeats === 0
                           return (
-                            <li key={g.id} className="space-y-2 rounded-xl border border-line bg-surface px-3 py-2">
-                              <div className="flex min-h-[44px] items-center gap-2.5">
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <p className="truncate text-sm font-bold text-ink xl:text-base">{fullName(g)}</p>
-                                    {g.isVip && (
-                                      <span className="inline-flex items-center gap-0.5 rounded-full bg-vip-bg px-1.5 py-0.5 text-[10px] font-bold text-vip-text">
-                                        <Crown size={10} aria-hidden /> VIP
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-mute tabular-nums">
-                                    <span>{seatsLoose} org</span>
-                                    <span>·</span>
-                                    <span className="inline-flex items-center gap-1 font-semibold text-primary-text">
-                                      <Armchair size={12} aria-hidden /> {chairSummary}
-                                    </span>
-                                    {rooms.length > 1 && roomLabels.length > 0 && (
-                                      <span className="rounded-full bg-subtle px-1.5 py-0.5 text-[10px] font-semibold text-mute">
-                                        {roomLabels.join(', ')}
-                                      </span>
-                                    )}
-                                  </div>
+                            <div
+                              key={group.key}
+                              data-drop-bucket={rowTargetId}
+                              className={`rounded-xl border transition-colors ${
+                                isRowDrop || isRowSelected
+                                  ? 'border-primary-solid bg-primary-bg/35 ring-1 ring-primary-solid'
+                                  : 'border-line bg-surface'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                aria-pressed={isRowSelected}
+                                onClick={() => {
+                                  if (isRowSelected) {
+                                    setActiveId(null)
+                                  } else if (group.freeSeats > 0) {
+                                    setActiveId(rowTargetId)
+                                  } else {
+                                    flashNotice(`${group.label} sudah penuh — pilih baris lain atau lepas tamu`)
+                                  }
+                                }}
+                                className="flex min-h-[42px] w-full select-none items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition-colors hover:bg-subtle/60"
+                              >
+                                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <span className="text-sm font-bold text-ink">{group.label}</span>
+                                  <span className="text-[11px] font-semibold text-mute tabular-nums">
+                                    {group.seatMixSummary}
+                                  </span>
+                                  <span className="text-[11px] font-medium text-mute tabular-nums">
+                                    · {group.occupiedSeats}/{group.totalSeats} dudukan
+                                  </span>
                                 </div>
-
-                                <SeatedToggle
-                                  size="sm"
-                                  state={seatedByGuest.get(g.id) ?? 'untracked'}
-                                  disabled={g.attendanceStatus === 'tidak_hadir'}
-                                  onChange={(next) => setGuestSeated(g.id, next)}
-                                />
-                                <button
-                                  type="button"
-                                  aria-expanded={isMovingThis}
-                                  className={`btn-soft !min-h-[38px] !px-3 text-xs ${
-                                    isMovingThis ? 'border-primary-solid bg-primary-bg text-primary-text' : ''
+                                <span
+                                  className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+                                    rowFull
+                                      ? 'bg-primary-bg text-primary-text'
+                                      : isRowSelected
+                                        ? 'bg-primary-solid text-white'
+                                        : 'bg-canvas text-primary-text ring-1 ring-primary-solid/30'
                                   }`}
-                                  onClick={() => {
-                                    if (isMovingThis) setMovePick(null)
-                                    else openMovePick(g, null)
-                                  }}
                                 >
-                                  <ArrowRightLeft size={15} aria-hidden /> Pindah
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-soft !min-h-[38px] !px-3 text-xs"
-                                  onClick={async () => {
-                                    const res = await unseatGuestFromTable({ chairs, guests, tables }, g.id, null)
-                                    flashNotice(res.message)
-                                  }}
-                                >
-                                  <UserMinus size={15} aria-hidden /> Lepas
-                                </button>
-                              </div>
+                                  {rowFull ? 'Penuh' : isRowSelected ? 'Dipilih' : `Sisa ${group.freeSeats}`}
+                                </span>
+                              </button>
 
-                              {renderMovePickPanel(null)}
-                            </li>
+                              {rowEntries.length > 0 && (
+                                <ul className="space-y-1.5 border-t border-line/80 px-2.5 py-2">
+                                  {rowEntries.map(({ guest: g, seatsInRow, rowChairSummary, roomLabels }) => {
+                                    const isMovingThis = movePick?.guest.id === g.id && movePick.fromTableId === null
+                                    return (
+                                      <li key={`${group.key}:${g.id}`} className="space-y-2 rounded-xl border border-line/80 bg-canvas/70 px-3 py-2">
+                                        <div className="flex min-h-[40px] flex-wrap items-center gap-2">
+                                          <div className="min-w-0 flex-1">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                              <p className="truncate text-sm font-bold text-ink">{fullName(g)}</p>
+                                              {g.isVip && (
+                                                <span className="inline-flex items-center gap-0.5 rounded-full bg-vip-bg px-1.5 py-0.5 text-[10px] font-bold text-vip-text">
+                                                  <Crown size={10} aria-hidden /> VIP
+                                                </span>
+                                              )}
+                                            </div>
+                                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-mute tabular-nums">
+                                              <span>{seatsInRow} org</span>
+                                              <span>·</span>
+                                              <span className="inline-flex items-center gap-1 font-semibold text-primary-text">
+                                                <Armchair size={12} aria-hidden /> {rowChairSummary}
+                                              </span>
+                                              {rooms.length > 1 && roomLabels.length > 0 && (
+                                                <span className="rounded-full bg-subtle px-1.5 py-0.5 text-[10px] font-semibold text-mute">
+                                                  {roomLabels.join(', ')}
+                                                </span>
+                                              )}
+                                            </div>
+                                          </div>
+
+                                          <SeatedToggle
+                                            size="sm"
+                                            state={seatedByGuest.get(g.id) ?? 'untracked'}
+                                            disabled={g.attendanceStatus === 'tidak_hadir'}
+                                            onChange={(next) => setGuestSeated(g.id, next)}
+                                          />
+                                          <button
+                                            type="button"
+                                            aria-expanded={isMovingThis}
+                                            className={`btn-soft !min-h-[36px] !px-2.5 text-xs ${
+                                              isMovingThis ? 'border-primary-solid bg-primary-bg text-primary-text' : ''
+                                            }`}
+                                            onClick={() => {
+                                              if (isMovingThis) setMovePick(null)
+                                              else openMovePick(g, null)
+                                            }}
+                                          >
+                                            <ArrowRightLeft size={14} aria-hidden /> Pindah
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="btn-soft !min-h-[36px] !px-2.5 text-xs"
+                                            onClick={async () => {
+                                              const res = await unseatGuestFromTable({ chairs, guests, tables }, g.id, null)
+                                              flashNotice(res.message)
+                                            }}
+                                          >
+                                            <UserMinus size={14} aria-hidden /> Lepas
+                                          </button>
+                                        </div>
+
+                                        {isMovingThis && renderMovePickPanel(null)}
+                                      </li>
+                                    )
+                                  })}
+                                </ul>
+                              )}
+                            </div>
                           )
                         })}
-                      </ul>
+                      </div>
                     ) : (
                       <p className="rounded-xl bg-surface/80 px-3 py-2 text-xs text-mute">
-                        {looseSummary.freeLooseChairs.length > 0
-                          ? 'Belum ada tamu di kursi tanpa meja. Ketuk kartu ini lalu pilih tamu di kiri untuk menempatkan otomatis.'
-                          : 'Tidak ada tamu yang cocok di kelompok kursi tanpa meja.'}
+                        Tidak ada baris kursi mandiri yang cocok.
                       </p>
                     )}
 
-                    {looseSummary.freeLooseChairs.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line/70 bg-surface/80 px-3 py-2 text-[11px]">
-                        <span className="font-bold text-mute">Kursi kosong tersedia:</span>
-                        {looseSummary.freeLooseChairs.slice(0, 10).map((ch) => (
-                          <span
-                            key={ch.id}
-                            className="inline-flex items-center gap-1 rounded-lg border border-line bg-canvas px-2 py-0.5 font-semibold text-ink tabular-nums"
-                          >
-                            {ch.label}
-                            {(ch.seatCount ?? 1) > 1 ? ` (${ch.seatCount}D)` : ''}
-                          </span>
-                        ))}
-                        {looseSummary.freeLooseChairs.length > 10 && (
-                          <span className="font-semibold text-mute tabular-nums">
-                            +{looseSummary.freeLooseChairs.length - 10} lainnya
-                          </span>
-                        )}
-                      </div>
+                    {looseSummary.entries.length === 0 && looseSummary.freeSeats > 0 && (
+                      <p className="px-1 text-[11px] font-medium text-mute">
+                        Ketuk baris di atas lalu ketuk tamu di kiri untuk menempatkan 1-ketukan.
+                      </p>
                     )}
                   </div>
                 )}
@@ -1689,6 +1823,12 @@ export default function Tables({
                         <span className="inline-flex items-center gap-1">
                           <SeatIcon size={15} /> Terisi {l.people} / {l.table.capacity} kursi
                         </span>
+                        {tableMixSummaryById.has(l.table.id) && (
+                          <>
+                            <span>·</span>
+                            <span className="font-semibold text-primary-text">{tableMixSummaryById.get(l.table.id)}</span>
+                          </>
+                        )}
                         <span>·</span>
                         <span>{l.guests.length} undangan</span>
                       </p>
@@ -1696,7 +1836,9 @@ export default function Tables({
 
                     {l.remaining < 0 ? (
                       <OverCapacity by={-l.remaining} />
-                    ) : l.table.capacity > 0 && l.remaining === 0 ? (
+                    ) : l.table.capacity === 0 ? (
+                      <span className="pill border border-dashed border-line bg-canvas text-mute">Meja saja</span>
+                    ) : l.remaining === 0 ? (
                       <span className="pill bg-primary-bg text-primary-text">Penuh</span>
                     ) : (
                       <span className="pill bg-primary-bg text-primary-text tabular-nums">
@@ -1895,7 +2037,7 @@ export default function Tables({
               hint={
                 tables.length > 0
                   ? 'Coba ubah kata kunci pencarian meja atau filter kapasitas di atas.'
-                  : 'Ketuk Tambah Meja untuk membuat meja pertama, misalnya Meja 1 berkapasitas 10.'
+                  : 'Ketuk + Meja / Kursi untuk membuat meja atau baris kursi mandiri pertama.'
               }
             />
           )}
@@ -1912,9 +2054,11 @@ export default function Tables({
           <span className="rounded-full bg-primary-bg px-2 py-0.5 text-[10px] font-extrabold text-primary-text">
             {dragging.targetTableId === LOOSE_TARGET_ID
               ? 'Kursi Tanpa Meja'
-              : dragging.targetTableId
-                ? (tables.find((t) => t.id === dragging.targetTableId)?.name ?? 'Meja')
-                : 'Ke meja mana?'}
+              : dragging.targetTableId?.startsWith(LOOSE_ROW_PREFIX)
+                ? (looseSummary.rowGroups.find((rg) => rg.key === dragging.targetTableId?.slice(LOOSE_ROW_PREFIX.length))?.label ?? 'Kursi Tanpa Meja')
+                : dragging.targetTableId
+                  ? (tables.find((t) => t.id === dragging.targetTableId)?.name ?? 'Meja')
+                  : 'Ke meja mana?'}
           </span>
         </div>
       )}
@@ -1922,147 +2066,48 @@ export default function Tables({
   )
 }
 
-function TableFormModal({
+function EditTableModal({
   table,
   rooms,
   defaultRoomId,
   onClose,
   onSaved,
 }: {
-  table?: SeatTable
+  table: SeatTable
   rooms: { id: string; name: string }[]
   defaultRoomId: string
   onClose: () => void
   onSaved: (msg: string) => void
 }) {
-  const [name, setName] = useState(table?.name ?? '')
-  const [shape, setShape] = useState<TableShape>(table?.shape ?? 'round')
-  const [chairKind, setChairKind] = useState<ChairKind>('single')
-  const [unitCount, setUnitCount] = useState(table?.capacity ?? 10)
-  const [seatsPerLongChair, setSeatsPerLongChair] = useState(3)
-  const [roomId, setRoomId] = useState(table?.roomId || defaultRoomId)
+  const [name, setName] = useState(table.name)
+  const [shape, setShape] = useState<TableShape>(table.shape ?? 'round')
+  const [unitCount, setUnitCount] = useState(table.capacity)
+  const [roomId, setRoomId] = useState(table.roomId || defaultRoomId)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const tables = useTables()
-  const eventId = useEventId()
 
   const roomOpts: SelectOption<string>[] = useMemo(
     () => rooms.map((r) => ({ value: r.id, label: r.name })),
     [rooms],
   )
 
-  const computedTotalSeats = table
-    ? unitCount
-    : chairKind === 'sofa'
-      ? unitCount * seatsPerLongChair
-      : unitCount
-
   return (
-    <Modal
-      wide
-      dismissOnBackdrop={false}
-      title={table ? `Ubah ${table.name}` : 'Tambah Meja Baru'}
-      onClose={onClose}
-    >
+    <Modal wide dismissOnBackdrop={false} title={`Ubah ${table.name}`} onClose={onClose}>
       <form
         onSubmit={async (e) => {
           e.preventDefault()
-          if (!name.trim() || !eventId || busy) return
+          if (!name.trim() || busy) return
           setBusy(true)
           setError(null)
-
-          if (table) {
-            try {
-              await saveTable({ name, capacity: unitCount, shape, roomId }, table.id)
-              setBusy(false)
-            } catch (err) {
-              setBusy(false)
-              setError(err instanceof Error ? err.message : 'Gagal menyimpan perubahan meja')
-              return
-            }
-          } else {
-            const dims = defaultTableDimensions(shape)
-            const pos = nextTablePosition(tables)
-            const chairSize =
-              chairKind === 'sofa' ? sofaDimensionsForSeats(seatsPerLongChair) : DEFAULT_CHAIR_SIZE
-            const chairSizes = Array.from({ length: unitCount }, () => ({
-              width: chairSize.width,
-              height: chairSize.height,
-            }))
-            const layout = computeSmartTableLayout({
-              tableX: pos.x,
-              tableY: pos.y,
-              tableWidth: dims.width,
-              tableHeight: dims.height,
-              shape,
-              chairSizes,
-              allowShrinkToDefault: true,
-            })
-            const tableRes = await createTable({
-              eventId,
-              roomId,
-              name,
-              capacity: computedTotalSeats,
-              shape,
-              x: layout.tableX,
-              y: layout.tableY,
-              width: layout.tableWidth,
-              height: layout.tableHeight,
-            })
-            if (!tableRes.ok) {
-              setBusy(false)
-              setError(tableRes.message)
-              return
-            }
-            const now = new Date().toISOString()
-            optimisticPatch((snapshot) =>
-              snapshot.tables.some((t) => t.id === tableRes.data.id)
-                ? snapshot
-                : {
-                    ...snapshot,
-                    tables: [
-                      ...snapshot.tables,
-                      {
-                        id: tableRes.data.id,
-                        eventId,
-                        roomId,
-                        name: name.trim(),
-                        capacity: computedTotalSeats,
-                        shape,
-                        x: layout.tableX,
-                        y: layout.tableY,
-                        width: layout.tableWidth,
-                        height: layout.tableHeight,
-                        rotation: 0,
-                        locked: false,
-                        createdAt: now,
-                        updatedAt: now,
-                      },
-                    ],
-                  },
-            )
-            if (unitCount > 0) {
-              const chairsRes = await createChairs(
-                layout.placements.map((pl, idx) => ({
-                  eventId,
-                  roomId,
-                  tableId: tableRes.data.id,
-                  label: `${name.trim()}-${idx + 1}`,
-                  kind: chairKind,
-                  seatCount: chairKind === 'sofa' ? seatsPerLongChair : 1,
-                  ...pl,
-                })),
-                { optimistic: true },
-              )
-              if (!chairsRes.ok) {
-                setBusy(false)
-                setError(chairsRes.message)
-                return
-              }
-            }
+          try {
+            await saveTable({ name, capacity: unitCount, shape, roomId }, table.id)
             setBusy(false)
+          } catch (err) {
+            setBusy(false)
+            setError(err instanceof Error ? err.message : 'Gagal menyimpan perubahan meja')
+            return
           }
-          onSaved(table ? `Meja ${name.trim()} diperbarui` : `Meja ${name.trim()} (${computedTotalSeats} dudukan) ditambahkan`)
+          onSaved(`Meja ${name.trim()} diperbarui`)
         }}
         className="space-y-4"
       >
@@ -2117,7 +2162,7 @@ function TableFormModal({
                   type="button"
                   aria-pressed={active}
                   onClick={() => setShape(sh.id)}
-                  className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold sm:text-sm transition-colors ${
+                  className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors sm:text-sm ${
                     active
                       ? 'border-primary-solid bg-primary-solid text-white'
                       : 'border-line bg-surface text-ink hover:bg-subtle'
@@ -2130,82 +2175,9 @@ function TableFormModal({
           </div>
         </div>
 
-        {/* Pilihan Jenis Kursi (saat membuat meja baru) */}
-        {!table && (
-          <div>
-            <span className="mb-1.5 block text-xs font-bold text-ink">Jenis Kursi pada Meja</span>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                aria-pressed={chairKind === 'single'}
-                onClick={() => {
-                  setChairKind('single')
-                  if (unitCount <= 4) setUnitCount(8)
-                }}
-                className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-bold sm:text-sm transition-colors ${
-                  chairKind === 'single'
-                    ? 'border-primary-solid bg-primary-bg text-primary-text'
-                    : 'border-line bg-surface text-ink hover:bg-subtle'
-                }`}
-              >
-                <Armchair size={15} aria-hidden /> Kursi Biasa (1 Dudukan)
-              </button>
-              <button
-                type="button"
-                aria-pressed={chairKind === 'sofa'}
-                onClick={() => {
-                  setChairKind('sofa')
-                  if (unitCount > 4) setUnitCount(2)
-                }}
-                className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-bold sm:text-sm transition-colors ${
-                  chairKind === 'sofa'
-                    ? 'border-primary-solid bg-primary-bg text-primary-text'
-                    : 'border-line bg-surface text-ink hover:bg-subtle'
-                }`}
-              >
-                <Armchair size={15} aria-hidden /> Kursi Panjang ({seatsPerLongChair} Dudukan)
-              </button>
-            </div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 gap-3 rounded-2xl border border-line bg-canvas/70 p-3.5 sm:grid-cols-2">
-          <div>
-            <span className="mb-1.5 block text-xs font-bold text-ink">
-              {table
-                ? 'Total Kapasitas Dudukan'
-                : chairKind === 'sofa'
-                  ? 'Jumlah Unit Kursi Panjang'
-                  : 'Jumlah Kursi Biasa (0 = Meja Saja)'}
-            </span>
-            <Stepper
-              min={0}
-              max={60}
-              value={unitCount}
-              onChange={setUnitCount}
-              label="Jumlah unit kursi"
-            />
-          </div>
-
-          {!table && chairKind === 'sofa' && unitCount > 0 && (
-            <div>
-              <span className="mb-1.5 block text-xs font-bold text-ink">Dudukan per Kursi Panjang</span>
-              <Stepper
-                min={2}
-                max={10}
-                value={seatsPerLongChair}
-                onChange={setSeatsPerLongChair}
-                label="Dudukan per kursi panjang"
-              />
-            </div>
-          )}
-
-          {!table && (
-            <p className="text-xs text-mute sm:col-span-2">
-              Total kapasitas: <strong className="text-ink tabular-nums">{computedTotalSeats} dudukan</strong>.
-              {chairKind === 'sofa' && unitCount > 0 && ' Lebar & tinggi meja di Denah otomatis menyesuaikan agar kursi panjang tidak saling bertumpuk.'}
-            </p>
-          )}
+        <div className="rounded-2xl border border-line bg-canvas/70 p-3.5">
+          <span className="mb-1.5 block text-xs font-bold text-ink">Total Kapasitas Dudukan</span>
+          <Stepper min={0} max={120} value={unitCount} onChange={setUnitCount} label="Total kapasitas dudukan" />
         </div>
 
         {error && (
@@ -2219,7 +2191,7 @@ function TableFormModal({
             Batal
           </button>
           <button type="submit" className="btn-primary !min-h-[42px] !px-5 text-sm" disabled={!name.trim() || busy}>
-            <Check size={16} aria-hidden /> {busy ? 'Menyimpan…' : table ? 'Simpan Perubahan' : 'Simpan Meja'}
+            <Check size={16} aria-hidden /> {busy ? 'Menyimpan…' : 'Simpan Perubahan'}
           </button>
         </div>
       </form>

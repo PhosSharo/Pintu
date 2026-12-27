@@ -225,12 +225,12 @@ export async function unseatGuestFromTable(
   return moveGuestTablePortion(data, guestId, tableId, null, n)
 }
 
-/** Tempatkan tamu ke kursi/sofa tanpa meja yang paling sesuai. */
+/** Tempatkan tamu ke kursi/sofa tanpa meja yang paling sesuai (opsional disaring per baris). */
 export async function seatGuestAtLooseChairs(
   data: SeatingSnapshot,
   guestId: string,
   roomId?: string | null,
-  opts?: { headcount?: number },
+  opts?: { headcount?: number; chairIds?: ReadonlySet<string> },
 ): Promise<SeatOutcome> {
   const guest = data.guests.find((g) => g.id === guestId)
   if (!guest) return { ok: false, message: 'Tamu tidak ditemukan.' }
@@ -238,10 +238,15 @@ export async function seatGuestAtLooseChairs(
   const already = countGuestSeats(data.chairs, guestId)
   const headcount = opts?.headcount ?? Math.max(1, guest.peopleInvited - already)
 
-  const loose = data.chairs.filter((c) => !c.tableId)
+  const loose = data.chairs.filter((c) => !c.tableId && (!opts?.chairIds || opts.chairIds.has(c.id)))
   const plan = planLooseSeating(loose, guestId, headcount, roomId)
   if (plan.choices.length === 0) {
-    return { ok: false, message: 'Tidak ada kursi kosong tanpa meja di ruangan ini.' }
+    return {
+      ok: false,
+      message: opts?.chairIds
+        ? 'Tidak ada kursi kosong tersisa pada baris ini.'
+        : 'Tidak ada kursi kosong tanpa meja di ruangan ini.',
+    }
   }
 
   const seatedState = dominantSeatedStateForGuest(data.chairs, guestId, plan.seatedState)

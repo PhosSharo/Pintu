@@ -59,6 +59,8 @@ export {
   bulkAddSeatingElements,
   captureCanvasSnapshot,
   captureCanvasSnapshotSync,
+  createBulkChairRowsOnFloor,
+  createBulkTablesOnFloor,
   deleteChair,
   deleteFloorBlock,
   deleteFloorRoom,
@@ -78,7 +80,15 @@ export {
   updateTableShape,
 } from './floorplan'
 
-export type { AddChairToTableInput, TableChairSpec, TableChairsLayoutPlan } from './floorplan'
+export type {
+  AddChairToTableInput,
+  CreateBulkChairRowsInput,
+  CreateBulkChairRowsResult,
+  CreateBulkTablesInput,
+  CreateBulkTablesResult,
+  TableChairSpec,
+  TableChairsLayoutPlan,
+} from './floorplan'
 
 export {
   addCategory,
@@ -89,6 +99,7 @@ export {
   applyGeometry,
   createEvent,
   createTable,
+  createTablesBatch,
   createChairs,
   deleteBlock,
   deleteCategory,

@@ -55,12 +55,32 @@ export function readClaims(session: Session | null): SessionClaims {
   }
 }
 
+function buildActiveSession(session: Session | null, claims: SessionClaims): ActiveSession | null {
+  if (!session || !claims.role) return null
+  const meta = (session.user.app_metadata ?? {}) as Record<string, unknown>
+  const staffName = typeof meta.staff_name === 'string' ? meta.staff_name : ''
+  return {
+    staffId: claims.staffId,
+    staffName: staffName || (claims.role === 'customer_admin' ? 'Admin' : 'Petugas'),
+    role: claims.role,
+    eventId: claims.eventId ?? '',
+    tenantId: claims.tenantId ?? '',
+  }
+}
+
 let snapshot: AuthSnapshot = { ready: false, session: null, claims: readClaims(null), isLeadUsher: false }
+let activeSessionSnapshot: ActiveSession | null = null
 const listeners = new Set<() => void>()
 
 function publish(next: AuthSnapshot) {
   snapshot = next
+  activeSessionSnapshot = buildActiveSession(next.session, next.claims)
   for (const fn of listeners) fn()
+}
+
+/** Membaca potret autentikasi mutakhir secara sinkron tanpa mengakuisisi lock GoTrue. */
+export function getAuthSnapshot(): AuthSnapshot {
+  return snapshot
 }
 
 let started = false
@@ -86,6 +106,9 @@ async function publishSession(session: Session | null): Promise<void> {
   const seq = ++publishSeq
   const claims = readClaims(session)
   if (!session || claims.role !== 'usher' || !claims.staffId) {
+    if (snapshot.ready && snapshot.session === null && session === null && !snapshot.isLeadUsher) {
+      return
+    }
     publish({ ready: true, session, claims, isLeadUsher: false })
     return
   }
@@ -100,7 +123,10 @@ export function startSessionListener(): void {
   if (started) return
   started = true
   const supabase = getSupabase()
-  void supabase.auth.getSession().then(({ data }) => void publishSession(data.session))
+  void supabase.auth
+    .getSession()
+    .then(({ data }) => void publishSession(data.session))
+    .catch(() => void publishSession(null))
   supabase.auth.onAuthStateChange((_event, session) => void publishSession(session))
 }
 
@@ -115,21 +141,13 @@ export function useAuth(): AuthSnapshot {
   return useSyncExternalStore(subscribe, () => snapshot, () => snapshot)
 }
 
-/** Sesi operasional: pelaku + acara yang sedang dikerjakan tablet ini. */
+/** Sesi operasional: pelaku + acara yang sedang dikerjakan tablet ini (referensi stabil). */
 export function useSession(): ActiveSession | null {
-  const { session, claims } = useAuth()
-  if (!session || !claims.role) return null
-
-  const meta = (session.user.app_metadata ?? {}) as Record<string, unknown>
-  const staffName = typeof meta.staff_name === 'string' ? meta.staff_name : ''
-
-  return {
-    staffId: claims.staffId,
-    staffName: staffName || (claims.role === 'customer_admin' ? 'Admin' : 'Petugas'),
-    role: claims.role,
-    eventId: claims.eventId ?? '',
-    tenantId: claims.tenantId ?? '',
-  }
+  return useSyncExternalStore(
+    subscribe,
+    () => activeSessionSnapshot,
+    () => null,
+  )
 }
 
 export function useRole(): Role | null {
@@ -170,7 +188,11 @@ export function canAct(role: Role | null, required: Role): boolean {
   return roleRank(role) >= roleRank(required)
 }
 
-export async function signOut(): Promise<void> {
+export async function signOut(options?: { scope?: 'global' | 'local' | 'others' }): Promise<void> {
+  if (options) {
+    await getSupabase().auth.signOut(options)
+    return
+  }
   await getSupabase().auth.signOut()
 }
 

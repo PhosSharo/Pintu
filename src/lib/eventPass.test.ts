@@ -3,6 +3,7 @@ import { NAV_SPECS } from '../components/AppChrome'
 import { storage } from '../services/storage'
 import { getAdminEvent, getPairedDevice, hydratePairedDevice, setAdminEvent, setPairedDevice } from '../data/device'
 import {
+  PAIR_TIMEOUT_MS,
   buildCrewAccessUrl,
   buildZeroConfigEventDefaults,
   enterEventWithCode,
@@ -18,6 +19,7 @@ import {
   parseCrewCodeFromLocation,
   resolveAdminPortalPresentation,
   resolveUnauthenticatedView,
+  runCrewEventPairing,
   signOutToFrontDoor,
   stripActivationCodeFromUrl,
   stripCrewCodeFromUrl,
@@ -31,11 +33,16 @@ type InvokeHandler = (
 
 let mockInvoke: InvokeHandler | null = null
 const mockSetSession = vi.fn(async () => ({ error: null }))
-const mockSignOut = vi.fn(async () => ({ error: null }))
+const mockSignOut = vi.fn(async (_opts?: { scope?: string }) => ({ error: null }))
+const mockGetSession = vi.fn<() => Promise<{ data: { session: unknown }; error: null }>>(async () => ({
+  data: { session: null },
+  error: null,
+}))
 
 vi.mock('./supabase', () => ({
   SUPABASE_URL: 'https://test.supabase.local',
   SUPABASE_ANON_KEY: 'test-anon-key',
+  SUPABASE_AUTH_STORAGE_KEY: 'pintu:auth:v1',
   isSupabaseConfigured: true,
   getSupabase: () => ({
     functions: {
@@ -47,6 +54,7 @@ vi.mock('./supabase', () => ({
       },
     },
     auth: {
+      getSession: mockGetSession,
       setSession: mockSetSession,
       signOut: mockSignOut,
     },
@@ -243,19 +251,27 @@ describe('enterEventWithCode & switchEventSession (handoff sesi & ganti acara)',
     await hydratePairedDevice()
     mockInvoke = null
     mockSetSession.mockClear()
-    mockSignOut.mockClear()
+    mockSignOut.mockReset()
+    mockSignOut.mockImplementation(async () => ({ error: null }))
+    mockGetSession.mockReset()
+    mockGetSession.mockImplementation(async () => ({ data: { session: null }, error: null }))
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     mockInvoke = null
   })
 
-  it('memvalidasi Kode Acara secara pair-first (tanpa sesi Pintu langsung) dan memasangkan perangkat ke Gerbang Peran & PIN', async () => {
+  it('memvalidasi Kode Acara secara pair-first (tanpa sesi Pintu langsung) dan membersihkan sesi lama dengan scope local hanya bila sesi ada', async () => {
     await setAdminEvent({
       tenantId: 'tn-old',
       eventId: 'ev-old',
       eventName: 'Acara Lama',
       eventCode: 'LAMA26K1',
+    })
+    mockGetSession.mockResolvedValueOnce({
+      data: { session: { access_token: 'old-session-token' } },
+      error: null,
     })
 
     mockInvoke = async (fnName, opts) => {
@@ -289,6 +305,7 @@ describe('enterEventWithCode & switchEventSession (handoff sesi & ganti acara)',
     })
     expect(mockSetSession).not.toHaveBeenCalled()
     expect(mockSignOut).toHaveBeenCalledTimes(1)
+    expect(mockSignOut).toHaveBeenCalledWith({ scope: 'local' })
     expect(getAdminEvent()).toBeNull()
     expect(getPairedDevice()).toEqual({
       tenantId: 'tn-456',
@@ -297,6 +314,72 @@ describe('enterEventWithCode & switchEventSession (handoff sesi & ganti acara)',
       eventCode: 'ARMANDO26',
       authMode: 'pin',
     })
+  })
+
+  it('pairEventWithCode selesai langsung tanpa memanggil atau tertahan pada signOut ketika belum ada sesi aktif', async () => {
+    // Jika signOut sampai dipanggil saat tidak ada sesi, promise yang tak pernah selesai ini akan membekukan tes.
+    mockSignOut.mockImplementation(() => new Promise(() => {}))
+    mockGetSession.mockResolvedValueOnce({ data: { session: null }, error: null })
+
+    mockInvoke = async (fnName, opts) => {
+      expect(fnName).toBe('crew-login')
+      expect(opts?.body).toEqual({ event_code: 'SHEF26SU', mode: 'pair' })
+      return {
+        data: {
+          mode: 'pair',
+          event_id: 'ev-shef',
+          tenant_id: 'tn-shef',
+          event_name: 'Resepsi Shefa & Adel',
+          event_code: 'SHEF26SU',
+          registration_staff_count: 1,
+          usher_staff_count: 2,
+          admin_pin_enabled: false,
+        },
+        error: null,
+      }
+    }
+
+    const res = await pairEventWithCode('SHEF26SU')
+    expect(res.ok).toBe(true)
+    expect(res.eventCode).toBe('SHEF26SU')
+    expect(mockSignOut).not.toHaveBeenCalled()
+    expect(getPairedDevice()).toEqual({
+      tenantId: 'tn-shef',
+      eventId: 'ev-shef',
+      eventName: 'Resepsi Shefa & Adel',
+      eventCode: 'SHEF26SU',
+      authMode: 'pin',
+    })
+  })
+
+  it('pairEventWithCode tidak menggantung meski signOut({ scope: local }) macet saat membersihkan sesi lama', async () => {
+    vi.useFakeTimers()
+    mockGetSession.mockResolvedValueOnce({
+      data: { session: { access_token: 'stale-jwt' } },
+      error: null,
+    })
+    mockSignOut.mockImplementation(() => new Promise(() => {}))
+
+    mockInvoke = async () => ({
+      data: {
+        mode: 'pair',
+        event_id: 'ev-shef',
+        tenant_id: 'tn-shef',
+        event_name: 'Resepsi Shefa & Adel',
+        event_code: 'SHEF26SU',
+        registration_staff_count: 1,
+        usher_staff_count: 1,
+      },
+      error: null,
+    })
+
+    const pairingPromise = pairEventWithCode('SHEF26SU')
+    await vi.advanceTimersByTimeAsync(1_600)
+    const res = await pairingPromise
+
+    expect(res.ok).toBe(true)
+    expect(mockSignOut).toHaveBeenCalledWith({ scope: 'local' })
+    expect(getPairedDevice()?.eventCode).toBe('SHEF26SU')
   })
 
   it('acara dengan 0 petugas tetap memasangkan perangkat ke Gerbang Peran & PIN dan tidak pernah melewati PIN ke Pintu', async () => {
@@ -469,6 +552,108 @@ describe('enterEventWithCode & switchEventSession (handoff sesi & ganti acara)',
     const aborted = await pending
     expect(aborted.ok).toBe(false)
     expect(aborted.message).toMatch(/dibatalkan/i)
+  })
+
+  it('runCrewEventPairing (auto-entry ?acara=...) mempertahankan kode terisi dan selalu membersihkan loading saat timeout atau galat', async () => {
+    expect(PAIR_TIMEOUT_MS).toBe(8_000)
+
+    // 1. Timeout pada auto-entry: ?acara= TIDAK dihapus sebelum selesai, loading selalu bersih, kode tetap SHEF26SU
+    let resolveDeferred: ((val: { data: unknown; error: unknown }) => void) | null = null
+    mockInvoke = () =>
+      new Promise((resolve) => {
+        resolveDeferred = resolve
+      })
+
+    const stripOnTimeout = vi.fn()
+    const timeoutRunPromise = runCrewEventPairing(' shef26su ', {
+      timeoutMs: 30,
+      stripUrl: stripOnTimeout,
+    })
+
+    // Selama masih berjalan, parameter URL tidak boleh dihapus lebih awal
+    expect(stripOnTimeout).not.toHaveBeenCalled()
+
+    const timeoutOutcome = await timeoutRunPromise
+    expect(stripOnTimeout).toHaveBeenCalledTimes(1)
+    expect(timeoutOutcome.ok).toBe(false)
+    expect(timeoutOutcome.autoEntering).toBe(false)
+    expect(timeoutOutcome.pendingUrlCode).toBeNull()
+    expect(timeoutOutcome.prefilledCode).toBe('SHEF26SU')
+    expect(timeoutOutcome.errorMessage).toMatch(/tidak merespons/i)
+    expect(resolveDeferred).not.toBeNull()
+
+    // 2. Galat server (mis. 404 code_not_found / exception tak terduga): loading selalu bersih & kode tetap terisi
+    mockInvoke = async () => ({
+      data: null,
+      error: {
+        name: 'FunctionsHttpError',
+        context: new Response(
+          JSON.stringify({
+            code: 'code_not_found',
+            message: 'Kode Acara tidak ditemukan. Periksa kembali kode dari koordinator acara.',
+          }),
+          { status: 404, headers: { 'Content-Type': 'application/json' } },
+        ),
+      },
+    })
+    const stripOnError = vi.fn()
+    const errorOutcome = await runCrewEventPairing('SHEF26SU', { stripUrl: stripOnError })
+    expect(stripOnError).toHaveBeenCalledTimes(1)
+    expect(errorOutcome.ok).toBe(false)
+    expect(errorOutcome.autoEntering).toBe(false)
+    expect(errorOutcome.pendingUrlCode).toBeNull()
+    expect(errorOutcome.prefilledCode).toBe('SHEF26SU')
+    expect(errorOutcome.errorMessage).toContain('Kode Acara tidak ditemukan')
+
+    // 3. Exception tak terduga dari pairFn tetap ditangani aman tanpa macet
+    const stripOnThrow = vi.fn()
+    const throwOutcome = await runCrewEventPairing('SHEF26SU', {
+      pairFn: async () => {
+        throw new Error('network exploded')
+      },
+      stripUrl: stripOnThrow,
+    })
+    expect(stripOnThrow).toHaveBeenCalledTimes(1)
+    expect(throwOutcome.ok).toBe(false)
+    expect(throwOutcome.autoEntering).toBe(false)
+    expect(throwOutcome.pendingUrlCode).toBeNull()
+    expect(throwOutcome.prefilledCode).toBe('SHEF26SU')
+    expect(throwOutcome.errorMessage).toMatch(/sambungan internet/i)
+
+    // 4. Sukses: stripUrl hanya dipanggil setelah pairing selesai, cache acara dibersihkan & jumlah staf dipriming
+    const removeQueries = vi.fn()
+    const setQueryData = vi.fn()
+    const stripOnSuccess = vi.fn()
+    mockInvoke = async () => {
+      // Pastikan stripUrl belum dipanggil saat request masih berjalan
+      expect(stripOnSuccess).not.toHaveBeenCalled()
+      return {
+        data: {
+          mode: 'pair',
+          event_id: 'ev-shef',
+          tenant_id: 'tn-shef',
+          event_name: 'Resepsi Shefa & Adel',
+          event_code: 'SHEF26SU',
+          registration_staff_count: 2,
+          usher_staff_count: 3,
+        },
+        error: null,
+      }
+    }
+    const successOutcome = await runCrewEventPairing('SHEF26SU', {
+      stripUrl: stripOnSuccess,
+      queryClient: { removeQueries, setQueryData },
+    })
+    expect(stripOnSuccess).toHaveBeenCalledTimes(1)
+    expect(successOutcome.ok).toBe(true)
+    expect(successOutcome.autoEntering).toBe(false)
+    expect(successOutcome.pendingUrlCode).toBeNull()
+    expect(successOutcome.errorMessage).toBeNull()
+    expect(removeQueries).toHaveBeenCalledWith({ queryKey: ['event'] })
+    expect(setQueryData).toHaveBeenCalledWith(['event', 'ev-shef', 'staff-counts'], {
+      registration: 2,
+      usher: 3,
+    })
   })
 
   it('Ganti Acara membersihkan sesi, pasangan aktif, & cache acara tanpa merusak data luring lain', async () => {

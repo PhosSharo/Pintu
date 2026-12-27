@@ -813,6 +813,44 @@ export async function setChairSeatedState(
 
 /* --------------------------------- Meja & kursi --------------------------------- */
 
+export interface NewTableRow {
+  eventId: string
+  roomId: string | null
+  name: string
+  capacity: number
+  shape: TableShape
+  x: number
+  y: number
+  width: number
+  height: number
+  rotation?: number
+}
+
+export async function createTablesBatch(
+  rows: NewTableRow[],
+): Promise<ActionResult<{ ids: string[] }>> {
+  if (rows.length === 0) return { ok: true, data: { ids: [] } }
+  const { data, error } = await getSupabase()
+    .from('seat_tables')
+    .insert(
+      rows.map((r) => ({
+        event_id: r.eventId,
+        room_id: r.roomId,
+        name: r.name.trim(),
+        capacity: Math.max(0, Math.round(r.capacity)),
+        shape: r.shape,
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height,
+        rotation: r.rotation ?? 0,
+      })),
+    )
+    .select('id')
+  if (error) return fail(error)
+  return { ok: true, data: { ids: (data ?? []).map((r) => String(r.id)) } }
+}
+
 export async function createTable(input: {
   eventId: string
   roomId: string | null

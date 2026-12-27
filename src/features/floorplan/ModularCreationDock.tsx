@@ -20,6 +20,7 @@ import type {
   FloorElementType,
   TableShape,
 } from '../../data/repository'
+import { formatMixedCapacitySummary } from '../../data/geometry'
 
 /**
  * Popover melayang solid (Excalidraw/FigJam) yang menempel pada tombol pemicu.
@@ -444,11 +445,11 @@ export default function FloorDock({
 
   const toggleMenu = (m: Exclude<DockMenu, null>) => setOpenMenu((cur) => (cur === m ? null : m))
 
-  // Status pembuat kustom meja & kursi
+  // Status pembuat kustom meja (mendukung campuran kursi biasa + kursi panjang) & kursi mandiri
   const [tShape, setTShape] = useState<TableShape>('round')
-  const [tChairKind, setTChairKind] = useState<ChairKind>('single')
-  const [tUnitCount, setTUnitCount] = useState(8)
-  const [tLongSeats, setTLongSeats] = useState(3)
+  const [tSingleCount, setTSingleCount] = useState(8)
+  const [tBenchCount, setTBenchCount] = useState(0)
+  const [tBenchSeats, setTBenchSeats] = useState<2 | 3>(3)
   const [tName, setTName] = useState('')
   const [cKind, setCKind] = useState<ChairKind>('single')
   const [cUnitCount, setCUnitCount] = useState(1)
@@ -456,7 +457,12 @@ export default function FloorDock({
   const [blockTab, setBlockTab] = useState<'fasilitas' | 'area'>('fasilitas')
   const [customBlockName, setCustomBlockName] = useState('')
 
-  const totalTableSeats = tChairKind === 'sofa' ? tUnitCount * tLongSeats : tUnitCount
+  const totalTableSeats = tSingleCount + tBenchCount * tBenchSeats
+  const tableMixSummary = formatMixedCapacitySummary({
+    singleChairCount: tSingleCount,
+    benchCount: tBenchCount,
+    benchSeatCount: tBenchSeats,
+  })
   const selectActive = pointerTool === 'select' || canvasLocked
   const panActive = !canvasLocked && pointerTool === 'pan'
   const hasInsertOpen = openMenu !== null
@@ -593,7 +599,7 @@ export default function FloorDock({
 
       {/* ---------- POPOVER VISUAL: MEJA ---------- */}
       {openMenu === 'meja' && (
-        <DockPopover anchor={anchorEl} width={336} preferSide="above" className="space-y-2.5">
+        <DockPopover anchor={anchorEl} width={344} preferSide="above" className="space-y-2.5">
           <div className="flex items-center justify-between px-0.5">
             <p className="text-[11px] font-bold text-mute">Pilih bentuk meja</p>
             <span className="text-[10px] font-semibold text-mute">1 ketuk langsung terpasang</span>
@@ -601,17 +607,17 @@ export default function FloorDock({
           <div className="grid grid-cols-3 gap-1.5">
             {(
               [
-                { label: 'Bundar', sub: '8 kursi', preview: 'round8' as const, spec: { tableShape: 'round', chairCount: 8 } },
-                { label: 'Bundar', sub: '10 kursi', preview: 'round10' as const, spec: { tableShape: 'round', chairCount: 10 } },
-                { label: 'Persegi', sub: '8 kursi', preview: 'rect8' as const, spec: { tableShape: 'rect', chairCount: 8 } },
-                { label: 'Panjang', sub: '12 kursi', preview: 'long12' as const, spec: { tableShape: 'long', chairCount: 12 } },
+                { label: 'Bundar', sub: '8 kursi', preview: 'round8' as const, spec: { tableShape: 'round', singleChairCount: 8, benchCount: 0 } },
+                { label: 'Bundar', sub: '10 kursi', preview: 'round10' as const, spec: { tableShape: 'round', singleChairCount: 10, benchCount: 0 } },
+                { label: 'Persegi', sub: '8 kursi', preview: 'rect8' as const, spec: { tableShape: 'rect', singleChairCount: 8, benchCount: 0 } },
+                { label: 'Panjang', sub: '12 kursi', preview: 'long12' as const, spec: { tableShape: 'long', singleChairCount: 12, benchCount: 0 } },
                 {
                   label: 'VIP Sofa',
                   sub: '2×3D',
                   preview: 'vip_sofa' as const,
-                  spec: { tableShape: 'rect', chairCount: 2, chairKind: 'sofa' as ChairKind, seatCountPerChair: 3, preset: 'two_sides' as const },
+                  spec: { tableShape: 'rect', singleChairCount: 0, benchCount: 2, benchSeatCount: 3, preset: 'two_sides' as const },
                 },
-                { label: 'Meja saja', sub: '0 kursi', preview: emptyTableVariant, spec: { tableShape: tShape, chairCount: 0 } },
+                { label: 'Meja saja', sub: '0 kursi', preview: emptyTableVariant, spec: { tableShape: tShape, singleChairCount: 0, benchCount: 0 } },
               ] as {
                 label: string
                 sub: string
@@ -643,18 +649,18 @@ export default function FloorDock({
                 includeTable: true,
                 tableShape: tShape,
                 tableName: tName.trim() || undefined,
-                chairCount: tUnitCount,
-                chairKind: tChairKind,
-                seatCountPerChair: tChairKind === 'sofa' ? tLongSeats : 1,
+                singleChairCount: tSingleCount,
+                benchCount: tBenchCount,
+                benchSeatCount: tBenchSeats,
               })
               setTName('')
             }}
             className="space-y-1.5 border-t border-line pt-2"
           >
-            <div className="flex items-center justify-between px-0.5">
+            <div className="flex items-center justify-between gap-2 px-0.5">
               <p className="text-[11px] font-bold text-mute">Ukuran kustom</p>
-              <span className="rounded-full bg-primary-bg px-2 py-0.5 text-[10px] font-bold tabular-nums text-primary-text">
-                {tUnitCount === 0 ? 'tanpa kursi' : `${totalTableSeats} dudukan`}
+              <span className="truncate rounded-full bg-primary-bg px-2 py-0.5 text-[10px] font-bold tabular-nums text-primary-text">
+                {totalTableSeats === 0 ? 'Meja saja' : tableMixSummary}
               </span>
             </div>
             <div className="grid grid-cols-3 gap-1 rounded-xl bg-subtle p-0.5">
@@ -688,84 +694,79 @@ export default function FloorDock({
                 </button>
               ))}
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                aria-pressed={tChairKind === 'single'}
-                onClick={() => {
-                  setTChairKind('single')
-                  if (tUnitCount > 0 && tUnitCount <= 3) setTUnitCount(8)
-                }}
-                className={`h-8 rounded-lg border text-[11px] font-bold transition-colors ${
-                  tChairKind === 'single'
-                    ? 'border-primary-solid bg-primary-bg text-primary-text'
-                    : 'border-line bg-surface text-ink hover:bg-subtle'
-                }`}
-              >
-                Kursi Biasa
-              </button>
-              <button
-                type="button"
-                aria-pressed={tChairKind === 'sofa'}
-                onClick={() => {
-                  setTChairKind('sofa')
-                  if (tUnitCount > 4) setTUnitCount(2)
-                }}
-                className={`h-8 rounded-lg border text-[11px] font-bold transition-colors ${
-                  tChairKind === 'sofa'
-                    ? 'border-primary-solid bg-primary-bg text-primary-text'
-                    : 'border-line bg-surface text-ink hover:bg-subtle'
-                }`}
-              >
-                Kursi Panjang
-              </button>
-            </div>
             <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2.5 py-1.5">
-              <span className="text-[11px] font-bold text-ink">{tChairKind === 'sofa' ? 'Jumlah unit' : 'Jumlah kursi'}</span>
-              <div className="inline-flex items-center gap-1 font-bold tabular-nums">
+              <div className="min-w-0">
+                <span className="block text-[11px] font-bold text-ink">Kursi Biasa</span>
+                <span className="block text-[10px] font-medium text-mute">1 dudukan / unit</span>
+              </div>
+              <div className="inline-flex shrink-0 items-center gap-1 font-bold tabular-nums">
                 <button
                   type="button"
-                  aria-label="Kurangi"
-                  onClick={() => setTUnitCount((n) => Math.max(0, n - 1))}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface active:scale-[0.95]"
+                  aria-label="Kurangi kursi biasa"
+                  onClick={() => setTSingleCount((n) => Math.max(0, n - 1))}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface transition-transform duration-[120ms] ease-out active:scale-[0.95]"
                 >
                   <Minus size={12} strokeWidth={2} aria-hidden />
                 </button>
-                <span className="min-w-[1.5rem] text-center text-xs">{tUnitCount}</span>
+                <span className="min-w-[1.5rem] text-center text-xs">{tSingleCount}</span>
                 <button
                   type="button"
-                  aria-label="Tambah"
-                  onClick={() => setTUnitCount((n) => Math.min(60, n + 1))}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface active:scale-[0.95]"
+                  aria-label="Tambah kursi biasa"
+                  onClick={() => setTSingleCount((n) => Math.min(60, n + 1))}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface transition-transform duration-[120ms] ease-out active:scale-[0.95]"
                 >
                   <Plus size={12} strokeWidth={2} aria-hidden />
                 </button>
               </div>
             </div>
-            {tChairKind === 'sofa' && tUnitCount > 0 && (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2.5 py-1.5">
-                <span className="text-[11px] font-bold text-ink">Dudukan per unit</span>
-                <div className="inline-flex items-center gap-1 font-bold tabular-nums">
-                  <button
-                    type="button"
-                    aria-label="Kurangi dudukan"
-                    onClick={() => setTLongSeats((s) => Math.max(2, s - 1))}
-                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface active:scale-[0.95]"
-                  >
-                    <Minus size={12} strokeWidth={2} aria-hidden />
-                  </button>
-                  <span className="min-w-[1.5rem] text-center text-xs">{tLongSeats}</span>
-                  <button
-                    type="button"
-                    aria-label="Tambah dudukan"
-                    onClick={() => setTLongSeats((s) => Math.min(10, s + 1))}
-                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface active:scale-[0.95]"
-                  >
-                    <Plus size={12} strokeWidth={2} aria-hidden />
-                  </button>
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-2.5 py-1.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <div className="min-w-0">
+                  <span className="block text-[11px] font-bold text-ink">Kursi Panjang</span>
+                  <span className="block text-[10px] font-medium text-mute">{tBenchSeats} dudukan / unit</span>
                 </div>
+                {tBenchCount > 0 && (
+                  <div
+                    className="inline-flex shrink-0 items-center rounded-lg bg-subtle p-0.5"
+                    role="group"
+                    aria-label="Kapasitas kursi panjang"
+                  >
+                    {([2, 3] as const).map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        aria-pressed={tBenchSeats === sz}
+                        onClick={() => setTBenchSeats(sz)}
+                        className={`h-6 rounded-md px-1.5 text-[10px] font-extrabold tabular-nums transition-[background-color,color] duration-[120ms] ease-out ${
+                          tBenchSeats === sz ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
+                        }`}
+                      >
+                        {sz}D
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-            )}
+              <div className="inline-flex shrink-0 items-center gap-1 font-bold tabular-nums">
+                <button
+                  type="button"
+                  aria-label="Kurangi kursi panjang"
+                  onClick={() => setTBenchCount((n) => Math.max(0, n - 1))}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface transition-transform duration-[120ms] ease-out active:scale-[0.95]"
+                >
+                  <Minus size={12} strokeWidth={2} aria-hidden />
+                </button>
+                <span className="min-w-[1.5rem] text-center text-xs">{tBenchCount}</span>
+                <button
+                  type="button"
+                  aria-label="Tambah kursi panjang"
+                  onClick={() => setTBenchCount((n) => Math.min(20, n + 1))}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface transition-transform duration-[120ms] ease-out active:scale-[0.95]"
+                >
+                  <Plus size={12} strokeWidth={2} aria-hidden />
+                </button>
+              </div>
+            </div>
             <div className="flex gap-1.5">
               <input
                 value={tName}

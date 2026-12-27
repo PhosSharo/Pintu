@@ -13,6 +13,7 @@ import {
   applyGeometry,
   createChairs,
   createTable,
+  createTablesBatch,
   deleteBlock,
   deleteChair as deleteChairRecord,
   deleteRoom,
@@ -32,21 +33,31 @@ import {
 } from './actions'
 import { readSnapshot } from './cache'
 import { optimisticPatch } from './optimistic'
+import { requestResync } from './refresh'
 import { beginLayoutGesture, markLayoutEntitiesDirty } from './realtime'
 import { deriveOccupancy, reseat } from './realtime-patch'
 import { isOptimisticId } from './optimistic'
 import type { EventSnapshot } from './queries'
 import {
+  buildMixedChairUnits,
   computeLooseChairPlacements,
   computeSmartTableLayout,
   DEFAULT_CHAIR_SIZE,
   defaultTableDimensions,
   ensureUnclippedBlockSize,
   normalizeAngle,
+  resolveTableChairMix,
   rotateChildChairWithTable,
   snapToGrid,
   sofaDimensionsForSeats,
 } from './geometry'
+import {
+  collectFloorObstacles,
+  generateBulkTableNames,
+  generateChairRowLabels,
+  planBulkChairRowsOnFloor,
+  planBulkTablesOnFloor,
+} from '../lib/seatingLayout'
 import type {
   AutoLayoutPreset,
   Chair,
@@ -180,20 +191,15 @@ export interface SaveTableInput {
   chairKind?: ChairKind
   seatCountPerChair?: number
   chairUnitCount?: number
+  singleChairCount?: number
+  benchCount?: number
+  benchSeatCount?: number
   roomId?: string | null
   x?: number
   y?: number
   width?: number
   height?: number
   rotation?: number
-}
-
-/** Posisi bebas untuk meja baru: grid rapi di bawah meja terpasang terakhir. */
-function findFreePosition(tables: SeatTable[], roomId: string | null): { x: number; y: number } {
-  const inRoom = tables.filter((t) => t.roomId === roomId)
-  const lastRow = inRoom.reduce((max, t) => Math.max(max, Math.floor((t.y - 208) / 240)), -1)
-  const index = (lastRow + 1) * 4 + (inRoom.length % 4)
-  return { x: 104 + (index % 4) * 256, y: 208 + Math.floor(index / 4) * 240 }
 }
 
 export async function saveTable(input: SaveTableInput, id?: string): Promise<string> {
@@ -320,60 +326,94 @@ export async function saveTable(input: SaveTableInput, id?: string): Promise<str
 
   const roomId = input.roomId ?? snap.rooms[0]?.id ?? null
   const shape = input.shape ?? 'round'
-  const chairKind: ChairKind = input.chairKind ?? 'single'
-  const seatPerChair = chairKind === 'sofa' ? Math.max(2, Math.round(input.seatCountPerChair ?? 3)) : 1
-  const unitCount =
-    input.chairUnitCount !== undefined
-      ? Math.max(0, Math.round(input.chairUnitCount))
-      : chairKind === 'sofa'
-        ? Math.max(0, Math.ceil(capacity / seatPerChair))
-        : capacity
-
-  const dims = defaultTableDimensions(shape)
-  const pos =
-    typeof input.x === 'number' && typeof input.y === 'number'
-      ? { x: snapToGrid(input.x), y: snapToGrid(input.y) }
-      : findFreePosition(snap.tables, roomId)
-
-  const chairSize = chairKind === 'sofa' ? sofaDimensionsForSeats(seatPerChair) : DEFAULT_CHAIR_SIZE
-  const layout = computeSmartTableLayout({
-    tableX: pos.x,
-    tableY: pos.y,
-    tableWidth: dims.width,
-    tableHeight: dims.height,
-    tableRotation: input.rotation ?? 0,
-    shape,
-    chairSizes: Array.from({ length: unitCount }, () => ({ width: chairSize.width, height: chairSize.height })),
-    allowShrinkToDefault: true,
+  const mix = resolveTableChairMix({
+    singleChairCount: input.singleChairCount,
+    benchCount: input.benchCount,
+    benchSeatCount: input.benchSeatCount,
+    chairKind: input.chairKind,
+    chairCount: input.chairUnitCount,
+    seatCountPerChair: input.seatCountPerChair,
+    capacity,
   })
+  const chairUnits = buildMixedChairUnits(mix)
+  const dims = defaultTableDimensions(shape)
+
+  let tableX: number
+  let tableY: number
+  let tableWidth: number
+  let tableHeight: number
+  let placements: { x: number; y: number; width: number; height: number; rotation: number }[]
+
+  if (typeof input.x === 'number' && typeof input.y === 'number') {
+    const layout = computeSmartTableLayout({
+      tableX: snapToGrid(input.x),
+      tableY: snapToGrid(input.y),
+      tableWidth: dims.width,
+      tableHeight: dims.height,
+      tableRotation: input.rotation ?? 0,
+      shape,
+      chairSizes: chairUnits.map((u) => ({ width: u.width, height: u.height })),
+      allowShrinkToDefault: true,
+    })
+    tableX = layout.tableX
+    tableY = layout.tableY
+    tableWidth = layout.tableWidth
+    tableHeight = layout.tableHeight
+    placements = layout.placements
+  } else {
+    const obstacles = collectFloorObstacles({
+      tables: snap.tables.filter((t) => (t.roomId ?? null) === roomId),
+      chairs: snap.chairs.filter((c) => (c.roomId ?? null) === roomId),
+      blocks: snap.blocks.filter((b) => (b.roomId ?? null) === roomId),
+    })
+    const planned = planBulkTablesOnFloor({
+      names: [name],
+      shape,
+      mix,
+      obstacles,
+    })[0]
+    tableX = planned.x
+    tableY = planned.y
+    tableWidth = planned.width
+    tableHeight = planned.height
+    placements = planned.chairs.map((c) => ({
+      x: c.x,
+      y: c.y,
+      width: c.width,
+      height: c.height,
+      rotation: c.rotation,
+    }))
+  }
 
   const tableRes = await createTable({
     eventId,
     roomId,
     name,
-    capacity: unitCount * seatPerChair,
+    capacity: mix.totalSeats,
     shape,
-    x: layout.tableX,
-    y: layout.tableY,
-    width: layout.tableWidth,
-    height: layout.tableHeight,
+    x: tableX,
+    y: tableY,
+    width: tableWidth,
+    height: tableHeight,
     rotation: input.rotation ?? 0,
   })
   if (!tableRes.ok) return ''
 
-  if (unitCount > 0) {
+  if (chairUnits.length > 0) {
     await createChairs(
-      layout.placements.map((pl, idx) => ({
+      placements.map((pl, idx) => ({
         eventId,
         roomId,
         tableId: tableRes.data.id,
         label: `${name}-${idx + 1}`,
-        kind: chairKind,
-        seatCount: seatPerChair,
+        kind: chairUnits[idx].kind,
+        seatCount: chairUnits[idx].seatCount,
         ...pl,
       })),
+      { optimistic: true },
     )
   }
+  requestResync()
   return tableRes.data.id
 }
 
@@ -593,9 +633,14 @@ export interface BulkFloorAddSpec {
   includeTable: boolean
   tableShape?: TableShape
   tableName?: string
-  chairCount: number
+  /** Legacy seragam — tetap didukung penuh untuk kompatibilitas mundur. */
+  chairCount?: number
   chairKind?: ChairKind
   seatCountPerChair?: number
+  /** Campuran kursi biasa + kursi panjang pada satu meja. */
+  singleChairCount?: number
+  benchCount?: number
+  benchSeatCount?: number
   preset?: AutoLayoutPreset
   roomId?: string | null
   originX: number
@@ -610,13 +655,12 @@ export interface BulkFloorAddResult {
 
 /**
  * SATU mekanisme bersama untuk semua penambahan kursi & meja di Denah:
- * "5 kursi + meja", barisan kursi, kursi tunggal, maupun sofa.
+ * meja tunggal/campuran (kursi biasa + kursi panjang), meja saja, barisan kursi, maupun sofa.
  */
 export async function bulkAddSeatingElements(spec: BulkFloorAddSpec): Promise<BulkFloorAddResult> {
   const snap = requireSnapshot()
   const eventId = snap.event.id
   const roomId = spec.roomId ?? snap.rooms[0]?.id ?? null
-  const chairCount = Math.max(0, Math.min(60, Math.round(spec.chairCount)))
   const chairKind: ChairKind = spec.chairKind ?? 'single'
   const seatCount = chairKind === 'sofa' ? Math.max(2, spec.seatCountPerChair ?? 2) : 1
   const rotation = normalizeAngle(spec.rotation ?? 0)
@@ -627,10 +671,18 @@ export async function bulkAddSeatingElements(spec: BulkFloorAddSpec): Promise<Bu
     pendingTableNames.add(reservedKey)
     try {
       const shape: TableShape = spec.tableShape ?? 'round'
+      const mix = resolveTableChairMix({
+        singleChairCount: spec.singleChairCount,
+        benchCount: spec.benchCount,
+        benchSeatCount: spec.benchSeatCount,
+        chairKind: spec.chairKind,
+        chairCount: spec.chairCount,
+        seatCountPerChair: spec.seatCountPerChair,
+      })
+      const chairUnits = buildMixedChairUnits(mix)
       const dims = defaultTableDimensions(shape)
       const originX = snapToGrid(spec.originX - dims.width / 2)
       const originY = snapToGrid(spec.originY - dims.height / 2)
-      const chairSize = chairKind === 'sofa' ? sofaDimensionsForSeats(seatCount) : DEFAULT_CHAIR_SIZE
       const layout = computeSmartTableLayout({
         tableX: originX,
         tableY: originY,
@@ -638,7 +690,7 @@ export async function bulkAddSeatingElements(spec: BulkFloorAddSpec): Promise<Bu
         tableHeight: dims.height,
         tableRotation: rotation,
         shape,
-        chairSizes: Array.from({ length: chairCount }, () => ({ width: chairSize.width, height: chairSize.height })),
+        chairSizes: chairUnits.map((u) => ({ width: u.width, height: u.height })),
         preset: spec.preset ?? 'around',
         allowShrinkToDefault: true,
       })
@@ -647,7 +699,7 @@ export async function bulkAddSeatingElements(spec: BulkFloorAddSpec): Promise<Bu
         eventId,
         roomId,
         name,
-        capacity: chairCount * seatCount,
+        capacity: mix.totalSeats,
         shape,
         x: layout.tableX,
         y: layout.tableY,
@@ -657,8 +709,7 @@ export async function bulkAddSeatingElements(spec: BulkFloorAddSpec): Promise<Bu
       })
       if (!tableRes.ok) return { tableId: null, chairIds: [] }
 
-      // Tampilkan meja (+ kursinya bila ada) seketika pada cache optimistis,
-      // termasuk meja 0 kursi agar ketukan beruntun tidak pernah melahirkan nomor ganda.
+      // Tampilkan meja seketika pada cache optimistis agar ketukan beruntun tidak melahirkan nomor ganda.
       const now = new Date().toISOString()
       optimisticPatch((snapshot) => ({
         ...snapshot,
@@ -671,7 +722,7 @@ export async function bulkAddSeatingElements(spec: BulkFloorAddSpec): Promise<Bu
                 eventId,
                 roomId,
                 name,
-                capacity: chairCount * seatCount,
+                capacity: mix.totalSeats,
                 shape,
                 x: layout.tableX,
                 y: layout.tableY,
@@ -683,51 +734,32 @@ export async function bulkAddSeatingElements(spec: BulkFloorAddSpec): Promise<Bu
                 updatedAt: now,
               },
             ],
-        chairs:
-          chairCount > 0
-            ? [
-                ...snapshot.chairs,
-                ...layout.placements.map((pl, idx) => ({
-                  id: `optimis-chair-${tableRes.data.id}-${idx}`,
-                  eventId,
-                  roomId,
-                  tableId: tableRes.data.id,
-                  label: `${name}-${idx + 1}`,
-                  kind: chairKind,
-                  seatCount,
-                  ...pl,
-                  locked: false,
-                  createdAt: now,
-                  updatedAt: now,
-                  slots: Array.from({ length: seatCount }, () => ({ guestId: null, seatedState: 'untracked' as const })),
-                  guestId: null,
-                  seatedState: 'untracked' as const,
-                })),
-              ]
-            : snapshot.chairs,
       }))
 
       let chairIds: string[] = []
-      if (chairCount > 0) {
+      if (chairUnits.length > 0) {
         const chairsRes = await createChairs(
           layout.placements.map((pl, idx) => ({
             eventId,
             roomId,
             tableId: tableRes.data.id,
             label: `${name}-${idx + 1}`,
-            kind: chairKind,
-            seatCount,
+            kind: chairUnits[idx].kind,
+            seatCount: chairUnits[idx].seatCount,
             ...pl,
           })),
+          { optimistic: true },
         )
         if (chairsRes.ok) chairIds = chairsRes.data.ids
       }
+      requestResync()
       return { tableId: tableRes.data.id, chairIds }
     } finally {
       pendingTableNames.delete(reservedKey)
     }
   }
 
+  const chairCount = Math.max(0, Math.min(60, Math.round(spec.chairCount ?? 0)))
   if (chairCount <= 0) return { tableId: null, chairIds: [] }
 
   const looseLabels = new Set(snap.chairs.filter((c) => !c.tableId).map((c) => c.label.toLowerCase()))
@@ -760,7 +792,241 @@ export async function bulkAddSeatingElements(spec: BulkFloorAddSpec): Promise<Bu
     })),
     { optimistic: true },
   )
+  requestResync()
   return { tableId: null, chairIds: res.ok ? res.data.ids : [] }
+}
+
+export interface CreateBulkTablesInput {
+  prefix: string
+  count: number
+  shape: TableShape
+  singleChairCount: number
+  benchCount: number
+  benchSeatCount?: number
+  roomId?: string | null
+}
+
+export interface CreateBulkTablesResult {
+  tableIds: string[]
+  chairIds: string[]
+  tableNames: string[]
+  totalSeats: number
+}
+
+/**
+ * Buat 1–30 meja (termasuk kursi campuran) dalam satu batch insert tabel + satu batch insert kursi,
+ * ditempatkan otomatis pada grid bebas tumpang tindih di lantai aktif Denah tanpa flicker.
+ */
+export async function createBulkTablesOnFloor(
+  input: CreateBulkTablesInput,
+): Promise<{ ok: true; data: CreateBulkTablesResult } | { ok: false; message: string }> {
+  const snap = requireSnapshot()
+  const eventId = snap.event.id
+  const roomId = input.roomId ?? snap.rooms[0]?.id ?? null
+  const count = Math.max(1, Math.min(30, Math.round(input.count || 1)))
+  const mix = resolveTableChairMix({
+    singleChairCount: input.singleChairCount,
+    benchCount: input.benchCount,
+    benchSeatCount: input.benchSeatCount ?? 3,
+  })
+
+  const tableNames = generateBulkTableNames({
+    prefix: input.prefix,
+    count,
+    existingTableNames: snap.tables.map((t) => t.name),
+  })
+
+  const tableRoomById = new Map(snap.tables.map((t) => [t.id, t.roomId ?? null]))
+  const roomTables = snap.tables.filter((t) => (t.roomId ?? null) === roomId)
+  const roomChairs = snap.chairs.filter(
+    (c) => (c.roomId ?? (c.tableId ? tableRoomById.get(c.tableId) : null) ?? null) === roomId,
+  )
+  const roomBlocks = snap.blocks.filter((b) => (b.roomId ?? null) === roomId)
+  const obstacles = collectFloorObstacles({
+    tables: roomTables,
+    chairs: roomChairs,
+    blocks: roomBlocks,
+  })
+
+  const planned = planBulkTablesOnFloor({
+    names: tableNames,
+    shape: input.shape,
+    mix,
+    obstacles,
+  })
+
+  const tablesRes = await createTablesBatch(
+    planned.map((p) => ({
+      eventId,
+      roomId,
+      name: p.name,
+      capacity: p.capacity,
+      shape: p.shape,
+      x: p.x,
+      y: p.y,
+      width: p.width,
+      height: p.height,
+      rotation: 0,
+    })),
+  )
+  if (!tablesRes.ok) return { ok: false, message: tablesRes.message }
+
+  const tableIds = tablesRes.data.ids
+  const now = new Date().toISOString()
+
+  // Tambal seluruh meja nyata ke cache seketika dalam 1 update agar nol kedipan CRUD.
+  optimisticPatch((snapshot) => {
+    const existingIds = new Set(snapshot.tables.map((t) => t.id))
+    const newTables: SeatTable[] = []
+    planned.forEach((p, idx) => {
+      const id = tableIds[idx]
+      if (!id || existingIds.has(id)) return
+      existingIds.add(id)
+      newTables.push({
+        id,
+        eventId,
+        roomId,
+        name: p.name,
+        capacity: p.capacity,
+        shape: p.shape,
+        x: p.x,
+        y: p.y,
+        width: p.width,
+        height: p.height,
+        rotation: 0,
+        locked: false,
+        createdAt: now,
+        updatedAt: now,
+      })
+    })
+    return newTables.length > 0 ? { ...snapshot, tables: [...snapshot.tables, ...newTables] } : snapshot
+  })
+
+  const allChairRows = planned.flatMap((p, idx) => {
+    const tableId = tableIds[idx]
+    if (!tableId) return []
+    return p.chairs.map((ch) => ({
+      eventId,
+      roomId,
+      tableId,
+      label: ch.label,
+      kind: ch.kind,
+      seatCount: ch.seatCount,
+      x: ch.x,
+      y: ch.y,
+      width: ch.width,
+      height: ch.height,
+      rotation: ch.rotation,
+    }))
+  })
+
+  let chairIds: string[] = []
+  if (allChairRows.length > 0) {
+    const chairsRes = await createChairs(allChairRows, { optimistic: true })
+    if (!chairsRes.ok) {
+      requestResync()
+      return { ok: false, message: chairsRes.message }
+    }
+    chairIds = chairsRes.data.ids
+  }
+
+  requestResync()
+  return {
+    ok: true,
+    data: {
+      tableIds,
+      chairIds,
+      tableNames,
+      totalSeats: mix.totalSeats * tableIds.length,
+    },
+  }
+}
+
+export interface CreateBulkChairRowsInput {
+  prefix?: string
+  rowCount: number
+  chairsPerRow: number
+  chairKind: ChairKind
+  seatCountPerChair: number
+  roomId?: string | null
+}
+
+export interface CreateBulkChairRowsResult {
+  chairIds: string[]
+  rowNames: string[]
+  totalChairs: number
+  totalSeats: number
+}
+
+/**
+ * Buat 1 kursi tunggal atau banyak baris kursi mandiri (`Baris A`, `Baris B`, …)
+ * dalam satu batch insert, tersusun sejajar dengan jarak lorong rapi di Denah.
+ */
+export async function createBulkChairRowsOnFloor(
+  input: CreateBulkChairRowsInput,
+): Promise<{ ok: true; data: CreateBulkChairRowsResult } | { ok: false; message: string }> {
+  const snap = requireSnapshot()
+  const eventId = snap.event.id
+  const roomId = input.roomId ?? snap.rooms[0]?.id ?? null
+  const chairKind: ChairKind = input.chairKind
+  const seatCountPerChair = chairKind === 'sofa' ? Math.max(2, Math.min(12, Math.round(input.seatCountPerChair) || 3)) : 1
+
+  const existingLooseLabels = snap.chairs.filter((c) => !c.tableId).map((c) => c.label)
+  const rows = generateChairRowLabels({
+    prefix: input.prefix,
+    rowCount: input.rowCount,
+    chairsPerRow: input.chairsPerRow,
+    existingChairLabels: existingLooseLabels,
+    chairKind,
+  })
+
+  const tableRoomById = new Map(snap.tables.map((t) => [t.id, t.roomId ?? null]))
+  const roomTables = snap.tables.filter((t) => (t.roomId ?? null) === roomId)
+  const roomChairs = snap.chairs.filter(
+    (c) => (c.roomId ?? (c.tableId ? tableRoomById.get(c.tableId) : null) ?? null) === roomId,
+  )
+  const roomBlocks = snap.blocks.filter((b) => (b.roomId ?? null) === roomId)
+  const obstacles = collectFloorObstacles({
+    tables: roomTables,
+    chairs: roomChairs,
+    blocks: roomBlocks,
+  })
+
+  const plannedChairs = planBulkChairRowsOnFloor({
+    rows,
+    chairKind,
+    seatCountPerChair,
+    obstacles,
+  })
+
+  const chairsRes = await createChairs(
+    plannedChairs.map((ch) => ({
+      eventId,
+      roomId,
+      tableId: null,
+      label: ch.label,
+      kind: ch.kind,
+      seatCount: ch.seatCount,
+      x: ch.x,
+      y: ch.y,
+      width: ch.width,
+      height: ch.height,
+      rotation: ch.rotation,
+    })),
+    { optimistic: true },
+  )
+  if (!chairsRes.ok) return { ok: false, message: chairsRes.message }
+
+  requestResync()
+  return {
+    ok: true,
+    data: {
+      chairIds: chairsRes.data.ids,
+      rowNames: rows.map((r) => r.rowName),
+      totalChairs: plannedChairs.length,
+      totalSeats: plannedChairs.length * seatCountPerChair,
+    },
+  }
 }
 
 export async function deleteChair(chairId: string): Promise<void> {
