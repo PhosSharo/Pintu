@@ -556,7 +556,7 @@ function AdminGateSheet({ open, onClose }: { open: boolean; onClose: () => void 
         location.hash = '/admin'
         return
       }
-      void isAdminPinSet().then((hasPin) => {
+      void isAdminPinSet(id).then((hasPin) => {
         if (cancelled) return
         setPinAvailable(hasPin)
         if (!hasPin) {
@@ -590,7 +590,7 @@ function AdminGateSheet({ open, onClose }: { open: boolean; onClose: () => void 
           }}
           className="text-xs font-semibold text-mute underline underline-offset-2 hover:text-ink"
         >
-          Lupa PIN? Masuk dengan Email
+          Lupa PIN? Masuk dengan Email atau Nomor HP
         </button>
       }
     />

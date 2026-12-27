@@ -19,7 +19,9 @@ import {
   QrCode,
   Smartphone,
 } from 'lucide-react'
-import { accountLabel, signOut, useAuth, roleLabel } from '../lib/session'
+import { useQueryClient } from '@tanstack/react-query'
+import { accountLabel, useAuth, roleLabel } from '../lib/session'
+import { signOutToFrontDoor } from '../lib/eventPass'
 import { createEvent, EVENT_TYPE_PRESETS, type EventRecord, type EventType } from '../data/repository'
 import { useAdminEvents } from '../lib/adminEvents'
 import { setPairedDevice, usePairedDevice } from '../data/device'
@@ -170,6 +172,7 @@ export function AdminConsole({
   onNeedEvent?: () => void
 }) {
   const { session } = useAuth()
+  const queryClient = useQueryClient()
   const paired = usePairedDevice()
   const toast = useToast()
   const { events, usage, loading, error, reload: load, upsertEvent, openEvent, selectedEventId } = useAdminEvents()
@@ -211,7 +214,11 @@ export function AdminConsole({
               {accountLabel(session)} · {roleLabel('customer_admin')}
             </p>
           </div>
-          <button type="button" className="btn-soft !min-h-[44px] text-sm" onClick={() => void signOut()}>
+          <button
+            type="button"
+            className="btn-soft !min-h-[44px] text-sm"
+            onClick={() => void signOutToFrontDoor(queryClient)}
+          >
             Keluar
           </button>
         </div>

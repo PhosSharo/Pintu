@@ -13,6 +13,7 @@
  *   bersih tanpa menyentuh penyimpanan luring lain (token album, preset cetak,
  *   IndexedDB, atau sesi konsol).
  */
+import { useSyncExternalStore } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import { getSupabase } from './supabase'
 import { parseEdgeFunctionError, type ParsedEdgeError } from './edgeError'
@@ -650,22 +651,157 @@ export async function enterEventWithCode(
 
 export const pairEventWithCode = enterEventWithCode
 
+export type AdminEntryContext = 'front_door' | 'paired_event'
+
+export interface AdminPortalPresentation {
+  context: AdminEntryContext
+  showActivationTab: boolean
+  activeTab: 'masuk' | 'aktivasi'
+  eyebrow: string
+}
+
 /**
- * Putuskan perangkat dari acara aktif dengan aman dan kembali ke layar `Kode Acara`.
- * Hanya membersihkan sesi & cache acara aktif; data luring lain (token perangkat
+ * Menentukan tampilan formulir Portal Admin berdasarkan konteks masuk:
+ * - Pintu depan (`front_door`, termasuk tautan `/?aktivasi=...`): tampilkan
+ *   kontrol 2 tab `Masuk | Aktivasi`.
+ * - Dari dalam acara terpasang (`paired_event`, tombol `Masuk Admin` di layar
+ *   `Pilih peran` / `#/admin` saat tablet terpasang): sembunyikan tab `Aktivasi`
+ *   sepenuhnya agar pengguna hanya melihat formulir `Masuk Admin`.
+ */
+export function resolveAdminPortalPresentation(params: {
+  context: AdminEntryContext
+  requestedTab?: 'masuk' | 'aktivasi'
+  isActivationLink?: boolean
+}): AdminPortalPresentation {
+  if (params.isActivationLink) {
+    return {
+      context: 'front_door',
+      showActivationTab: true,
+      activeTab: 'aktivasi',
+      eyebrow: 'PORTAL ADMIN / VENDOR',
+    }
+  }
+  if (params.context === 'paired_event') {
+    return {
+      context: 'paired_event',
+      showActivationTab: false,
+      activeTab: 'masuk',
+      eyebrow: 'MASUK ADMIN',
+    }
+  }
+  return {
+    context: 'front_door',
+    showActivationTab: true,
+    activeTab: params.requestedTab === 'aktivasi' ? 'aktivasi' : 'masuk',
+    eyebrow: 'PORTAL ADMIN / VENDOR',
+  }
+}
+
+export type UnauthenticatedDestination =
+  | 'crew_code_entry'
+  | 'paired_role_gate'
+  | 'front_door_admin_portal'
+  | 'paired_event_admin_login'
+
+/**
+ * Resolusi murni layar pintu depan saat belum ada sesi aktif:
+ * - Tautan aktivasi selalu mendarat di portal pintu depan tab Aktivasi.
+ * - Saat tidak ada `device_binding`, layar baku adalah `MASUK KE ACARA` dan
+ *   `← Kembali` dari Portal Admin selalu pulang ke `MASUK KE ACARA`.
+ * - Saat perangkat terpasang ke acara, layar baku adalah `Pilih peran` dan
+ *   `← Kembali` dari `Masuk Admin` pulang ke `Pilih peran`.
+ */
+export function resolveUnauthenticatedView(params: {
+  hasPairedDevice: boolean
+  frontDoorView: 'crew' | 'admin'
+  isActivationLink?: boolean
+  isAdminRoute?: boolean
+}): UnauthenticatedDestination {
+  if (params.isActivationLink) return 'front_door_admin_portal'
+  if (params.isAdminRoute || params.frontDoorView === 'admin') {
+    return params.hasPairedDevice ? 'paired_event_admin_login' : 'front_door_admin_portal'
+  }
+  return params.hasPairedDevice ? 'paired_role_gate' : 'crew_code_entry'
+}
+
+let resettingToFrontDoor = false
+const resetListeners = new Set<() => void>()
+
+function setResettingToFrontDoor(next: boolean): void {
+  if (resettingToFrontDoor === next) return
+  resettingToFrontDoor = next
+  for (const fn of resetListeners) fn()
+}
+
+export function useResettingToFrontDoor(): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      resetListeners.add(cb)
+      return () => {
+        resetListeners.delete(cb)
+      }
+    },
+    () => resettingToFrontDoor,
+    () => false,
+  )
+}
+
+function resetLocationToFrontDoor(): void {
+  if (typeof window === 'undefined') return
+  try {
+    if (typeof window.history?.replaceState === 'function') {
+      const url = new URL(window.location.href)
+      const path = url.pathname.replace(/\/+$/, '')
+      const nextPath = path === '/admin' ? '/' : url.pathname || '/'
+      window.history.replaceState(window.history.state, '', nextPath)
+    } else if (typeof location !== 'undefined') {
+      location.hash = ''
+    }
+    if (typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+      window.dispatchEvent(new Event('popstate'))
+    }
+  } catch {
+    if (typeof location !== 'undefined') {
+      location.hash = ''
+    }
+  }
+}
+
+/**
+ * Keluar total ke pintu depan `MASUK KE ACARA` (`Keluar dari akun` & `Ganti Acara`):
+ * membersihkan sesi Supabase, `device_binding` (pasangan tablet & acara admin),
+ * cache acara, serta parameter/hash `#/admin` sehingga tidak ada state acara
+ * lama yang tertinggal saat pengguna kembali ke layar masuk.
+ */
+export async function signOutToFrontDoor(
+  queryClient?: Pick<QueryClient, 'removeQueries'>,
+): Promise<void> {
+  setResettingToFrontDoor(true)
+  try {
+    stripCrewCodeFromUrl()
+    stripActivationCodeFromUrl('')
+    await setPairedDevice(null)
+    await setAdminEvent(null)
+    queryClient?.removeQueries({ queryKey: ['event'] })
+    resetLocationToFrontDoor()
+    try {
+      await signOut()
+    } catch {
+      /* tetap lanjut keluar layar walau luring */
+    }
+    resetLocationToFrontDoor()
+  } finally {
+    setResettingToFrontDoor(false)
+  }
+}
+
+/**
+ * Putuskan perangkat dari acara aktif dengan aman dan kembali ke layar `MASUK KE ACARA`.
+ * Hanya membersihkan sesi & pasangan acara aktif; data luring lain (token perangkat
  * album, preset cetak QR, IndexedDB, sesi konsol) tetap utuh.
  */
-export async function switchEventSession(queryClient?: Pick<QueryClient, 'removeQueries'>): Promise<void> {
-  stripCrewCodeFromUrl()
-  await setPairedDevice(null)
-  await setAdminEvent(null)
-  try {
-    await signOut()
-  } catch {
-    /* tetap lanjut keluar layar walau luring */
-  }
-  queryClient?.removeQueries({ queryKey: ['event'] })
-  if (typeof location !== 'undefined') {
-    location.hash = '/'
-  }
+export async function switchEventSession(
+  queryClient?: Pick<QueryClient, 'removeQueries'>,
+): Promise<void> {
+  await signOutToFrontDoor(queryClient)
 }

@@ -16,6 +16,9 @@ import {
   pairEventWithCode,
   parseActivationCodeFromLocation,
   parseCrewCodeFromLocation,
+  resolveAdminPortalPresentation,
+  resolveUnauthenticatedView,
+  signOutToFrontDoor,
   stripActivationCodeFromUrl,
   stripCrewCodeFromUrl,
   switchEventSession,
@@ -493,6 +496,135 @@ describe('enterEventWithCode & switchEventSession (handoff sesi & ganti acara)',
     expect(removeQueries).toHaveBeenCalledWith({ queryKey: ['event'] })
     // Penyimpanan luring lain tidak ikut terhapus
     expect(await storage.get('pintu_album_device:shefa-adel:anon')).toBe('keep-album-token')
+  })
+
+  it('Keluar dari akun (signOutToFrontDoor) membersihkan device_binding, sesi, & URL #/admin sehingga mendarat di MASUK KE ACARA', async () => {
+    await setPairedDevice({
+      tenantId: 'tn-1',
+      eventId: 'ev-1',
+      eventName: 'Shefa & Adel',
+      eventCode: 'SHEF26DG',
+      authMode: 'pin',
+    })
+    await setAdminEvent({
+      tenantId: 'tn-1',
+      eventId: 'ev-1',
+      eventName: 'Shefa & Adel',
+      eventCode: 'SHEF26DG',
+    })
+
+    const replaceState = vi.fn()
+    const dispatchEvent = vi.fn()
+    const prevWindow = (globalThis as { window?: unknown }).window
+    ;(globalThis as { window?: unknown }).window = {
+      location: { href: 'https://pintu.id/#/admin' },
+      history: { state: null, replaceState },
+      dispatchEvent,
+    }
+
+    const removeQueries = vi.fn()
+    try {
+      await signOutToFrontDoor({ removeQueries })
+    } finally {
+      if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window
+      else (globalThis as { window?: unknown }).window = prevWindow
+    }
+
+    expect(getPairedDevice()).toBeNull()
+    expect(getAdminEvent()).toBeNull()
+    expect(mockSignOut).toHaveBeenCalledTimes(1)
+    expect(removeQueries).toHaveBeenCalledWith({ queryKey: ['event'] })
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/')
+
+    // Setelah Keluar dari akun, pintu depan mendarat di MASUK KE ACARA (bukan Pilih peran)
+    const landed = resolveUnauthenticatedView({
+      hasPairedDevice: Boolean(getPairedDevice()),
+      frontDoorView: 'crew',
+    })
+    expect(landed).toBe('crew_code_entry')
+
+    // Membuka Portal Admin / Vendor lalu menekan ← Kembali tetap kembali ke MASUK KE ACARA
+    const inPortal = resolveUnauthenticatedView({
+      hasPairedDevice: Boolean(getPairedDevice()),
+      frontDoorView: 'admin',
+    })
+    expect(inPortal).toBe('front_door_admin_portal')
+    const afterBack = resolveUnauthenticatedView({
+      hasPairedDevice: Boolean(getPairedDevice()),
+      frontDoorView: 'crew',
+    })
+    expect(afterBack).toBe('crew_code_entry')
+  })
+})
+
+describe('konteks Masuk Admin vs Portal Admin / Vendor (scope tab Aktivasi)', () => {
+  it('menyembunyikan tab Aktivasi saat Masuk Admin dibuka dari dalam acara terpasang', () => {
+    const pairedLogin = resolveAdminPortalPresentation({
+      context: 'paired_event',
+      requestedTab: 'masuk',
+    })
+    expect(pairedLogin).toEqual({
+      context: 'paired_event',
+      showActivationTab: false,
+      activeTab: 'masuk',
+      eyebrow: 'MASUK ADMIN',
+    })
+
+    // Sekalipun tab aktivasi diminta, konteks acara terpasang tetap mengunci ke Masuk Admin
+    const forcedMasuk = resolveAdminPortalPresentation({
+      context: 'paired_event',
+      requestedTab: 'aktivasi',
+    })
+    expect(forcedMasuk.showActivationTab).toBe(false)
+    expect(forcedMasuk.activeTab).toBe('masuk')
+
+    // Dari layar Pilih peran -> Masuk Admin -> ← Kembali pulang ke Pilih peran
+    expect(
+      resolveUnauthenticatedView({ hasPairedDevice: true, frontDoorView: 'admin' }),
+    ).toBe('paired_event_admin_login')
+    expect(
+      resolveUnauthenticatedView({ hasPairedDevice: true, frontDoorView: 'crew' }),
+    ).toBe('paired_role_gate')
+  })
+
+  it('menampilkan kontrol Masuk | Aktivasi pada Portal Admin / Vendor di pintu depan dan tautan ?aktivasi=', () => {
+    const frontDoorMasuk = resolveAdminPortalPresentation({
+      context: 'front_door',
+      requestedTab: 'masuk',
+    })
+    expect(frontDoorMasuk).toEqual({
+      context: 'front_door',
+      showActivationTab: true,
+      activeTab: 'masuk',
+      eyebrow: 'PORTAL ADMIN / VENDOR',
+    })
+
+    const frontDoorAktivasi = resolveAdminPortalPresentation({
+      context: 'front_door',
+      requestedTab: 'aktivasi',
+    })
+    expect(frontDoorAktivasi.showActivationTab).toBe(true)
+    expect(frontDoorAktivasi.activeTab).toBe('aktivasi')
+
+    // Tautan ?aktivasi=... selalu membuka tab Aktivasi meski perangkat sempat terpasang
+    const viaLink = resolveAdminPortalPresentation({
+      context: 'paired_event',
+      requestedTab: 'masuk',
+      isActivationLink: true,
+    })
+    expect(viaLink).toEqual({
+      context: 'front_door',
+      showActivationTab: true,
+      activeTab: 'aktivasi',
+      eyebrow: 'PORTAL ADMIN / VENDOR',
+    })
+    expect(
+      resolveUnauthenticatedView({
+        hasPairedDevice: true,
+        frontDoorView: 'crew',
+        isActivationLink: true,
+      }),
+    ).toBe('front_door_admin_portal')
   })
 })
 

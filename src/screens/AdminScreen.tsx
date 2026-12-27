@@ -34,7 +34,8 @@ import {
   useStaff,
   type StaffMember,
 } from '../data/repository'
-import { accountLabel, useAuth, roleLabel, signOut } from '../lib/session'
+import { accountLabel, useAuth, roleLabel } from '../lib/session'
+import { signOutToFrontDoor } from '../lib/eventPass'
 import { useAdminEvents } from '../lib/adminEvents'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEventRealtime } from '../data/realtime'
@@ -71,18 +72,17 @@ export default function AdminScreen() {
     location.hash = '/pintu'
   }
 
-  // Keluar dari akun TIDAK pernah meminta PIN: keluar berarti keluar. Tablet
-  // langsung kembali ke pintu depan (`Kode Acara` atau layar PIN bila terpasang).
-  const leaveAdmin = async () => {
-    await signOut()
-    location.hash = '/'
-  }
-
   // Panel admin juga berlangganan Realtime agar daftar staf, rundown, dan
   // kategori langsung mencerminkan perubahan dari perangkat lain.
   const eventId = useEventId()
   const queryClient = useQueryClient()
   useEventRealtime(eventId, queryClient)
+
+  // Keluar dari akun TIDAK pernah meminta PIN: keluar membersihkan sesi,
+  // `device_binding`, cache acara, dan `#/admin` lalu mendarat di `MASUK KE ACARA`.
+  const leaveAdmin = async () => {
+    await signOutToFrontDoor(queryClient)
+  }
 
   if (!ready) {
     return (

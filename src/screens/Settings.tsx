@@ -45,10 +45,11 @@ import {
   type GuestCategory,
   type GuestTier,
 } from '../data/repository'
+import { useQueryClient } from '@tanstack/react-query'
 import { useCan } from '../lib/permissions'
 import { usePairedDevice } from '../data/device'
-import { unpairDevice } from '../lib/pairing'
-import { signOut, fetchTenantInfo } from '../lib/session'
+import { signOutToFrontDoor, switchEventSession } from '../lib/eventPass'
+import { fetchTenantInfo } from '../lib/session'
 import { getMyAdminProfile, updateMyAdminPhone, type AdminProfileInfo } from '../lib/onboarding'
 import { formatIndonesianPhoneDisplay } from '../lib/adminIdentity'
 import { formatDate } from '../lib/guests'
@@ -290,6 +291,7 @@ function buildInvitationFormState(
  * warna terkurasi), ekspor laporan, dan pemasangan perangkat.
  */
 export default function Settings() {
+  const queryClient = useQueryClient()
   const event = useEvent()
   const eventId = useEventId()
   const guests = useGuests()
@@ -972,7 +974,7 @@ export default function Settings() {
           confirmLabel="Ya, Lepas Perangkat"
           message="Tablet ini akan kembali ke layar Kode Acara dan tidak lagi terhubung otomatis ke acara ini."
           onClose={() => setUnpairOpen(false)}
-          onConfirm={() => unpairDevice()}
+          onConfirm={() => void switchEventSession(queryClient)}
         />
       )}
 
@@ -982,7 +984,7 @@ export default function Settings() {
           confirmLabel="Ya, Keluar"
           message="Anda perlu masuk kembali dengan email atau nomor HP dan kata sandi untuk mengelola acara."
           onClose={() => setSignOutOpen(false)}
-          onConfirm={() => signOut()}
+          onConfirm={() => void signOutToFrontDoor(queryClient)}
         />
       )}
     </div>
