@@ -17,6 +17,7 @@ import {
   GitMerge,
   Loader2,
   SkipForward,
+  Trash2,
   Users,
   X,
   XCircle,
@@ -49,7 +50,7 @@ import NotionGuestTable, {
   type NotionGuestBadgeTone,
   type NotionGuestRow,
 } from '../../components/NotionGuestTable'
-import { SelectDropdown, useToast, type SelectOption } from '../../components/ui'
+import { Modal, SelectDropdown, useToast, type SelectOption } from '../../components/ui'
 
 function mapModerationToMergeStatus(status: ModerationStatus): GuestMergeRequestStatus {
   if (status === 'approved') return 'merged'
@@ -70,6 +71,29 @@ function formatMergeTime(iso: string): string {
 }
 
 function conflictBadge(item: AnalyzedMergeRow): { label: string; tone: NotionGuestBadgeTone; hint: string | null } {
+  if (item.conflictKind === 'delete_target') {
+    const g = item.matchedGuest
+    const warnings: string[] = []
+    if (g?.attendanceStatus === 'hadir') warnings.push('Sudah tercatat HADIR')
+    if (g?.hasSeating) warnings.push('Sudah memiliki meja/kursi')
+    return {
+      label: 'Ajukan Hapus',
+      tone: 'danger',
+      hint:
+        warnings.length > 0
+          ? `Peringatan: ${warnings.join(' & ')} — periksa sebelum menghapus`
+          : g
+            ? `Pengantin mengajukan penghapusan: ${g.name} (${g.peopleInvited} org)`
+            : 'Pengantin mengajukan penghapusan tamu ini',
+    }
+  }
+  if (item.conflictKind === 'delete_missing') {
+    return {
+      label: 'Sudah Terhapus',
+      tone: 'neutral',
+      hint: 'Tamu ini sudah tidak ada di daftar live — otomatis dilewati',
+    }
+  }
   if (item.conflictKind === 'update_target') {
     return {
       label: 'Perubahan Data',
@@ -107,7 +131,7 @@ interface PendingMergeBatchCardProps {
   tierColors: Readonly<Record<string, string>>
   defaultTierName: string
   eventName?: string
-  onResolved: (requestId: string, nextStatus: 'merged' | 'rejected', summary?: { inserted?: number; updated?: number; skipped?: number; reason?: string | null }) => void
+  onResolved: (requestId: string, nextStatus: 'merged' | 'rejected', summary?: { inserted?: number; updated?: number; deleted?: number; skipped?: number; reason?: string | null }) => void
 }
 
 function PendingMergeBatchCard({
@@ -131,6 +155,7 @@ function PendingMergeBatchCard({
   const [rejecting, setRejecting] = useState(false)
   const [rejectOpen, setRejectOpen] = useState(false)
   const [rejectReason, setRejectReason] = useState('')
+  const [confirmDeleteMergeOpen, setConfirmDeleteMergeOpen] = useState(false)
 
   useEffect(() => {
     setRows(request.rows)
@@ -158,6 +183,8 @@ function PendingMergeBatchCard({
       analyzed.map((item) => {
         const badge = conflictBadge(item)
         const currentDecision = decisions[item.row.clientRowId] ?? item.defaultDecision
+        const isDeleteRow =
+          item.conflictKind === 'delete_target' || item.conflictKind === 'delete_missing'
         return {
           id: item.row.clientRowId,
           name: item.row.name,
@@ -169,8 +196,19 @@ function PendingMergeBatchCard({
           badgeLabel: badge.label,
           badgeTone: badge.tone,
           subHint: badge.hint,
+          rowReadOnly: isDeleteRow,
+          deleteMarked: isDeleteRow && currentDecision === 'delete',
           dimmed: currentDecision === 'skip',
         }
+      }),
+    [analyzed, decisions],
+  )
+
+  const approvedDeleteItems = useMemo(
+    () =>
+      analyzed.filter((item) => {
+        const d = decisions[item.row.clientRowId] ?? item.defaultDecision
+        return d === 'delete' && Boolean(item.matchedGuest || item.row.targetGuestId)
       }),
     [analyzed, decisions],
   )
@@ -186,8 +224,9 @@ function PendingMergeBatchCard({
     toast('Seluruh baris duplikat diatur ke Lewati')
   }
 
-  const handleApproveMerge = async () => {
+  const executeApproveMerge = async () => {
     if (merging || rejecting) return
+    setConfirmDeleteMergeOpen(false)
     setMerging(true)
     const payload = buildMergeResolutionPayload(analyzed, decisions)
     const res = await applyGuestMergeRequest(request.id, payload)
@@ -200,9 +239,22 @@ function PendingMergeBatchCard({
 
     requestResync()
     onResolved(request.id, 'merged', res.data)
-    toast(
-      `Berhasil digabung: +${res.data.inserted} baru, ${res.data.updated} diperbarui, ${res.data.skipped} dilewati`,
-    )
+    const parts = [
+      `+${res.data.inserted} baru`,
+      `${res.data.updated} diperbarui`,
+      ...(res.data.deleted > 0 ? [`${res.data.deleted} dihapus`] : []),
+      `${res.data.skipped} dilewati`,
+    ]
+    toast(`Berhasil digabung: ${parts.join(', ')}`)
+  }
+
+  const handleApproveMerge = () => {
+    if (merging || rejecting) return
+    if (approvedDeleteItems.length > 0) {
+      setConfirmDeleteMergeOpen(true)
+      return
+    }
+    void executeApproveMerge()
   }
 
   const handleReject = async () => {
@@ -275,8 +327,44 @@ function PendingMergeBatchCard({
         renderRowAction={(row) => {
           const info = analyzedById.get(row.id)
           if (!info) return null
-          const canUpdateTarget = Boolean(info.matchedGuest || info.row.targetGuestId)
           const value = decisions[row.id] ?? info.defaultDecision
+
+          if (info.conflictKind === 'delete_target' || info.conflictKind === 'delete_missing') {
+            const deleteOptions: SelectOption<MergeResolutionDecision>[] = [
+              ...(info.conflictKind === 'delete_target'
+                ? [
+                    {
+                      value: 'delete' as const,
+                      label: 'Hapus Tamu',
+                      sub: 'Hapus permanen dari daftar acara',
+                      tone: 'danger' as const,
+                    },
+                  ]
+                : []),
+              {
+                value: 'skip',
+                label: 'Pertahankan (Lewati)',
+                sub: 'Jangan hapus; tetap simpan tamu di daftar',
+                tone: 'muted',
+              },
+            ]
+            return (
+              <SelectDropdown<MergeResolutionDecision>
+                variant="tag"
+                compact
+                noTruncate
+                insetFocus
+                ariaLabel={`Keputusan penghapusan untuk ${row.name || 'baris ini'}`}
+                value={value}
+                options={deleteOptions}
+                onChange={(next) => {
+                  setDecisions((prev) => ({ ...prev, [row.id]: next }))
+                }}
+              />
+            )
+          }
+
+          const canUpdateTarget = Boolean(info.matchedGuest || info.row.targetGuestId)
           const decisionOptions: SelectOption<MergeResolutionDecision>[] = [
             {
               value: 'insert',
@@ -327,11 +415,16 @@ function PendingMergeBatchCard({
           <span className="rounded-full bg-vip-bg px-2.5 py-1 text-vip-text">
             {summary.updateCount} Perbarui Lama
           </span>
+          {summary.deleteCount > 0 && (
+            <span className="rounded-full bg-absent-bg px-2.5 py-1 text-absent-text">
+              -{summary.deleteCount} Hapus Tamu
+            </span>
+          )}
           <span className="rounded-full bg-subtle px-2.5 py-1 text-mute">
             {summary.skipCount} Lewati
           </span>
           <span className="text-[11px] font-normal text-mute">
-            · Status check-in, kursi, meja, &amp; token QR tamu lama tetap terjaga.
+            · Status check-in, kursi, meja, &amp; token QR tamu yang diperbarui tetap terjaga.
           </span>
         </div>
 
@@ -379,7 +472,7 @@ function PendingMergeBatchCard({
           <button
             type="button"
             disabled={merging || rejecting}
-            onClick={() => void handleApproveMerge()}
+            onClick={handleApproveMerge}
             className="btn-primary !min-h-[42px] !px-4 text-xs font-bold"
           >
             {merging ? (
@@ -393,6 +486,77 @@ function PendingMergeBatchCard({
           </button>
         </div>
       </div>
+
+      {/* Gerbang konfirmasi final bila merge menyetujui penghapusan tamu */}
+      {confirmDeleteMergeOpen && approvedDeleteItems.length > 0 && (
+        <Modal
+          title={`Konfirmasi Gabungkan & Hapus ${approvedDeleteItems.length} Tamu?`}
+          onClose={() => !merging && setConfirmDeleteMergeOpen(false)}
+          dismissOnBackdrop={!merging}
+          footer={
+            <div className="flex flex-wrap justify-end gap-2.5">
+              <button
+                type="button"
+                className="btn-soft"
+                onClick={() => setConfirmDeleteMergeOpen(false)}
+                disabled={merging}
+                autoFocus
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="btn-absent"
+                onClick={() => void executeApproveMerge()}
+                disabled={merging}
+              >
+                {merging ? (
+                  <Loader2 size={16} className="animate-spin" aria-hidden />
+                ) : (
+                  <Trash2 size={16} aria-hidden />
+                )}
+                <span>
+                  {merging
+                    ? 'Menggabungkan…'
+                    : `Ya, Gabungkan & Hapus (${approvedDeleteItems.length})`}
+                </span>
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-3 text-sm leading-relaxed text-ink">
+            <p>
+              Pengajuan pengantin ini memuat{' '}
+              <strong className="text-absent-text">
+                {approvedDeleteItems.length} penghapusan tamu permanen
+              </strong>
+              . Tamu berikut akan dihapus dari daftar acara:
+            </p>
+            <ul className="max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-line bg-canvas p-3 text-xs">
+              {approvedDeleteItems.map((item) => (
+                <li
+                  key={item.row.clientRowId}
+                  className="flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span className="font-semibold text-ink">
+                    {[item.row.title, item.row.name].filter(Boolean).join(' ')}
+                  </span>
+                  <span className="text-mute tabular-nums">
+                    {item.matchedGuest?.attendanceStatus === 'hadir'
+                      ? 'Sudah Hadir'
+                      : item.matchedGuest?.hasSeating
+                        ? 'Punya Kursi'
+                        : `${item.row.pax} org`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-mute">
+              Bila ada tamu yang masih ingin dipertahankan, klik <strong className="text-ink">Batal</strong> lalu ubah keputusannya menjadi <strong className="text-ink">Pertahankan (Lewati)</strong>.
+            </p>
+          </div>
+        </Modal>
+      )}
     </article>
   )
 }
@@ -404,7 +568,7 @@ export interface AdminGuestMergeReviewPanelProps {
   onResolved: (
     requestId: string,
     nextStatus: 'merged' | 'rejected',
-    summary?: { inserted?: number; updated?: number; skipped?: number; reason?: string | null },
+    summary?: { inserted?: number; updated?: number; deleted?: number; skipped?: number; reason?: string | null },
   ) => void
 }
 
@@ -434,6 +598,8 @@ export default function AdminGuestMergeReviewPanel({
         category: g.category,
         tier: g.tier,
         phoneWa: g.phoneWa,
+        attendanceStatus: g.attendanceStatus,
+        hasSeating: Boolean(g.tableId) || g.chairIds.length > 0,
       })),
     [guests],
   )
@@ -521,7 +687,11 @@ export default function AdminGuestMergeReviewPanel({
             {req.note && <p className="text-xs text-mute">Catatan: {req.note}</p>}
             {req.status === 'merged' && req.mergeSummary && (
               <p className="text-xs font-semibold text-primary-text tabular-nums">
-                +{req.mergeSummary.inserted ?? 0} tamu baru · {req.mergeSummary.updated ?? 0} diperbarui · {req.mergeSummary.skipped ?? 0} dilewati
+                +{req.mergeSummary.inserted ?? 0} tamu baru · {req.mergeSummary.updated ?? 0} diperbarui
+                {(req.mergeSummary.deleted ?? 0) > 0
+                  ? ` · ${req.mergeSummary.deleted} dihapus`
+                  : ''}{' '}
+                · {req.mergeSummary.skipped ?? 0} dilewati
               </p>
             )}
             {req.status === 'rejected' && req.mergeSummary?.reason && (

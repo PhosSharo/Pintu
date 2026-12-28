@@ -22,6 +22,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
   type WheelEvent as ReactWheelEvent,
 } from 'react'
 import {
@@ -47,6 +48,8 @@ import {
   Sun,
   WifiOff,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react'
 import '@fontsource-variable/fraunces/wght-italic.css'
 import { albumStorage } from '../../data/albumStorage'
@@ -73,16 +76,21 @@ import { getAlbumFilmPreset } from './imagePipeline'
 import type { AlbumErrorCode, AlbumPhoto, PublicAlbumInfo } from './types'
 import {
   ALBUM_WALL_MAX_PHOTOS,
+  ALBUM_WALL_MAX_ZOOM,
+  ALBUM_WALL_MIN_ZOOM,
+  ALBUM_WALL_ZOOM_STEP,
   applyCanvasRubberBand,
   buildAlbumPhotoDeepLinkUrl,
   buildAlbumPublicUrl,
   clampCanvasPan,
+  clampCanvasZoom,
   clampPolaroidPosition,
   clearPolaroidArrivalFlags,
   computeCanvasPanBounds,
   computeCanvasReleaseTarget,
   computeDropSettleRotation,
   computePolaroidBreathingParams,
+  computeZoomedCanvasPan,
   movePolaroidCard,
   reconcilePolaroidCards,
   tidyPolaroidCards,
@@ -198,28 +206,40 @@ function isSamePublicAlbumInfo(a: PublicAlbumInfo | null, b: PublicAlbumInfo): b
   )
 }
 
-function readLiveTranslatePx(el: HTMLElement | null, fallback: CanvasPanPoint): CanvasPanPoint {
-  if (!el || typeof window === 'undefined') return fallback
+function readLiveCanvasTransform(
+  el: HTMLElement | null,
+  fallbackPos: CanvasPanPoint,
+  fallbackZoom: number,
+): { x: number; y: number; zoom: number } {
+  if (!el || typeof window === 'undefined') {
+    return { x: fallbackPos.x, y: fallbackPos.y, zoom: fallbackZoom }
+  }
   try {
     const raw = window.getComputedStyle(el).transform
-    if (!raw || raw === 'none') return { x: 0, y: 0 }
+    if (!raw || raw === 'none') return { x: 0, y: 0, zoom: 1 }
     if (typeof DOMMatrixReadOnly !== 'undefined') {
       const m = new DOMMatrixReadOnly(raw)
-      if (Number.isFinite(m.m41) && Number.isFinite(m.m42)) {
-        return { x: m.m41, y: m.m42 }
+      if (Number.isFinite(m.m41) && Number.isFinite(m.m42) && Number.isFinite(m.a) && m.a > 0) {
+        return { x: m.m41, y: m.m42, zoom: clampCanvasZoom(m.a) }
       }
     }
     const match = raw.match(/matrix\(([^)]+)\)/)
     if (match) {
       const parts = match[1].split(',').map((s) => Number.parseFloat(s.trim()))
-      if (parts.length >= 6 && Number.isFinite(parts[4]) && Number.isFinite(parts[5])) {
-        return { x: parts[4], y: parts[5] }
+      if (
+        parts.length >= 6 &&
+        Number.isFinite(parts[0]) &&
+        parts[0] > 0 &&
+        Number.isFinite(parts[4]) &&
+        Number.isFinite(parts[5])
+      ) {
+        return { x: parts[4], y: parts[5], zoom: clampCanvasZoom(parts[0]) }
       }
     }
   } catch {
     // Abaikan bila getComputedStyle tidak tersedia
   }
-  return fallback
+  return { x: fallbackPos.x, y: fallbackPos.y, zoom: fallbackZoom }
 }
 
 function formatCaptureTimestamp(createdAt: string): string {
@@ -320,15 +340,17 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [hudVisible, setHudVisible] = useState(true)
   const [isCanvasPanned, setIsCanvasPanned] = useState(false)
+  const [canvasZoom, setCanvasZoom] = useState(1)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [realtimeConnected, setRealtimeConnected] = useState(false)
 
-  // Ref DOM & pan kanvas (nol re-render per frame saat menggeser kanvas)
+  // Ref DOM, pan & zoom kanvas (nol re-render per frame saat menggeser atau menyeret slider)
   const rootRef = useRef<HTMLDivElement>(null)
   const boardRef = useRef<HTMLElement>(null)
   const canvasLayerRef = useRef<HTMLDivElement>(null)
   const sidebarRef = useRef<HTMLElement>(null)
   const panPosRef = useRef<CanvasPanPoint>({ x: 0, y: 0 })
+  const zoomRef = useRef<number>(1)
   const panSessionRef = useRef<CanvasPanSession | null>(null)
   const wheelSettleTimerRef = useRef<number | null>(null)
 
@@ -665,27 +687,34 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
     [fetchWallSnapshot],
   )
 
-  // Helper penulisan transform kanvas langsung di DOM (0 React re-render)
-  const applyCanvasTransform = useCallback((point: CanvasPanPoint, instant = false) => {
-    panPosRef.current = point
-    const canvasEl = canvasLayerRef.current
-    if (canvasEl) {
-      if (instant) {
-        canvasEl.dataset.panning = 'true'
-      } else if (panSessionRef.current === null) {
-        canvasEl.dataset.panning = 'false'
+  // Helper penulisan transform pan + zoom kanvas langsung di DOM (0 React re-render per frame)
+  const applyCanvasTransform = useCallback(
+    (point: CanvasPanPoint, nextZoom = zoomRef.current, instant = false) => {
+      const clampedZoom = clampCanvasZoom(nextZoom)
+      panPosRef.current = point
+      zoomRef.current = clampedZoom
+      const canvasEl = canvasLayerRef.current
+      if (canvasEl) {
+        if (instant) {
+          canvasEl.dataset.panning = 'true'
+        } else if (panSessionRef.current === null) {
+          canvasEl.dataset.panning = 'false'
+        }
+        canvasEl.style.transform = `translate3d(${point.x}px, ${point.y}px, 0) scale(${clampedZoom})`
       }
-      canvasEl.style.transform = `translate3d(${point.x}px, ${point.y}px, 0)`
-    }
-    const panned = Math.hypot(point.x, point.y) > PAN_CENTER_EPSILON_PX
-    setIsCanvasPanned((prev) => (prev === panned ? prev : panned))
-  }, [])
+      const panned =
+        Math.hypot(point.x, point.y) > PAN_CENTER_EPSILON_PX || Math.abs(clampedZoom - 1) > 0.01
+      setIsCanvasPanned((prev) => (prev === panned ? prev : panned))
+      setCanvasZoom((prev) => (Math.abs(prev - clampedZoom) < 0.001 ? prev : clampedZoom))
+    },
+    [],
+  )
 
   const resetCanvasPan = useCallback(
     (instant = false) => {
       panSessionRef.current = null
       if (boardRef.current) boardRef.current.dataset.panning = 'false'
-      applyCanvasTransform({ x: 0, y: 0 }, instant)
+      applyCanvasTransform({ x: 0, y: 0 }, 1, instant)
       if (instant && canvasLayerRef.current) {
         canvasLayerRef.current.dataset.panning = 'false'
       }
@@ -1074,23 +1103,84 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
   }, [boardDensity, sidebarOpen, viewportMetrics])
 
   const panBounds = useMemo<CanvasPanBounds>(
-    () => computeCanvasPanBounds(stageBounds.visibleWidth, stageBounds.stageHeight),
-    [stageBounds.stageHeight, stageBounds.visibleWidth],
+    () => computeCanvasPanBounds(stageBounds.visibleWidth, stageBounds.stageHeight, canvasZoom),
+    [canvasZoom, stageBounds.stageHeight, stageBounds.visibleWidth],
   )
 
   const canPanCanvas = stageBounds.isDesktop && canDisplayBoard && wallCards.length > 0
 
+  const setZoomSmooth = useCallback(
+    (
+      nextZoomRaw: number,
+      opts?: { instant?: boolean; focalOffset?: CanvasPanPoint },
+    ) => {
+      const targetZoom = clampCanvasZoom(nextZoomRaw)
+      const prevZoom = zoomRef.current
+      const nextBounds = computeCanvasPanBounds(
+        stageBounds.visibleWidth,
+        stageBounds.stageHeight,
+        targetZoom,
+      )
+      const nextPan = computeZoomedCanvasPan(
+        panPosRef.current,
+        prevZoom,
+        targetZoom,
+        nextBounds,
+        opts?.focalOffset ?? { x: 0, y: 0 },
+      )
+      applyCanvasTransform(nextPan, targetZoom, Boolean(opts?.instant))
+    },
+    [applyCanvasTransform, stageBounds.stageHeight, stageBounds.visibleWidth],
+  )
+
+  // Pintasan papan ketik zoom (`+`/`=`, `-`, `0`) saat papan aktif & modal foto tertutup
+  useEffect(() => {
+    if (!canPanCanvas || spotlightPhotoId) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault()
+        setZoomSmooth(zoomRef.current + ALBUM_WALL_ZOOM_STEP)
+        pokeHud(true)
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault()
+        setZoomSmooth(zoomRef.current - ALBUM_WALL_ZOOM_STEP)
+        pokeHud(true)
+      } else if (e.key === '0') {
+        e.preventDefault()
+        resetCanvasPan(false)
+        pokeHud(true)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [canPanCanvas, pokeHud, resetCanvasPan, setZoomSmooth, spotlightPhotoId])
+
   // Jaga posisi pan selalu berada dalam batas aman saat resolusi layar berubah
   useEffect(() => {
     if (!canPanCanvas) {
-      if (panPosRef.current.x !== 0 || panPosRef.current.y !== 0) {
+      if (
+        panPosRef.current.x !== 0 ||
+        panPosRef.current.y !== 0 ||
+        Math.abs(zoomRef.current - 1) > 0.001
+      ) {
         resetCanvasPan(true)
       }
       return
     }
     const clamped = clampCanvasPan(panPosRef.current.x, panPosRef.current.y, panBounds)
     if (clamped.x !== panPosRef.current.x || clamped.y !== panPosRef.current.y) {
-      applyCanvasTransform(clamped, false)
+      applyCanvasTransform(clamped, zoomRef.current, false)
     }
   }, [applyCanvasTransform, canPanCanvas, panBounds, resetCanvasPan])
 
@@ -1102,15 +1192,22 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
       if (panSessionRef.current !== null) return
 
       const target = e.target as HTMLElement | null
-      if (target?.closest('button, a, [role="button"], .album-wall-hud')) return
+      if (
+        target?.closest(
+          'button, a, input, [role="button"], .album-wall-hud, .album-wall-zoom-bar',
+        )
+      ) {
+        return
+      }
 
       const canvasEl = canvasLayerRef.current
       const boardEl = boardRef.current
       if (!canvasEl || !boardEl) return
 
-      // Tangkap posisi aktual yang sedang meluncur agar interupsi di tengah gerak tidak melompat
-      const livePos = readLiveTranslatePx(canvasEl, panPosRef.current)
-      panPosRef.current = livePos
+      // Tangkap posisi & skala aktual yang sedang meluncur agar interupsi tidak melompat
+      const live = readLiveCanvasTransform(canvasEl, panPosRef.current, zoomRef.current)
+      panPosRef.current = { x: live.x, y: live.y }
+      zoomRef.current = live.zoom
 
       if (wheelSettleTimerRef.current !== null) {
         window.clearTimeout(wheelSettleTimerRef.current)
@@ -1119,7 +1216,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
 
       canvasEl.dataset.panning = 'true'
       boardEl.dataset.panning = 'true'
-      canvasEl.style.transform = `translate3d(${livePos.x}px, ${livePos.y}px, 0)`
+      canvasEl.style.transform = `translate3d(${live.x}px, ${live.y}px, 0) scale(${live.zoom})`
 
       try {
         boardEl.setPointerCapture(e.pointerId)
@@ -1132,8 +1229,8 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
         pointerId: e.pointerId,
         startClientX: e.clientX,
         startClientY: e.clientY,
-        startX: livePos.x,
-        startY: livePos.y,
+        startX: live.x,
+        startY: live.y,
         lastClientX: e.clientX,
         lastClientY: e.clientY,
         lastTime: now,
@@ -1171,7 +1268,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
       const next = applyCanvasRubberBand(session.startX + dx, session.startY + dy, panBounds)
       panPosRef.current = next
       if (canvasLayerRef.current) {
-        canvasLayerRef.current.style.transform = `translate3d(${next.x}px, ${next.y}px, 0)`
+        canvasLayerRef.current.style.transform = `translate3d(${next.x}px, ${next.y}px, 0) scale(${zoomRef.current})`
       }
     },
     [panBounds],
@@ -1209,20 +1306,36 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
         panBounds,
         prefersReducedMotion,
       )
-      applyCanvasTransform(target, false)
+      applyCanvasTransform(target, zoomRef.current, false)
     },
     [applyCanvasTransform, panBounds, prefersReducedMotion],
   )
 
   const handleBoardWheel = useCallback(
     (e: ReactWheelEvent<HTMLElement>) => {
-      if (!canPanCanvas || spotlightPhotoId || e.ctrlKey) return
+      if (!canPanCanvas || spotlightPhotoId) return
       const canvasEl = canvasLayerRef.current
-      if (!canvasEl) return
+      const boardEl = boardRef.current
+      if (!canvasEl || !boardEl) return
 
-      const livePos = readLiveTranslatePx(canvasEl, panPosRef.current)
-      const next = clampCanvasPan(livePos.x - e.deltaX, livePos.y - e.deltaY, panBounds)
-      applyCanvasTransform(next, true)
+      const live = readLiveCanvasTransform(canvasEl, panPosRef.current, zoomRef.current)
+      panPosRef.current = { x: live.x, y: live.y }
+      zoomRef.current = live.zoom
+
+      if (e.ctrlKey || e.metaKey) {
+        // Cubit trackpad / Ctrl+Scroll -> zoom halus berpusat pada posisi kursor
+        e.preventDefault()
+        const rect = boardEl.getBoundingClientRect()
+        const focalOffset = {
+          x: e.clientX - (rect.left + rect.width / 2),
+          y: e.clientY - (rect.top + rect.height / 2),
+        }
+        const zoomFactor = Math.exp(-e.deltaY * 0.0035)
+        setZoomSmooth(live.zoom * zoomFactor, { instant: true, focalOffset })
+      } else {
+        const next = clampCanvasPan(live.x - e.deltaX, live.y - e.deltaY, panBounds)
+        applyCanvasTransform(next, live.zoom, true)
+      }
 
       if (wheelSettleTimerRef.current !== null) {
         window.clearTimeout(wheelSettleTimerRef.current)
@@ -1234,15 +1347,24 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
         }
       }, 140)
     },
-    [applyCanvasTransform, canPanCanvas, panBounds, spotlightPhotoId],
+    [applyCanvasTransform, canPanCanvas, panBounds, setZoomSmooth, spotlightPhotoId],
   )
 
   const handleBoardDoubleClick = useCallback(
     (e: MouseEvent<HTMLElement>) => {
       if (!canPanCanvas || spotlightPhotoId) return
       const target = e.target as HTMLElement | null
-      if (target?.closest('button, a, [role="button"], .album-wall-hud')) return
-      if (Math.hypot(panPosRef.current.x, panPosRef.current.y) > PAN_CENTER_EPSILON_PX) {
+      if (
+        target?.closest(
+          'button, a, input, [role="button"], .album-wall-hud, .album-wall-zoom-bar',
+        )
+      ) {
+        return
+      }
+      if (
+        Math.hypot(panPosRef.current.x, panPosRef.current.y) > PAN_CENTER_EPSILON_PX ||
+        Math.abs(zoomRef.current - 1) > 0.01
+      ) {
         resetCanvasPan(false)
         pokeHud(true)
       }
@@ -1583,6 +1705,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
                 card={card}
                 eagerLoad={index < 12}
                 bounds={stageBounds}
+                zoomRef={zoomRef}
                 isSpotlighted={spotlightPhotoId === card.photo.id}
                 reducedMotion={prefersReducedMotion}
                 onSelect={handleOpenPolaroid}
@@ -1606,14 +1729,101 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
           </div>
         )}
 
-        {/* Bubble Wishes langsung dari ucapan yang disetujui admin (independen dari Panel Kiri) */}
+        {/* Bubble Wishes langsung dari ucapan yang disetujui admin (duduk rapi di atas kontrol zoom) */}
         {showWishes && (
           <BubbleWishesOverlay
             wishes={approvedWishes}
             theme={theme}
             position="bottom-right"
+            aboveBottomControl={canPanCanvas}
             hidden={Boolean(activeSpotlightCard)}
           />
+        )}
+
+        {/* ==================== KONTROL ZOOM KANVAS POJOK KANAN BAWAH ==================== */}
+        {canPanCanvas && !activeSpotlightCard && (
+          <div
+            data-visible={hudVisible ? 'true' : 'false'}
+            role="group"
+            aria-label="Kontrol zoom kanvas proyektor"
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseEnter={() => {
+              hudHoverRef.current = true
+              hudVisibleRef.current = true
+              setHudVisible(true)
+              if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current)
+            }}
+            onMouseLeave={() => {
+              hudHoverRef.current = false
+              pokeHud(true)
+            }}
+            className="album-wall-zoom-bar fixed bottom-4 right-4 z-50 flex items-center gap-1.5 rounded-full border border-[color:var(--wall-hairline)] bg-[color:var(--wall-surface)] px-2 py-1 shadow-[0_10px_28px_-8px_rgba(0,0,0,0.45)] sm:bottom-5 sm:right-5"
+          >
+            <button
+              type="button"
+              disabled={canvasZoom <= ALBUM_WALL_MIN_ZOOM + 0.001}
+              onClick={() => {
+                setZoomSmooth(zoomRef.current - ALBUM_WALL_ZOOM_STEP)
+                pokeHud(true)
+              }}
+              aria-label="Perkecil kanvas"
+              title="Perkecil (-)"
+              className="album-wall-press flex h-7 w-7 items-center justify-center rounded-full text-[color:var(--wall-ink-soft)] hover:bg-[color:var(--wall-surface-elevated)] hover:text-[color:var(--wall-ink)] disabled:pointer-events-none disabled:opacity-35"
+            >
+              <ZoomOut size={14} aria-hidden />
+            </button>
+
+            <input
+              type="range"
+              aria-label="Tingkat zoom kanvas proyektor"
+              min={ALBUM_WALL_MIN_ZOOM}
+              max={ALBUM_WALL_MAX_ZOOM}
+              step={0.05}
+              value={canvasZoom}
+              onChange={(e) => {
+                const next = Number.parseFloat(e.target.value)
+                setZoomSmooth(next, { instant: true })
+              }}
+              onPointerUp={() => {
+                if (canvasLayerRef.current && panSessionRef.current === null) {
+                  canvasLayerRef.current.dataset.panning = 'false'
+                }
+              }}
+              onBlur={() => {
+                if (canvasLayerRef.current && panSessionRef.current === null) {
+                  canvasLayerRef.current.dataset.panning = 'false'
+                }
+              }}
+              className="album-wall-zoom-slider w-20 sm:w-24"
+            />
+
+            <button
+              type="button"
+              disabled={canvasZoom >= ALBUM_WALL_MAX_ZOOM - 0.001}
+              onClick={() => {
+                setZoomSmooth(zoomRef.current + ALBUM_WALL_ZOOM_STEP)
+                pokeHud(true)
+              }}
+              aria-label="Perbesar kanvas"
+              title="Perbesar (+)"
+              className="album-wall-press flex h-7 w-7 items-center justify-center rounded-full text-[color:var(--wall-ink-soft)] hover:bg-[color:var(--wall-surface-elevated)] hover:text-[color:var(--wall-ink)] disabled:pointer-events-none disabled:opacity-35"
+            >
+              <ZoomIn size={14} aria-hidden />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                resetCanvasPan(false)
+                pokeHud(true)
+              }}
+              title="Reset zoom & posisi kanvas (0)"
+              aria-label={`Zoom ${Math.round(canvasZoom * 100)} persen — klik untuk reset ke 100 persen`}
+              className="album-wall-press min-w-[44px] rounded-full px-1.5 py-1 text-center text-[11px] font-semibold tabular-nums text-[color:var(--wall-ink-soft)] hover:bg-[color:var(--wall-surface-elevated)] hover:text-[color:var(--wall-ink)]"
+            >
+              {Math.round(canvasZoom * 100)}%
+            </button>
+          </div>
         )}
 
         {/* ==================== HUD KIOSK SUDUT KANAN ATAS (AUTO-HIDE 3 DETIK) ==================== */}
@@ -1830,6 +2040,7 @@ const PolaroidCard = memo(function PolaroidCard({
   card,
   eagerLoad,
   bounds,
+  zoomRef,
   isSpotlighted,
   reducedMotion,
   onSelect,
@@ -1838,6 +2049,7 @@ const PolaroidCard = memo(function PolaroidCard({
   card: PolaroidCardState<AlbumPhoto>
   eagerLoad: boolean
   bounds: StageBounds
+  zoomRef: RefObject<number>
   isSpotlighted: boolean
   reducedMotion: boolean
   onSelect: (photoId: string) => void
@@ -1908,6 +2120,10 @@ const PolaroidCard = memo(function PolaroidCard({
       }
     }
 
+    const safeZoom = Math.max(ALBUM_WALL_MIN_ZOOM, zoomRef.current || 1)
+    const scaledDx = dx / safeZoom
+    const scaledDy = dy / safeZoom
+
     const padX = Math.max(40, bounds.cardWidth * 0.32)
     const padY = Math.max(44, bounds.cardWidth * 0.38)
     const minPx = bounds.visibleLeft + padX
@@ -1915,12 +2131,12 @@ const PolaroidCard = memo(function PolaroidCard({
     const minPy = padY
     const maxPy = bounds.stageHeight - padY
 
-    const nextPx = computeRubberBandCoord(drag.startPx + dx, minPx, maxPx)
-    const nextPy = computeRubberBandCoord(drag.startPy + dy, minPy, maxPy)
+    const nextPx = computeRubberBandCoord(drag.startPx + scaledDx, minPx, maxPx)
+    const nextPy = computeRubberBandCoord(drag.startPy + scaledDy, minPy, maxPy)
     drag.currentPx = nextPx
     drag.currentPy = nextPy
 
-    const liveTilt = card.rotationDeg + Math.max(-2.2, Math.min(2.2, dx * 0.008))
+    const liveTilt = card.rotationDeg + Math.max(-2.2, Math.min(2.2, scaledDx * 0.008))
     if (slotRef.current) {
       slotRef.current.style.transform = `translate3d(${nextPx}px, ${nextPy}px, 0) translate3d(-50%, -50%, 0) rotate(${liveTilt.toFixed(2)}deg)`
     }

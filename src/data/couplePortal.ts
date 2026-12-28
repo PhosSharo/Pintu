@@ -209,7 +209,7 @@ function mapMergeRow(raw: Raw, idx: number): GuestMergeRequestRowPayload {
       typeof raw.targetGuestId === 'string' && raw.targetGuestId.trim()
         ? raw.targetGuestId.trim()
         : null,
-    action: raw.action === 'update' ? 'update' : 'add',
+    action: raw.action === 'delete' ? 'delete' : raw.action === 'update' ? 'update' : 'add',
     name: str(raw.name),
     title: str(raw.title),
     pax: Math.max(1, Math.min(999, Math.round(num(raw.pax, 1)))),
@@ -234,6 +234,7 @@ export function mapMergeRequest(raw: Raw): GuestMergeRequest {
     ? {
         inserted: rawSummary.inserted !== undefined ? num(rawSummary.inserted) : undefined,
         updated: rawSummary.updated !== undefined ? num(rawSummary.updated) : undefined,
+        deleted: rawSummary.deleted !== undefined ? num(rawSummary.deleted) : undefined,
         skipped: rawSummary.skipped !== undefined ? num(rawSummary.skipped) : undefined,
         reason: typeof rawSummary.reason === 'string' ? rawSummary.reason : null,
       }
@@ -425,7 +426,7 @@ export async function submitGuestMergeRequest(params: {
       tier: r.tier.trim(),
       phoneWa: r.phoneWa.trim(),
     }))
-    .filter((r) => r.name.length > 0)
+    .filter((r) => (r.action === 'delete' ? Boolean(r.targetGuestId) : r.name.length > 0))
 
   if (cleanRows.length === 0) {
     return { ok: false, message: 'Belum ada perubahan tamu yang siap diajukan.' }
@@ -761,7 +762,7 @@ export async function countPendingGuestMergeRequests(eventId: string): Promise<n
 export async function applyGuestMergeRequest(
   requestId: string,
   resolutions: MergeResolutionItem[],
-): Promise<PortalApiResult<{ inserted: number; updated: number; skipped: number }>> {
+): Promise<PortalApiResult<{ inserted: number; updated: number; deleted: number; skipped: number }>> {
   try {
     const { data, error } = await getSupabase().rpc('apply_guest_merge_request', {
       p_request_id: requestId,
@@ -784,6 +785,7 @@ export async function applyGuestMergeRequest(
       data: {
         inserted: num(root.inserted, 0),
         updated: num(root.updated, 0),
+        deleted: num(root.deleted, 0),
         skipped: num(root.skipped, 0),
       },
     }

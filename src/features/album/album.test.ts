@@ -81,11 +81,14 @@ import {
 } from './AlbumTableTentPrint'
 import {
   ALBUM_WALL_MAX_PHOTOS,
+  ALBUM_WALL_MAX_ZOOM,
+  ALBUM_WALL_MIN_ZOOM,
   applyCanvasRubberBand,
   bringPolaroidToFront,
   buildAlbumPhotoDeepLinkUrl,
   buildAlbumPublicUrl,
   clampCanvasPan,
+  clampCanvasZoom,
   clampPolaroidPosition,
   clearPolaroidArrivalFlags,
   computeCanvasPanBounds,
@@ -94,6 +97,7 @@ import {
   computePolaroidBreathingParams,
   computePolaroidPhotoJitter,
   computePolaroidWallLayout,
+  computeZoomedCanvasPan,
   movePolaroidCard,
   reconcilePolaroidCards,
   tidyPolaroidCards,
@@ -1676,6 +1680,20 @@ describe('Album Wall Proyektor (/a/:slug/layar, tata letak Polaroid, & deep-link
       x: 660,
       y: 50,
     })
+
+    // Zoom kanvas: menjepit ke [MIN, MAX], meluaskan batas pan saat zoom > 1, dan menahan titik fokus kursor
+    expect(clampCanvasZoom(0.1)).toBe(ALBUM_WALL_MIN_ZOOM)
+    expect(clampCanvasZoom(5)).toBe(ALBUM_WALL_MAX_ZOOM)
+    expect(clampCanvasZoom(1.35)).toBe(1.35)
+
+    const zoomedBounds = computeCanvasPanBounds(1200, 800, 2)
+    expect(zoomedBounds.maxX).toBeGreaterThan(bounds.maxX)
+    expect(zoomedBounds.maxY).toBeGreaterThan(bounds.maxY)
+
+    // Zoom 1x -> 2x di titik fokus (+100, -50) dari pusat menggeser pan (-100, +50) agar titik fokus tetap diam
+    expect(
+      computeZoomedCanvasPan({ x: 0, y: 0 }, 1, 2, zoomedBounds, { x: 100, y: -50 }),
+    ).toEqual({ x: -100, y: 50 })
   })
 })
 

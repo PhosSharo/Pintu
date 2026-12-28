@@ -77,6 +77,12 @@ export interface NotionGuestRow {
   subHint?: string | null
   canDelete?: boolean
   canRevert?: boolean
+  /** Kunci penyuntingan inline untuk baris tertentu (mis. baris yang ditandai untuk dihapus). */
+  rowReadOnly?: boolean
+  /** Tandai baris sebagai akan dihapus (coret nama & warna latar merah lembut). */
+  deleteMarked?: boolean
+  deleteTitle?: string
+  revertTitle?: string
   dimmed?: boolean
 }
 
@@ -626,7 +632,7 @@ export default function NotionGuestTable({
   const exportRows = useMemo(() => {
     const source = isFiltered ? visibleRows : rows
     return source
-      .filter((r) => r.name.trim().length > 0)
+      .filter((r) => !r.deleteMarked && r.name.trim().length > 0)
       .map((r) => ({
         name: r.name,
         title: r.title,
@@ -898,11 +904,19 @@ export default function NotionGuestTable({
           ) : (
             visibleRows.map((row, rowIndex) => {
               const isPriorityTier = isVipTierName(row.tier)
+              const isRowLocked = readOnly || Boolean(row.rowReadOnly)
+              const isMarkedDelete = Boolean(row.deleteMarked)
               const customAction = renderRowAction?.(row)
               return (
                 <article
                   key={row.id}
-                  className={`card space-y-2.5 p-3.5 ${row.dimmed ? 'opacity-65' : ''}`}
+                  className={`card space-y-2.5 p-3.5 ${
+                    isMarkedDelete
+                      ? 'border-absent-text/30 bg-absent-bg/25 opacity-80'
+                      : row.dimmed
+                        ? 'opacity-65'
+                        : ''
+                  }`}
                 >
                   {/* Baris Nama + Tag + Aksi Baris */}
                   <div className="flex items-start gap-2">
@@ -913,14 +927,20 @@ export default function NotionGuestTable({
                         data-cell-col="name"
                         aria-label={`Nama baris ${rowIndex + 1}`}
                         value={row.name}
-                        readOnly={readOnly}
+                        readOnly={isRowLocked}
                         placeholder="Nama lengkap tamu…"
                         onChange={(e) => onUpdateRow?.(row.id, { name: e.target.value })}
                         onPaste={handleCellPaste}
-                        className="focus-inset min-h-[42px] w-full rounded-lg border border-line/80 bg-canvas px-3 text-base font-semibold text-ink placeholder:font-normal placeholder:text-mute/65 read-only:cursor-default"
+                        className={`focus-inset min-h-[42px] w-full rounded-lg border border-line/80 bg-canvas px-3 text-base font-semibold text-ink placeholder:font-normal placeholder:text-mute/65 read-only:cursor-default ${
+                          isMarkedDelete ? 'line-through text-mute' : ''
+                        }`}
                       />
                       {row.subHint && (
-                        <p className="mt-1 px-0.5 text-[11px] font-semibold leading-snug text-warn-text">
+                        <p
+                          className={`mt-1 px-0.5 text-[11px] font-semibold leading-snug ${
+                            isMarkedDelete ? 'text-absent-text' : 'text-warn-text'
+                          }`}
+                        >
                           {row.subHint}
                         </p>
                       )}
@@ -939,8 +959,8 @@ export default function NotionGuestTable({
                       {!readOnly && row.canRevert && onRevertRow && (
                         <button
                           type="button"
-                          title="Batalkan perubahan baris ini"
-                          aria-label={`Batalkan perubahan ${row.name || `baris ${rowIndex + 1}`}`}
+                          title={row.revertTitle ?? 'Batalkan perubahan baris ini'}
+                          aria-label={`${row.revertTitle ?? 'Batalkan perubahan'} ${row.name || `baris ${rowIndex + 1}`}`}
                           onClick={() => onRevertRow(row.id)}
                           className="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-canvas text-mute active:scale-[0.96]"
                         >
@@ -950,8 +970,8 @@ export default function NotionGuestTable({
                       {!readOnly && row.canDelete && onDeleteRow && (
                         <button
                           type="button"
-                          title="Hapus baris"
-                          aria-label={`Hapus baris ${row.name || `baris ${rowIndex + 1}`}`}
+                          title={row.deleteTitle ?? 'Hapus baris'}
+                          aria-label={`${row.deleteTitle ?? 'Hapus baris'} ${row.name || `baris ${rowIndex + 1}`}`}
                           onClick={() => onDeleteRow(row.id)}
                           className="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-canvas text-mute hover:text-absent-text active:scale-[0.96]"
                         >
@@ -971,7 +991,7 @@ export default function NotionGuestTable({
                         data-cell-col="title"
                         aria-label={`Gelar ${row.name || `baris ${rowIndex + 1}`}`}
                         value={row.title}
-                        readOnly={readOnly}
+                        readOnly={isRowLocked}
                         placeholder="Bapak / Ibu"
                         onChange={(e) => onUpdateRow?.(row.id, { title: e.target.value })}
                         className="focus-inset min-h-[42px] w-full rounded-lg border border-line/80 bg-canvas px-3 text-base text-ink placeholder:text-mute/55 read-only:cursor-default"
@@ -983,7 +1003,7 @@ export default function NotionGuestTable({
                         Jumlah
                       </span>
                       <div className="flex items-center border border-line bg-canvas">
-                        {!readOnly && (
+                        {!isRowLocked && (
                           <button
                             type="button"
                             aria-label={`Kurangi jumlah orang ${row.name || `baris ${rowIndex + 1}`}`}
@@ -1003,7 +1023,7 @@ export default function NotionGuestTable({
                           data-cell-col="pax"
                           aria-label={`Jumlah orang ${row.name || `baris ${rowIndex + 1}`}`}
                           value={row.pax}
-                          readOnly={readOnly}
+                          readOnly={isRowLocked}
                           onChange={(e) => {
                             const digits = e.target.value.replace(/\D/g, '')
                             const parsed = parseInt(digits, 10)
@@ -1011,10 +1031,10 @@ export default function NotionGuestTable({
                               pax: Number.isFinite(parsed) && parsed >= 1 ? Math.min(999, parsed) : 1,
                             })
                           }}
-                          onFocus={(e) => !readOnly && e.target.select()}
+                          onFocus={(e) => !isRowLocked && e.target.select()}
                           className="focus-inset h-[40px] w-11 border-x border-line/60 bg-transparent text-center text-base font-bold tabular-nums text-ink"
                         />
-                        {!readOnly && (
+                        {!isRowLocked && (
                           <button
                             type="button"
                             aria-label={`Tambah jumlah orang ${row.name || `baris ${rowIndex + 1}`}`}
@@ -1042,7 +1062,7 @@ export default function NotionGuestTable({
                         dataCellCol="category"
                         ariaLabel={`Kategori ${row.name || `baris ${rowIndex + 1}`}`}
                         value={row.category}
-                        disabled={readOnly}
+                        disabled={isRowLocked}
                         options={rowCategoryOptions}
                         tone={row.category ? 'default' : 'muted'}
                         className="w-full"
@@ -1060,7 +1080,7 @@ export default function NotionGuestTable({
                         ariaLabel={`Tipe ${row.name || `baris ${rowIndex + 1}`}`}
                         placeholder="Pilih Tipe"
                         value={row.tier}
-                        disabled={readOnly}
+                        disabled={isRowLocked}
                         options={rowTierOptions}
                         tone={isPriorityTier ? 'vip' : row.tier ? 'default' : 'muted'}
                         className="w-full"
@@ -1082,11 +1102,11 @@ export default function NotionGuestTable({
                         data-cell-col="phoneWa"
                         aria-label={`No HP ${row.name || `baris ${rowIndex + 1}`}`}
                         value={row.phoneWa}
-                        readOnly={readOnly}
+                        readOnly={isRowLocked}
                         placeholder="081234567890"
                         onChange={(e) => onUpdateRow?.(row.id, { phoneWa: e.target.value })}
                         onBlur={(e) => {
-                          if (readOnly) return
+                          if (isRowLocked) return
                           const normalized = normalizePhoneOnBlur(e.target.value)
                           if (normalized !== row.phoneWa) {
                             onUpdateRow?.(row.id, { phoneWa: normalized })
@@ -1268,12 +1288,18 @@ export default function NotionGuestTable({
                   const hasFooter = !readOnly && allowAddRow && Boolean(onAddBlankRow)
                   const bottomBorder = !isLastRow || hasFooter ? 'border-b border-line' : ''
                   const isPriorityTier = isVipTierName(row.tier)
-                  const rowBgClass = row.dimmed
-                    ? 'bg-[color-mix(in_srgb,var(--bg-subtle)_50%,var(--bg-surface))] opacity-70'
-                    : 'bg-surface'
-                  const stickyBgClass = row.dimmed
-                    ? 'bg-[color-mix(in_srgb,var(--bg-subtle)_50%,var(--bg-surface))]'
-                    : 'bg-surface group-hover:bg-[color-mix(in_srgb,var(--bg-subtle)_48%,var(--bg-surface))]'
+                  const isRowLocked = readOnly || Boolean(row.rowReadOnly)
+                  const isMarkedDelete = Boolean(row.deleteMarked)
+                  const rowBgClass = isMarkedDelete
+                    ? 'bg-[color-mix(in_srgb,var(--absent-bg)_55%,var(--bg-surface))] opacity-80'
+                    : row.dimmed
+                      ? 'bg-[color-mix(in_srgb,var(--bg-subtle)_50%,var(--bg-surface))] opacity-70'
+                      : 'bg-surface'
+                  const stickyBgClass = isMarkedDelete
+                    ? 'bg-[color-mix(in_srgb,var(--absent-bg)_55%,var(--bg-surface))]'
+                    : row.dimmed
+                      ? 'bg-[color-mix(in_srgb,var(--bg-subtle)_50%,var(--bg-surface))]'
+                      : 'bg-surface group-hover:bg-[color-mix(in_srgb,var(--bg-subtle)_48%,var(--bg-surface))]'
 
                   return (
                     <tr
@@ -1291,15 +1317,21 @@ export default function NotionGuestTable({
                             data-cell-col="name"
                             aria-label={`Nama baris ${rowIndex + 1}`}
                             value={row.name}
-                            readOnly={readOnly}
+                            readOnly={isRowLocked}
                             placeholder="Nama lengkap tamu…"
                             onChange={(e) => onUpdateRow?.(row.id, { name: e.target.value })}
                             onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'name')}
                             onPaste={handleCellPaste}
-                            className="notion-cell-focus block min-h-[40px] w-full rounded-none border-0 bg-transparent px-3 py-2 text-[13.5px] font-semibold leading-snug text-ink placeholder:font-normal placeholder:text-mute/60 read-only:cursor-default"
+                            className={`notion-cell-focus block min-h-[40px] w-full rounded-none border-0 bg-transparent px-3 py-2 text-[13.5px] font-semibold leading-snug placeholder:font-normal placeholder:text-mute/60 read-only:cursor-default ${
+                              isMarkedDelete ? 'line-through text-mute' : 'text-ink'
+                            }`}
                           />
                           {row.subHint && (
-                            <span className="block px-3 pb-1.5 text-[11px] font-medium leading-tight text-warn-text">
+                            <span
+                              className={`block px-3 pb-1.5 text-[11px] font-medium leading-tight ${
+                                isMarkedDelete ? 'text-absent-text' : 'text-warn-text'
+                              }`}
+                            >
                               {row.subHint}
                             </span>
                           )}
@@ -1314,7 +1346,7 @@ export default function NotionGuestTable({
                           data-cell-col="title"
                           aria-label={`Gelar ${row.name || `baris ${rowIndex + 1}`}`}
                           value={row.title}
-                          readOnly={readOnly}
+                          readOnly={isRowLocked}
                           placeholder="Bapak / Ibu"
                           onChange={(e) => onUpdateRow?.(row.id, { title: e.target.value })}
                           onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'title')}
@@ -1326,7 +1358,7 @@ export default function NotionGuestTable({
                       {/* 3. Jumlah Orang (stepper datar tanpa kotak membulat tebal) */}
                       <td className={`border-r border-line p-0 align-middle ${bottomBorder}`}>
                         <div className="flex min-h-[40px] items-stretch justify-between">
-                          {!readOnly && (
+                          {!isRowLocked && (
                             <button
                               type="button"
                               tabIndex={-1}
@@ -1347,7 +1379,7 @@ export default function NotionGuestTable({
                             data-cell-col="pax"
                             aria-label={`Jumlah orang ${row.name || `baris ${rowIndex + 1}`}`}
                             value={row.pax}
-                            readOnly={readOnly}
+                            readOnly={isRowLocked}
                             onChange={(e) => {
                               const digits = e.target.value.replace(/\D/g, '')
                               const parsed = parseInt(digits, 10)
@@ -1358,11 +1390,11 @@ export default function NotionGuestTable({
                                     : 1,
                               })
                             }}
-                            onFocus={(e) => !readOnly && e.target.select()}
+                            onFocus={(e) => !isRowLocked && e.target.select()}
                             onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'pax')}
                             className="notion-cell-focus min-h-[40px] min-w-0 flex-1 rounded-none border-0 bg-transparent px-1 text-center text-[13.5px] font-semibold tabular-nums text-ink read-only:cursor-default"
                           />
-                          {!readOnly && (
+                          {!isRowLocked && (
                             <button
                               type="button"
                               tabIndex={-1}
@@ -1389,7 +1421,7 @@ export default function NotionGuestTable({
                           dataCellCol="category"
                           ariaLabel={`Kategori ${row.name || `baris ${rowIndex + 1}`}`}
                           value={row.category}
-                          disabled={readOnly}
+                          disabled={isRowLocked}
                           options={rowCategoryOptions}
                           tone={row.category ? 'default' : 'muted'}
                           onChange={(next) => onUpdateRow?.(row.id, { category: next })}
@@ -1408,7 +1440,7 @@ export default function NotionGuestTable({
                           ariaLabel={`Tipe ${row.name || `baris ${rowIndex + 1}`}`}
                           placeholder="Pilih Tipe"
                           value={row.tier}
-                          disabled={readOnly}
+                          disabled={isRowLocked}
                           options={rowTierOptions}
                           tone={isPriorityTier ? 'vip' : row.tier ? 'default' : 'muted'}
                           onChange={(next) => onUpdateRow?.(row.id, { tier: next })}
@@ -1427,11 +1459,11 @@ export default function NotionGuestTable({
                           data-cell-col="phoneWa"
                           aria-label={`No HP ${row.name || `baris ${rowIndex + 1}`}`}
                           value={row.phoneWa}
-                          readOnly={readOnly}
+                          readOnly={isRowLocked}
                           placeholder="0812…"
                           onChange={(e) => onUpdateRow?.(row.id, { phoneWa: e.target.value })}
                           onBlur={(e) => {
-                            if (readOnly) return
+                            if (isRowLocked) return
                             const normalized = normalizePhoneOnBlur(e.target.value)
                             if (normalized !== row.phoneWa) {
                               onUpdateRow?.(row.id, { phoneWa: normalized })
@@ -1467,8 +1499,8 @@ export default function NotionGuestTable({
                               {!readOnly && row.canRevert && onRevertRow && (
                                 <button
                                   type="button"
-                                  title="Batalkan perubahan baris ini"
-                                  aria-label={`Batalkan perubahan ${row.name || `baris ${rowIndex + 1}`}`}
+                                  title={row.revertTitle ?? 'Batalkan perubahan baris ini'}
+                                  aria-label={`${row.revertTitle ?? 'Batalkan perubahan'} ${row.name || `baris ${rowIndex + 1}`}`}
                                   onClick={() => onRevertRow(row.id)}
                                   className="flex h-7 w-7 items-center justify-center rounded-[3px] text-mute transition-colors hover:bg-subtle hover:text-ink"
                                 >
@@ -1478,8 +1510,8 @@ export default function NotionGuestTable({
                               {!readOnly && row.canDelete && onDeleteRow && (
                                 <button
                                   type="button"
-                                  title="Hapus baris"
-                                  aria-label={`Hapus baris ${row.name || `baris ${rowIndex + 1}`}`}
+                                  title={row.deleteTitle ?? 'Hapus baris'}
+                                  aria-label={`${row.deleteTitle ?? 'Hapus baris'} ${row.name || `baris ${rowIndex + 1}`}`}
                                   onClick={() => onDeleteRow(row.id)}
                                   className="flex h-7 w-7 items-center justify-center rounded-[3px] text-mute transition-colors hover:bg-absent-bg hover:text-absent-text"
                                 >

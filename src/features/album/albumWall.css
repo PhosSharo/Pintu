@@ -109,8 +109,9 @@
     position: relative;
     width: 100%;
     height: 100%;
-    transform: translate3d(0px, 0px, 0);
-    transition: transform 420ms var(--wall-ease-drawer);
+    transform-origin: center center;
+    transform: translate3d(0px, 0px, 0) scale(1);
+    transition: transform 340ms var(--wall-ease-drawer);
   }
 
   .album-wall-canvas-layer[data-panning='true'] {
@@ -403,6 +404,64 @@
   opacity: 0;
   transform: translate3d(0, -6px, 0);
   pointer-events: none;
+}
+
+/* Bilah kontrol zoom ringkas di pojok kanan bawah (selalu mudah dijangkau, tenang saat idle) */
+.album-wall-zoom-bar {
+  transition:
+    opacity 220ms var(--wall-ease-out),
+    transform 220ms var(--wall-ease-out);
+}
+
+.album-wall-zoom-bar[data-visible='true'],
+.album-wall-zoom-bar:hover,
+.album-wall-zoom-bar:focus-within {
+  opacity: 1;
+}
+
+.album-wall-zoom-bar[data-visible='false']:not(:hover):not(:focus-within) {
+  opacity: 0.48;
+}
+
+.album-wall-zoom-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background-color: var(--wall-hairline-strong);
+  cursor: pointer;
+}
+
+.album-wall-zoom-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 14px;
+  width: 14px;
+  border-radius: 9999px;
+  background-color: var(--wall-accent);
+  border: 2px solid var(--wall-surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: transform 140ms var(--wall-ease-out);
+}
+
+.album-wall-zoom-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+.album-wall-zoom-slider::-moz-range-thumb {
+  height: 14px;
+  width: 14px;
+  border-radius: 9999px;
+  background-color: var(--wall-accent);
+  border: 2px solid var(--wall-surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: transform 140ms var(--wall-ease-out);
+}
+
+.album-wall-zoom-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background-color: var(--wall-hairline-strong);
 }
 
 /* Titik siaran langsung sangat tenang (opacity-only) */

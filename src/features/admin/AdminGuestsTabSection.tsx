@@ -109,7 +109,7 @@ export default function AdminGuestsTabSection({
   const handleMergeResolved = (
     requestId: string,
     nextStatus: 'merged' | 'rejected',
-    summary?: { inserted?: number; updated?: number; skipped?: number; reason?: string | null },
+    summary?: { inserted?: number; updated?: number; deleted?: number; skipped?: number; reason?: string | null },
   ) => {
     const nowIso = new Date().toISOString()
     setMergeRequests((prev) =>

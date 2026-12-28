@@ -144,6 +144,7 @@ describe('analyzeMergeBatchDuplicates & resolusi merge', () => {
       total: 6,
       insertCount: 1,
       updateCount: 3, // r-phone-dup, r-name-dup, r-target-edit
+      deleteCount: 0,
       skipCount: 2, // 2 duplikat batch
       duplicateCount: 4,
     })
@@ -153,6 +154,7 @@ describe('analyzeMergeBatchDuplicates & resolusi merge', () => {
       total: 6,
       insertCount: 1,
       updateCount: 1, // hanya r-target-edit yang bukan duplikat
+      deleteCount: 0,
       skipCount: 4,
       duplicateCount: 4,
     })
@@ -168,6 +170,61 @@ describe('analyzeMergeBatchDuplicates & resolusi merge', () => {
       targetGuestId: null,
       name: 'Andi Pratama',
     })
+  })
+
+  it('menangani pengajuan penghapusan tamu dari pengantin (delete_target, delete_missing, & override skip)', () => {
+    const batch: GuestMergeDraftRow[] = [
+      row({
+        clientRowId: 'del-g-1',
+        action: 'delete',
+        targetGuestId: 'g-1',
+        name: 'Bambang Wijaya',
+        pax: 2,
+      }),
+      row({
+        clientRowId: 'del-gone',
+        action: 'delete',
+        targetGuestId: 'g-sudah-hilang',
+        name: 'Tamu Lama',
+        pax: 1,
+      }),
+    ]
+
+    const analyzed = analyzeMergeBatchDuplicates(batch, EXISTING_GUESTS)
+    const byId = new Map(analyzed.map((a) => [a.row.clientRowId, a]))
+
+    expect(byId.get('del-g-1')?.conflictKind).toBe('delete_target')
+    expect(byId.get('del-g-1')?.matchedGuest?.id).toBe('g-1')
+    expect(byId.get('del-g-1')?.defaultDecision).toBe('delete')
+
+    expect(byId.get('del-gone')?.conflictKind).toBe('delete_missing')
+    expect(byId.get('del-gone')?.matchedGuest).toBeNull()
+    expect(byId.get('del-gone')?.defaultDecision).toBe('skip')
+
+    const initial = buildInitialResolutions(analyzed)
+    expect(summarizeMergeResolutions(analyzed, initial)).toEqual({
+      total: 2,
+      insertCount: 0,
+      updateCount: 0,
+      deleteCount: 1,
+      skipCount: 1,
+      duplicateCount: 0,
+    })
+
+    const payload = buildMergeResolutionPayload(analyzed, initial)
+    expect(payload.find((p) => p.clientRowId === 'del-g-1')).toMatchObject({
+      decision: 'delete',
+      targetGuestId: 'g-1',
+    })
+    expect(payload.find((p) => p.clientRowId === 'del-gone')).toMatchObject({
+      decision: 'skip',
+      targetGuestId: null,
+    })
+
+    // Admin dapat memilih mempertahankan tamu (`skip`) sehingga tidak terhapus
+    const keptDecisions = { ...initial, 'del-g-1': 'skip' as const }
+    expect(summarizeMergeResolutions(analyzed, keptDecisions).deleteCount).toBe(0)
+    expect(buildMergeResolutionPayload(analyzed, keptDecisions)[0].decision).toBe('skip')
   })
 })
 

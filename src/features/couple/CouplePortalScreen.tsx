@@ -58,6 +58,7 @@ import AlbumLightbox from '../album/AlbumLightbox'
 import { buildSinglePhotoDownloadName } from '../album/helpers'
 import type { AlbumPhoto } from '../album/types'
 import { formatDateShort, formatTime, initials, relativeTime } from '../../lib/format'
+import { fullName } from '../../lib/guests'
 import { getSupabase } from '../../lib/supabase'
 import { signOut } from '../../lib/session'
 import NotionGuestTable, {
@@ -65,7 +66,7 @@ import NotionGuestTable, {
   type NotionGuestRow,
 } from '../../components/NotionGuestTable'
 import { ThemeToggleButton } from '../../components/ThemeToggle'
-import { SearchBar, useToast } from '../../components/ui'
+import { Modal, SearchBar, useToast } from '../../components/ui'
 import { RingsIcon } from '../../icons'
 import InvitationStudioEditor from '../invitation/InvitationStudioEditor'
 import { resolveLiveEventDisplay } from '../invitation/schema'
@@ -161,8 +162,11 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
   // Draf lokal pengantin untuk Tab 1 (tidak langsung mengubah `public.guests`)
   const [newRows, setNewRows] = useState<DraftNewGuestRow[]>([])
   const [editedLiveById, setEditedLiveById] = useState<Record<string, NotionGuestAppendInput>>({})
+  const [deletedLiveIds, setDeletedLiveIds] = useState<Record<string, true>>({})
   const [mergeNote, setMergeNote] = useState('')
   const [submittingMerge, setSubmittingMerge] = useState(false)
+  const [confirmStageDeleteGuest, setConfirmStageDeleteGuest] = useState<Guest | null>(null)
+  const [confirmSubmitDeleteOpen, setConfirmSubmitDeleteOpen] = useState(false)
 
   // State Tab 2: Ucapan & Doa
   const [wishQuery, setWishQuery] = useState('')
@@ -296,13 +300,14 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
     [workspace?.guests],
   )
 
-  // Gabungkan tamu live + editan lokal + baris baru ke format `NotionGuestRow`
+  // Gabungkan tamu live + editan lokal + pengajuan hapus + baris baru ke format `NotionGuestRow`
   const tableRows: NotionGuestRow[] = useMemo(() => {
     const liveRows: NotionGuestRow[] = (workspace?.guests ?? []).map((g) => {
+      const isMarkedDelete = Boolean(deletedLiveIds[g.id])
       const override = editedLiveById[g.id]
       const base = guestToDraftFields(g)
       const active = override ?? base
-      const isEdited = Boolean(override && !sameDraftFields(override, base))
+      const isEdited = !isMarkedDelete && Boolean(override && !sameDraftFields(override, base))
       return {
         id: `live:${g.id}`,
         name: active.name,
@@ -311,10 +316,17 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         category: active.category,
         tier: active.tier,
         phoneWa: active.phoneWa,
-        badgeLabel: isEdited ? 'Diubah' : 'Live',
-        badgeTone: isEdited ? 'edited' : 'live',
-        canRevert: isEdited,
-        canDelete: false,
+        badgeLabel: isMarkedDelete ? 'Ajukan Hapus' : isEdited ? 'Diubah' : 'Live',
+        badgeTone: isMarkedDelete ? 'danger' : isEdited ? 'edited' : 'live',
+        subHint: isMarkedDelete
+          ? 'Akan diajukan hapus saat Anda kirim Pengajuan Merge ke WO'
+          : null,
+        rowReadOnly: isMarkedDelete,
+        deleteMarked: isMarkedDelete,
+        canRevert: isEdited || isMarkedDelete,
+        revertTitle: isMarkedDelete ? 'Batalkan pengajuan hapus' : 'Batalkan perubahan baris ini',
+        canDelete: !isMarkedDelete,
+        deleteTitle: 'Ajukan hapus tamu ini',
       }
     })
 
@@ -329,17 +341,41 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
       badgeLabel: 'Baru',
       badgeTone: 'new',
       canDelete: true,
+      deleteTitle: 'Hapus baris draf',
       canRevert: false,
     }))
 
     return [...liveRows, ...draftAddedRows]
-  }, [workspace?.guests, editedLiveById, newRows])
+  }, [workspace?.guests, editedLiveById, deletedLiveIds, newRows])
 
-  // Ringkasan draf siap dikirim ke WO
+  const stagedDeleteGuests = useMemo(
+    () =>
+      Object.keys(deletedLiveIds)
+        .map((id) => liveGuestById.get(id))
+        .filter((g): g is Guest => Boolean(g)),
+    [deletedLiveIds, liveGuestById],
+  )
+
+  // Ringkasan draf siap dikirim ke WO (penghapusan tetap wajib melalui Merge ke WO)
   const stagedPayload: GuestMergeRequestRowPayload[] = useMemo(() => {
     const out: GuestMergeRequestRowPayload[] = []
 
+    for (const original of stagedDeleteGuests) {
+      out.push({
+        clientRowId: `del-${original.id}`,
+        targetGuestId: original.id,
+        action: 'delete',
+        name: original.name.trim(),
+        title: (original.title ?? '').trim(),
+        pax: Math.max(1, Math.min(999, Math.round(original.peopleInvited) || 1)),
+        category: (original.category ?? '').trim(),
+        tier: (original.tier ?? '').trim(),
+        phoneWa: (original.phoneWa ?? '').trim(),
+      })
+    }
+
     for (const [guestId, edited] of Object.entries(editedLiveById)) {
+      if (deletedLiveIds[guestId]) continue
       const original = liveGuestById.get(guestId)
       if (!original) continue
       const base = guestToDraftFields(original)
@@ -374,13 +410,13 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
     }
 
     return out
-  }, [editedLiveById, liveGuestById, newRows, defaultTierName])
+  }, [stagedDeleteGuests, editedLiveById, deletedLiveIds, liveGuestById, newRows, defaultTierName])
 
   const totalLiveGuests = workspace?.guests.length ?? 0
   const totalPeople = useMemo(
     () =>
       tableRows.reduce(
-        (sum, r) => (r.name.trim() ? sum + Math.max(1, r.pax) : sum),
+        (sum, r) => (!r.deleteMarked && r.name.trim() ? sum + Math.max(1, r.pax) : sum),
         0,
       ),
     [tableRows],
@@ -392,6 +428,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
     (rowId: string, patch: Partial<NotionGuestAppendInput>) => {
       if (rowId.startsWith('live:')) {
         const guestId = rowId.slice(5)
+        if (deletedLiveIds[guestId]) return
         const original = liveGuestById.get(guestId)
         if (!original) return
         const base = guestToDraftFields(original)
@@ -415,7 +452,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         )
       }
     },
-    [liveGuestById],
+    [liveGuestById, deletedLiveIds],
   )
 
   const handleAddBlankRow = useCallback(() => {
@@ -451,15 +488,48 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
     [defaultTierName],
   )
 
-  const handleDeleteRow = useCallback((rowId: string) => {
-    if (!rowId.startsWith('new:')) return
-    const draftId = rowId.slice(4)
-    setNewRows((prev) => prev.filter((r) => r.id !== draftId))
-  }, [])
+  const handleDeleteRow = useCallback(
+    (rowId: string) => {
+      if (rowId.startsWith('new:')) {
+        const draftId = rowId.slice(4)
+        setNewRows((prev) => prev.filter((r) => r.id !== draftId))
+        return
+      }
+      if (rowId.startsWith('live:')) {
+        const guestId = rowId.slice(5)
+        const target = liveGuestById.get(guestId)
+        if (!target || deletedLiveIds[guestId]) return
+        setConfirmStageDeleteGuest(target)
+      }
+    },
+    [deletedLiveIds, liveGuestById],
+  )
+
+  const confirmStageDeleteLiveGuest = () => {
+    const target = confirmStageDeleteGuest
+    if (!target) return
+    setConfirmStageDeleteGuest(null)
+    setDeletedLiveIds((prev) => ({ ...prev, [target.id]: true }))
+    setEditedLiveById((prev) => {
+      if (!(target.id in prev)) return prev
+      const copy = { ...prev }
+      delete copy[target.id]
+      return copy
+    })
+    toast(
+      `${fullName(target)} ditandai hapus — kirim Pengajuan Merge ke WO agar perubahan diterapkan`,
+    )
+  }
 
   const handleRevertRow = useCallback((rowId: string) => {
     if (!rowId.startsWith('live:')) return
     const guestId = rowId.slice(5)
+    setDeletedLiveIds((prev) => {
+      if (!(guestId in prev)) return prev
+      const copy = { ...prev }
+      delete copy[guestId]
+      return copy
+    })
     setEditedLiveById((prev) => {
       if (!(guestId in prev)) return prev
       const copy = { ...prev }
@@ -468,8 +538,9 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
     })
   }, [])
 
-  const handleSubmitMerge = async () => {
+  const executeSubmitMerge = async () => {
     if (submittingMerge || stagedPayload.length === 0) return
+    setConfirmSubmitDeleteOpen(false)
     setSubmittingMerge(true)
     const res = await submitGuestMergeRequest({
       eventId,
@@ -485,6 +556,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
 
     setNewRows([])
     setEditedLiveById({})
+    setDeletedLiveIds({})
     setMergeNote('')
     setWorkspace((prev) =>
       prev
@@ -492,6 +564,15 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         : prev,
     )
     toast(`${stagedPayload.length} perubahan tamu dikirim ke WO untuk ditinjau`)
+  }
+
+  const handleSubmitMerge = () => {
+    if (submittingMerge || stagedPayload.length === 0) return
+    if (stagedDeleteGuests.length > 0) {
+      setConfirmSubmitDeleteOpen(true)
+      return
+    }
+    void executeSubmitMerge()
   }
 
   // Handler Tab 2: Balasan Pengantin di Ucapan & Doa
@@ -1076,8 +1157,16 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                       Ajukan Perubahan ke Daftar Tamu WO
                     </h2>
                     <p className="mt-0.5 text-xs leading-relaxed text-mute">
-                      Tambah baris baru atau ubah tamu yang sudah ada, lalu kirim pengajuan agar WO meninjau duplikat dan menggabungkan ke daftar resmi Hari-H.
+                      Tambah baris baru, ubah detail, atau ajukan hapus tamu yang sudah ada, lalu kirim pengajuan agar WO meninjau dan menggabungkan ke daftar resmi Hari-H.
                     </p>
+                    {stagedDeleteGuests.length > 0 && (
+                      <p className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-absent-bg px-2.5 py-0.5 text-[11px] font-bold text-absent-text tabular-nums">
+                        <Trash2 size={12} aria-hidden />
+                        <span>
+                          {stagedDeleteGuests.length} tamu ditandai untuk dihapus (butuh persetujuan merge WO)
+                        </span>
+                      </p>
+                    )}
                   </div>
                   <input
                     type="text"
@@ -1097,6 +1186,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                       onClick={() => {
                         setNewRows([])
                         setEditedLiveById({})
+                        setDeletedLiveIds({})
                         toast('Draf perubahan dibatalkan')
                       }}
                       className="btn-soft !min-h-[44px] w-full !px-4 text-xs font-bold sm:w-auto"
@@ -1107,7 +1197,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                   <button
                     type="button"
                     disabled={stagedPayload.length === 0 || submittingMerge}
-                    onClick={() => void handleSubmitMerge()}
+                    onClick={handleSubmitMerge}
                     className="btn-primary !min-h-[46px] w-full !px-5 text-sm font-bold sm:w-auto"
                   >
                     {submittingMerge ? (
@@ -1199,7 +1289,11 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                         )}
                         {req.status === 'merged' && req.mergeSummary && (
                           <p className="mt-0.5 text-xs font-medium text-primary-text tabular-nums">
-                            +{req.mergeSummary.inserted ?? 0} tamu baru · {req.mergeSummary.updated ?? 0} diperbarui · {req.mergeSummary.skipped ?? 0} dilewati
+                            +{req.mergeSummary.inserted ?? 0} tamu baru · {req.mergeSummary.updated ?? 0} diperbarui
+                            {(req.mergeSummary.deleted ?? 0) > 0
+                              ? ` · ${req.mergeSummary.deleted} dihapus`
+                              : ''}{' '}
+                            · {req.mergeSummary.skipped ?? 0} dilewati
                           </p>
                         )}
                         {req.status === 'rejected' && req.mergeSummary?.reason && (
@@ -1748,7 +1842,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
             <button
               type="button"
               disabled={submittingMerge}
-              onClick={() => void handleSubmitMerge()}
+              onClick={handleSubmitMerge}
               className="btn-primary !min-h-[42px] shrink-0 !px-4 text-xs font-bold"
             >
               {submittingMerge ? (
@@ -1821,6 +1915,103 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
           })}
         </div>
       </nav>
+
+      {/* Gerbang 1: Konfirmasi sebelum menandai tamu live untuk diajukan hapus */}
+      {confirmStageDeleteGuest && (
+        <Modal
+          title="Ajukan Penghapusan Tamu?"
+          onClose={() => setConfirmStageDeleteGuest(null)}
+          footer={
+            <div className="flex flex-wrap justify-end gap-2.5">
+              <button
+                type="button"
+                className="btn-soft"
+                onClick={() => setConfirmStageDeleteGuest(null)}
+                autoFocus
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="btn-absent"
+                onClick={confirmStageDeleteLiveGuest}
+              >
+                <Trash2 size={16} aria-hidden /> Tandai untuk Dihapus
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-3 text-sm leading-relaxed text-ink">
+            <p>
+              Anda akan menandai{' '}
+              <strong className="text-ink">{fullName(confirmStageDeleteGuest)}</strong> (
+              {confirmStageDeleteGuest.peopleInvited} orang
+              {confirmStageDeleteGuest.category ? ` · ${confirmStageDeleteGuest.category}` : ''})
+              untuk dihapus dari daftar tamu.
+            </p>
+            <p className="rounded-xl border border-line bg-canvas p-3 text-xs leading-relaxed text-mute">
+              Tamu ini <strong className="text-ink">belum langsung terhapus</strong>. Anda tetap perlu
+              menekan <strong className="text-ink">Kirim Pengajuan Merge ke WO</strong> dan menunggu
+              konfirmasi WO agar perubahan diterapkan ke daftar resmi Hari-H.
+            </p>
+          </div>
+        </Modal>
+      )}
+
+      {/* Gerbang 2: Konfirmasi final sebelum mengirim pengajuan merge yang berisi penghapusan */}
+      {confirmSubmitDeleteOpen && stagedDeleteGuests.length > 0 && (
+        <Modal
+          title={`Kirim Pengajuan Merge (${stagedDeleteGuests.length} Hapus Tamu)?`}
+          onClose={() => !submittingMerge && setConfirmSubmitDeleteOpen(false)}
+          dismissOnBackdrop={!submittingMerge}
+          footer={
+            <div className="flex flex-wrap justify-end gap-2.5">
+              <button
+                type="button"
+                className="btn-soft"
+                onClick={() => setConfirmSubmitDeleteOpen(false)}
+                disabled={submittingMerge}
+                autoFocus
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => void executeSubmitMerge()}
+                disabled={submittingMerge}
+              >
+                {submittingMerge ? (
+                  <Loader2 size={16} className="animate-spin" aria-hidden />
+                ) : (
+                  <Send size={16} aria-hidden />
+                )}
+                <span>
+                  {submittingMerge ? 'Mengirim…' : `Ya, Kirim Pengajuan (${stagedPayload.length})`}
+                </span>
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-3 text-sm leading-relaxed text-ink">
+            <p>
+              Pengajuan ini memuat permintaan <strong className="text-absent-text">penghapusan</strong>{' '}
+              untuk {stagedDeleteGuests.length} tamu berikut:
+            </p>
+            <ul className="max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-line bg-canvas p-3 text-xs">
+              {stagedDeleteGuests.map((g) => (
+                <li key={g.id} className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-ink">{fullName(g)}</span>
+                  <span className="text-mute tabular-nums">{g.peopleInvited} org</span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-mute">
+              WO akan meninjau terlebih dahulu sebelum menghapus tamu tersebut dari daftar resmi acara.
+            </p>
+          </div>
+        </Modal>
+      )}
 
       {/* Lightbox Galeri Pengunjung */}
       <AlbumLightbox

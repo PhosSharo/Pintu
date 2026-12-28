@@ -10,7 +10,7 @@
  */
 import { normalizeIndonesianPhone } from './waInvite'
 
-export type GuestMergeRowAction = 'add' | 'update'
+export type GuestMergeRowAction = 'add' | 'update' | 'delete'
 
 export interface GuestMergeDraftRow {
   clientRowId: string
@@ -32,15 +32,19 @@ export interface ExistingGuestMatchRef {
   category?: string | null
   tier?: string | null
   phoneWa?: string | null
+  attendanceStatus?: 'hadir' | 'belum_hadir' | 'tidak_hadir'
+  hasSeating?: boolean
 }
 
 export type DuplicateConflictKind =
   | 'new'
   | 'update_target'
+  | 'delete_target'
+  | 'delete_missing'
   | 'duplicate_phone'
   | 'duplicate_name'
 
-export type MergeResolutionDecision = 'insert' | 'update' | 'skip'
+export type MergeResolutionDecision = 'insert' | 'update' | 'delete' | 'skip'
 
 export interface AnalyzedMergeRow {
   row: GuestMergeDraftRow
@@ -71,6 +75,7 @@ export interface MergeResolutionSummary {
   total: number
   insertCount: number
   updateCount: number
+  deleteCount: number
   skipCount: number
   duplicateCount: number
 }
@@ -165,6 +170,31 @@ export function analyzeMergeBatchDuplicates(
     const targetGuest = targetId ? (existingById.get(targetId) ?? null) : null
     const phone = normalizeGuestPhoneForDuplicate(row.phoneWa)
     const nameKey = normalizeGuestNameForDuplicate(row.name)
+
+    // 0. Permintaan penghapusan tamu live (`action === 'delete'`):
+    //    selalu ditinjau eksplisit oleh Admin WO sebelum dihapus permanen.
+    if (row.action === 'delete') {
+      if (targetGuest) {
+        return {
+          row,
+          conflictKind: 'delete_target',
+          isDuplicate: false,
+          duplicateSource: null,
+          matchedGuest: targetGuest,
+          matchedBatchRowId: null,
+          defaultDecision: 'delete',
+        }
+      }
+      return {
+        row,
+        conflictKind: 'delete_missing',
+        isDuplicate: false,
+        duplicateSource: null,
+        matchedGuest: null,
+        matchedBatchRowId: null,
+        defaultDecision: 'skip',
+      }
+    }
 
     // 1. Jika baris secara eksplisit mengubah tamu live (`action === 'update'` & target ada),
     //    periksa terlebih dahulu apakah nomor HP / nama barunya bentrok dengan TAMU LAIN.
@@ -301,6 +331,7 @@ export function summarizeMergeResolutions(
 ): MergeResolutionSummary {
   let insertCount = 0
   let updateCount = 0
+  let deleteCount = 0
   let skipCount = 0
   let duplicateCount = 0
 
@@ -309,6 +340,12 @@ export function summarizeMergeResolutions(
     const decision = decisions[item.row.clientRowId] ?? item.defaultDecision
     if (decision === 'skip') {
       skipCount += 1
+    } else if (decision === 'delete') {
+      if (item.matchedGuest || item.row.targetGuestId) {
+        deleteCount += 1
+      } else {
+        skipCount += 1
+      }
     } else if (decision === 'update' && (item.matchedGuest || item.row.targetGuestId)) {
       updateCount += 1
     } else if (decision === 'update') {
@@ -323,6 +360,7 @@ export function summarizeMergeResolutions(
     total: analyzed.length,
     insertCount,
     updateCount,
+    deleteCount,
     skipCount,
     duplicateCount,
   }
@@ -337,12 +375,14 @@ export function buildMergeResolutionPayload(
     const rawDecision = decisions[item.row.clientRowId] ?? item.defaultDecision
     const resolvedTarget = item.matchedGuest?.id ?? item.row.targetGuestId ?? null
     const decision: MergeResolutionDecision =
-      rawDecision === 'update' && !resolvedTarget ? 'skip' : rawDecision
+      (rawDecision === 'update' || rawDecision === 'delete') && !resolvedTarget
+        ? 'skip'
+        : rawDecision
 
     return {
       clientRowId: item.row.clientRowId,
       decision,
-      targetGuestId: decision === 'update' ? resolvedTarget : null,
+      targetGuestId: decision === 'update' || decision === 'delete' ? resolvedTarget : null,
       name: item.row.name.trim(),
       title: item.row.title.trim(),
       pax: Math.max(1, Math.min(999, Math.round(item.row.pax) || 1)),

@@ -12,6 +12,9 @@ import { normalizeAlbumSlug } from './slug'
 export const ALBUM_WALL_MAX_PHOTOS = 30
 export const ALBUM_WALL_COLS = 6
 export const ALBUM_WALL_ROWS = 5
+export const ALBUM_WALL_MIN_ZOOM = 0.5
+export const ALBUM_WALL_MAX_ZOOM = 2.2
+export const ALBUM_WALL_ZOOM_STEP = 0.15
 
 /**
  * Urutan sel dari pusat ke luar (6 kolom × 5 baris = 30 sel) agar 1–12 foto tampak
@@ -185,24 +188,56 @@ export function computeDropSettleRotation(currentDeg: number, deltaXPx: number):
   return round2(clamp(base + nudge, -11, 11))
 }
 
+/** Menjepit tingkat perbesaran (zoom) kanvas proyektor ke rentang aman [0.5, 2.2]. */
+export function clampCanvasZoom(zoom: number): number {
+  const safe = Number.isFinite(zoom) ? zoom : 1
+  return round2(clamp(safe, ALBUM_WALL_MIN_ZOOM, ALBUM_WALL_MAX_ZOOM))
+}
+
 /**
  * Menghitung batas aman geser (pan) kanvas meja Polaroid agar operator dapat
  * menggeser susunan foto ke segala arah tanpa kehilangan papan dari layar.
+ * Saat diperbesar (`zoom > 1`), rentang geser meluas proporsional agar seluruh
+ * Polaroid di tepi tetap dapat dijangkau.
  */
 export function computeCanvasPanBounds(
   visibleWidth: number,
   stageHeight: number,
+  zoom = 1,
 ): CanvasPanBounds {
   const safeW = Number.isFinite(visibleWidth) && visibleWidth > 0 ? visibleWidth : 1280
   const safeH = Number.isFinite(stageHeight) && stageHeight > 0 ? stageHeight : 720
-  const maxX = Math.round(Math.max(240, safeW * 0.55))
-  const maxY = Math.round(Math.max(200, safeH * 0.55))
+  const safeZoom = clampCanvasZoom(zoom)
+  const extraScale = Math.max(0, safeZoom - 1) * 0.55
+  const maxX = Math.round(Math.max(240, safeW * (0.55 + extraScale)))
+  const maxY = Math.round(Math.max(200, safeH * (0.55 + extraScale)))
   return {
     minX: -maxX,
     maxX,
     minY: -maxY,
     maxY,
   }
+}
+
+/**
+ * Menghitung posisi pan baru ketika tingkat zoom berubah agar titik fokus
+ * (mis. posisi kursor saat pinch-to-zoom) tetap tertahan mulus di layar.
+ */
+export function computeZoomedCanvasPan(
+  currentPan: CanvasPanPoint,
+  oldZoom: number,
+  nextZoom: number,
+  bounds: CanvasPanBounds,
+  focalOffsetFromCenter: CanvasPanPoint = { x: 0, y: 0 },
+): CanvasPanPoint {
+  const safeOld = clampCanvasZoom(oldZoom)
+  const safeNext = clampCanvasZoom(nextZoom)
+  const ratio = safeNext / safeOld
+  const fx = Number.isFinite(focalOffsetFromCenter.x) ? focalOffsetFromCenter.x : 0
+  const fy = Number.isFinite(focalOffsetFromCenter.y) ? focalOffsetFromCenter.y : 0
+  const nextX = fx * (1 - ratio) + currentPan.x * ratio
+  const nextY = fy * (1 - ratio) + currentPan.y * ratio
+  return clampCanvasPan(nextX, nextY, bounds)
 }
 
 /** Menjepit posisi geser kanvas ke dalam batas aman papan. */

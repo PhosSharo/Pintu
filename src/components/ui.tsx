@@ -315,7 +315,7 @@ export function FilterPills<T extends string>({ options, value, onChange }: { op
 
 /* ------------------------- Custom Select Dropdown ------------------------- */
 
-export type SelectTone = 'default' | 'primary' | 'vip' | 'warn' | 'muted'
+export type SelectTone = 'default' | 'primary' | 'vip' | 'warn' | 'danger' | 'muted'
 
 export interface SelectOption<T extends string = string> {
   value: T
@@ -347,6 +347,10 @@ function selectTriggerToneClasses(
         return open
           ? 'border-warn-text/65 bg-warn-bg text-warn-text'
           : 'border-transparent bg-warn-bg text-warn-text hover:brightness-95'
+      case 'danger':
+        return open
+          ? 'border-absent-text/65 bg-absent-bg text-absent-text'
+          : 'border-transparent bg-absent-bg text-absent-text hover:brightness-95'
       case 'muted':
         return open
           ? 'border-primary-solid/60 bg-subtle text-ink'
@@ -371,6 +375,10 @@ function selectTriggerToneClasses(
       return open
         ? 'border-warn-text bg-warn-bg text-warn-text ring-2 ring-warn-text/20'
         : 'border-warn-text/35 bg-warn-bg text-warn-text hover:border-warn-text/60 hover:brightness-95'
+    case 'danger':
+      return open
+        ? 'border-absent-text bg-absent-bg text-absent-text ring-2 ring-absent-text/20'
+        : 'border-absent-text/35 bg-absent-bg text-absent-text hover:border-absent-text/60 hover:brightness-95'
     case 'muted':
       return open
         ? 'border-primary-solid bg-subtle text-ink ring-2 ring-primary-solid/20'
@@ -390,6 +398,8 @@ function selectOptionActiveClasses(tone?: SelectTone): string {
       return 'bg-vip-bg font-bold text-vip-text'
     case 'warn':
       return 'bg-warn-bg font-bold text-warn-text'
+    case 'danger':
+      return 'bg-absent-bg font-bold text-absent-text'
     case 'muted':
       return 'bg-subtle font-bold text-ink'
     default:
@@ -403,6 +413,8 @@ function selectCheckBadgeClasses(tone?: SelectTone): string {
       return 'bg-vip-text/15 text-vip-text'
     case 'warn':
       return 'bg-warn-text/15 text-warn-text'
+    case 'danger':
+      return 'bg-absent-text/15 text-absent-text'
     case 'muted':
       return 'bg-ink/10 text-ink'
     default:
@@ -418,6 +430,8 @@ function selectToneDotClass(tone?: SelectTone): string | null {
       return 'bg-vip-text'
     case 'warn':
       return 'bg-warn-text'
+    case 'danger':
+      return 'bg-absent-text'
     case 'muted':
       return 'bg-mute/50'
     default:

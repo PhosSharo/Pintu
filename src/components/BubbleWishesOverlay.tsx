@@ -21,6 +21,8 @@ export interface BubbleWishesOverlayProps {
   wishes: readonly EventWish[]
   theme?: 'dark' | 'light'
   position?: 'bottom-right' | 'bottom-left'
+  /** Geser sedikit ke atas saat kontrol zoom duduk di pojok kanan bawah proyektor. */
+  aboveBottomControl?: boolean
   hidden?: boolean
 }
 
@@ -28,6 +30,7 @@ export default memo(function BubbleWishesOverlay({
   wishes,
   theme = 'dark',
   position = 'bottom-right',
+  aboveBottomControl = false,
   hidden = false,
 }: BubbleWishesOverlayProps) {
   const approvedWishes = useMemo(() => filterPublicWishes(wishes), [wishes])
@@ -79,7 +82,9 @@ export default memo(function BubbleWishesOverlay({
   const posClass =
     position === 'bottom-left'
       ? 'bottom-5 left-5 sm:bottom-7 sm:left-7'
-      : 'bottom-4 right-4 sm:bottom-6 sm:right-6'
+      : aboveBottomControl
+        ? 'bottom-16 right-4 sm:bottom-[4.5rem] sm:right-5'
+        : 'bottom-4 right-4 sm:bottom-6 sm:right-6'
 
   return (
     <aside

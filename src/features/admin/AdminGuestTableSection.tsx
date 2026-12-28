@@ -3,12 +3,14 @@
  *
  * Memakai komponen bersama `NotionGuestTable` sehingga WO Admin dapat mengedit
  * daftar tamu secara inline, menempel dari Excel/Google Sheets, mengimpor berkas,
+ * menandai & menghapus tamu dengan gerbang konfirmasi ganda anti salah-ketuk,
  * serta mengekspor `.xlsx` / `.csv` langsung dari Panel Admin tanpa flicker.
  */
 import { useCallback, useMemo, useState } from 'react'
-import { Check, Loader2, RotateCcw, Table2 } from 'lucide-react'
+import { AlertTriangle, Check, Loader2, RotateCcw, Table2, Trash2 } from 'lucide-react'
 import {
   addCategory,
+  deleteGuest,
   saveGuest,
   useCategories,
   useEvent,
@@ -17,12 +19,13 @@ import {
   useTiers,
   type Guest,
 } from '../../data/repository'
+import { fullName } from '../../lib/guests'
 import { useCan } from '../../lib/permissions'
 import NotionGuestTable, {
   type NotionGuestAppendInput,
   type NotionGuestRow,
 } from '../../components/NotionGuestTable'
-import { useToast } from '../../components/ui'
+import { Modal, useToast } from '../../components/ui'
 
 interface NewAdminGuestRow extends NotionGuestAppendInput {
   id: string
@@ -67,8 +70,13 @@ export default function AdminGuestTableSection() {
   const toast = useToast()
 
   const [editedById, setEditedById] = useState<Record<string, NotionGuestAppendInput>>({})
+  const [deletedIds, setDeletedIds] = useState<Record<string, true>>({})
   const [addedRows, setAddedRows] = useState<NewAdminGuestRow[]>([])
   const [saving, setSaving] = useState(false)
+
+  // Gerbang konfirmasi anti salah-ketuk (tingkat baris & tingkat simpan permanen)
+  const [confirmStageDeleteGuest, setConfirmStageDeleteGuest] = useState<Guest | null>(null)
+  const [confirmCommitOpen, setConfirmCommitOpen] = useState(false)
 
   const categoryNames = useMemo(() => categories.map((c) => c.name), [categories])
   const tierNames = useMemo(() => tiers.map((t) => t.name), [tiers])
@@ -90,10 +98,19 @@ export default function AdminGuestTableSection() {
 
   const tableRows: NotionGuestRow[] = useMemo(() => {
     const liveRows: NotionGuestRow[] = guests.map((g) => {
+      const isMarkedDelete = Boolean(deletedIds[g.id])
       const override = editedById[g.id]
       const base = guestToFields(g)
       const active = override ?? base
-      const isEdited = Boolean(override && !sameFields(override, base))
+      const isEdited = !isMarkedDelete && Boolean(override && !sameFields(override, base))
+      const deleteHint = isMarkedDelete
+        ? g.attendanceStatus === 'hadir'
+          ? 'Akan dihapus saat disimpan · Tamu ini sudah tercatat HADIR'
+          : g.tableId || g.chairIds.length > 0
+            ? 'Akan dihapus saat disimpan · Kursi/meja tamu akan dilepas'
+            : 'Ditandai untuk dihapus saat perubahan disimpan'
+        : null
+
       return {
         id: `live:${g.id}`,
         name: active.name,
@@ -102,10 +119,15 @@ export default function AdminGuestTableSection() {
         category: active.category,
         tier: active.tier,
         phoneWa: active.phoneWa,
-        badgeLabel: isEdited ? 'Diubah' : 'Live',
-        badgeTone: isEdited ? 'edited' : 'live',
-        canRevert: isEdited,
-        canDelete: false,
+        badgeLabel: isMarkedDelete ? 'Akan Dihapus' : isEdited ? 'Diubah' : 'Live',
+        badgeTone: isMarkedDelete ? 'danger' : isEdited ? 'edited' : 'live',
+        subHint: deleteHint,
+        rowReadOnly: isMarkedDelete,
+        deleteMarked: isMarkedDelete,
+        canRevert: isEdited || isMarkedDelete,
+        revertTitle: isMarkedDelete ? 'Batalkan penghapusan tamu ini' : 'Batalkan perubahan baris ini',
+        canDelete: canEditGuests && !isMarkedDelete,
+        deleteTitle: 'Hapus tamu ini',
       }
     })
 
@@ -120,14 +142,24 @@ export default function AdminGuestTableSection() {
       badgeLabel: 'Baru',
       badgeTone: 'new',
       canDelete: true,
+      deleteTitle: 'Hapus baris draf',
     }))
 
     return [...liveRows, ...newRows]
-  }, [guests, editedById, addedRows])
+  }, [guests, editedById, deletedIds, addedRows, canEditGuests])
+
+  const pendingDeleteGuests = useMemo(
+    () =>
+      Object.keys(deletedIds)
+        .map((id) => guestById.get(id))
+        .filter((g): g is Guest => Boolean(g)),
+    [deletedIds, guestById],
+  )
 
   const pendingEditIds = useMemo(() => {
     const ids: string[] = []
     for (const [id, edited] of Object.entries(editedById)) {
+      if (deletedIds[id]) continue
       const orig = guestById.get(id)
       if (!orig) continue
       if (!sameFields(edited, guestToFields(orig)) && edited.name.trim()) {
@@ -135,19 +167,21 @@ export default function AdminGuestTableSection() {
       }
     }
     return ids
-  }, [editedById, guestById])
+  }, [editedById, deletedIds, guestById])
 
   const validAddedRows = useMemo(
     () => addedRows.filter((r) => r.name.trim().length > 0),
     [addedRows],
   )
 
-  const pendingChangeCount = pendingEditIds.length + validAddedRows.length
+  const pendingChangeCount =
+    pendingEditIds.length + validAddedRows.length + pendingDeleteGuests.length
 
   const handleUpdateRow = useCallback(
     (rowId: string, patch: Partial<NotionGuestAppendInput>) => {
       if (rowId.startsWith('live:')) {
         const guestId = rowId.slice(5)
+        if (deletedIds[guestId]) return
         const orig = guestById.get(guestId)
         if (!orig) return
         const base = guestToFields(orig)
@@ -169,7 +203,7 @@ export default function AdminGuestTableSection() {
         )
       }
     },
-    [guestById],
+    [guestById, deletedIds],
   )
 
   const handleAddBlankRow = useCallback(() => {
@@ -205,24 +239,58 @@ export default function AdminGuestTableSection() {
     [defaultTierName],
   )
 
-  const handleDeleteRow = useCallback((rowId: string) => {
-    if (!rowId.startsWith('new:')) return
-    const draftId = rowId.slice(4)
-    setAddedRows((prev) => prev.filter((r) => r.id !== draftId))
-  }, [])
+  const handleDeleteRow = useCallback(
+    (rowId: string) => {
+      if (rowId.startsWith('new:')) {
+        const draftId = rowId.slice(4)
+        setAddedRows((prev) => prev.filter((r) => r.id !== draftId))
+        return
+      }
+      if (rowId.startsWith('live:') && canEditGuests) {
+        const guestId = rowId.slice(5)
+        const target = guestById.get(guestId)
+        if (!target || deletedIds[guestId]) return
+        // Jangan langsung hapus — buka gerbang konfirmasi terlebih dahulu
+        setConfirmStageDeleteGuest(target)
+      }
+    },
+    [canEditGuests, deletedIds, guestById],
+  )
+
+  const confirmStageDelete = () => {
+    const target = confirmStageDeleteGuest
+    if (!target) return
+    setConfirmStageDeleteGuest(null)
+    setDeletedIds((prev) => ({ ...prev, [target.id]: true }))
+    setEditedById((prev) => {
+      if (!(target.id in prev)) return prev
+      const copy = { ...prev }
+      delete copy[target.id]
+      return copy
+    })
+    toast(`${fullName(target)} ditandai untuk dihapus — klik Simpan Perubahan untuk menerapkan`)
+  }
 
   const handleRevertRow = useCallback((rowId: string) => {
     if (!rowId.startsWith('live:')) return
     const guestId = rowId.slice(5)
+    setDeletedIds((prev) => {
+      if (!(guestId in prev)) return prev
+      const copy = { ...prev }
+      delete copy[guestId]
+      return copy
+    })
     setEditedById((prev) => {
+      if (!(guestId in prev)) return prev
       const copy = { ...prev }
       delete copy[guestId]
       return copy
     })
   }, [])
 
-  const handleSaveChanges = async () => {
+  const executeSaveChanges = async () => {
     if (!eventId || saving || pendingChangeCount === 0) return
+    setConfirmCommitOpen(false)
     setSaving(true)
 
     const catByLower = new Map(categories.map((c) => [c.name.trim().toLowerCase(), c.id]))
@@ -250,8 +318,16 @@ export default function AdminGuestTableSection() {
 
     let savedUpdated = 0
     let savedAdded = 0
+    let savedDeleted = 0
     const failedEdited: Record<string, NotionGuestAppendInput> = {}
+    const failedDeleted: Record<string, true> = {}
     const failedAdded: NewAdminGuestRow[] = []
+
+    for (const guest of pendingDeleteGuests) {
+      const res = await deleteGuest(guest.id)
+      if (res.ok) savedDeleted += 1
+      else failedDeleted[guest.id] = true
+    }
 
     for (const guestId of pendingEditIds) {
       const orig = guestById.get(guestId)
@@ -296,24 +372,41 @@ export default function AdminGuestTableSection() {
     }
 
     setEditedById(failedEdited)
+    setDeletedIds(failedDeleted)
     setAddedRows(failedAdded)
     setSaving(false)
 
-    const failedCount = Object.keys(failedEdited).length + failedAdded.length
+    const failedCount =
+      Object.keys(failedEdited).length + Object.keys(failedDeleted).length + failedAdded.length
+    const totalOk = savedAdded + savedUpdated + savedDeleted
     if (failedCount > 0) {
-      toast(`${savedAdded + savedUpdated} tersimpan, ${failedCount} baris gagal disimpan.`)
+      toast(`${totalOk} perubahan tersimpan, ${failedCount} baris gagal diproses.`)
     } else {
-      toast(
-        savedAdded > 0 && savedUpdated > 0
-          ? `${savedAdded} tamu ditambah & ${savedUpdated} tamu diperbarui`
-          : savedAdded > 0
-            ? `${savedAdded} tamu baru ditambahkan`
-            : `${savedUpdated} data tamu diperbarui`,
-      )
+      const parts: string[] = []
+      if (savedAdded > 0) parts.push(`${savedAdded} ditambah`)
+      if (savedUpdated > 0) parts.push(`${savedUpdated} diperbarui`)
+      if (savedDeleted > 0) parts.push(`${savedDeleted} dihapus`)
+      toast(`Perubahan daftar tamu tersimpan (${parts.join(', ')})`)
     }
   }
 
+  const handleRequestSave = () => {
+    if (!eventId || saving || pendingChangeCount === 0) return
+    if (pendingDeleteGuests.length > 0) {
+      setConfirmCommitOpen(true)
+      return
+    }
+    void executeSaveChanges()
+  }
+
   if (!event || !eventId) return null
+
+  const checkedInDeleteCount = pendingDeleteGuests.filter(
+    (g) => g.attendanceStatus === 'hadir',
+  ).length
+  const seatedDeleteCount = pendingDeleteGuests.filter(
+    (g) => Boolean(g.tableId) || g.chairIds.length > 0,
+  ).length
 
   return (
     <section className="card min-w-0 space-y-4 p-5 sm:p-6">
@@ -332,23 +425,51 @@ export default function AdminGuestTableSection() {
               </span>
             </div>
             <p className="mt-1 text-sm text-mute">
-              Edit langsung layaknya spreadsheet, tempel banyak baris dari Excel/Google Sheets, atau ekspor ke Excel (.xlsx) &amp; CSV (.csv) dengan format template resmi NERO.
+              Edit langsung layaknya spreadsheet, hapus tamu dengan konfirmasi aman, tempel banyak baris dari Excel/Google Sheets, atau ekspor ke Excel (.xlsx) &amp; CSV (.csv).
             </p>
           </div>
         </div>
       </div>
 
       {pendingChangeCount > 0 && canEditGuests && (
-        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-primary-solid/40 bg-primary-bg/35 px-4 py-3">
-          <p className="text-xs font-bold text-primary-text tabular-nums">
-            {pendingChangeCount} perubahan belum disimpan ke daftar tamu acara
-          </p>
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border px-4 py-3 ${
+            pendingDeleteGuests.length > 0
+              ? 'border-absent-text/35 bg-absent-bg/35'
+              : 'border-primary-solid/40 bg-primary-bg/35'
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold tabular-nums">
+            <span
+              className={
+                pendingDeleteGuests.length > 0 ? 'text-absent-text' : 'text-primary-text'
+              }
+            >
+              {pendingChangeCount} perubahan belum disimpan
+            </span>
+            {validAddedRows.length > 0 && (
+              <span className="rounded-full bg-primary-bg px-2 py-0.5 text-[11px] text-primary-text">
+                +{validAddedRows.length} baru
+              </span>
+            )}
+            {pendingEditIds.length > 0 && (
+              <span className="rounded-full bg-vip-bg px-2 py-0.5 text-[11px] text-vip-text">
+                {pendingEditIds.length} diubah
+              </span>
+            )}
+            {pendingDeleteGuests.length > 0 && (
+              <span className="rounded-full bg-absent-bg px-2 py-0.5 text-[11px] text-absent-text">
+                -{pendingDeleteGuests.length} akan dihapus
+              </span>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={saving}
               onClick={() => {
                 setEditedById({})
+                setDeletedIds({})
                 setAddedRows([])
               }}
               className="btn-soft !min-h-[38px] !px-3 text-xs font-bold"
@@ -358,11 +479,15 @@ export default function AdminGuestTableSection() {
             <button
               type="button"
               disabled={saving}
-              onClick={() => void handleSaveChanges()}
-              className="btn-primary !min-h-[38px] !px-4 text-xs font-bold"
+              onClick={handleRequestSave}
+              className={`${
+                pendingDeleteGuests.length > 0 ? 'btn-absent' : 'btn-primary'
+              } !min-h-[38px] !px-4 text-xs font-bold`}
             >
               {saving ? (
                 <Loader2 size={14} className="animate-spin" aria-hidden />
+              ) : pendingDeleteGuests.length > 0 ? (
+                <Trash2 size={14} aria-hidden />
               ) : (
                 <Check size={14} aria-hidden />
               )}
@@ -389,6 +514,133 @@ export default function AdminGuestTableSection() {
         onDeleteRow={handleDeleteRow}
         onRevertRow={handleRevertRow}
       />
+
+      {/* Gerbang 1: Konfirmasi sebelum menandai tamu live untuk dihapus */}
+      {confirmStageDeleteGuest && (
+        <Modal
+          title="Tandai Tamu untuk Dihapus?"
+          onClose={() => setConfirmStageDeleteGuest(null)}
+          footer={
+            <div className="flex flex-wrap justify-end gap-2.5">
+              <button
+                type="button"
+                className="btn-soft"
+                onClick={() => setConfirmStageDeleteGuest(null)}
+                autoFocus
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="btn-absent"
+                onClick={confirmStageDelete}
+              >
+                <Trash2 size={16} aria-hidden /> Tandai Hapus
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-3 text-sm leading-relaxed text-ink">
+            <p>
+              Anda akan menandai{' '}
+              <strong className="text-ink">{fullName(confirmStageDeleteGuest)}</strong> (
+              {confirmStageDeleteGuest.peopleInvited} orang
+              {confirmStageDeleteGuest.category ? ` · ${confirmStageDeleteGuest.category}` : ''})
+              untuk dihapus dari daftar tamu acara.
+            </p>
+            {(confirmStageDeleteGuest.attendanceStatus === 'hadir' ||
+              confirmStageDeleteGuest.tableId ||
+              confirmStageDeleteGuest.chairIds.length > 0) && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-warn-text/30 bg-warn-bg/65 p-3 text-xs font-semibold text-warn-text">
+                <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
+                <div className="space-y-1">
+                  {confirmStageDeleteGuest.attendanceStatus === 'hadir' && (
+                    <p>Tamu ini sudah tercatat HADIR. Catatan check-in akan ikut terhapus saat disimpan.</p>
+                  )}
+                  {(confirmStageDeleteGuest.tableId ||
+                    confirmStageDeleteGuest.chairIds.length > 0) && (
+                    <p>Tamu ini sudah ditempatkan di meja/kursi. Penempatan kursi akan otomatis dilepas.</p>
+                  )}
+                </div>
+              </div>
+            )}
+            <p className="text-xs text-mute">
+              Data belum langsung terhapus dari server sampai Anda menekan{' '}
+              <strong className="text-ink">Simpan Perubahan</strong>. Anda masih bisa mengurungkannya kapan saja lewat tombol panah putar pada baris ini.
+            </p>
+          </div>
+        </Modal>
+      )}
+
+      {/* Gerbang 2: Konfirmasi final sebelum menghapus permanen dari database */}
+      {confirmCommitOpen && pendingDeleteGuests.length > 0 && (
+        <Modal
+          title={`Hapus ${pendingDeleteGuests.length} Tamu Permanen?`}
+          onClose={() => !saving && setConfirmCommitOpen(false)}
+          dismissOnBackdrop={!saving}
+          footer={
+            <div className="flex flex-wrap justify-end gap-2.5">
+              <button
+                type="button"
+                className="btn-soft"
+                onClick={() => setConfirmCommitOpen(false)}
+                disabled={saving}
+                autoFocus
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="btn-absent"
+                onClick={() => void executeSaveChanges()}
+                disabled={saving}
+              >
+                {saving ? (
+                  <Loader2 size={16} className="animate-spin" aria-hidden />
+                ) : (
+                  <Trash2 size={16} aria-hidden />
+                )}
+                <span>
+                  {saving
+                    ? 'Memproses…'
+                    : `Ya, Hapus ${pendingDeleteGuests.length} Tamu & Simpan`}
+                </span>
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-3 text-sm leading-relaxed text-ink">
+            <p>
+              Tamu berikut akan <strong className="text-absent-text">dihapus permanen</strong> dari
+              daftar tamu acara (termasuk tautan undangan &amp; QR-nya) dan tidak dapat dikembalikan:
+            </p>
+
+            <ul className="max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-line bg-canvas p-3 text-xs">
+              {pendingDeleteGuests.map((g) => (
+                <li key={g.id} className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-ink">{fullName(g)}</span>
+                  <span className="text-mute tabular-nums">
+                    {g.peopleInvited} org
+                    {g.attendanceStatus === 'hadir' ? ' · Sudah Hadir' : ''}
+                    {g.tableId || g.chairIds.length > 0 ? ' · Punya Kursi' : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            {(checkedInDeleteCount > 0 || seatedDeleteCount > 0) && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-warn-text/30 bg-warn-bg/65 p-3 text-xs font-semibold text-warn-text">
+                <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
+                <p>
+                  Perhatian: {checkedInDeleteCount > 0 ? `${checkedInDeleteCount} tamu sudah check-in hadir` : ''}
+                  {checkedInDeleteCount > 0 && seatedDeleteCount > 0 ? ' dan ' : ''}
+                  {seatedDeleteCount > 0 ? `${seatedDeleteCount} tamu sudah memiliki kursi/meja` : ''}.
+                </p>
+              </div>
+            )}
+          </div>
+        </Modal>
+      )}
     </section>
   )
 }

@@ -77,7 +77,7 @@ export type GuestMergeRequestStatus = 'pending' | 'merged' | 'rejected'
 export interface GuestMergeRequestRowPayload {
   clientRowId: string
   targetGuestId?: string | null
-  action: 'add' | 'update'
+  action: 'add' | 'update' | 'delete'
   name: string
   title: string
   pax: number
@@ -89,6 +89,7 @@ export interface GuestMergeRequestRowPayload {
 export interface GuestMergeSummary {
   inserted?: number
   updated?: number
+  deleted?: number
   skipped?: number
   reason?: string | null
 }
