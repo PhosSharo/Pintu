@@ -15,10 +15,11 @@
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { AnimatePresence, MotionConfig, motion, useScroll, useTransform } from 'framer-motion'
-import { ArrowDown, AtSign, Crown, Sparkles } from 'lucide-react'
+import { ArrowDown, AtSign, Crown } from 'lucide-react'
 import { fullName } from '../../../lib/guests'
 import {
   resolveSpouseFullName,
+  resolveSpouseNickName,
   sanitizeAssetUrl,
   sanitizeExternalHttpUrl,
   TEMPLATE_SHOWCASE_MEDIA,
@@ -95,6 +96,12 @@ function GoldHairlineRule({ gold }: { gold: string }) {
       <span className="h-px w-10" style={{ backgroundColor: gold, opacity: 0.35 }} />
     </div>
   )
+}
+
+function inferKeratonSpouseRole(parentNote: string, fallback: string): string {
+  if (/\bputra\b/i.test(parentNote)) return 'Mempelai Pria'
+  if (/\bputri\b/i.test(parentNote)) return 'Mempelai Wanita'
+  return fallback
 }
 
 export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
@@ -211,11 +218,40 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
   const fontClass = `inv-font-${config.style.fontPairing}`
   const heroUrl = sanitizeAssetUrl(config.cover.heroPhotoUrl) || SHOWCASE.hero
   const guestLabel = fullName(guest)
-  const couplePair = splitCouplePair(config.cover.title)
+  const couplePair: [string, string] | null = useMemo(() => {
+    const parsed = splitCouplePair(config.cover.title)
+    if (parsed) return parsed
+    const n1 = resolveSpouseNickName(config.couple.bride)
+    const n2 = resolveSpouseNickName(config.couple.groom)
+    return n1 && n2 ? [n1, n2] : null
+  }, [config.cover.title, config.couple.bride, config.couple.groom])
+  const isLongCoverTitle = config.cover.title.trim().length > 15
   const visibleSections = useMemo(
     () => config.sections.filter((s) => s.visible),
     [config.sections],
   )
+  const visibleIds = useMemo(() => visibleSections.map((s) => s.id), [visibleSections])
+  const qrSectionVisible = visibleIds.includes('qr')
+  const albumSectionVisible = visibleIds.includes('album')
+  const mergeAlbumIntoQr = qrSectionVisible && albumSectionVisible
+  const hasAnyGift =
+    config.gift.accounts.length > 0 ||
+    Boolean(sanitizeAssetUrl(config.gift.qrisImageUrl)) ||
+    Boolean(config.gift.shippingAddress.trim())
+
+  const coverScrimGradient =
+    config.style.coverScrim === 'light'
+      ? 'linear-gradient(180deg, rgb(9 11 10 / 0.56) 0%, rgb(9 11 10 / 0.28) 24%, transparent 38%, transparent 64%, rgb(9 11 10 / 0.72) 82%, rgb(9 11 10 / 0.92) 100%)'
+      : config.style.coverScrim === 'dramatic'
+        ? 'linear-gradient(180deg, rgb(9 11 10 / 0.84) 0%, rgb(9 11 10 / 0.54) 24%, transparent 40%, transparent 62%, rgb(9 11 10 / 0.88) 80%, rgb(9 11 10 / 0.97) 100%)'
+        : 'linear-gradient(180deg, rgb(9 11 10 / 0.7) 0%, rgb(9 11 10 / 0.4) 24%, transparent 39%, transparent 63%, rgb(9 11 10 / 0.82) 82%, rgb(9 11 10 / 0.95) 100%)'
+
+  const heroScrimGradient =
+    config.style.coverScrim === 'light'
+      ? 'linear-gradient(180deg, rgb(9 11 10 / 0.56) 0%, rgb(9 11 10 / 0.26) 24%, transparent 38%, transparent 74%, #090B0A 100%)'
+      : config.style.coverScrim === 'dramatic'
+        ? 'linear-gradient(180deg, rgb(9 11 10 / 0.84) 0%, rgb(9 11 10 / 0.52) 24%, transparent 40%, transparent 70%, #090B0A 100%)'
+        : 'linear-gradient(180deg, rgb(9 11 10 / 0.68) 0%, rgb(9 11 10 / 0.36) 24%, transparent 39%, transparent 72%, #090B0A 100%)'
 
   const galleryPhotos: GalleryDisplayPhoto[] = useMemo(() => {
     if (config.gallery.photos.length > 0) {
@@ -280,126 +316,183 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
           </section>
         )
 
-      /* ---------------- COUPLE: Editorial Magazine Full-Width Overlapping Portraits ---------------- */
+      /* ---------------- COUPLE: Face-Safe Diagonal Obsidian Diptych (Zero Text Over Faces) ---------------- */
       case 'couple': {
-        const bridePhoto = sanitizeAssetUrl(config.couple.bride.photoUrl) || SHOWCASE.bride
-        const groomPhoto = sanitizeAssetUrl(config.couple.groom.photoUrl) || SHOWCASE.groom
-        const pair = [
-          {
-            key: 'bride',
-            scriptLabel: 'The Bride',
-            person: config.couple.bride,
-            photo: bridePhoto,
-            objPos: 'object-[50%_30%]',
-            offsetClass: 'pr-6',
-          },
-          {
-            key: 'groom',
-            scriptLabel: 'The Groom',
-            person: config.couple.groom,
-            photo: groomPhoto,
-            objPos: 'object-[52%_20%]',
-            offsetClass: 'pl-6',
-          },
-        ]
+        const firstPhoto = sanitizeAssetUrl(config.couple.bride.photoUrl) || SHOWCASE.bride
+        const secondPhoto = sanitizeAssetUrl(config.couple.groom.photoUrl) || SHOWCASE.groom
+        const firstFullName = resolveSpouseFullName(config.couple.bride)
+        const secondFullName = resolveSpouseFullName(config.couple.groom)
+        const firstRole = inferKeratonSpouseRole(config.couple.bride.parentNote, 'Mempelai Wanita')
+        const secondRole = inferKeratonSpouseRole(config.couple.groom.parentNote, 'Mempelai Pria')
+
+        const firstIgUrl = config.couple.bride.instagram
+          ? sanitizeExternalHttpUrl(
+              config.couple.bride.instagram.startsWith('http')
+                ? config.couple.bride.instagram
+                : `https://instagram.com/${formatIg(config.couple.bride.instagram)}`,
+            )
+          : null
+        const secondIgUrl = config.couple.groom.instagram
+          ? sanitizeExternalHttpUrl(
+              config.couple.groom.instagram.startsWith('http')
+                ? config.couple.groom.instagram
+                : `https://instagram.com/${formatIg(config.couple.groom.instagram)}`,
+            )
+          : null
 
         return (
-          <section className="px-5 py-12">
-            <div className="mb-8 text-center">
+          <section className="overflow-x-clip px-5 py-12">
+            <div className="mb-9 text-center">
               <span className="inv-script text-3xl" style={{ color: gold }}>
                 Sang Mempelai
               </span>
+              <GoldHairlineRule gold={gold} />
               <p
-                className="mx-auto mt-2 max-w-[310px] text-xs leading-relaxed"
+                className="mx-auto mt-2 max-w-[306px] text-xs leading-relaxed"
                 style={{ color: tokens.mutedColor }}
               >
                 {config.couple.introNote}
               </p>
             </div>
 
-            <div className="space-y-8">
-              {pair.map(({ key, scriptLabel, person, photo, objPos, offsetClass }, idx) => {
-                const igUrl = person.instagram
-                  ? sanitizeExternalHttpUrl(
-                      person.instagram.startsWith('http')
-                        ? person.instagram
-                        : `https://instagram.com/${formatIg(person.instagram)}`,
-                    )
-                  : null
-                return (
-                  <div key={key}>
-                    <SpringReveal instant={editMode} delay={idx * 0.06} className={offsetClass}>
-                      <article
-                        className="relative overflow-hidden rounded-[20px] border"
-                        style={{ borderColor: tokens.borderColor, backgroundColor: '#111412' }}
-                      >
-                        <div className="relative aspect-[3/4] w-full overflow-hidden">
-                          <img
-                            src={photo}
-                            alt={person.fullName || person.shortName}
-                            loading="lazy"
-                            className={`h-full w-full object-cover ${objPos}`}
-                          />
-                          <div
-                            aria-hidden
-                            className="absolute inset-0"
-                            style={{
-                              background:
-                                'linear-gradient(180deg, rgb(9 11 10 / 0.12) 0%, transparent 40%, rgb(9 11 10 / 0.94) 100%)',
-                            }}
-                          />
-                          <div className="absolute inset-x-5 bottom-5">
-                            <p className="inv-script text-3xl" style={{ color: gold }}>
-                              {scriptLabel}
-                            </p>
-                            <h3
-                              className="inv-display mt-0.5 text-3xl font-normal leading-tight"
-                              style={{ color: tokens.inkColor }}
-                            >
-                              {resolveSpouseFullName(person)}
-                            </h3>
-                            <div
-                              className="my-2.5 h-px w-12"
-                              style={{ backgroundColor: gold, opacity: 0.6 }}
-                            />
-                            {person.parentNote && (
-                              <p
-                                className="text-xs leading-relaxed"
-                                style={{ color: '#D6CEBF' }}
-                              >
-                                {person.parentNote}
-                              </p>
-                            )}
-                            {igUrl && (
-                              <a
-                                href={editMode ? undefined : igUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => editMode && e.preventDefault()}
-                                className="inv-press mt-2.5 inline-flex items-center gap-1 text-[11px] font-semibold"
-                                style={{ color: gold }}
-                              >
-                                <AtSign size={11} aria-hidden />
-                                <span>{formatIg(person.instagram)}</span>
-                              </a>
-                            )}
-                          </div>
-                        </div>
-                      </article>
-                    </SpringReveal>
-
-                    {idx === 0 && (
-                      <div className="my-5 flex items-center justify-center gap-4" aria-hidden>
-                        <span className="h-px w-12" style={{ backgroundColor: gold, opacity: 0.3 }} />
-                        <span className="inv-display text-4xl italic font-light" style={{ color: gold }}>
-                          &amp;
-                        </span>
-                        <span className="h-px w-12" style={{ backgroundColor: gold, opacity: 0.3 }} />
-                      </div>
-                    )}
+            <div className="relative mx-auto max-w-[376px]">
+              {/* BARIS ATAS: Kiri (56%) Potret Bersih Tanpa Teks · Kanan (44%) Bio Editorial */}
+              <div className="relative z-10 grid grid-cols-[minmax(0,56fr)_minmax(0,44fr)] items-center gap-3.5">
+                <SpringReveal instant={editMode} className="relative">
+                  <div
+                    aria-hidden
+                    className="pointer-events-none absolute inset-0 translate-x-1.5 -translate-y-1.5 border"
+                    style={{ borderColor: `color-mix(in srgb, ${gold} 42%, transparent)` }}
+                  />
+                  <div
+                    className="relative aspect-[3/4] w-full overflow-hidden border bg-[#111412]"
+                    style={{ borderColor: tokens.borderColor }}
+                  >
+                    <img
+                      src={firstPhoto}
+                      alt={firstFullName}
+                      loading="lazy"
+                      className="h-full w-full object-cover object-[50%_28%]"
+                    />
                   </div>
-                )
-              })}
+                </SpringReveal>
+
+                <SpringReveal instant={editMode} delay={0.08} className="pb-5 text-left">
+                  <p
+                    className="text-[9.5px] font-bold uppercase tracking-[0.22em]"
+                    style={{ color: gold }}
+                  >
+                    {firstRole}
+                  </p>
+                  <h3
+                    className="inv-display mt-1.5 text-[1.32rem] font-normal leading-[1.18] [overflow-wrap:anywhere]"
+                    style={{ color: tokens.inkColor }}
+                  >
+                    {firstFullName}
+                  </h3>
+                  <span
+                    aria-hidden
+                    className="my-2.5 block h-px w-8"
+                    style={{ backgroundColor: gold, opacity: 0.55 }}
+                  />
+                  {config.couple.bride.parentNote && (
+                    <p
+                      className="text-[11px] leading-[1.65]"
+                      style={{ color: tokens.mutedColor }}
+                    >
+                      {config.couple.bride.parentNote}
+                    </p>
+                  )}
+                  {firstIgUrl && (
+                    <a
+                      href={editMode ? undefined : firstIgUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => editMode && e.preventDefault()}
+                      className="inv-press mt-2 inline-flex max-w-full items-center gap-1 text-[10.5px] font-semibold"
+                      style={{ color: gold }}
+                    >
+                      <AtSign size={10} className="shrink-0" aria-hidden />
+                      <span className="truncate">{formatIg(config.couple.bride.instagram)}</span>
+                    </a>
+                  )}
+                </SpringReveal>
+              </div>
+
+              {/* BARIS BAWAH: Kiri (44%) Bio Rata Kanan · Kanan (56%) Potret Bersih + Ampersand Emas */}
+              <div className="relative z-20 -mt-4 grid grid-cols-[minmax(0,44fr)_minmax(0,56fr)] items-center gap-3.5">
+                <div
+                  aria-hidden
+                  className="pointer-events-none absolute -top-[26px] left-1/2 z-30 -translate-x-1/2 select-none"
+                >
+                  <span
+                    className="inv-heading block text-[60px] italic font-light leading-none drop-shadow-[0_6px_14px_rgb(0_0_0/0.65)]"
+                    style={{ color: gold }}
+                  >
+                    &amp;
+                  </span>
+                </div>
+
+                <SpringReveal instant={editMode} delay={0.14} className="pt-5 text-right">
+                  <p
+                    className="text-[9.5px] font-bold uppercase tracking-[0.22em]"
+                    style={{ color: gold }}
+                  >
+                    {secondRole}
+                  </p>
+                  <h3
+                    className="inv-display mt-1.5 text-[1.32rem] font-normal leading-[1.18] [overflow-wrap:anywhere]"
+                    style={{ color: tokens.inkColor }}
+                  >
+                    {secondFullName}
+                  </h3>
+                  <span
+                    aria-hidden
+                    className="my-2.5 ml-auto block h-px w-8"
+                    style={{ backgroundColor: gold, opacity: 0.55 }}
+                  />
+                  {config.couple.groom.parentNote && (
+                    <p
+                      className="text-[11px] leading-[1.65]"
+                      style={{ color: tokens.mutedColor }}
+                    >
+                      {config.couple.groom.parentNote}
+                    </p>
+                  )}
+                  {secondIgUrl && (
+                    <a
+                      href={editMode ? undefined : secondIgUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => editMode && e.preventDefault()}
+                      className="inv-press mt-2 inline-flex max-w-full items-center justify-end gap-1 text-[10.5px] font-semibold"
+                      style={{ color: gold }}
+                    >
+                      <AtSign size={10} className="shrink-0" aria-hidden />
+                      <span className="truncate">{formatIg(config.couple.groom.instagram)}</span>
+                    </a>
+                  )}
+                </SpringReveal>
+
+                <SpringReveal instant={editMode} delay={0.12} className="relative">
+                  <div
+                    aria-hidden
+                    className="pointer-events-none absolute inset-0 -translate-x-1.5 -translate-y-1.5 border"
+                    style={{ borderColor: `color-mix(in srgb, ${gold} 42%, transparent)` }}
+                  />
+                  <div
+                    className="relative aspect-[3/4] w-full overflow-hidden border bg-[#111412]"
+                    style={{ borderColor: tokens.borderColor }}
+                  >
+                    <img
+                      src={secondPhoto}
+                      alt={secondFullName}
+                      loading="lazy"
+                      className="h-full w-full object-cover object-[50%_28%]"
+                    />
+                  </div>
+                </SpringReveal>
+              </div>
             </div>
           </section>
         )
@@ -673,11 +766,11 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
           </section>
         )
 
-      /* ---------------- GALLERY: Full-Bleed Feature + Staggered Luxury Portraits ---------------- */
+      /* ---------------- GALLERY: Razor-Sharp Borderless Flush Art-Book Collage ---------------- */
       case 'gallery':
         return (
-          <section className="px-5 py-12">
-            <div className="mb-6 text-center">
+          <section className="px-4 py-12">
+            <div className="mb-6 px-2 text-center">
               <p
                 className="text-[10px] font-bold uppercase tracking-[0.28em]"
                 style={{ color: gold }}
@@ -687,8 +780,13 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
               <h2 className="inv-display mt-1 text-3xl font-normal" style={{ color: tokens.inkColor }}>
                 {config.gallery.heading}
               </h2>
+              <span
+                aria-hidden
+                className="mx-auto mt-3 block h-px w-12"
+                style={{ backgroundColor: gold, opacity: 0.45 }}
+              />
               {config.gallery.subtitle && (
-                <p className="mt-1 text-xs" style={{ color: tokens.mutedColor }}>
+                <p className="mt-2.5 text-xs" style={{ color: tokens.mutedColor }}>
                   {config.gallery.subtitle}
                 </p>
               )}
@@ -698,11 +796,20 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
               tokens={tokens}
               editMode={editMode}
               variant="royal"
+              previewInStudio={previewInStudio}
             />
+            {!editMode && (
+              <p
+                className="mt-4 text-center text-[10px] font-semibold uppercase tracking-[0.22em]"
+                style={{ color: tokens.mutedColor, opacity: 0.72 }}
+              >
+                Ketuk foto untuk melihat layar penuh
+              </p>
+            )}
           </section>
         )
 
-      /* ---------------- VIP GOLD BOARDING-PASS QR ---------------- */
+      /* ---------------- VIP GOLD BOARDING-PASS QR + UNIFIED ALBUM ACARA STUB ---------------- */
       case 'qr':
         return (
           <section className="px-5 py-10">
@@ -713,29 +820,54 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                 eventName={eventName}
                 tokens={tokens}
                 editMode={editMode}
+                albumHref={albumHref}
+                showAlbumStub={mergeAlbumIntoQr && (Boolean(albumHref) || editMode)}
+                onSelectAlbumInStudio={() => onSelectTarget?.('album')}
               />
             </SpringReveal>
           </section>
         )
 
-      /* ---------------- ALBUM ACARA SPOTLIGHT ---------------- */
+      /* ---------------- ALBUM ACARA SPOTLIGHT (Fallback Mandiri Jika QR Disembunyikan) ---------------- */
       case 'album':
+        if (mergeAlbumIntoQr) return null
+        if (!albumHref && !editMode) return null
         return (
-          <section className="px-5 py-4">
+          <section className="px-5 py-6">
             <AlbumAcaraBlock
               config={config}
               albumHref={albumHref}
               tokens={tokens}
               editMode={editMode}
-              bgPhotoUrl={SHOWCASE.secondary}
             />
           </section>
         )
 
       /* ---------------- COLLAPSIBLE E-GIFT DRAWER ---------------- */
       case 'gift':
+        if (!hasAnyGift && !editMode) return null
+        if (!hasAnyGift && editMode) {
+          return (
+            <section className="px-5 py-6">
+              <div
+                className="rounded-2xl border border-dashed px-4 py-5 text-center"
+                style={{ borderColor: tokens.borderColor, backgroundColor: tokens.surfaceBg }}
+              >
+                <p
+                  className="text-[10px] font-bold uppercase tracking-[0.22em]"
+                  style={{ color: gold }}
+                >
+                  {config.gift.heading || 'Tanda Kasih'}
+                </p>
+                <p className="mt-1.5 text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
+                  Belum ada rekening atau QRIS — klik untuk mengisi Tanda Kasih
+                </p>
+              </div>
+            </section>
+          )
+        }
         return (
-          <section className="px-5 py-10">
+          <section className="px-5 py-8">
             <div className="mb-4 text-center">
               <span className="inv-script text-3xl" style={{ color: gold }}>
                 Wedding Gift
@@ -751,7 +883,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
       /* ---------------- THREADED UCAPAN & DOA ---------------- */
       case 'wishes':
         return (
-          <section className="px-5 py-10">
+          <section className="px-5 pb-10 pt-7">
             <WishesBlock
               config={config}
               guest={guest}
@@ -860,71 +992,72 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
             />
           )}
 
-          {/* ==================== CINEMATIC 2.5D OPENING COVER + 2-PANEL CURTAIN SPLIT ==================== */}
+          {/* ==================== CINEMATIC PRISTINE OPENING COVER (UNBROKEN PHOTO, FACE-SAFE) ==================== */}
           <AnimatePresence>
             {!isOpened && (
               <motion.div
                 key="keraton-curtain-stage"
                 initial={{ opacity: 1 }}
-                exit={{ opacity: 1 }}
-                transition={{ duration: 0.95 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: reducedMotion ? 0.25 : 0.72, ease: LUXURY_EASE }}
                 className={`${
                   containedInStage
                     ? 'absolute inset-0 h-full w-full'
                     : 'fixed inset-0 mx-auto h-[100svh] w-full max-w-[460px]'
                 } z-50 flex flex-col justify-between overflow-hidden bg-[#090B0A]`}
               >
-                {/* Left Split Curtain Panel (carries left half of full-bleed photo + obsidian veil) */}
+                {/* Satu Fotografi Penuh Utuh (nol garis potong tengah, nol distorsi split) */}
                 <motion.div
                   aria-hidden
-                  initial={{ x: '0%' }}
-                  exit={{ x: '-105%' }}
-                  transition={{ duration: 0.92, ease: [0.32, 0.72, 0, 1] }}
-                  className="pointer-events-none absolute inset-y-0 left-0 w-1/2 overflow-hidden border-r"
-                  style={{ borderColor: `color-mix(in srgb, ${gold} 42%, transparent)` }}
+                  initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.07 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={
+                    reducedMotion
+                      ? { opacity: 0 }
+                      : {
+                          opacity: 0,
+                          scale: 1.04,
+                          transition: { duration: 0.7, ease: LUXURY_EASE },
+                        }
+                  }
+                  transition={{ duration: reducedMotion ? 0.3 : 1.4, ease: LUXURY_EASE }}
+                  className="pointer-events-none absolute inset-0"
                 >
-                  <motion.img
+                  <img
                     src={heroUrl}
                     alt=""
-                    initial={{ scale: 1.1 }}
-                    animate={{ scale: 1.02 }}
-                    transition={{ duration: 10, ease: 'easeOut' }}
-                    className="h-full w-[200%] max-w-none object-cover object-[50%_36%]"
+                    className="h-full w-full object-cover object-[50%_38%]"
                   />
+                  {/* Scrim Adaptif — kanopi atas & dasar bawah pekat, wajah tengah 100% terang & bebas teks */}
                   <div
                     className="absolute inset-0"
-                    style={{
-                      background:
-                        'radial-gradient(ellipse 95% 65% at 100% 42%, transparent 18%, rgb(9 11 10 / 0.62) 85%), linear-gradient(180deg, rgb(9 11 10 / 0.62) 0%, rgb(9 11 10 / 0.14) 36%, rgb(9 11 10 / 0.94) 100%)',
-                    }}
+                    style={{ background: coverScrimGradient }}
                   />
                 </motion.div>
 
-                {/* Right Split Curtain Panel (mirrors right half seamlessly) */}
+                {/* Bingkai Sayap Teater Tipis di Tepi Luar (terbuka keluar saat Buka Undangan tanpa menyentuh foto) */}
                 <motion.div
                   aria-hidden
                   initial={{ x: '0%' }}
-                  exit={{ x: '105%' }}
-                  transition={{ duration: 0.92, ease: [0.32, 0.72, 0, 1] }}
-                  className="pointer-events-none absolute inset-y-0 right-0 w-1/2 overflow-hidden border-l"
-                  style={{ borderColor: `color-mix(in srgb, ${gold} 42%, transparent)` }}
-                >
-                  <motion.img
-                    src={heroUrl}
-                    alt=""
-                    initial={{ scale: 1.1 }}
-                    animate={{ scale: 1.02 }}
-                    transition={{ duration: 10, ease: 'easeOut' }}
-                    className="h-full w-[200%] max-w-none -translate-x-1/2 object-cover object-[50%_36%]"
-                  />
-                  <div
-                    className="absolute inset-0"
-                    style={{
-                      background:
-                        'radial-gradient(ellipse 95% 65% at 0% 42%, transparent 18%, rgb(9 11 10 / 0.62) 85%), linear-gradient(180deg, rgb(9 11 10 / 0.62) 0%, rgb(9 11 10 / 0.14) 36%, rgb(9 11 10 / 0.94) 100%)',
-                    }}
-                  />
-                </motion.div>
+                  exit={{ x: '-100%' }}
+                  transition={{ duration: reducedMotion ? 0.2 : 0.68, ease: [0.32, 0.72, 0, 1] }}
+                  className="pointer-events-none absolute inset-y-0 left-0 z-10 w-3 border-r"
+                  style={{
+                    backgroundColor: 'rgb(9 11 10 / 0.55)',
+                    borderColor: `color-mix(in srgb, ${gold} 36%, transparent)`,
+                  }}
+                />
+                <motion.div
+                  aria-hidden
+                  initial={{ x: '0%' }}
+                  exit={{ x: '100%' }}
+                  transition={{ duration: reducedMotion ? 0.2 : 0.68, ease: [0.32, 0.72, 0, 1] }}
+                  className="pointer-events-none absolute inset-y-0 right-0 z-10 w-3 border-l"
+                  style={{
+                    backgroundColor: 'rgb(9 11 10 / 0.55)',
+                    borderColor: `color-mix(in srgb, ${gold} 36%, transparent)`,
+                  }}
+                />
 
                 {/* Architectural Gold Corner Framing & Floating Ambient Gold Dust */}
                 <motion.div
@@ -954,14 +1087,17 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                     ))}
                 </motion.div>
 
-                {/* Foreground Cover Copy (fades cleanly as curtains split) */}
+                {/* Komposisi Aman-Wajah: Judul di Kanopi Atas, Wajah Lega di Tengah, Tamu & CTA di Bawah */}
                 <motion.div
-                  exit={{ opacity: 0, scale: 0.95 }}
-                  transition={{ duration: 0.38, ease: LUXURY_EASE }}
-                  className="relative z-20 flex h-full flex-col justify-between px-7 pb-[max(2.25rem,env(safe-area-inset-bottom))] pt-[max(2rem,env(safe-area-inset-top))] text-center"
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={{ duration: 0.35, ease: LUXURY_EASE }}
+                  className="relative z-20 flex h-full flex-col justify-between px-8 pb-[max(2rem,env(safe-area-inset-bottom))] pt-[max(2.35rem,env(safe-area-inset-top))] text-center"
                 >
-                  {/* Top Royal Crest + Date */}
-                  <div className="flex flex-col items-center gap-2.5">
+                  {/* Atas: Eyebrow + Nama Mempelai + Tanggal di Kanopi Atas (bebas wajah) */}
+                  <div
+                    className="flex flex-col items-center"
+                    style={{ textShadow: '0 2px 14px rgb(0 0 0 / 0.65)' }}
+                  >
                     <span
                       className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.28em]"
                       style={{ color: gold }}
@@ -969,6 +1105,57 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                       <Crown size={12} aria-hidden />
                       <span>{config.cover.eyebrow}</span>
                     </span>
+
+                    {couplePair ? (
+                      <h1
+                        className={`inv-display mt-2 font-normal leading-[1.04] text-[#F5EFE4] ${
+                          isLongCoverTitle
+                            ? previewInStudio
+                              ? 'text-[1.95rem]'
+                              : 'text-[2.25rem]'
+                            : previewInStudio
+                              ? 'text-[2.4rem]'
+                              : 'text-[2.85rem]'
+                        }`}
+                      >
+                        {couplePair[0]}{' '}
+                        <span className="italic font-light" style={{ color: gold }}>
+                          &amp;
+                        </span>{' '}
+                        {couplePair[1]}
+                      </h1>
+                    ) : (
+                      <h1
+                        className={`inv-display mt-2 font-normal leading-tight text-[#F5EFE4] ${
+                          previewInStudio ? 'text-[2rem]' : 'text-[2.4rem]'
+                        }`}
+                      >
+                        {config.cover.title}
+                      </h1>
+                    )}
+
+                    <div className="mt-2.5 flex items-center justify-center gap-2.5">
+                      <span
+                        aria-hidden
+                        className="h-px w-7"
+                        style={{ backgroundColor: gold, opacity: 0.6 }}
+                      />
+                      <p
+                        className="text-[10.5px] font-semibold uppercase tracking-[0.24em]"
+                        style={{ color: gold }}
+                      >
+                        {config.cover.dateLabel}
+                      </p>
+                      <span
+                        aria-hidden
+                        className="h-px w-7"
+                        style={{ backgroundColor: gold, opacity: 0.6 }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Bawah: Lencana Musik Opsional + Kartu Tamu + Tombol Buka Undangan */}
+                  <div className="flex flex-col items-center space-y-3">
                     <CoverMusicBadge
                       title={config.music.title}
                       hasAudio={audio.hasAudio}
@@ -976,43 +1163,11 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                       onToggle={audio.toggle}
                       tokens={tokens}
                     />
-                  </div>
-
-                  {/* Bottom Luxury Editorial Title, Vertical Gold Line, Guest Plaque, & Gold CTA */}
-                  <div className="space-y-4">
-                    <div>
-                      {couplePair ? (
-                        <h1 className="inv-display text-[3.15rem] font-normal leading-[0.95] text-[#F5EFE4]">
-                          {couplePair[0]}{' '}
-                          <span className="italic font-light" style={{ color: gold }}>
-                            &amp;
-                          </span>{' '}
-                          {couplePair[1]}
-                        </h1>
-                      ) : (
-                        <h1 className="inv-display text-5xl font-normal leading-tight text-[#F5EFE4]">
-                          {config.cover.title}
-                        </h1>
-                      )}
-                      <div className="my-3 flex flex-col items-center gap-2">
-                        <span
-                          aria-hidden
-                          className="h-6 w-px"
-                          style={{ backgroundColor: gold, opacity: 0.65 }}
-                        />
-                        <p
-                          className="text-[11px] font-semibold uppercase tracking-[0.24em]"
-                          style={{ color: gold }}
-                        >
-                          {config.cover.dateLabel}
-                        </p>
-                      </div>
-                    </div>
 
                     <div
-                      className="mx-auto max-w-[290px] rounded-2xl border px-4 py-3"
+                      className="w-full max-w-[272px] rounded-2xl border px-4 py-2.5"
                       style={{
-                        backgroundColor: 'rgb(14 17 16 / 0.86)',
+                        backgroundColor: 'rgb(14 17 16 / 0.88)',
                         borderColor: tokens.borderColor,
                       }}
                     >
@@ -1022,7 +1177,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                       >
                         Kepada Yth. Tamu Kehormatan
                       </p>
-                      <p className="mt-1 text-base font-semibold text-[#F5EFE4] [overflow-wrap:anywhere]">
+                      <p className="mt-0.5 text-sm font-semibold text-[#F5EFE4] [overflow-wrap:anywhere]">
                         {guestLabel}
                       </p>
                     </div>
@@ -1030,15 +1185,14 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                     <button
                       type="button"
                       onClick={handleOpenCurtain}
-                      className="inv-press inline-flex min-h-[50px] min-w-[230px] items-center justify-center gap-2 rounded-full border px-8 text-xs font-bold uppercase tracking-[0.18em] shadow-soft"
+                      className="inv-press inline-flex min-h-[46px] min-w-[220px] items-center justify-center rounded-full border px-8 text-[11px] font-bold uppercase tracking-[0.18em] shadow-soft"
                       style={{
                         backgroundColor: gold,
                         borderColor: gold,
                         color: '#090B0A',
                       }}
                     >
-                      <Sparkles size={14} aria-hidden />
-                      <span>{config.cover.openButtonLabel}</span>
+                      {config.cover.openButtonLabel}
                     </button>
                   </div>
                 </motion.div>
@@ -1048,7 +1202,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
 
           {/* ==================== OPENED 2.5D PARALLAX STAGE ==================== */}
           <div className={`relative z-10 ${isOpened ? '' : 'hidden'}`}>
-            {/* Scroll-Linked 2.5D Parallax Hero (`0.6x` depth glide) */}
+            {/* Scroll-Linked 2.5D Parallax Hero — Judul di Kanopi Atas, Wajah 100% Lega */}
             <div
               ref={heroSectionRef}
               data-selected={editMode && selectedTarget === 'cover' ? 'true' : 'false'}
@@ -1063,10 +1217,10 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
               }}
               className={`relative flex w-full flex-col justify-between overflow-hidden ${
                 previewInStudio
-                  ? 'h-[540px]'
+                  ? 'h-[560px]'
                   : isDesktopStage
-                    ? 'h-[calc(100dvh-36px)] min-h-[560px]'
-                    : 'h-[90svh] min-h-[580px]'
+                    ? 'h-[82svh] min-h-[580px] max-h-[820px]'
+                    : 'h-[84svh] min-h-[580px] max-h-[820px]'
               } ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
             >
               <motion.img
@@ -1077,15 +1231,12 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                     ? undefined
                     : { y: heroImageY, scale: heroImageScale }
                 }
-                className="absolute inset-0 h-full w-full object-cover object-[50%_36%]"
+                className="absolute inset-0 h-full w-full object-cover object-[50%_38%]"
               />
               <div
                 aria-hidden
                 className="absolute inset-0"
-                style={{
-                  background:
-                    'radial-gradient(ellipse 90% 60% at 50% 40%, transparent 18%, rgb(9 11 10 / 0.58) 84%), linear-gradient(180deg, rgb(9 11 10 / 0.65) 0%, rgb(9 11 10 / 0.12) 38%, #090B0A 100%)',
-                }}
+                style={{ background: heroScrimGradient }}
               />
               <GoldCornerFrame gold={gold} />
 
@@ -1112,67 +1263,94 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                 </div>
               )}
 
-              <div className="relative z-20 px-7 pt-8 text-center">
-                <span
-                  className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.28em]"
-                  style={{ color: gold }}
-                >
-                  <Crown size={12} aria-hidden />
-                  <span>{config.cover.eyebrow}</span>
-                </span>
-              </div>
-
+              {/* Kanopi Atas: Eyebrow + Nama Mempelai + Tanggal langsung terbaca tanpa menutup wajah */}
               <motion.div
                 style={reducedMotion || editMode ? undefined : { opacity: heroTextOpacity }}
-                className="relative z-20 px-7 pb-16 text-center"
+                className="relative z-20 px-8 pt-9 text-center"
               >
-                {couplePair ? (
-                  <h1 className="inv-display text-[3.1rem] font-normal leading-[0.95] text-[#F5EFE4]">
-                    {couplePair[0]}{' '}
-                    <span className="italic font-light" style={{ color: gold }}>
-                      &amp;
-                    </span>{' '}
-                    {couplePair[1]}
-                  </h1>
-                ) : (
-                  <h1 className="inv-display text-5xl font-normal leading-tight text-[#F5EFE4]">
-                    {config.cover.title}
-                  </h1>
+                <div style={{ textShadow: '0 2px 14px rgb(0 0 0 / 0.65)' }}>
+                  <span
+                    className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.28em]"
+                    style={{ color: gold }}
+                  >
+                    <Crown size={12} aria-hidden />
+                    <span>{config.cover.eyebrow}</span>
+                  </span>
+                  {couplePair ? (
+                    <h1
+                      className={`inv-display mt-2 font-normal leading-[1.04] text-[#F5EFE4] ${
+                        isLongCoverTitle
+                          ? previewInStudio
+                            ? 'text-[1.9rem]'
+                            : 'text-[2.2rem]'
+                          : previewInStudio
+                            ? 'text-[2.35rem]'
+                            : 'text-[2.75rem]'
+                      }`}
+                    >
+                      {couplePair[0]}{' '}
+                      <span className="italic font-light" style={{ color: gold }}>
+                        &amp;
+                      </span>{' '}
+                      {couplePair[1]}
+                    </h1>
+                  ) : (
+                    <h1
+                      className={`inv-display mt-2 font-normal leading-tight text-[#F5EFE4] ${
+                        previewInStudio ? 'text-[1.95rem]' : 'text-[2.35rem]'
+                      }`}
+                    >
+                      {config.cover.title}
+                    </h1>
+                  )}
+                  <GoldHairlineRule gold={gold} />
+                  <p
+                    className="text-[10.5px] font-semibold uppercase tracking-[0.24em]"
+                    style={{ color: gold }}
+                  >
+                    {config.cover.dateLabel}
+                  </p>
+                </div>
+              </motion.div>
+
+              {/* Dasar Bawah: Hanya Pengantar Singkat & Petunjuk Gulir (nol blok teks besar di tengah foto) */}
+              <motion.div
+                style={reducedMotion || editMode ? undefined : { opacity: heroTextOpacity }}
+                className="relative z-20 px-8 pb-14 text-center"
+              >
+                {config.cover.subtitle && (
+                  <p className="mx-auto max-w-[290px] text-xs leading-relaxed text-[#E2DACB]">
+                    {config.cover.subtitle}
+                  </p>
                 )}
-                <GoldHairlineRule gold={gold} />
-                <p
-                  className="text-[11px] font-semibold uppercase tracking-[0.24em]"
-                  style={{ color: gold }}
-                >
-                  {config.cover.dateLabel}
-                </p>
-                <p className="mx-auto mt-3 max-w-[300px] text-xs leading-relaxed text-[#D6CEBF]">
-                  {config.cover.subtitle}
-                </p>
                 <span
                   aria-hidden
-                  className="mt-5 inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-[0.24em] text-white/65"
+                  className="mt-3.5 inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-[0.24em] text-white/70"
                 >
                   Gulir ke bawah <ArrowDown size={11} />
                 </span>
               </motion.div>
             </div>
 
-            {visibleSections.map((sec, idx) => (
-              <EditableSectionFrame
-                key={sec.id}
-                id={sec.id}
-                editMode={editMode}
-                selected={selectedTarget === sec.id}
-                canMoveUp={idx > 0}
-                canMoveDown={idx < visibleSections.length - 1}
-                onSelect={onSelectTarget}
-                onMove={onMoveSection}
-                onHide={onToggleSection}
-              >
-                {renderSectionContent(sec.id)}
-              </EditableSectionFrame>
-            ))}
+            {visibleSections.map((sec, idx) => {
+              if (sec.id === 'album' && mergeAlbumIntoQr) return null
+              if (sec.id === 'gift' && !editMode && !hasAnyGift) return null
+              return (
+                <EditableSectionFrame
+                  key={sec.id}
+                  id={sec.id}
+                  editMode={editMode}
+                  selected={selectedTarget === sec.id}
+                  canMoveUp={idx > 0}
+                  canMoveDown={idx < visibleSections.length - 1}
+                  onSelect={onSelectTarget}
+                  onMove={onMoveSection}
+                  onHide={onToggleSection}
+                >
+                  {renderSectionContent(sec.id)}
+                </EditableSectionFrame>
+              )
+            })}
 
             {/* Luxury Footer */}
             <footer className="relative px-6 pb-[max(3.5rem,calc(env(safe-area-inset-bottom)+2.5rem))] pt-12 text-center">

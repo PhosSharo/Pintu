@@ -100,6 +100,14 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
     () => config.sections.filter((s) => s.visible),
     [config.sections],
   )
+  const visibleIds = useMemo(() => visibleSections.map((s) => s.id), [visibleSections])
+  const qrSectionVisible = visibleIds.includes('qr')
+  const albumSectionVisible = visibleIds.includes('album')
+  const mergeAlbumIntoQr = qrSectionVisible && albumSectionVisible
+  const hasAnyGift =
+    config.gift.accounts.length > 0 ||
+    Boolean(sanitizeAssetUrl(config.gift.qrisImageUrl)) ||
+    Boolean(config.gift.shippingAddress.trim())
 
   const galleryPhotos: GalleryDisplayPhoto[] = useMemo(() => {
     if (config.gallery.photos.length > 0) {
@@ -583,11 +591,11 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
           </section>
         )
 
-      /* ---------------- GALLERY: Staggered 2-Column Vogue Masonry ---------------- */
+      /* ---------------- GALLERY: Razor-Sharp Borderless Flush Vogue Lookbook ---------------- */
       case 'gallery':
         return (
-          <section className="px-6 py-12">
-            <div className="mb-6 flex items-end justify-between gap-2">
+          <section className="px-5 py-12">
+            <div className="mb-6 flex items-end justify-between gap-2 px-1">
               <div>
                 <p
                   className="text-[10px] font-bold uppercase tracking-[0.26em]"
@@ -608,11 +616,12 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
               tokens={tokens}
               editMode={editMode}
               variant="editorial"
+              previewInStudio={previewInStudio}
             />
           </section>
         )
 
-      /* ---------------- QR PASS: Minimalist Exhibition Ticket ---------------- */
+      /* ---------------- QR PASS + UNIFIED ALBUM ACARA STUB: Exhibition Ticket ---------------- */
       case 'qr':
         return (
           <section className="px-6 py-10">
@@ -622,28 +631,57 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
               eventName={eventName}
               tokens={tokens}
               editMode={editMode}
+              albumHref={albumHref}
+              showAlbumStub={mergeAlbumIntoQr && (Boolean(albumHref) || editMode)}
+              onSelectAlbumInStudio={() => onSelectTarget?.('album')}
             />
           </section>
         )
 
-      /* ---------------- ALBUM ACARA ---------------- */
+      /* ---------------- ALBUM ACARA (Fallback Mandiri Jika Seksi QR Disembunyikan) ---------------- */
       case 'album':
+        if (mergeAlbumIntoQr) return null
+        if (!albumHref && !editMode) return null
         return (
-          <section className="px-6 py-4">
+          <section className="px-6 py-6">
             <AlbumAcaraBlock
               config={config}
               albumHref={albumHref}
               tokens={tokens}
               editMode={editMode}
-              bgPhotoUrl={SHOWCASE.secondary}
             />
           </section>
         )
 
       /* ---------------- E-GIFT ---------------- */
       case 'gift':
+        if (!hasAnyGift && !editMode) return null
+        if (!hasAnyGift && editMode) {
+          return (
+            <section className="px-6 py-6">
+              <div
+                className="border border-dashed px-4 py-5 text-center"
+                style={{
+                  borderColor: tokens.borderColor,
+                  backgroundColor: tokens.surfaceBg,
+                  borderRadius: tokens.cardRadius,
+                }}
+              >
+                <p
+                  className="text-[10px] font-bold uppercase tracking-[0.22em]"
+                  style={{ color: tokens.accentColor }}
+                >
+                  {config.gift.heading || 'Tanda Kasih'}
+                </p>
+                <p className="mt-1.5 text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
+                  Belum ada rekening atau QRIS — klik untuk mengisi Tanda Kasih
+                </p>
+              </div>
+            </section>
+          )
+        }
         return (
-          <section className="px-6 py-10">
+          <section className="px-6 py-8">
             <div className="mb-5 text-center">
               <p
                 className="text-[10px] font-bold uppercase tracking-[0.26em]"
@@ -662,7 +700,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
       /* ---------------- WISHES ---------------- */
       case 'wishes':
         return (
-          <section className="px-6 py-10">
+          <section className="px-6 pb-10 pt-7">
             <WishesBlock
               config={config}
               guest={guest}
@@ -881,21 +919,25 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
               </div>
             </div>
 
-            {visibleSections.map((sec, idx) => (
-              <EditableSectionFrame
-                key={sec.id}
-                id={sec.id}
-                editMode={editMode}
-                selected={selectedTarget === sec.id}
-                canMoveUp={idx > 0}
-                canMoveDown={idx < visibleSections.length - 1}
-                onSelect={onSelectTarget}
-                onMove={onMoveSection}
-                onHide={onToggleSection}
-              >
-                {renderSectionContent(sec.id)}
-              </EditableSectionFrame>
-            ))}
+            {visibleSections.map((sec, idx) => {
+              if (sec.id === 'album' && mergeAlbumIntoQr) return null
+              if (sec.id === 'gift' && !editMode && !hasAnyGift) return null
+              return (
+                <EditableSectionFrame
+                  key={sec.id}
+                  id={sec.id}
+                  editMode={editMode}
+                  selected={selectedTarget === sec.id}
+                  canMoveUp={idx > 0}
+                  canMoveDown={idx < visibleSections.length - 1}
+                  onSelect={onSelectTarget}
+                  onMove={onMoveSection}
+                  onHide={onToggleSection}
+                >
+                  {renderSectionContent(sec.id)}
+                </EditableSectionFrame>
+              )
+            })}
 
             {/* Colophon Footer */}
             <footer

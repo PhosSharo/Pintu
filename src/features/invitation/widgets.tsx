@@ -673,12 +673,18 @@ export function QrAccessCardBlock({
   eventName,
   tokens,
   editMode,
+  albumHref = null,
+  showAlbumStub = false,
+  onSelectAlbumInStudio,
 }: {
   config: InvitationStudioConfig
   guest: PublicInvitationGuest
   eventName: string
   tokens: TemplateVisualTokens
   editMode?: boolean
+  albumHref?: string | null
+  showAlbumStub?: boolean
+  onSelectAlbumInStudio?: () => void
 }) {
   const qrCanvasRef = useRef<HTMLCanvasElement>(null)
   const [downloaded, setDownloaded] = useState(false)
@@ -712,6 +718,8 @@ export function QrAccessCardBlock({
   const variant = tokens.qrCardVariant ?? 'editorial'
   const isVipCard = variant === 'royal-vip'
   const isEditorial = variant === 'editorial'
+  const albumNote =
+    config.album.note.trim() || 'Abadikan & bagikan foto candid Anda di Album Acara'
 
   const handleDownload = () => {
     if (editMode) return
@@ -883,16 +891,128 @@ export function QrAccessCardBlock({
         <button
           type="button"
           onClick={handleDownload}
-          className="inv-press mt-5 inline-flex min-h-[46px] w-full items-center justify-center gap-2 px-4 text-xs font-bold uppercase tracking-[0.12em]"
+          className="inv-press mt-5 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full px-4 text-[11px] font-bold uppercase tracking-[0.14em]"
           style={{
             backgroundColor: isEditorial ? '#161513' : tokens.accentColor,
             color: isEditorial ? '#F8F5F0' : tokens.accentTextOnSolid,
-            borderRadius: isEditorial ? '9999px' : '12px',
           }}
         >
           {downloaded ? <Check size={15} aria-hidden /> : <Download size={15} aria-hidden />}
           <span>{downloaded ? 'Kartu QR Tersimpan (PNG)' : 'Unduh / Simpan QR'}</span>
         </button>
+
+        {/* Potongan Bawah Terpadu: Album Acara (tersambung mulus seperti VIP Pass) */}
+        {showAlbumStub && (
+          <div
+            id="inv-sec-album"
+            data-section="album"
+            onClick={(e) => {
+              if (editMode && onSelectAlbumInStudio) {
+                e.stopPropagation()
+                onSelectAlbumInStudio()
+              }
+            }}
+            className="mt-6 text-center"
+          >
+            <div className="mb-5 flex items-center" aria-hidden>
+              <span
+                className="-ml-7 h-4 w-4 shrink-0 rounded-full border"
+                style={{
+                  backgroundColor: tokens.canvasBg,
+                  borderColor: isVipCard
+                    ? tokens.accentColor
+                    : isEditorial
+                      ? '#161513'
+                      : tokens.borderColor,
+                }}
+              />
+              <div
+                className="mx-2 flex-1 border-t border-dashed"
+                style={{
+                  borderColor: isVipCard
+                    ? 'rgb(216 183 121 / 0.42)'
+                    : isEditorial
+                      ? 'rgb(22 21 19 / 0.28)'
+                      : tokens.borderColor,
+                }}
+              />
+              <span
+                className="-mr-7 h-4 w-4 shrink-0 rounded-full border"
+                style={{
+                  backgroundColor: tokens.canvasBg,
+                  borderColor: isVipCard
+                    ? tokens.accentColor
+                    : isEditorial
+                      ? '#161513'
+                      : tokens.borderColor,
+                }}
+              />
+            </div>
+
+            <div className="flex flex-col items-center">
+              <span
+                className="flex h-10 w-10 items-center justify-center rounded-full border"
+                style={
+                  isEditorial
+                    ? {
+                        backgroundColor: '#F8F5F0',
+                        borderColor: '#161513',
+                        color: '#161513',
+                      }
+                    : {
+                        backgroundColor: 'rgb(9 11 10 / 0.65)',
+                        borderColor: `color-mix(in srgb, ${tokens.accentColor} 55%, transparent)`,
+                        color: tokens.accentColor,
+                      }
+                }
+              >
+                <Camera size={16} aria-hidden />
+              </span>
+              <p
+                className="mt-2.5 text-[10px] font-bold uppercase tracking-[0.22em]"
+                style={{ color: tokens.accentColor }}
+              >
+                {config.album.heading || 'Album Acara'}
+              </p>
+              <p
+                className="mx-auto mt-1 max-w-[260px] text-xs leading-relaxed"
+                style={{ color: tokens.mutedColor }}
+              >
+                {albumNote}
+              </p>
+
+              {albumHref ? (
+                <a
+                  href={editMode ? undefined : albumHref}
+                  onClick={(e) => {
+                    if (editMode) e.preventDefault()
+                  }}
+                  className="inv-press mt-4 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border px-4 text-[11px] font-bold uppercase tracking-[0.14em]"
+                  style={
+                    isEditorial
+                      ? {
+                          backgroundColor: '#FFFFFF',
+                          borderColor: '#161513',
+                          color: '#161513',
+                        }
+                      : {
+                          backgroundColor: 'rgb(9 11 10 / 0.55)',
+                          borderColor: tokens.accentColor,
+                          color: tokens.accentColor,
+                        }
+                  }
+                >
+                  <Camera size={14} aria-hidden />
+                  <span>{config.album.ctaLabel || 'Buka Album Acara'}</span>
+                </a>
+              ) : (
+                <p className="mt-3 text-[11px]" style={{ color: tokens.mutedColor }}>
+                  Tautan otomatis aktif ketika modul Album Acara dinyalakan.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )
@@ -905,7 +1025,6 @@ export function AlbumAcaraBlock({
   albumHref,
   tokens,
   editMode,
-  bgPhotoUrl,
 }: {
   config: InvitationStudioConfig
   albumHref: string | null
@@ -914,70 +1033,63 @@ export function AlbumAcaraBlock({
   bgPhotoUrl?: string
 }) {
   if (!albumHref && !editMode) return null
-  const safeBg = sanitizeAssetUrl(bgPhotoUrl)
+  const isEditorial = (tokens.qrCardVariant ?? 'editorial') === 'editorial'
+  const isVipCard = tokens.qrCardVariant === 'royal-vip'
+  const albumNote =
+    config.album.note.trim() || 'Abadikan & bagikan foto candid Anda di Album Acara'
 
   return (
     <div
-      className="relative overflow-hidden border"
+      className={`relative overflow-hidden border px-5 py-6 text-center ${
+        isVipCard ? 'inv-vip-gold-card' : ''
+      }`}
       style={{
-        backgroundColor: tokens.surfaceBg,
-        borderColor: tokens.borderColor,
-        borderRadius: tokens.cardRadius,
+        backgroundColor: isVipCard ? undefined : tokens.surfaceBg,
+        borderColor: isEditorial
+          ? '#161513'
+          : isVipCard
+            ? tokens.accentColor
+            : tokens.borderColor,
+        borderRadius: isEditorial ? '4px' : tokens.cardRadius,
       }}
     >
-      {safeBg && (
-        <>
-          <img
-            src={safeBg}
-            alt=""
-            loading="lazy"
-            className="absolute inset-0 h-full w-full object-cover opacity-20"
-          />
-          <div
-            aria-hidden
-            className="absolute inset-0"
-            style={{
-              background: tokens.isDark
-                ? 'linear-gradient(135deg, rgb(9 11 10 / 0.88) 0%, rgb(20 23 21 / 0.8) 100%)'
-                : 'linear-gradient(135deg, rgb(255 255 255 / 0.9) 0%, rgb(251 249 244 / 0.84) 100%)',
-            }}
-          />
-        </>
-      )}
-
-      <div className="relative p-5">
-        <div className="flex items-start gap-3.5">
-          <span
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border"
-            style={{
-              backgroundColor: tokens.accentSoftBg,
-              borderColor: tokens.borderColor,
-              color: tokens.accentColor,
-            }}
-          >
-            <Camera size={18} aria-hidden />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p
-              className="text-[10px] font-bold uppercase tracking-[0.18em]"
-              style={{ color: tokens.accentColor }}
-            >
-              Galeri Bersama
-            </p>
-            <h3
-              className="inv-heading mt-0.5 text-xl font-medium leading-tight"
-              style={{ color: tokens.inkColor }}
-            >
-              {config.album.heading}
-            </h3>
-            <p
-              className="mt-1 text-xs leading-relaxed"
-              style={{ color: tokens.mutedColor }}
-            >
-              {config.album.note}
-            </p>
-          </div>
-        </div>
+      <div className="flex flex-col items-center">
+        <span
+          className="flex h-11 w-11 items-center justify-center rounded-full border"
+          style={
+            isEditorial
+              ? {
+                  backgroundColor: '#F8F5F0',
+                  borderColor: '#161513',
+                  color: '#161513',
+                }
+              : {
+                  backgroundColor: 'rgb(9 11 10 / 0.65)',
+                  borderColor: `color-mix(in srgb, ${tokens.accentColor} 55%, transparent)`,
+                  color: tokens.accentColor,
+                }
+          }
+        >
+          <Camera size={18} aria-hidden />
+        </span>
+        <p
+          className="mt-3 text-[10px] font-bold uppercase tracking-[0.22em]"
+          style={{ color: tokens.accentColor }}
+        >
+          Galeri Bersama
+        </p>
+        <h3
+          className="inv-display mt-1 text-2xl font-normal leading-tight"
+          style={{ color: tokens.inkColor }}
+        >
+          {config.album.heading || 'Album Acara'}
+        </h3>
+        <p
+          className="mx-auto mt-1.5 max-w-[268px] text-xs leading-relaxed"
+          style={{ color: tokens.mutedColor }}
+        >
+          {albumNote}
+        </p>
 
         {albumHref ? (
           <a
@@ -985,15 +1097,23 @@ export function AlbumAcaraBlock({
             onClick={(e) => {
               if (editMode) e.preventDefault()
             }}
-            className="inv-press mt-4 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border px-4 text-xs font-bold uppercase tracking-[0.12em]"
-            style={{
-              backgroundColor: tokens.accentSoftBg,
-              borderColor: tokens.accentColor,
-              color: tokens.accentColor,
-            }}
+            className="inv-press mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border px-4 text-[11px] font-bold uppercase tracking-[0.14em]"
+            style={
+              isEditorial
+                ? {
+                    backgroundColor: '#161513',
+                    borderColor: '#161513',
+                    color: '#F8F5F0',
+                  }
+                : {
+                    backgroundColor: 'rgb(9 11 10 / 0.55)',
+                    borderColor: tokens.accentColor,
+                    color: tokens.accentColor,
+                  }
+            }
           >
             <Camera size={14} aria-hidden />
-            <span>{config.album.ctaLabel}</span>
+            <span>{config.album.ctaLabel || 'Buka Album Acara'}</span>
           </a>
         ) : (
           <p className="mt-3 text-[11px]" style={{ color: tokens.mutedColor }}>
@@ -2053,11 +2173,13 @@ export function InvitationGalleryGrid({
   tokens,
   editMode,
   variant = 'editorial',
+  previewInStudio = false,
 }: {
   photos: readonly GalleryDisplayPhoto[]
   tokens: TemplateVisualTokens
   editMode?: boolean
   variant?: 'editorial' | 'royal'
+  previewInStudio?: boolean
 }) {
   const [activeIdx, setActiveIdx] = useState<number | null>(null)
 
@@ -2088,157 +2210,118 @@ export function InvitationGalleryGrid({
 
   if (validPhotos.length === 0) return null
 
-  const renderGrid = () => {
-    /* 1. KERATON ROYAL — Full-Bleed Feature + Asymmetric Luxury Portraits */
-    if (variant === 'royal') {
-      const [lead, ...rest] = validPhotos
-      return (
-        <div className="space-y-2.5">
-          {lead && (
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.99 }}
-              onClick={() => !editMode && setActiveIdx(0)}
-              className="group relative block aspect-[16/11] w-full overflow-hidden border text-left"
-              style={{
-                borderColor: tokens.borderColor,
-                borderRadius: '14px',
-                backgroundColor: '#0E1110',
-              }}
-            >
-              <img
-                src={lead.safeUrl}
-                alt={lead.caption || 'Foto unggulan'}
-                loading="lazy"
-                className="h-full w-full object-cover object-[50%_30%] transition-transform duration-500 group-hover:scale-[1.04]"
-              />
-              <div
-                aria-hidden
-                className="absolute inset-0"
-                style={{
-                  background:
-                    'linear-gradient(180deg, transparent 50%, rgb(9 11 10 / 0.78) 100%)',
-                }}
-              />
-              {lead.caption && (
-                <span className="absolute bottom-3 left-3.5 right-3.5 text-xs font-medium text-[#F5EFE4]">
-                  {lead.caption}
-                </span>
-              )}
-            </motion.button>
-          )}
+  const total = validPhotos.length
+  const tileBg = variant === 'royal' ? '#121614' : tokens.elevatedBg
 
-          {rest.length > 0 && (
-            <div className="grid grid-cols-2 gap-2.5">
-              {rest.map((photo, idx) => {
-                const realIdx = idx + 1
-                const isWide = photo.aspect === 'landscape' && rest.length % 2 === 1 && idx === rest.length - 1
-                return (
-                  <motion.button
-                    key={photo.id}
-                    type="button"
-                    whileTap={{ scale: 0.98 }}
-                    onClick={() => !editMode && setActiveIdx(realIdx)}
-                    className={`group relative overflow-hidden border text-left ${
-                      isWide ? 'col-span-2 aspect-[16/10]' : idx % 2 === 1 ? 'mt-3 aspect-[3/4]' : 'aspect-[3/4]'
-                    }`}
-                    style={{
-                      borderColor: tokens.borderColor,
-                      borderRadius: '14px',
-                      backgroundColor: '#0E1110',
-                    }}
-                  >
-                    <img
-                      src={photo.safeUrl}
-                      alt={photo.caption || `Foto galeri ${realIdx + 1}`}
-                      loading="lazy"
-                      className="h-full w-full object-cover object-[50%_25%] transition-transform duration-500 group-hover:scale-[1.04]"
-                    />
-                    <div
-                      aria-hidden
-                      className="absolute inset-0"
-                      style={{
-                        background:
-                          'linear-gradient(180deg, transparent 58%, rgb(9 11 10 / 0.75) 100%)',
-                      }}
-                    />
-                    {photo.caption && (
-                      <span className="absolute bottom-2.5 left-2.5 right-2.5 line-clamp-1 text-[11px] text-[#F5EFE4]/90">
-                        {photo.caption}
-                      </span>
-                    )}
-                  </motion.button>
-                )
-              })}
-            </div>
-          )}
-        </div>
-      )
+  const renderFlushTile = (
+    photo: (typeof validPhotos)[number],
+    realIdx: number,
+    containerClass: string,
+  ) => (
+    <button
+      type="button"
+      onClick={() => !editMode && setActiveIdx(realIdx)}
+      aria-label={photo.caption ? `Perbesar foto: ${photo.caption}` : `Perbesar foto ${realIdx + 1}`}
+      className={`inv-collage-card inv-press group relative block w-full overflow-hidden rounded-none text-left ${containerClass}`}
+      style={{ backgroundColor: tileBg }}
+    >
+      <img
+        src={photo.safeUrl}
+        alt={photo.caption || `Foto galeri ${realIdx + 1}`}
+        loading="lazy"
+        className="inv-collage-img h-full w-full object-cover object-[50%_26%]"
+      />
+    </button>
+  )
+
+  const renderGrid = () => {
+    /* Razor-sharp borderless flush art-book layout (zero borders, zero corner radius, zero uneven gaps) */
+    const lead = validPhotos[0]
+    const useFlushBento = total >= 4
+    const tailStartIdx = useFlushBento ? 4 : 3
+    const tailPhotos = validPhotos.slice(tailStartIdx)
+
+    const tailRows: (
+      | { kind: 'single'; photo: (typeof validPhotos)[number]; realIdx: number }
+      | {
+          kind: 'pair'
+          left: { photo: (typeof validPhotos)[number]; realIdx: number }
+          right: { photo: (typeof validPhotos)[number]; realIdx: number }
+        }
+    )[] = []
+
+    for (let i = 0; i < tailPhotos.length; ) {
+      const remaining = tailPhotos.length - i
+      if (remaining === 1) {
+        tailRows.push({ kind: 'single', photo: tailPhotos[i], realIdx: tailStartIdx + i })
+        i += 1
+      } else {
+        tailRows.push({
+          kind: 'pair',
+          left: { photo: tailPhotos[i], realIdx: tailStartIdx + i },
+          right: { photo: tailPhotos[i + 1], realIdx: tailStartIdx + i + 1 },
+        })
+        i += 2
+      }
     }
 
-    /* 3. IVORY EDITORIAL — Staggered 2-Column Vogue Masonry */
-    const leftCol = validPhotos.filter((_, i) => i % 2 === 0)
-    const rightCol = validPhotos.filter((_, i) => i % 2 === 1)
-
     return (
-      <div className="grid grid-cols-2 items-start gap-2.5">
-        <div className="space-y-2.5">
-          {leftCol.map((photo, i) => {
-            const realIdx = i * 2
-            const aspect = photo.aspect === 'landscape' ? 'aspect-[4/3]' : 'aspect-[3/4]'
-            return (
-              <motion.button
-                key={photo.id}
-                type="button"
-                whileTap={{ scale: 0.98 }}
-                onClick={() => !editMode && setActiveIdx(realIdx)}
-                className="group relative block w-full overflow-hidden border text-left"
-                style={{
-                  borderColor: tokens.borderColor,
-                  backgroundColor: tokens.elevatedBg,
-                }}
-              >
-                <div className={`${aspect} w-full overflow-hidden`}>
-                  <img
-                    src={photo.safeUrl}
-                    alt={photo.caption || `Foto ${realIdx + 1}`}
-                    loading="lazy"
-                    className="h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.04]"
-                  />
-                </div>
-              </motion.button>
-            )
-          })}
-        </div>
+      <div className="space-y-[6px]">
+        {/* Baris 1: Foto Hero 16:10 penuh */}
+        {lead && renderFlushTile(lead, 0, 'aspect-[16/10]')}
 
-        <div className="mt-7 space-y-2.5">
-          {rightCol.map((photo, i) => {
-            const realIdx = i * 2 + 1
-            const aspect = photo.aspect === 'landscape' ? 'aspect-[4/3]' : 'aspect-[3/4]'
-            return (
-              <motion.button
-                key={photo.id}
-                type="button"
-                whileTap={{ scale: 0.98 }}
-                onClick={() => !editMode && setActiveIdx(realIdx)}
-                className="group relative block w-full overflow-hidden border text-left"
-                style={{
-                  borderColor: tokens.borderColor,
-                  backgroundColor: tokens.elevatedBg,
-                }}
-              >
-                <div className={`${aspect} w-full overflow-hidden`}>
-                  <img
-                    src={photo.safeUrl}
-                    alt={photo.caption || `Foto ${realIdx + 1}`}
-                    loading="lazy"
-                    className="h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.04]"
-                  />
-                </div>
-              </motion.button>
-            )
-          })}
-        </div>
+        {/* Baris 2 (2 foto total): 16:10 penuh */}
+        {total === 2 && validPhotos[1] && renderFlushTile(validPhotos[1], 1, 'aspect-[16/10]')}
+
+        {/* Baris 2 (3 foto total): Split asimetris 58/42 dengan tinggi 100% sama */}
+        {total === 3 && validPhotos[1] && validPhotos[2] && (
+          <div
+            className={`grid grid-cols-[minmax(0,58fr)_minmax(0,42fr)] gap-[6px] ${
+              previewInStudio ? 'h-[228px]' : 'h-[264px]'
+            }`}
+          >
+            {renderFlushTile(validPhotos[1], 1, 'h-full')}
+            {renderFlushTile(validPhotos[2], 2, 'h-full')}
+          </div>
+        )}
+
+        {/* Baris 2 (4+ foto): Bento 2-baris rata presisi (Kiri row-span-2 + 2 Kanan sejajar) */}
+        {useFlushBento && validPhotos[1] && validPhotos[2] && validPhotos[3] && (
+          <div
+            className={`grid grid-cols-[minmax(0,56fr)_minmax(0,44fr)] grid-rows-2 gap-[6px] ${
+              previewInStudio ? 'h-[272px]' : 'h-[312px]'
+            }`}
+          >
+            <div className="row-span-2 h-full min-h-0">
+              {renderFlushTile(validPhotos[1], 1, 'h-full')}
+            </div>
+            <div className="h-full min-h-0">
+              {renderFlushTile(validPhotos[2], 2, 'h-full')}
+            </div>
+            <div className="h-full min-h-0">
+              {renderFlushTile(validPhotos[3], 3, 'h-full')}
+            </div>
+          </div>
+        )}
+
+        {/* Baris 3+ (5+ foto): Pasangan 2-kolom sama tinggi atau penutup 16:10 */}
+        {tailRows.map((row) =>
+          row.kind === 'single' ? (
+            <div key={row.photo.id}>
+              {renderFlushTile(row.photo, row.realIdx, 'aspect-[16/10]')}
+            </div>
+          ) : (
+            <div
+              key={`${row.left.photo.id}-${row.right.photo.id}`}
+              className={`grid grid-cols-2 gap-[6px] ${
+                previewInStudio ? 'h-[192px]' : 'h-[220px]'
+              }`}
+            >
+              {renderFlushTile(row.left.photo, row.left.realIdx, 'h-full')}
+              {renderFlushTile(row.right.photo, row.right.realIdx, 'h-full')}
+            </div>
+          ),
+        )}
       </div>
     )
   }
