@@ -19,6 +19,8 @@ import {
   Building2,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   LogOut,
   Menu,
   MessageSquareText,
@@ -84,6 +86,16 @@ export default function AdminScreen() {
 
   const [section, setSection] = useState<AdminSectionId>('acara')
   const [drawerOpen, setDrawerOpen] = useState(false)
+  // Bilah samping ringkas khusus saat Studio Undangan aktif (laptop 1280–1366px): ikon saja,
+  // dengan 1 klik untuk membuka label penuh kembali.
+  const [railExpanded, setRailExpanded] = useState(false)
+  const isStudio = section === 'studio'
+  const railCollapsed = isStudio && !railExpanded
+
+  // Setiap masuk ke Studio Undangan, bilah samping kembali ringkas otomatis.
+  useEffect(() => {
+    if (isStudio) setRailExpanded(false)
+  }, [isStudio])
 
   // Langganan Realtime untuk potret acara (staf, kategori, identitas acara, dsb.)
   useEventRealtime(eventId, queryClient)
@@ -156,8 +168,13 @@ export default function AdminScreen() {
     return 0
   }
 
-  const renderSidebarNav = () => (
-    <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 py-3 [overscroll-behavior:contain]">
+  const renderSidebarNav = (collapsed = railCollapsed) => (
+    <nav
+      aria-label="Bagian Panel Admin"
+      className={`min-h-0 flex-1 space-y-1 overflow-y-auto py-3 [overscroll-behavior:contain] ${
+        collapsed ? 'px-2' : 'px-2'
+      }`}
+    >
       {ADMIN_SECTIONS.map((item) => {
         const isCurrent = section === item.id
         const badgeCount = badgeCountFor(item.id)
@@ -168,7 +185,13 @@ export default function AdminScreen() {
             type="button"
             onClick={() => handleSelectSection(item.id)}
             aria-current={isCurrent ? 'page' : undefined}
-            className={`relative flex min-h-[52px] w-full items-center gap-3 rounded-xl px-2.5 text-left transition-[transform,background-color,color] duration-150 active:scale-[0.985] ${
+            aria-label={collapsed ? `${item.label}: ${item.hint}` : undefined}
+            title={collapsed ? `${item.label} — ${item.hint}` : undefined}
+            className={`relative flex w-full items-center rounded-xl text-left transition-[transform,background-color,color] duration-150 active:scale-[0.985] ${
+              collapsed
+                ? 'min-h-[46px] justify-center px-0'
+                : 'min-h-[52px] gap-3 px-2.5'
+            } ${
               isCurrent
                 ? 'bg-surface text-primary-text shadow-soft'
                 : 'text-mute hover:bg-subtle hover:text-ink'
@@ -177,73 +200,132 @@ export default function AdminScreen() {
             {isCurrent && (
               <span aria-hidden className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-primary-solid" />
             )}
-            <item.Icon size={19} />
-            <span className="min-w-0 flex-1">
-              <span className="flex items-center justify-between gap-2">
-                <span className="truncate text-sm font-semibold">{item.label}</span>
-                {showBadge && (
-                  <span
-                    className="inline-flex min-w-[22px] shrink-0 items-center justify-center rounded-full bg-warn-bg px-1.5 py-0.5 text-[11px] font-bold tabular-nums leading-none text-warn-text"
-                    aria-label={`${badgeCount} menunggu konfirmasi`}
-                  >
-                    {badgeCount > 99 ? '99+' : badgeCount}
-                  </span>
-                )}
-              </span>
-              <span className="block truncate text-[11px] font-medium text-mute">{item.hint}</span>
+            <span className="relative flex shrink-0 items-center justify-center">
+              <item.Icon size={collapsed ? 20 : 19} />
+              {collapsed && showBadge && (
+                <span
+                  aria-hidden
+                  className="absolute -right-1.5 -top-1.5 h-2 w-2 rounded-full bg-warn-text ring-2 ring-surface"
+                />
+              )}
             </span>
+            {!collapsed && (
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center justify-between gap-2">
+                  <span className="truncate text-sm font-semibold">{item.label}</span>
+                  {showBadge && (
+                    <span
+                      className="inline-flex min-w-[22px] shrink-0 items-center justify-center rounded-full bg-warn-bg px-1.5 py-0.5 text-[11px] font-bold tabular-nums leading-none text-warn-text"
+                      aria-label={`${badgeCount} menunggu konfirmasi`}
+                    >
+                      {badgeCount > 99 ? '99+' : badgeCount}
+                    </span>
+                  )}
+                </span>
+                <span className="block truncate text-[11px] font-medium text-mute">{item.hint}</span>
+              </span>
+            )}
           </button>
         )
       })}
     </nav>
   )
 
-  const renderSidebarFooter = () => (
-    <div className="shrink-0 space-y-1.5 border-t border-line p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+  const renderSidebarFooter = (collapsed = railCollapsed) => (
+    <div
+      className={`shrink-0 space-y-1.5 border-t border-line pb-[max(0.625rem,env(safe-area-inset-bottom))] ${
+        collapsed ? 'p-2' : 'p-2.5'
+      }`}
+    >
       <button
         type="button"
         onClick={goToStaffScreen}
-        className="flex min-h-[48px] w-full items-center gap-2.5 rounded-xl bg-primary-bg px-2.5 text-sm font-bold text-primary-text transition-transform duration-150 active:scale-[0.985]"
+        aria-label={collapsed ? 'Ke Layar Petugas' : undefined}
+        title={collapsed ? 'Ke Layar Petugas' : undefined}
+        className={`flex w-full items-center rounded-xl bg-primary-bg text-primary-text transition-transform duration-150 active:scale-[0.985] ${
+          collapsed
+            ? 'min-h-[46px] justify-center px-0'
+            : 'min-h-[48px] gap-2.5 px-2.5 text-sm font-bold'
+        }`}
       >
         <ArrowLeft size={18} aria-hidden />
-        <span className="flex-1 text-left">Ke Layar Petugas</span>
+        {!collapsed && <span className="flex-1 text-left">Ke Layar Petugas</span>}
       </button>
       <button
         type="button"
         onClick={() => void leaveAdmin()}
-        className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-mute transition-colors duration-150 hover:bg-subtle hover:text-ink"
+        aria-label={collapsed ? 'Keluar dari akun' : undefined}
+        title={collapsed ? 'Keluar dari akun' : undefined}
+        className={`flex w-full items-center rounded-xl text-mute transition-colors duration-150 hover:bg-subtle hover:text-ink ${
+          collapsed
+            ? 'min-h-[42px] justify-center px-0'
+            : 'min-h-[44px] gap-2.5 px-2.5 text-xs font-semibold'
+        }`}
       >
         <LogOut size={17} aria-hidden />
-        <span className="flex-1 text-left">Keluar dari akun</span>
+        {!collapsed && <span className="flex-1 text-left">Keluar dari akun</span>}
       </button>
     </div>
   )
 
   return (
-    <div className="app-shell-guarded h-dvh flex-col overflow-hidden lg:flex-row">
-      {/* Sidebar Desktop / Tablet Lanskap */}
+    <div className="app-shell-guarded flex h-dvh w-full min-h-0 flex-col overflow-hidden lg:flex-row">
+      {/* Sidebar Desktop / Tablet Lanskap — menyempit jadi rel ikon saat Studio Undangan aktif */}
       <aside
         aria-label="Navigasi Panel Admin"
-        className="no-print hidden shrink-0 flex-col border-r border-line bg-canvas lg:flex lg:w-[272px]"
+        className={`no-print hidden shrink-0 flex-col overflow-hidden border-r border-line bg-canvas transition-[width] duration-200 ease-out lg:flex ${
+          railCollapsed ? 'lg:w-16' : 'lg:w-[272px]'
+        }`}
       >
-        <div className="shrink-0 px-3 pb-3 pt-[max(0.85rem,env(safe-area-inset-top))]">
-          <div className="flex items-start gap-2.5">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-              <ShieldCheck size={22} aria-hidden />
+        {railCollapsed ? (
+          <div className="flex shrink-0 flex-col items-center gap-2 pb-2 pt-[max(0.85rem,env(safe-area-inset-top))]">
+            <span
+              className="flex h-10 w-10 items-center justify-center rounded-2xl bg-primary-bg text-primary-text"
+              title={`NERO · Panel Admin · ${activeEventName}`}
+            >
+              <ShieldCheck size={20} aria-hidden />
             </span>
-            <div className="min-w-0 flex-1 pt-0.5">
-              <p className="text-[11px] font-semibold text-mute">NERO · Panel Admin</p>
-              <h1 className="line-clamp-2 text-[15px] font-bold leading-snug text-ink">
-                {activeEventName}
-              </h1>
-            </div>
+            <button
+              type="button"
+              onClick={() => setRailExpanded(true)}
+              aria-label="Buka label navigasi lengkap"
+              title="Buka navigasi"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface text-mute transition-colors hover:bg-subtle hover:text-ink"
+            >
+              <ChevronRight size={15} aria-hidden />
+            </button>
           </div>
-          <p className="mt-2 truncate text-[11px] font-semibold text-mute">{accountLabel(session)}</p>
-        </div>
+        ) : (
+          <div className="shrink-0 px-3 pb-3 pt-[max(0.85rem,env(safe-area-inset-top))]">
+            <div className="flex items-start gap-2.5">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
+                <ShieldCheck size={22} aria-hidden />
+              </span>
+              <div className="min-w-0 flex-1 pt-0.5">
+                <p className="text-[11px] font-semibold text-mute">NERO · Panel Admin</p>
+                <h1 className="line-clamp-2 text-[15px] font-bold leading-snug text-ink">
+                  {activeEventName}
+                </h1>
+              </div>
+              {isStudio && (
+                <button
+                  type="button"
+                  onClick={() => setRailExpanded(false)}
+                  aria-label="Ringkas navigasi menjadi ikon"
+                  title="Ringkas navigasi"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-mute transition-colors hover:bg-subtle hover:text-ink"
+                >
+                  <ChevronLeft size={15} aria-hidden />
+                </button>
+              )}
+            </div>
+            <p className="mt-2 truncate text-[11px] font-semibold text-mute">{accountLabel(session)}</p>
+          </div>
+        )}
 
-        <div className="mx-3 h-px shrink-0 bg-line" />
-        {renderSidebarNav()}
-        {renderSidebarFooter()}
+        <div className={`h-px shrink-0 bg-line ${railCollapsed ? 'mx-2' : 'mx-3'}`} />
+        {renderSidebarNav(railCollapsed)}
+        {renderSidebarFooter(railCollapsed)}
       </aside>
 
       {/* Laci Navigasi Tablet Potret / Layar Sempit */}
@@ -365,7 +447,7 @@ export default function AdminScreen() {
         <main
           className={
             section === 'studio'
-              ? 'flex min-h-0 flex-1 flex-col overflow-hidden p-0'
+              ? 'flex min-h-0 w-full flex-1 flex-col overflow-hidden p-0'
               : 'min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 lg:p-5 [overscroll-behavior:contain]'
           }
         >

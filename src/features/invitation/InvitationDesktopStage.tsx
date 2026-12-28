@@ -19,10 +19,13 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { Pause, Play } from 'lucide-react'
 import {
   resolveDesktopBackdropUrls,
+  sanitizeAssetUrl,
+  sanitizeHeroVideoUrl,
   type InvitationStudioConfig,
   type InvitationTemplateId,
 } from './schema'
 import {
+  AmbientHeroMedia,
   LUXURY_EASE,
   MusicEqualizerBars,
   type InvitationAudioController,
@@ -88,6 +91,17 @@ export default function InvitationDesktopStage({
   const currentBackdrop = backdropUrls[slideIdx % backdropUrls.length] ?? backdropUrls[0]
   const songLabel = config.music.title.trim() || 'Musik Latar'
 
+  // Video latar ambient pada panggung kiri: aktif saat pengantin memilih mode 'video',
+  // memilih `useVideoOnDesktopStage`, URL video langsung valid, & pengguna tidak meminta gerak diam.
+  const heroVideoUrl = sanitizeHeroVideoUrl(config.cover.heroVideoUrl)
+  const desktopVideoActive =
+    config.cover.heroMediaType === 'video' &&
+    config.cover.useVideoOnDesktopStage &&
+    Boolean(heroVideoUrl) &&
+    !reducedMotion
+  const desktopPoster =
+    sanitizeAssetUrl(config.cover.heroPhotoUrl) || currentBackdrop
+
   return (
     <div
       className={`${fontClass} ${isPalembang ? 'inv-palembang' : ''} inv-body flex w-full flex-col overflow-hidden ${
@@ -103,20 +117,39 @@ export default function InvitationDesktopStage({
           className="relative flex-1 overflow-hidden"
           style={{ backgroundColor: isPalembang ? '#2A1012' : '#0E0F0E' }}
         >
-          <AnimatePresence initial={false} mode="sync">
-            <motion.img
-              key={currentBackdrop}
-              src={currentBackdrop}
-              alt={config.cover.title}
-              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.04 }}
-              animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: reducedMotion ? 0.3 : 1.15, ease: LUXURY_EASE }}
-              className={`absolute inset-0 h-full w-full object-cover object-center ${
-                isPalembang && !reducedMotion ? 'inv-palembang-ken-burns' : ''
-              }`}
-            />
-          </AnimatePresence>
+          {desktopVideoActive ? (
+            <motion.div
+              key="desktop-hero-video"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: reducedMotion ? 0.25 : 1.1, ease: LUXURY_EASE }}
+              className="absolute inset-0"
+            >
+              <AmbientHeroMedia
+                mediaType="video"
+                videoUrl={heroVideoUrl ?? ''}
+                posterUrl={desktopPoster}
+                alt={config.cover.title}
+                reducedMotion={reducedMotion}
+                eager={previewInStudio}
+              />
+            </motion.div>
+          ) : (
+            <AnimatePresence initial={false} mode="sync">
+              <motion.img
+                key={currentBackdrop}
+                src={currentBackdrop}
+                alt={config.cover.title}
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.04 }}
+                animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: reducedMotion ? 0.3 : 1.15, ease: LUXURY_EASE }}
+                className={`absolute inset-0 h-full w-full object-cover object-center ${
+                  isPalembang && !reducedMotion ? 'inv-palembang-ken-burns' : ''
+                }`}
+              />
+            </AnimatePresence>
+          )}
 
           {/* Editorial dark-maroon-to-transparent vignette for Palembang; dark scrim for Basic templates */}
           <div

@@ -439,6 +439,12 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
     setTenants(res.data)
   }, [])
 
+  // Induk hanya menghitung ulang lencana (tidak memuat ulang seluruh daftar instansi) saat
+  // anting permintaan berkembang — mencegah siklus render → fetch → render.
+  const handleTemplateRequestsChanged = useCallback((pending: number) => {
+    setPendingTemplateRequests((prev) => (prev === pending ? prev : pending))
+  }, [])
+
   useEffect(() => {
     void loadTenants()
     void loadPendingRequestCount()
@@ -940,12 +946,7 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
           </section>
         </div>
       ) : tab === 'katalog' ? (
-        <ConsoleTemplateCatalogAndRequests
-          onRequestsChanged={(pending) => {
-            setPendingTemplateRequests(pending)
-            void loadTenants()
-          }}
-        />
+        <ConsoleTemplateCatalogAndRequests onRequestsChanged={handleTemplateRequestsChanged} />
       ) : tab === 'akun' ? (
         <EoAdminSection tenants={tenants} onChanged={() => loadTenants()} />
       ) : (

@@ -39,6 +39,9 @@ export type InvitationSectionId =
 
 export type StudioEditableTarget = 'cover' | 'style' | 'music' | 'assets' | InvitationSectionId
 
+/** Jenis media panggung sampul / hero: foto diam atau video latar sinematik (tanpa suara). */
+export type InvitationHeroMediaType = 'photo' | 'video'
+
 export interface AccentPreset {
   id: string
   label: string
@@ -643,6 +646,12 @@ export interface InvitationStudioConfig {
     subtitle: string
     dateLabel: string
     heroPhotoUrl: string
+    /** Mode media panggung sampul / hero: foto diam (bawaan) atau video latar sinematik. */
+    heroMediaType: InvitationHeroMediaType
+    /** URL video latar langsung (.mp4 / .webm) untuk memutar di belakang nama mempelai. */
+    heroVideoUrl: string
+    /** Putar video latar yang sama pada panggung kiri desktop / lanskap. */
+    useVideoOnDesktopStage: boolean
     openButtonLabel: string
   }
   quote: {
@@ -831,6 +840,45 @@ export function sanitizeAssetUrl(raw: string | null | undefined): string | null 
     return trimmed
   }
   return sanitizeExternalHttpUrl(trimmed)
+}
+
+const HERO_VIDEO_EXT_RE = /\.(?:mp4|webm)(?:$|[?#])/i
+
+/**
+ * Sanitasi URL video latar langsung untuk `<video>` ambient:
+ * hanya menerima `https://` (atau path lokal aman `/templates/...`) yang berakhiran
+ * `.mp4` / `.webm`, sekaligus menolak skema berbahaya seperti `javascript:` / `data:`.
+ * Tautan YouTube/Vimeo (bukan berkas video langsung) dikembalikan `null` secara sengaja.
+ */
+export function sanitizeHeroVideoUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  // Tolak skema berbahaya maupun jalur protokol-relatif (`//evil.example/...`) sebelum uji lokal.
+  if (/^(javascript|data|vbscript|blob|file):/i.test(trimmed)) return null
+  if (trimmed.startsWith('//')) return null
+  if (trimmed.startsWith('/') && !trimmed.includes('..')) {
+    return HERO_VIDEO_EXT_RE.test(trimmed) ? trimmed : null
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== 'https:') return null
+  if (parsed.username || parsed.password) return null
+  if (!HERO_VIDEO_EXT_RE.test(parsed.pathname)) return null
+  return parsed.toString()
+}
+
+/**
+ * Deteksi tautan halaman video (YouTube/Vimeo) yang salah tempel di kolom Video Latar,
+ * agar Studio bisa memberi saran yang jelas untuk memakai bagian `Video Film`.
+ */
+export function isEmbedPageVideoLink(raw: string | null | undefined): boolean {
+  if (!raw) return false
+  return parseVideoEmbedUrl(raw) !== null
 }
 
 export interface ParsedGoogleMapsLocation {
@@ -1263,6 +1311,21 @@ function normalizeSections(rawSections: unknown): InvitationSectionToggle[] {
   return out
 }
 
+/**
+ * Normalisasi mode media hero: bila `heroVideoUrl` berisi video langsung yang valid
+ * dan mode belum diisi eksplisit (data lama), anggap secara aman 'video'.
+ * Nilai tak dikenal selalu jatuh ke 'photo' agar sampul tidak pernah kosong.
+ */
+export function resolveHeroMediaType(
+  rawMediaType: unknown,
+  rawVideoUrl: unknown,
+): InvitationHeroMediaType {
+  if (typeof rawMediaType === 'string' && rawMediaType.trim()) {
+    return rawMediaType === 'video' ? 'video' : 'photo'
+  }
+  return sanitizeHeroVideoUrl(cleanStr(rawVideoUrl)) ? 'video' : 'photo'
+}
+
 export interface HydrateInvitationContext {
   eventName?: string
   eventDate?: string | null
@@ -1582,6 +1645,9 @@ export function hydrateInvitationConfig(
         'Dengan memohon rahmat dan ridho Tuhan Yang Maha Esa, kami mengundang Anda menghadiri hari bahagia kami.',
       dateLabel: resolvedCoverDateLabel,
       heroPhotoUrl: cleanStr(rawCover.heroPhotoUrl) || fallbackHero,
+      heroMediaType: resolveHeroMediaType(rawCover.heroMediaType, rawCover.heroVideoUrl),
+      heroVideoUrl: cleanStr(rawCover.heroVideoUrl),
+      useVideoOnDesktopStage: rawCover.useVideoOnDesktopStage !== false,
       openButtonLabel: cleanStr(rawCover.openButtonLabel) || 'Buka Undangan',
     },
     quote: {
@@ -1739,7 +1805,11 @@ export function serializeInvitationConfig(cfg: InvitationStudioConfig): Invitati
     sync: cfg.sync,
     style: cfg.style,
     sections: cfg.sections,
-    cover: cfg.cover,
+    cover: {
+      ...cfg.cover,
+      heroMediaType: resolveHeroMediaType(cfg.cover.heroMediaType, cfg.cover.heroVideoUrl),
+      heroVideoUrl: sanitizeHeroVideoUrl(cfg.cover.heroVideoUrl) ?? '',
+    },
     quote: cfg.quote,
     couple: cfg.couple,
     countdown: cfg.countdown,

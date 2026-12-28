@@ -34,6 +34,7 @@ type MediaPurpose =
   | 'invitation_qris'
   | 'invitation_asset'
   | 'invitation_video'
+  | 'invitation_hero_video'
   | 'invitation_audio'
   | 'album_photo'
 
@@ -45,9 +46,13 @@ const VALID_PURPOSES = new Set<MediaPurpose>([
   'invitation_qris',
   'invitation_asset',
   'invitation_video',
+  'invitation_hero_video',
   'invitation_audio',
   'album_photo',
 ])
+
+// Video Latar sampul (ambient) menerima MP4/WebM dengan batas 12 MB (klien & server).
+const MAX_HERO_VIDEO_BYTES = 12 * 1024 * 1024
 
 interface SignRequestPayload {
   event_id?: string
@@ -114,6 +119,8 @@ function purposeFolder(purpose: MediaPurpose): string {
       return 'invitation/assets'
     case 'invitation_video':
       return 'invitation/video'
+    case 'invitation_hero_video':
+      return 'invitation/hero-video'
     case 'invitation_audio':
       return 'invitation/audio'
     case 'album_photo':
@@ -281,6 +288,12 @@ Deno.serve(async (req: Request) => {
       400,
     )
   }
+  if (purpose === 'invitation_hero_video' && category !== 'video') {
+    return json(
+      { ok: false, code: 'mime_mismatch', message: 'Video latar sampul harus berformat MP4 atau WebM.' },
+      400,
+    )
+  }
   if (purpose === 'invitation_audio' && category !== 'audio') {
     return json(
       { ok: false, code: 'mime_mismatch', message: 'Unggahan musik latar harus berformat MP3.' },
@@ -289,6 +302,7 @@ Deno.serve(async (req: Request) => {
   }
   if (
     purpose !== 'invitation_video' &&
+    purpose !== 'invitation_hero_video' &&
     purpose !== 'invitation_audio' &&
     purpose !== 'invitation_asset' &&
     category !== 'image'
@@ -306,7 +320,10 @@ Deno.serve(async (req: Request) => {
   }
 
   const sizeBytes = Number(body.size_bytes ?? 0)
-  const maxBytes = maxBytesForCategory(category)
+  const maxBytes =
+    purpose === 'invitation_hero_video'
+      ? Math.min(MAX_VIDEO_BYTES, MAX_HERO_VIDEO_BYTES)
+      : maxBytesForCategory(category)
   if (!Number.isFinite(sizeBytes) || sizeBytes <= 0 || sizeBytes > maxBytes) {
     const limitMb = Math.round(maxBytes / (1024 * 1024))
     return json(

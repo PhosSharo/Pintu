@@ -5,6 +5,9 @@
  * (`supabase/tests/m3_console_and_support.test.sql`); berkas ini menjaga
  * utilitas tampilan tetap stabil dan berbahasa Indonesia.
  */
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   MODULE_LABELS,
@@ -169,5 +172,39 @@ describe('getTenantLifecycleStatus & matchesConsoleTenantQuery', () => {
     expect(matchesConsoleTenantQuery(tenant, 'SHEF27M4')).toBe(true)
     expect(matchesConsoleTenantQuery(tenant, 'shefa')).toBe(true)
     expect(matchesConsoleTenantQuery(tenant, 'tidak-cocok')).toBe(false)
+  })
+})
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+
+/**
+ * Regresi glitch "Katalog & Permintaan": komponen antrean tidak boleh memuat ulang data
+ * setiap kali induk mengirim ulang `onRequestsChanged` (lencana jumlah) — penyebab
+ * siklus render → fetch → render yang membuat halaman berkedip.
+ */
+describe('Regresi siklus muat data Katalog & Permintaan Console', () => {
+  it('menyimpan onRequestsChanged di ref agar tidak menjadi dependensi pemuat data', () => {
+    const source = readFileSync(
+      path.join(ROOT, 'src', 'features', 'console', 'ConsoleTemplateCatalogAndRequests.tsx'),
+      'utf8',
+    )
+    // Callback induk dibaca lewat ref, bukan penutup useCallback → tak memicu fetch ulang.
+    expect(source).toMatch(/onRequestsChangedRef\.current\?\.\(/)
+    // `loadAll` ditutup dengan daftar dependensi kosong (tidak bergantung pada callback induk).
+    expect(source).toMatch(/useCallback\(async \(silent = false\) => \{[\s\S]*?\n  \}, \[\]\)/)
+    // Efek pemuat awal hanya bergantung pada `loadAll` yang stabil (deklar dependensi kosong).
+    expect(source).toMatch(/useEffect\(\(\) => \{\s*void loadAll\(false\)\s*\}, \[loadAll\]\)/)
+    // Tidak ada pemanggilan muat ulang yang dipicu di dalam callback lencana.
+    expect(source).not.toMatch(/onRequestsChanged\?\.\([^)]*\)\s*\.then/)
+  })
+
+  it('induk ConsoleScreen memakai handler stabil tanpa memuat ulang daftar instansi', () => {
+    const source = readFileSync(
+      path.join(ROOT, 'src', 'screens', 'ConsoleScreen.tsx'),
+      'utf8',
+    )
+    expect(source).toMatch(/const handleTemplateRequestsChanged = useCallback\(/)
+    expect(source).toMatch(/<ConsoleTemplateCatalogAndRequests onRequestsChanged=\{handleTemplateRequestsChanged\} \/>/)
+    expect(source).not.toMatch(/setPendingTemplateRequests\(pending\)\s*\n\s*void loadTenants\(\)/)
   })
 })

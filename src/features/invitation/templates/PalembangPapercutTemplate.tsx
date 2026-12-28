@@ -66,6 +66,7 @@ import {
   type InvitationStudioConfig,
 } from '../schema'
 import {
+  AmbientHeroMedia,
   CountdownBlock,
   CoverMusicBadge,
   EditableSectionFrame,
@@ -670,6 +671,7 @@ function FloatingPetalSprites({
 function PalembangInteriorHero({
   config,
   heroPhotoUrl,
+  heroMedia,
   couplePair,
   palette,
   coverMood,
@@ -683,6 +685,7 @@ function PalembangInteriorHero({
 }: {
   config: InvitationStudioConfig
   heroPhotoUrl: string
+  heroMedia: { mediaType: 'photo' | 'video'; videoUrl: string }
   couplePair: [string, string] | null
   palette: PalembangPalette
   coverMood: PalembangCoverMoodTokens
@@ -746,12 +749,14 @@ function PalembangInteriorHero({
           style={disableParallax ? undefined : { y: photoY, scale: photoScale }}
           className="inv-palembang-hero-mist absolute -bottom-4 -top-2 inset-x-0 z-[2] overflow-hidden"
         >
-          <img
-            src={heroPhotoUrl}
+          <AmbientHeroMedia
+            mediaType={heroMedia.mediaType}
+            videoUrl={heroMedia.videoUrl}
+            posterUrl={heroPhotoUrl}
             alt={config.cover.title}
-            className={`h-full w-full object-cover object-[50%_36%] ${
-              reducedMotion ? '' : 'inv-palembang-ken-burns'
-            }`}
+            reducedMotion={reducedMotion}
+            eager={previewInStudio}
+            className={reducedMotion ? '' : 'inv-palembang-ken-burns'}
           />
           {/* Scrim adaptif sesuai Nuansa Foto Sampul (Terang / Lembut / Dramatis) */}
           <div
@@ -2111,6 +2116,13 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
   const fontClass = `inv-font-${config.style.fontPairing}`
   const heroPhotoUrl = sanitizeAssetUrl(config.cover.heroPhotoUrl) || SHOWCASE.hero
+  const heroMedia = useMemo<{ mediaType: 'photo' | 'video'; videoUrl: string }>(
+    () => ({
+      mediaType: config.cover.heroMediaType === 'video' ? 'video' : 'photo',
+      videoUrl: config.cover.heroVideoUrl,
+    }),
+    [config.cover.heroMediaType, config.cover.heroVideoUrl],
+  )
   const guestLabel = fullName(guest)
   const couplePair: [string, string] | null = useMemo(() => {
     const parsed = splitCouplePair(config.cover.title)
@@ -3348,12 +3360,14 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   }}
                   className="inv-palembang-cover-mist pointer-events-none absolute inset-0 z-[4] overflow-hidden"
                 >
-                  <img
-                    src={heroPhotoUrl}
-                    alt=""
-                    className={`h-full w-full object-cover object-[50%_38%] ${
-                      reducedMotion ? '' : 'inv-palembang-ken-burns'
-                    }`}
+                  <AmbientHeroMedia
+                    mediaType={heroMedia.mediaType}
+                    videoUrl={heroMedia.videoUrl}
+                    posterUrl={heroPhotoUrl}
+                    decorative
+                    reducedMotion={reducedMotion}
+                    eager={previewInStudio}
+                    className={reducedMotion ? '' : 'inv-palembang-ken-burns'}
                   />
                   {/* Scrim Adaptif sesuai Nuansa Foto Sampul (Terang / Lembut / Dramatis) */}
                   <div
@@ -3773,6 +3787,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               <PalembangInteriorHero
                 config={config}
                 heroPhotoUrl={heroPhotoUrl}
+                heroMedia={heroMedia}
                 couplePair={couplePair}
                 palette={palette}
                 coverMood={coverMood}

@@ -855,7 +855,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
   return (
     <div
       className={`flex flex-col overflow-x-clip bg-canvas text-ink ${
-        isStudioTab ? 'h-[100dvh] overflow-hidden' : 'min-h-[100dvh]'
+        isStudioTab ? 'h-dvh min-h-0 overflow-hidden' : 'min-h-[100dvh]'
       }`}
     >
       {/* ======================== HEADER EDITORIAL NERO ======================== */}
@@ -971,7 +971,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
       <main
         className={
           isStudioTab
-            ? 'flex min-h-0 w-full max-w-none flex-1 flex-col overflow-hidden p-0 pb-[calc(4.1rem+env(safe-area-inset-bottom))] md:pb-0'
+            ? 'flex min-h-0 w-full max-w-none flex-1 flex-col overflow-hidden p-0 md:pb-0'
             : `mx-auto w-full max-w-6xl flex-1 px-3.5 py-4 sm:px-6 md:py-5 md:pb-12 ${
                 hasMobileDockedMergeBar
                   ? 'pb-[calc(9.5rem+env(safe-area-inset-bottom))]'

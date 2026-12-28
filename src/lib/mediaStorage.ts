@@ -25,6 +25,7 @@ export type MediaPurpose =
   | 'invitation_qris'
   | 'invitation_asset'
   | 'invitation_video'
+  | 'invitation_hero_video'
   | 'invitation_audio'
   | 'album_photo'
 
@@ -34,6 +35,8 @@ export const MEDIA_IMAGE_JPEG_QUALITY = 0.84
 
 export const MEDIA_MAX_IMAGE_BYTES = 5 * 1024 * 1024
 export const MEDIA_MAX_VIDEO_BYTES = 30 * 1024 * 1024
+/** Video Latar sampul (ambient hero) sengaja dibatasi lebih kecil agar cepat dimuat. */
+export const MEDIA_MAX_HERO_VIDEO_BYTES = 12 * 1024 * 1024
 export const MEDIA_MAX_AUDIO_BYTES = 8 * 1024 * 1024
 
 export const INVITATION_MEDIA_BUCKET = 'invitation-media'
@@ -42,6 +45,8 @@ export interface UploadMediaInput {
   eventId: string
   purpose: MediaPurpose
   file: File
+  /** Batas ukuran khusus bila lebih ketat dari batas bawaan tujuan (mis. 12 MB untuk Video Latar). */
+  maxBytesOverride?: number
   /** Jumlah foto galeri saat ini di draf Studio (untuk validasi kuota lebih awal). */
   currentGalleryCount?: number
   /** Khusus unggah foto tamu Album Acara bila memakai endpoint ini. */
@@ -263,7 +268,7 @@ function detectNormalizedMime(file: File, purpose: MediaPurpose): string {
   if (lowerName.endsWith('.webm')) return 'video/webm'
   if (lowerName.endsWith('.mp3')) return 'audio/mpeg'
 
-  if (purpose === 'invitation_video') return 'video/mp4'
+  if (purpose === 'invitation_video' || purpose === 'invitation_hero_video') return 'video/mp4'
   if (purpose === 'invitation_audio') return 'audio/mpeg'
   return 'image/webp'
 }
@@ -278,13 +283,23 @@ function extOfMime(mime: string): string {
   return 'bin'
 }
 
-function validateBeforeUpload(mime: string, sizeBytes: number, purpose: MediaPurpose): void {
-  if (purpose === 'invitation_video') {
+function validateBeforeUpload(
+  mime: string,
+  sizeBytes: number,
+  purpose: MediaPurpose,
+  maxBytesOverride?: number,
+): void {
+  if (purpose === 'invitation_video' || purpose === 'invitation_hero_video') {
     if (mime !== 'video/mp4' && mime !== 'video/webm') {
       throw new Error('Format video harus MP4 atau WebM.')
     }
-    if (sizeBytes > MEDIA_MAX_VIDEO_BYTES) {
-      throw new Error('Ukuran video melebihi batas maksimal 30 MB.')
+    const baseLimit =
+      purpose === 'invitation_hero_video' ? MEDIA_MAX_HERO_VIDEO_BYTES : MEDIA_MAX_VIDEO_BYTES
+    const limit = Math.min(baseLimit, maxBytesOverride ?? baseLimit)
+    if (sizeBytes > limit) {
+      throw new Error(
+        `Ukuran video melebihi batas maksimal ${Math.round(limit / (1024 * 1024))} MB.`,
+      )
     }
     return
   }
@@ -379,6 +394,7 @@ export async function uploadStudioMedia(input: UploadMediaInput): Promise<Upload
   const isImageInput =
     mimeType.startsWith('image/') &&
     purpose !== 'invitation_video' &&
+    purpose !== 'invitation_hero_video' &&
     purpose !== 'invitation_audio'
 
   if (isImageInput) {
@@ -394,7 +410,7 @@ export async function uploadStudioMedia(input: UploadMediaInput): Promise<Upload
     onProgress?.(25)
   }
 
-  validateBeforeUpload(mimeType, uploadBlob.size, purpose)
+  validateBeforeUpload(mimeType, uploadBlob.size, purpose, input.maxBytesOverride)
 
   const supabase = getSupabase()
   let signData: SignResponse | null = null

@@ -3,7 +3,7 @@
  * 1. Antrean Permintaan Pembelian Tema (Setujui & Buka Akses per-acara / seluruh instansi, atau Tolak)
  * 2. Katalog & Harga Tema + Nomor WhatsApp Konfirmasi Pembelian NERO
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
   CheckCircle2,
@@ -81,55 +81,80 @@ export default function ConsoleTemplateCatalogAndRequests({
   const [waDraft, setWaDraft] = useState('')
   const [savingWa, setSavingWa] = useState(false)
 
-  const loadAll = useCallback(
-    async (silent = false) => {
-      if (silent) setRefreshing(true)
-      else setLoading(true)
-      setError(null)
+  // `onRequestsChanged` boleh berganti tiap render induk (mis. saat induk menghitung ulang
+  // lencana); disimpan di ref agar TIDAK pernah memicu ulang `loadAll` dan siklus muat data.
+  const onRequestsChangedRef = useRef(onRequestsChanged)
+  useEffect(() => {
+    onRequestsChangedRef.current = onRequestsChanged
+  }, [onRequestsChanged])
 
-      const [catRes, reqRes] = await Promise.all([
-        consoleApi.getTemplateCatalog(),
-        consoleApi.listTemplateRequests(),
-      ])
+  // Penjaga unmount + anti-bentrok agar respons lama tidak menimpa data baru.
+  const aliveRef = useRef(true)
+  const requestSeqRef = useRef(0)
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+    }
+  }, [])
 
-      setLoading(false)
-      setRefreshing(false)
+  // true setelah muat pertama selesai: muat berikutnya selalu pakai `refreshing`, bukan skeleton.
+  const loadedOnceRef = useRef(false)
 
-      if (!catRes.ok) {
-        setError(catRes.message)
-      } else {
-        const nextMap: Record<InvitationTemplateId, CatalogDraft> = {
-          'ivory-editorial': { priceIdr: 0, isDefaultIncluded: true },
-          'keraton-noir-25d': { priceIdr: 0, isDefaultIncluded: true },
-          'palembang-papercut': { priceIdr: 250000, isDefaultIncluded: false },
-        }
-        for (const row of catRes.data.templates ?? []) {
-          const id = row.template_id as InvitationTemplateId
-          if (id in nextMap) {
-            nextMap[id] = {
-              priceIdr: Math.max(0, Math.round(Number(row.price_idr) || 0)),
-              isDefaultIncluded: Boolean(row.is_default_included),
-            }
+  const loadAll = useCallback(async (silent = false) => {
+    // Muat awal menampilkan kerangka; penyegaran latar (after `Simpan`/`Setujui`/`Muat Ulang`)
+    // memakai `refreshing` supaya daftar TIDAK berkedip menjadi skeleton.
+    const showSkeleton = !silent && !loadedOnceRef.current
+    if (showSkeleton) setLoading(true)
+    else if (!silent) setRefreshing(true)
+    setError(null)
+
+    const seq = ++requestSeqRef.current
+    const [catRes, reqRes] = await Promise.all([
+      consoleApi.getTemplateCatalog(),
+      consoleApi.listTemplateRequests(),
+    ])
+
+    if (!aliveRef.current || seq !== requestSeqRef.current) return
+
+    loadedOnceRef.current = true
+    setLoading(false)
+    setRefreshing(false)
+
+    if (!catRes.ok) {
+      setError(catRes.message)
+    } else {
+      const nextMap: Record<InvitationTemplateId, CatalogDraft> = {
+        'ivory-editorial': { priceIdr: 0, isDefaultIncluded: true },
+        'keraton-noir-25d': { priceIdr: 0, isDefaultIncluded: true },
+        'palembang-papercut': { priceIdr: 250000, isDefaultIncluded: false },
+      }
+      for (const row of catRes.data.templates ?? []) {
+        const id = row.template_id as InvitationTemplateId
+        if (id in nextMap) {
+          nextMap[id] = {
+            priceIdr: Math.max(0, Math.round(Number(row.price_idr) || 0)),
+            isDefaultIncluded: Boolean(row.is_default_included),
           }
         }
-        setSavedCatalog(nextMap)
-        setDraftCatalog(nextMap)
-        const wa = (catRes.data.purchase_whatsapp_number ?? '').trim()
-        setSavedWa(wa)
-        setWaDraft(wa)
       }
+      setSavedCatalog(nextMap)
+      setDraftCatalog(nextMap)
+      const wa = (catRes.data.purchase_whatsapp_number ?? '').trim()
+      setSavedWa(wa)
+      setWaDraft(wa)
+    }
 
-      if (!reqRes.ok) {
-        setError((prev) => prev ?? reqRes.message)
-      } else {
-        setRequests(reqRes.data)
-        const pending = reqRes.data.filter((r) => r.status === 'pending').length
-        onRequestsChanged?.(pending)
-      }
-    },
-    [onRequestsChanged],
-  )
+    if (!reqRes.ok) {
+      setError((prev) => prev ?? reqRes.message)
+    } else {
+      setRequests(reqRes.data)
+      const pending = reqRes.data.filter((r) => r.status === 'pending').length
+      onRequestsChangedRef.current?.(pending)
+    }
+  }, [])
 
+  // Muat sekali saat komponen hidup; tidak pernah bergantung pada callback induk.
   useEffect(() => {
     void loadAll(false)
   }, [loadAll])
@@ -227,8 +252,20 @@ export default function ConsoleTemplateCatalogAndRequests({
   return (
     <div className="mx-auto max-w-6xl space-y-5">
       {error && (
-        <div role="alert" className="rounded-2xl border border-line bg-warn-bg/75 px-4 py-3 text-sm font-semibold text-warn-text">
-          {error}
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-warn-bg/75 px-4 py-3 text-sm font-semibold text-warn-text"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={() => void loadAll(true)}
+            className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg bg-surface px-3 text-xs font-bold text-ink ring-1 ring-line"
+          >
+            <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} aria-hidden />
+            <span>Coba Lagi</span>
+          </button>
         </div>
       )}
 

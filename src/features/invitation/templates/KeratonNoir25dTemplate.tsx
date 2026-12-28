@@ -27,6 +27,7 @@ import {
 } from '../schema'
 import {
   AlbumAcaraBlock,
+  AmbientHeroMedia,
   CountdownBlock,
   CoverMusicBadge,
   EditableSectionFrame,
@@ -1023,10 +1024,13 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                   transition={{ duration: reducedMotion ? 0.3 : 1.4, ease: LUXURY_EASE }}
                   className="pointer-events-none absolute inset-0"
                 >
-                  <img
-                    src={heroUrl}
-                    alt=""
-                    className="h-full w-full object-cover object-[50%_38%]"
+                  <AmbientHeroMedia
+                    mediaType={config.cover.heroMediaType}
+                    videoUrl={config.cover.heroVideoUrl}
+                    posterUrl={heroUrl}
+                    decorative
+                    reducedMotion={reducedMotion}
+                    eager={previewInStudio}
                   />
                   {/* Scrim Adaptif — kanopi atas & dasar bawah pekat, wajah tengah 100% terang & bebas teks */}
                   <div
@@ -1223,16 +1227,23 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                     : 'h-[84svh] min-h-[580px] max-h-[820px]'
               } ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
             >
-              <motion.img
-                src={heroUrl}
-                alt={config.cover.title}
+              <motion.div
                 style={
                   reducedMotion || editMode
                     ? undefined
                     : { y: heroImageY, scale: heroImageScale }
                 }
-                className="absolute inset-0 h-full w-full object-cover object-[50%_38%]"
-              />
+                className="absolute inset-0"
+              >
+                <AmbientHeroMedia
+                  mediaType={config.cover.heroMediaType}
+                  videoUrl={config.cover.heroVideoUrl}
+                  posterUrl={heroUrl}
+                  alt={config.cover.title}
+                  reducedMotion={reducedMotion}
+                  eager={previewInStudio}
+                />
+              </motion.div>
               <div
                 aria-hidden
                 className="absolute inset-0"

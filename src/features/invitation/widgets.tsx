@@ -64,7 +64,9 @@ import {
   parseVideoEmbedUrl,
   sanitizeAssetUrl,
   sanitizeExternalHttpUrl,
+  sanitizeHeroVideoUrl,
   SECTION_LABELS,
+  type InvitationHeroMediaType,
   type InvitationSectionId,
   type InvitationStudioConfig,
   type StudioEditableTarget,
@@ -2618,5 +2620,113 @@ export function CoverMusicBadge({
       <span className="max-w-[140px] truncate">{songLabel}</span>
       <MusicEqualizerBars playing={playing} color={tokens.accentColor} className="!h-2.5" />
     </button>
+  )
+}
+
+
+/* ------------------ Media Latar Ambient (Foto | Video Latar) ------------------ */
+
+/**
+ * Hook kecil: memantau `prefers-reduced-motion: reduce` secara reaktif.
+ * Dipakai `<AmbientHeroMedia />` untuk jatuh elegan ke foto poster diam.
+ */
+export function usePrefersReducedMotion() {
+  const [reducedMotion, setReducedMotion] = useState(false)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    setReducedMotion(mq.matches)
+    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches)
+    mq.addEventListener?.('change', onChange)
+    return () => mq.removeEventListener?.('change', onChange)
+  }, [])
+  return reducedMotion
+}
+
+export interface AmbientHeroMediaProps {
+  /** `true` memutar video latar sinematik; selain itu menampilkan foto poster diam. */
+  mediaType: InvitationHeroMediaType
+  /** URL video langsung (.mp4 / .webm) — sudah disanitasi di sini sebelum dipasang ke `<video>`. */
+  videoUrl: string
+  /** URL foto poster yang selalu tampil instan sebelum video selesai dimuat, atau sebagai fallback. */
+  posterUrl: string
+  alt?: string
+  className?: string
+  /** Paksa mode foto (mis. prefers-reduced-motion) meski `mediaType === 'video'`. */
+  reducedMotion?: boolean
+  /** Khusus pratinjau Studio: jangan pernah memakai `loading="lazy"` agar poster langsung tampak. */
+  eager?: boolean
+  /** Judul/aria-label pilihan untuk pembaca layar; kosong = dekoratif (`aria-hidden`). */
+  decorative?: boolean
+}
+
+/**
+ * Media latar panggung sampul / hero untuk ketiga template:
+ * - `photo` (bawaan): `<img>` full-bleed.
+ * - `video`: `<video autoPlay muted loop playsInline preload="metadata" poster={...}>`
+ *   yang SELALU `muted` sehingga tidak pernah bersaing dengan pengendali Musik Latar.
+ * - Bila video gagal dimuat, atau `prefers-reduced-motion: reduce` aktif, komponen
+ *   otomatis turun elegan ke `<img>` poster sehingga sampul tidak pernah kosong.
+ */
+export function AmbientHeroMedia({
+  mediaType,
+  videoUrl,
+  posterUrl,
+  alt = '',
+  className = '',
+  reducedMotion = false,
+  eager = false,
+  decorative = false,
+}: AmbientHeroMediaProps) {
+  const safePoster = useMemo(() => sanitizeAssetUrl(posterUrl), [posterUrl])
+  const safeVideo = useMemo(() => sanitizeHeroVideoUrl(videoUrl), [videoUrl])
+  const [videoFailed, setVideoFailed] = useState(false)
+
+  // Bila sumber video berubah, izinkan video dicoba lagi (tanpa siklus retry ketat).
+  useEffect(() => {
+    setVideoFailed(false)
+  }, [safeVideo])
+
+  const playVideo = mediaType === 'video' && Boolean(safeVideo) && !reducedMotion && !videoFailed
+
+  return (
+    <div
+      className={`relative h-full w-full overflow-hidden ${className}`}
+      {...(decorative ? { 'aria-hidden': true } : (alt ? { role: 'img', 'aria-label': alt } : {}))}
+    >
+      {/* Poster selalu ada di bawah video: tampil instan saat `poster` dimuat & jadi fallback diam. */}
+      {safePoster && (
+        <img
+          src={safePoster}
+          alt=""
+          loading={eager ? 'eager' : 'lazy'}
+          decoding="async"
+          draggable={false}
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      )}
+      {playVideo && safePoster && (
+        <video
+          key={safeVideo}
+          autoPlay
+          muted
+          loop
+          playsInline
+          preload="metadata"
+          poster={safePoster}
+          disablePictureInPicture
+          disableRemotePlayback
+          aria-hidden
+          tabIndex={-1}
+          onError={() => setVideoFailed(true)}
+          className="absolute inset-0 h-full w-full object-cover"
+        >
+          <source
+            src={safeVideo ?? undefined}
+            type={/\.webm(?:$|[?#])/i.test(safeVideo ?? '') ? 'video/webm' : 'video/mp4'}
+          />
+        </video>
+      )}
+    </div>
   )
 }

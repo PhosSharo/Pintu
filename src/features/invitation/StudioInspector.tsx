@@ -6,30 +6,43 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import {
+  CalendarClock,
   Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock3,
   Film,
+  Gift,
+  Heart,
   ImagePlus,
+  Images,
   Link2,
   Loader2,
   Lock,
   MapPin,
+  MessageSquareHeart,
   Monitor,
   Music,
   Play,
   Plus,
+  QrCode,
+  Quote,
   RotateCcw,
   Square,
   Trash2,
   Upload,
+  Users,
   X,
 } from 'lucide-react'
 import { formatDate } from '../../lib/format'
 import { uploadStudioMedia, type MediaPurpose } from '../../lib/mediaStorage'
 import {
   applyEventDateToTargetIso,
+  isEmbedPageVideoLink,
   normalizeEventDateIso,
   parseVideoEmbedUrl,
   sanitizeAssetUrl,
+  sanitizeHeroVideoUrl,
   SECTION_LABELS,
   type InvitationEntitlements,
   type InvitationStudioConfig,
@@ -48,6 +61,8 @@ interface MediaUploadButtonProps {
   label: string
   disabled?: boolean
   currentGalleryCount?: number
+  /** Batas ukuran khusus (mis. 12 MB untuk Video Latar sampul). */
+  maxBytesOverride?: number
   onUploaded: (url: string) => void
   onError: (msg: string) => void
 }
@@ -59,6 +74,7 @@ function MediaUploadButton({
   label,
   disabled,
   currentGalleryCount,
+  maxBytesOverride,
   onUploaded,
   onError,
 }: MediaUploadButtonProps) {
@@ -75,6 +91,7 @@ function MediaUploadButton({
         eventId,
         purpose,
         file,
+        maxBytesOverride,
         currentGalleryCount,
         onProgress: setProgress,
       })
@@ -532,47 +549,120 @@ export default function StudioInspector({
     }
   }
 
-  const quickTabs: { id: StudioEditableTarget; label: string }[] = [
-    { id: 'cover', label: 'Sampul' },
-    { id: 'music', label: 'Musik' },
-    ...config.sections.map((s) => ({
-      id: s.id as StudioEditableTarget,
-      label: SECTION_LABELS[s.id].shortLabel,
-    })),
-  ]
-
   const parsedEmbed = parseVideoEmbedUrl(config.video.embedUrl)
   const liveEventDateIso = normalizeEventDateIso(eventDate)
   const liveEventDateLabel = liveEventDateIso ? formatDate(liveEventDateIso) : ''
   const liveEventName = eventName?.trim() || ''
 
+  // Navigasi seksi satu baris: `4/13 · Mempelai` dengan tombol ‹ › dan pilihan lompat 1-ketuk.
+  const SECTION_ICONS: Record<StudioEditableTarget, typeof Quote> = {
+    cover: ImagePlus,
+    music: Music,
+    style: ImagePlus,
+    assets: ImagePlus,
+    quote: Quote,
+    couple: Users,
+    countdown: Clock3,
+    schedules: CalendarClock,
+    video: Film,
+    story: Heart,
+    gallery: Images,
+    qr: QrCode,
+    album: ImagePlus,
+    gift: Gift,
+    wishes: MessageSquareHeart,
+  }
+
+  const sectionNavItems: { id: StudioEditableTarget; label: string; fullLabel: string }[] = [
+    { id: 'cover', label: 'Sampul', fullLabel: 'Sampul Pembuka' },
+    ...config.sections.map((sec) => ({
+      id: sec.id as StudioEditableTarget,
+      label: SECTION_LABELS[sec.id].shortLabel,
+      fullLabel: SECTION_LABELS[sec.id].label,
+    })),
+    { id: 'music', label: 'Musik', fullLabel: 'Musik Latar' },
+  ]
+
+  const activeNavIndex = Math.max(
+    0,
+    sectionNavItems.findIndex((item) => item.id === target),
+  )
+  const activeNavItem = sectionNavItems[activeNavIndex]
+  const ActiveNavIcon = SECTION_ICONS[activeNavItem.id] ?? Quote
+
+  const goToNavIndex = (nextIndex: number) => {
+    const clamped = Math.min(sectionNavItems.length - 1, Math.max(0, nextIndex))
+    const item = sectionNavItems[clamped]
+    if (!item) return
+    setUploadError(null)
+    onSelectTarget(item.id)
+  }
+
   return (
     <div className="space-y-4">
-      {/* Pemilih cepat bagian yang sedang diedit */}
-      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Pilih seksi untuk diedit">
-        {quickTabs.map((item) => {
-          const active = target === item.id
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => {
-                setUploadError(null)
-                onSelectTarget(item.id)
-              }}
-              className={`min-h-[34px] rounded-xl border px-2.5 text-xs font-semibold transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.97] ${
-                active
-                  ? 'border-primary-solid bg-primary-bg text-primary-text'
-                  : 'border-line bg-surface text-mute hover:bg-subtle hover:text-ink'
-              }`}
-            >
-              {item.label}
-            </button>
-          )
-        })}
+      {/* Navigasi seksi satu baris: ‹ | 4/13 · Mempelai ▾ | › */}
+      <div
+        role="group"
+        aria-label="Navigasi bagian undangan"
+        className="flex h-10 items-center gap-1.5 rounded-xl border border-line bg-canvas p-1"
+      >
+        <button
+          type="button"
+          onClick={() => goToNavIndex(activeNavIndex - 1)}
+          disabled={activeNavIndex <= 0}
+          aria-label="Bagian sebelumnya"
+          title="Bagian sebelumnya"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.95] disabled:opacity-35 disabled:hover:bg-surface"
+        >
+          <ChevronLeft size={15} aria-hidden />
+        </button>
+
+        <label className="relative flex min-w-0 flex-1 items-center">
+          <span className="sr-only">Pilih bagian</span>
+          <ActiveNavIcon
+            size={14}
+            aria-hidden
+            className="pointer-events-none absolute left-2.5 text-primary-text"
+          />
+          <select
+            aria-label="Pilih bagian yang diedit"
+            value={target}
+            onChange={(e) => {
+              const nextId = e.target.value as StudioEditableTarget
+              const idx = sectionNavItems.findIndex((item) => item.id === nextId)
+              if (idx >= 0) goToNavIndex(idx)
+            }}
+            className="h-8 w-full min-w-0 appearance-none truncate rounded-lg border border-line bg-surface pl-8 pr-7 text-xs font-bold text-ink"
+          >
+            {sectionNavItems.map((item, idx) => (
+              <option key={item.id} value={item.id}>
+                {`${idx + 1}/${sectionNavItems.length} · ${item.label}`}
+              </option>
+            ))}
+          </select>
+          <span
+            aria-hidden
+            className="pointer-events-none absolute right-2.5 text-mute"
+          >
+            <span className="block h-0 w-0 border-x-[4px] border-t-[5px] border-x-transparent border-t-current" />
+          </span>
+        </label>
+
+        <button
+          type="button"
+          onClick={() => goToNavIndex(activeNavIndex + 1)}
+          disabled={activeNavIndex >= sectionNavItems.length - 1}
+          aria-label="Bagian berikutnya"
+          title="Bagian berikutnya"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.95] disabled:opacity-35 disabled:hover:bg-surface"
+        >
+          <ChevronRight size={15} aria-hidden />
+        </button>
       </div>
+
+      <p className="sr-only" aria-live="polite">
+        {activeNavItem.fullLabel}
+      </p>
 
       {uploadError && (
         <div
@@ -727,9 +817,169 @@ export default function StudioInspector({
             />
           </div>
 
-          <div className="rounded-2xl border border-line bg-canvas p-3.5 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-ink">Foto Utama Sampul</span>
+          {/* Media Latar Sampul: Foto | Video Latar */}
+          <div className="rounded-2xl border border-line bg-canvas p-3.5 space-y-3">
+            <div
+              role="group"
+              aria-label="Jenis media sampul"
+              className="grid grid-cols-2 gap-1 rounded-xl border border-line bg-subtle p-0.5"
+            >
+              {(
+                [
+                  { id: 'photo', label: 'Foto', Icon: ImagePlus },
+                  { id: 'video', label: 'Video Latar', Icon: Film },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active =
+                  (config.cover.heroMediaType === 'video' ? 'video' : 'photo') === id
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={disabled}
+                    onClick={() =>
+                      onChange((p) => ({
+                        ...p,
+                        cover: { ...p.cover, heroMediaType: id },
+                      }))
+                    }
+                    className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-[10px] px-2 text-xs font-bold transition-[background-color,color] duration-150 ${
+                      active
+                        ? 'bg-surface text-primary-text shadow-soft'
+                        : 'text-mute hover:text-ink'
+                    }`}
+                  >
+                    <Icon size={13} aria-hidden />
+                    <span>{label}</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            {config.cover.heroMediaType === 'video' && (
+              <div className="space-y-2.5">
+                <div className="space-y-1.5">
+                  <label className="label text-xs" htmlFor="st-cover-video-url">
+                    Tautan Video Latar (.mp4 / .webm)
+                  </label>
+                  <textarea
+                    id="st-cover-video-url"
+                    rows={2}
+                    className="field min-h-[64px] resize-y [overflow-wrap:anywhere] py-2 font-mono text-[11px]"
+                    disabled={disabled}
+                    value={config.cover.heroVideoUrl}
+                    onChange={(e) =>
+                      onChange((p) => ({
+                        ...p,
+                        cover: {
+                          ...p.cover,
+                          heroVideoUrl: e.target.value,
+                          heroMediaType: 'video',
+                        },
+                      }))
+                    }
+                    placeholder="https://cdn.nero.id/video/prewedding-ambient.mp4"
+                  />
+                  <p className="text-[11px] leading-relaxed text-mute">
+                    Gunakan video vertikal/sinematik pendek (MP4/WebM, maks. 12 MB). Video diputar
+                    otomatis tanpa suara di belakang nama mempelai.
+                  </p>
+                  {isEmbedPageVideoLink(config.cover.heroVideoUrl) && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 rounded-xl bg-warn-bg px-3 py-2 text-[11px] font-semibold leading-relaxed text-warn-text"
+                    >
+                      <Link2 size={13} className="mt-0.5 shrink-0" aria-hidden />
+                      <span>
+                        Tautan YouTube/Vimeo tidak dapat diputar sebagai video latar. Tempel tautan
+                        berkas langsung <strong>.mp4</strong> / <strong>.webm</strong>, atau unggah
+                        video pendek di bawah ini. Tautan YouTube tetap dipakai di bagian{' '}
+                        <strong>Video Film</strong>.
+                      </span>
+                    </div>
+                  )}
+                  {config.cover.heroVideoUrl.trim() &&
+                    !isEmbedPageVideoLink(config.cover.heroVideoUrl) &&
+                    !sanitizeHeroVideoUrl(config.cover.heroVideoUrl) && (
+                      <div
+                        role="alert"
+                        className="rounded-xl bg-warn-bg px-3 py-2 text-[11px] font-semibold leading-relaxed text-warn-text"
+                      >
+                        Tautan belum valid. Gunakan tautan langsung berakhiran <strong>.mp4</strong>{' '}
+                        atau <strong>.webm</strong> yang diawali https://.
+                      </div>
+                    )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <MediaUploadButton
+                    eventId={eventId}
+                    purpose="invitation_hero_video"
+                    accept="video/mp4,video/webm"
+                    label="Unggah Video Latar"
+                    disabled={disabled}
+                    onUploaded={(url) => {
+                      onChange((p) => ({
+                        ...p,
+                        cover: {
+                          ...p.cover,
+                          heroVideoUrl: url,
+                          heroMediaType: 'video',
+                        },
+                      }))
+                      onNotify('Video latar dipasang')
+                    }}
+                    onError={handleUploadError}
+                  />
+                  {config.cover.heroVideoUrl.trim() && (
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() =>
+                        onChange((p) => ({
+                          ...p,
+                          cover: { ...p.cover, heroVideoUrl: '', heroMediaType: 'photo' },
+                        }))
+                      }
+                      className="btn-soft !min-h-[40px] !px-3 text-xs text-absent-text"
+                    >
+                      <Trash2 size={13} aria-hidden /> Hapus Video
+                    </button>
+                  )}
+                </div>
+
+                <label className="flex items-start gap-2 rounded-xl border border-line bg-surface px-3 py-2.5">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent-primary-solid)]"
+                    checked={config.cover.useVideoOnDesktopStage !== false}
+                    disabled={disabled}
+                    onChange={(e) =>
+                      onChange((p) => ({
+                        ...p,
+                        cover: { ...p.cover, useVideoOnDesktopStage: e.target.checked },
+                      }))
+                    }
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-bold text-ink">
+                      Putar juga di Latar Desktop / Lanskap
+                    </span>
+                    <span className="block text-[11px] leading-relaxed text-mute">
+                      Membuat video yang sama mengisi panggung kiri ketika undangan dibuka di laptop
+                      atau tablet lanskap.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            )}
+
+            {/* Foto Sampul (Poster) — selalu tersedia sebagai frame instan & fallback */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+              <span className="text-xs font-bold text-ink">
+                {config.cover.heroMediaType === 'video' ? 'Foto Sampul (Poster)' : 'Foto Utama Sampul'}
+              </span>
               <div className="flex items-center gap-2">
                 {config.cover.heroPhotoUrl && (
                   <button

@@ -17,6 +17,7 @@ import {
 } from '../schema'
 import {
   AlbumAcaraBlock,
+  AmbientHeroMedia,
   CountdownBlock,
   CoverMusicBadge,
   EditableSectionFrame,
@@ -31,6 +32,7 @@ import {
   SpringReveal,
   StylizedVenueMap,
   useInvitationAudio,
+  usePrefersReducedMotion,
   VideoBlock,
   WishesBlock,
   type GalleryDisplayPhoto,
@@ -65,6 +67,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
   const [opened, setOpened] = useState(Boolean(forceOpened || editMode))
   const isOpened = Boolean(forceOpened || editMode || opened)
   const containedInStage = Boolean(previewInStudio || isDesktopStage)
+  const reducedMotion = usePrefersReducedMotion()
 
   const audio = useInvitationAudio(config.music.audioUrl, config.music.enabled, audioController)
 
@@ -754,15 +757,22 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                     : 'fixed inset-0 mx-auto h-[100svh] w-full max-w-[460px]'
                 } z-50 flex flex-col justify-between overflow-hidden bg-[#161513] text-[#F8F5F0]`}
               >
-                {/* Edge-to-edge editorial photograph with slow Ken Burns drift */}
-                <motion.img
-                  src={heroUrl}
-                  alt={config.cover.title}
+                {/* Edge-to-edge editorial photograph with slow Ken Burns drift (atau Video Latar sinematik) */}
+                <motion.div
                   initial={{ scale: 1.09 }}
                   animate={{ scale: 1.0 }}
                   transition={{ duration: 13, ease: 'easeOut' }}
-                  className="absolute inset-0 h-full w-full object-cover object-[50%_38%]"
-                />
+                  className="absolute inset-0"
+                >
+                  <AmbientHeroMedia
+                    mediaType={config.cover.heroMediaType}
+                    videoUrl={config.cover.heroVideoUrl}
+                    posterUrl={heroUrl}
+                    alt={config.cover.title}
+                    reducedMotion={reducedMotion}
+                    eager={previewInStudio}
+                  />
+                </motion.div>
                 <div
                   aria-hidden
                   className="absolute inset-0"
@@ -869,10 +879,14 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                     : 'h-[82svh] min-h-[540px]'
               } ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
             >
-              <img
-                src={heroUrl}
+              <AmbientHeroMedia
+                mediaType={config.cover.heroMediaType}
+                videoUrl={config.cover.heroVideoUrl}
+                posterUrl={heroUrl}
                 alt={config.cover.title}
-                className="absolute inset-0 h-full w-full object-cover object-[50%_38%]"
+                reducedMotion={reducedMotion}
+                eager={previewInStudio}
+                className="absolute inset-0"
               />
               <div
                 aria-hidden

@@ -23,9 +23,11 @@ import {
   resolveSpouseFullName,
   resolveSpouseNickName,
   resolveTemplateAccess,
+  resolveHeroMediaType,
   resolveTemplateId,
   sanitizeAssetUrl,
   sanitizeExternalHttpUrl,
+  sanitizeHeroVideoUrl,
   serializeInvitationConfig,
   syncInvitationConfigWithEvent,
   TEMPLATE_SHOWCASE_MEDIA,
@@ -767,6 +769,74 @@ describe('Sanitasi URL Embed Video (YouTube / Vimeo) & URL Eksternal', () => {
     )
     expect(sanitizeAssetUrl('//evil.example/a.webp')).toBeNull()
     expect(sanitizeAssetUrl('/templates/../secret.env')).toBeNull()
+  })
+})
+
+describe('Video Latar Ambient Sampul (heroMediaType, heroVideoUrl & fallback poster)', () => {
+  it('menghidrasi default backward-compatible: foto, URL kosong, putar di desktop aktif', () => {
+    const cfg = hydrateInvitationConfig({}, { eventName: 'Rani & Dimas', eventDate: '2026-06-06' })
+    expect(cfg.cover.heroMediaType).toBe('photo')
+    expect(cfg.cover.heroVideoUrl).toBe('')
+    expect(cfg.cover.useVideoOnDesktopStage).toBe(true)
+  })
+
+  it('mempertahankan heroMediaType video dan URL .mp4/.webm https yang valid', () => {
+    const cfg = hydrateInvitationConfig(
+      {
+        version: 2,
+        cover: {
+          heroMediaType: 'video',
+          heroVideoUrl: 'https://cdn.nero.id/hero/ambient.mp4',
+          heroPhotoUrl: 'https://cdn.nero.id/hero/poster.webp',
+          useVideoOnDesktopStage: false,
+        },
+      },
+      { eventName: 'Rani & Dimas' },
+    )
+    expect(cfg.cover.heroMediaType).toBe('video')
+    expect(cfg.cover.heroVideoUrl).toBe('https://cdn.nero.id/hero/ambient.mp4')
+    expect(cfg.cover.useVideoOnDesktopStage).toBe(false)
+    // Foto poster tetap dipertahankan sebagai frame instan & fallback video.
+    expect(cfg.cover.heroPhotoUrl).toBe('https://cdn.nero.id/hero/poster.webp')
+  })
+
+  it('menyimpan KOSONG untuk tautan YouTube/Vimeo atau skema berbahaya saat diserialisasi', () => {
+    const base = hydrateInvitationConfig({}, { eventName: 'Rani & Dimas' })
+    const serialized = serializeInvitationConfig({
+      ...base,
+      cover: {
+        ...base.cover,
+        heroMediaType: 'video',
+        heroVideoUrl: 'javascript:alert(1)//.mp4',
+      },
+    })
+    const cover = serialized.cover as { heroVideoUrl?: string; heroMediaType?: string } | undefined
+    expect(cover?.heroVideoUrl).toBe('')
+    // Tautan YouTube (halaman, bukan berkas langsung) juga tidak boleh masuk ke <video>.
+    expect(sanitizeHeroVideoUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toBeNull()
+  })
+
+  it('menyaring URL video latar: izinkan https .mp4/.webm, tolak skema & ekstensi lain', () => {
+    expect(sanitizeHeroVideoUrl('https://cdn.nero.id/clip.webm')).toBe('https://cdn.nero.id/clip.webm')
+    expect(sanitizeHeroVideoUrl('https://cdn.nero.id/clip.mp4?sig=abc')).toBe(
+      'https://cdn.nero.id/clip.mp4?sig=abc',
+    )
+    expect(sanitizeHeroVideoUrl('/templates/demo/hero.mp4')).toBe('/templates/demo/hero.mp4')
+    expect(sanitizeHeroVideoUrl('http://cdn.nero.id/clip.mp4')).toBeNull()
+    expect(sanitizeHeroVideoUrl('javascript:alert(1).mp4')).toBeNull()
+    expect(sanitizeHeroVideoUrl('data:video/mp4;base64,AAAA.mp4')).toBeNull()
+    expect(sanitizeHeroVideoUrl('https://cdn.nero.id/image.webp')).toBeNull()
+    expect(sanitizeHeroVideoUrl('https://evil.example//clip.mp4')).not.toBeNull()
+    expect(sanitizeHeroVideoUrl('//evil.example/clip.mp4')).toBeNull()
+    expect(sanitizeHeroVideoUrl('')).toBeNull()
+  })
+
+  it('resolveHeroMediaType menjaga data lama: URL video valid tanpa mediaType menjadi video', () => {
+    expect(resolveHeroMediaType(undefined, 'https://cdn.nero.id/clip.mp4')).toBe('video')
+    expect(resolveHeroMediaType(undefined, 'https://cdn.nero.id/photo.webp')).toBe('photo')
+    expect(resolveHeroMediaType('photo', 'https://cdn.nero.id/clip.mp4')).toBe('photo')
+    expect(resolveHeroMediaType('video', '')).toBe('video')
+    expect(resolveHeroMediaType('unknown', '')).toBe('photo')
   })
 })
 
