@@ -258,6 +258,7 @@ function PendingMergeBatchCard({
 
       {/* Tabel Notion Editable dengan Resolusi Per Baris */}
       <NotionGuestTable
+        tableVariant="merge-review"
         rows={tableRows}
         categories={categoryNames}
         tiers={tierNames}
@@ -302,7 +303,7 @@ function PendingMergeBatchCard({
           ]
           return (
             <SelectDropdown<MergeResolutionDecision>
-              variant="pill"
+              variant="tag"
               compact
               noTruncate
               insetFocus

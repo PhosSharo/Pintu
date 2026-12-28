@@ -1,24 +1,30 @@
 /**
- * Layar Dinding Polaroid Langsung untuk Proyektor / LED Ballroom (`/a/:slug/layar`).
+ * Layar Dinding Polaroid Interaktif & Realtime untuk Proyektor / LED Ballroom (`/a/:slug/layar`).
  *
- * - Tata letak layar lebar 16:9 penuh tanpa scrollbar: sidebar editorial kiri (~27%)
- *   dengan sampul, judul Fraunces, 3 metrik, & kartu QR kontras tinggi; papan Polaroid
- *   interaktif kanan (~73%) dengan sebaran deterministik terjitter (maksimal 30 DOM node).
- * - Klik / sentuh Polaroid membuka modal Spotlight Zoom (thumbnail langsung crossfade HD)
- *   lengkap dengan QR unduh langsung per foto (`/a/:slug?photo=<photoId>`).
- * - Polling ringan setiap 15 detik khusus saat tab aktif (`document.visibilityState === 'visible'`),
- *   tanpa WebSocket, dijaga `reqSeq`, tanpa pergeseran tata letak saat foto baru tiba.
- * - HUD Kiosk sudut kanan atas otomatis memudar setelah 3 detik: Auto-Sorot (7d tiap 18d),
- *   Mode Gelap / Mode Terang, dan Layar Penuh.
+ * - Panel kiri (`Panel Kiri`, pintasan `B` atau `[`) dapat disembunyikan dengan geseran GPU
+ *   sehingga meja Polaroid melebar penuh 100% layar sinema tanpa merusak koordinat kartu.
+ * - Setiap Polaroid bernapas perlahan secara asinkron (7,2–11,8d, GPU `transform` saja),
+ *   otomatis terjeda saat diseret, disorot, atau mendarat, dan patuh `prefers-reduced-motion`.
+ * - Setiap Polaroid dapat diseret & diletakkan langsung lewat mouse maupun sentuhan tablet
+ *   (`Pointer Events` + `setPointerCapture` + `touch-action: none`) tanpa mereset posisi
+ *   saat foto baru tiba; tombol `Rapikan` menyusun ulang seluruh papan secara lembut.
+ * - Langganan Supabase Realtime (`postgres_changes` pada `album_photos` + siaran sub-detik
+ *   `album-photos-live:<eventId>` + resinkronisasi saat tersambung kembali + cadangan poll 15d):
+ *   begitu Admin menyetujui foto baru, Polaroid langsung mendarat dari atas meja di z-index teratas
+ *   dengan denyut sorot hangat & pembaruan metrik Momen/Tamu secara langsung.
  */
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react'
+import { MotionConfig, motion, useReducedMotion } from 'framer-motion'
 import {
   Camera,
   Check,
@@ -27,12 +33,15 @@ import {
   Clock,
   Download,
   Film,
+  LayoutGrid,
   Loader2,
   Lock,
   Maximize2,
   MessageSquareHeart,
   Minimize2,
   Moon,
+  PanelLeft,
+  PanelLeftClose,
   RefreshCw,
   Sparkles,
   Sun,
@@ -45,7 +54,12 @@ import { useLiveApprovedWishes } from '../../data/wishes'
 import BubbleWishesOverlay from '../../components/BubbleWishesOverlay'
 import { formatDateShort, formatTime, relativeTime } from '../../lib/format'
 import { drawQrToCanvas } from '../../lib/qrPassCard'
-import { fetchPublicAlbum, fetchPublicAlbumPhotos } from './albumApi'
+import { getSupabase } from '../../lib/supabase'
+import {
+  fetchPublicAlbum,
+  fetchPublicAlbumPhotos,
+  type AlbumPhotoBroadcastPayload,
+} from './albumApi'
 import {
   buildSinglePhotoDownloadName,
   extractEventMonogram,
@@ -59,10 +73,17 @@ import { getAlbumFilmPreset } from './imagePipeline'
 import type { AlbumErrorCode, AlbumPhoto, PublicAlbumInfo } from './types'
 import {
   ALBUM_WALL_MAX_PHOTOS,
+  bringPolaroidToFront,
   buildAlbumPhotoDeepLinkUrl,
   buildAlbumPublicUrl,
-  computePolaroidWallLayout,
-  type PolaroidWallSlot,
+  clampPolaroidPosition,
+  clearPolaroidArrivalFlags,
+  computeDropSettleRotation,
+  computePolaroidBreathingParams,
+  movePolaroidCard,
+  reconcilePolaroidCards,
+  tidyPolaroidCards,
+  type PolaroidCardState,
 } from './wallLayout'
 import './albumWall.css'
 
@@ -77,11 +98,23 @@ interface SpotlightState {
   source: 'manual' | 'auto'
 }
 
+interface StageBounds {
+  stageWidth: number
+  stageHeight: number
+  visibleLeft: number
+  visibleWidth: number
+  cardWidth: number
+  isDesktop: boolean
+}
+
 const POLL_INTERVAL_MS = 15_000
 const HUD_IDLE_MS = 3_000
 const AUTO_SPOTLIGHT_INTERVAL_MS = 18_000
 const AUTO_SPOTLIGHT_DURATION_MS = 7_000
+const ARRIVAL_HIGHLIGHT_MS = 1_850
+const DRAG_TAP_THRESHOLD_PX = 6
 const THEME_STORAGE_KEY = 'pintu_album_wall_theme'
+const DROP_IN_EASE = [0.16, 1, 0.3, 1] as const
 
 function readSavedWallTheme(): WallTheme {
   if (typeof window === 'undefined') return 'dark'
@@ -125,6 +158,12 @@ function formatCaptureTimestamp(createdAt: string): string {
   return dateShort || time || ''
 }
 
+function computeRubberBandCoord(val: number, min: number, max: number): number {
+  if (val < min) return min - (min - val) * 0.18
+  if (val > max) return max + (val - max) * 0.18
+  return val
+}
+
 function QrCodeCanvas({
   payload,
   modulePx = 8,
@@ -161,15 +200,38 @@ function QrCodeCanvas({
   )
 }
 
-export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
+export default function AlbumWallScreen(props: AlbumWallScreenProps) {
+  return (
+    <MotionConfig reducedMotion="user">
+      <AlbumWallScreenInner {...props} />
+    </MotionConfig>
+  )
+}
+
+function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
   const normalizedSlug = useMemo(() => normalizeAlbumSlug(slug), [slug])
+  const prefersReducedMotion = Boolean(useReducedMotion())
 
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<{ code: AlbumErrorCode; message: string } | null>(null)
   const [album, setAlbum] = useState<PublicAlbumInfo | null>(null)
-  const [wallSlots, setWallSlots] = useState<PolaroidWallSlot<AlbumPhoto>[]>([])
-  const [arrivedIds, setArrivedIds] = useState<Set<string>>(() => new Set())
+  const [wallCards, setWallCards] = useState<PolaroidCardState<AlbumPhoto>[]>([])
+  const wallCardsRef = useRef<PolaroidCardState<AlbumPhoto>[]>([])
   const [reloadNonce, setReloadNonce] = useState(0)
+
+  const commitWallCards = useCallback(
+    (
+      nextOrUpdater:
+        | PolaroidCardState<AlbumPhoto>[]
+        | ((prev: PolaroidCardState<AlbumPhoto>[]) => PolaroidCardState<AlbumPhoto>[]),
+    ) => {
+      const next =
+        typeof nextOrUpdater === 'function' ? nextOrUpdater(wallCardsRef.current) : nextOrUpdater
+      wallCardsRef.current = next
+      setWallCards(next)
+    },
+    [],
+  )
 
   // Paginasi ringan bila album memiliki >30 foto (DOM tetap maksimal 30 Polaroid)
   const [pageIndex, setPageIndex] = useState(0)
@@ -179,51 +241,98 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
   const [pageLoading, setPageLoading] = useState(false)
   const [hasNewerUpdates, setHasNewerUpdates] = useState(false)
 
-  // Modal Spotlight Zoom + kontrol Kiosk HUD
+  // Modal Spotlight Zoom + kontrol Kiosk HUD (Panel Kiri, Rapikan, Auto-Sorot, Ucapan, Tema, Fullscreen)
   const [spotlight, setSpotlight] = useState<SpotlightState | null>(null)
+  const [sidebarOpen, setSidebarOpen] = useState(true)
   const [autoSpotlight, setAutoSpotlight] = useState(false)
   const [showWishes, setShowWishes] = useState(true)
   const [theme, setTheme] = useState<WallTheme>(() => readSavedWallTheme())
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [hudVisible, setHudVisible] = useState(true)
   const [nowMs, setNowMs] = useState(() => Date.now())
+  const [activeDragId, setActiveDragId] = useState<string | null>(null)
+
+  // Pengukuran viewport & sidebar untuk panggung Polaroid 100% penuh berbasis transform
+  const boardRef = useRef<HTMLElement>(null)
+  const sidebarRef = useRef<HTMLElement>(null)
+  const [viewportMetrics, setViewportMetrics] = useState<{
+    boardW: number
+    boardH: number
+    sidebarW: number
+  }>(() => ({
+    boardW: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    boardH: typeof window !== 'undefined' ? window.innerHeight : 720,
+    sidebarW: 340,
+  }))
 
   // Langganan langsung ucapan yang disetujui admin (Realtime + Broadcast)
+  const activeEventId = album?.config.eventId ?? null
   const { wishes: approvedWishes, refresh: refreshWishes } = useLiveApprovedWishes(
-    album?.config.eventId,
-    Boolean(album?.config.eventId),
+    activeEventId,
+    Boolean(activeEventId),
   )
   const refreshWishesRef = useRef(refreshWishes)
   refreshWishesRef.current = refreshWishes
 
-  // Ref penjaga siklus & urutan permintaan agar respons lambat tidak pernah menimpa state terbaru
+  // Ref penjaga siklus & urutan permintaan agar respons lambat tidak menimpa state terbaru
   const mountedRef = useRef(true)
   const activeSlugRef = useRef(normalizedSlug)
   activeSlugRef.current = normalizedSlug
   const pollSeqRef = useRef(0)
   const pageIndexRef = useRef(0)
   pageIndexRef.current = pageIndex
+  const cursorHistoryRef = useRef(cursorHistory)
+  cursorHistoryRef.current = cursorHistory
   const hasInitialLoadRef = useRef(false)
   const seenPhotoIdsRef = useRef<Set<string>>(new Set())
+  const arrivalNonceRef = useRef(0)
   const autoSpotlightQueueRef = useRef<string[]>([])
   const autoSpotlightRotateRef = useRef(0)
-  const arrivedTimersRef = useRef<number[]>([])
+  const arrivalTimersRef = useRef<number[]>([])
   const hudTimerRef = useRef<number | null>(null)
   const hudHoverRef = useRef(false)
   const loadedFullIdsRef = useRef<Set<string>>(new Set())
   const latestTotalPhotosRef = useRef(0)
+  const realtimeDebounceRef = useRef<number | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
       if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current)
-      for (const id of arrivedTimersRef.current) window.clearTimeout(id)
-      arrivedTimersRef.current = []
+      if (realtimeDebounceRef.current !== null) window.clearTimeout(realtimeDebounceRef.current)
+      for (const id of arrivalTimersRef.current) window.clearTimeout(id)
+      arrivalTimersRef.current = []
     }
   }, [])
 
-  // Selaraskan warna dokumen & judul halaman dengan tema dinding proyektor
+  // Ukur papan & lebar sidebar lewat ResizeObserver agar koordinat & skala kartu selalu presisi
+  useEffect(() => {
+    const boardEl = boardRef.current
+    const sidebarEl = sidebarRef.current
+    if (!boardEl || typeof ResizeObserver === 'undefined') return
+
+    const syncMetrics = () => {
+      const bRect = boardEl.getBoundingClientRect()
+      const sWidth = sidebarEl ? sidebarEl.getBoundingClientRect().width : 340
+      setViewportMetrics((prev) => {
+        const nextW = Math.round(bRect.width) || prev.boardW
+        const nextH = Math.round(bRect.height) || prev.boardH
+        const nextSidebar = sWidth >= 240 ? Math.round(sWidth) : prev.sidebarW
+        if (prev.boardW === nextW && prev.boardH === nextH && prev.sidebarW === nextSidebar) {
+          return prev
+        }
+        return { boardW: nextW, boardH: nextH, sidebarW: nextSidebar }
+      })
+    }
+
+    syncMetrics()
+    const observer = new ResizeObserver(syncMetrics)
+    observer.observe(boardEl)
+    if (sidebarEl) observer.observe(sidebarEl)
+    return () => observer.disconnect()
+  }, [loading, loadError])
+
   const eventTitle = useMemo(() => {
     if (!album) return 'Album Acara'
     return album.event.coupleNames?.trim() || album.event.name.trim() || 'Album Acara'
@@ -233,6 +342,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
     return stripEventTitlePrefixes(eventTitle) || eventTitle
   }, [eventTitle])
 
+  // Selaraskan warna dokumen & judul halaman dengan tema dinding proyektor
   useEffect(() => {
     const htmlEl = document.documentElement
     const bodyEl = document.body
@@ -295,26 +405,41 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
     }
   }, [pokeHud])
 
-  const markArrivedPhotos = useCallback((ids: readonly string[]) => {
-    if (ids.length === 0) return
-    setArrivedIds((prev) => {
-      const next = new Set(prev)
-      for (const id of ids) next.add(id)
-      return next
-    })
-    const timer = window.setTimeout(() => {
-      if (!mountedRef.current) return
-      setArrivedIds((prev) => {
-        let changed = false
-        const next = new Set(prev)
-        for (const id of ids) {
-          if (next.delete(id)) changed = true
-        }
-        return changed ? next : prev
-      })
-    }, 900)
-    arrivedTimersRef.current.push(timer)
-  }, [])
+  // Pintasan papan ketik operator: `B` atau `[` membuka/menyembunyikan Panel Kiri
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (e.key === '[' || e.key === 'b' || e.key === 'B') {
+        e.preventDefault()
+        setSidebarOpen((v) => !v)
+        pokeHud()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [pokeHud])
+
+  const scheduleClearArrivalFlags = useCallback(
+    (ids: readonly string[]) => {
+      if (ids.length === 0) return
+      const timer = window.setTimeout(() => {
+        if (!mountedRef.current) return
+        commitWallCards((prev) => clearPolaroidArrivalFlags(prev, ids))
+      }, ARRIVAL_HIGHLIGHT_MS)
+      arrivalTimersRef.current.push(timer)
+    },
+    [commitWallCards],
+  )
 
   // Muat / segarkan data album & daftar foto (maksimal 30 terbaru) dengan penjaga reqSeq
   const fetchWallSnapshot = useCallback(
@@ -352,7 +477,6 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
       setPageLoading(false)
 
       if (!albumRes.ok) {
-        // Saat polling berkala gagal karena gangguan sinyal sementara, pertahankan foto di layar.
         if (opts.isInitial || !hasInitialLoadRef.current) {
           setLoadError({ code: albumRes.code, message: albumRes.message })
         }
@@ -372,7 +496,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
       const canShowPhotos = albumRes.data.isRevealed && albumRes.data.config.guestCanViewAll
       if (!canShowPhotos) {
         hasInitialLoadRef.current = true
-        setWallSlots([])
+        commitWallCards([])
         setPageHasMore(false)
         setPageNextCursor(null)
         return
@@ -383,24 +507,32 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
       }
 
       const incomingItems = photosRes.data.items.slice(0, ALBUM_WALL_MAX_PHOTOS)
+      const wasInitialLoad = !hasInitialLoadRef.current
+      const shouldAnimateNew = !wasInitialLoad && isViewingFirstPage && !opts.resetPositions
 
-      if (!hasInitialLoadRef.current) {
+      setPageHasMore(photosRes.data.hasMore)
+      setPageNextCursor(photosRes.data.nextCursor)
+
+      const basePrev = opts.resetPositions ? [] : wallCardsRef.current
+      const reconciled = reconcilePolaroidCards(basePrev, incomingItems, {
+        maxItems: ALBUM_WALL_MAX_PHOTOS,
+        markUnseenAsArrival: shouldAnimateNew,
+        seenIds: seenPhotoIdsRef.current,
+        nextArrivalNonce: arrivalNonceRef.current,
+      })
+      arrivalNonceRef.current = reconciled.nextArrivalNonce
+
+      if (wasInitialLoad) {
         hasInitialLoadRef.current = true
         for (const item of incomingItems) seenPhotoIdsRef.current.add(item.id)
       } else if (isViewingFirstPage) {
-        const freshIds: string[] = []
-        for (const item of incomingItems) {
-          if (!seenPhotoIdsRef.current.has(item.id)) {
-            seenPhotoIdsRef.current.add(item.id)
-            freshIds.push(item.id)
-          }
-        }
-        if (freshIds.length > 0) {
+        for (const item of incomingItems) seenPhotoIdsRef.current.add(item.id)
+        if (reconciled.arrivedIds.length > 0) {
           if (pageIndexRef.current === 0) {
-            markArrivedPhotos(freshIds)
+            scheduleClearArrivalFlags(reconciled.arrivedIds)
             autoSpotlightQueueRef.current = [
-              ...freshIds,
-              ...autoSpotlightQueueRef.current.filter((id) => !freshIds.includes(id)),
+              ...reconciled.arrivedIds,
+              ...autoSpotlightQueueRef.current.filter((id) => !reconciled.arrivedIds.includes(id)),
             ].slice(0, 12)
           } else {
             setHasNewerUpdates(true)
@@ -408,21 +540,26 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
         }
       }
 
-      setPageHasMore(photosRes.data.hasMore)
-      setPageNextCursor(photosRes.data.nextCursor)
-      setWallSlots((prevSlots) => {
-        if (opts.resetPositions) {
-          return computePolaroidWallLayout(incomingItems, { maxItems: ALBUM_WALL_MAX_PHOTOS })
-        }
-        const prevMap = new Map<string, number>()
-        for (const slot of prevSlots) prevMap.set(slot.photo.id, slot.cellIndex)
-        return computePolaroidWallLayout(incomingItems, {
-          maxItems: ALBUM_WALL_MAX_PHOTOS,
-          previousCellById: prevMap,
-        })
-      })
+      commitWallCards(reconciled.cards)
     },
-    [markArrivedPhotos, normalizedSlug],
+    [commitWallCards, normalizedSlug, scheduleClearArrivalFlags],
+  )
+
+  // Jadwalkan penyegaran realtime dengan debounce tipis agar persetujuan beruntun bergabung mulus
+  const scheduleLiveSync = useCallback(
+    (delayMs = 70) => {
+      if (realtimeDebounceRef.current !== null) {
+        window.clearTimeout(realtimeDebounceRef.current)
+      }
+      realtimeDebounceRef.current = window.setTimeout(() => {
+        realtimeDebounceRef.current = null
+        if (!mountedRef.current) return
+        const activeCursor =
+          pageIndexRef.current === 0 ? null : cursorHistoryRef.current[pageIndexRef.current] ?? null
+        void fetchWallSnapshot({ cursor: activeCursor })
+      }, delayMs)
+    },
+    [fetchWallSnapshot],
   )
 
   // Reset state & muat awal setiap kali slug atau reloadNonce berubah
@@ -430,14 +567,14 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
     pollSeqRef.current += 1
     hasInitialLoadRef.current = false
     seenPhotoIdsRef.current = new Set()
+    arrivalNonceRef.current = 0
     autoSpotlightQueueRef.current = []
     autoSpotlightRotateRef.current = 0
     latestTotalPhotosRef.current = 0
     setLoading(true)
     setLoadError(null)
     setAlbum(null)
-    setWallSlots([])
-    setArrivedIds(new Set())
+    commitWallCards([])
     setSpotlight(null)
     setPageIndex(0)
     setPageHasMore(false)
@@ -446,9 +583,141 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
     setHasNewerUpdates(false)
 
     void fetchWallSnapshot({ isInitial: true, cursor: null, resetPositions: true })
-  }, [fetchWallSnapshot, normalizedSlug, reloadNonce])
+  }, [commitWallCards, fetchWallSnapshot, normalizedSlug, reloadNonce])
 
-  // Polling 15 detik ketat berbasis visibilitas dokumen (`document.visibilityState === 'visible'`)
+  // Langganan Supabase Realtime (`album_photos` INSERT/UPDATE/DELETE + Broadcast + reconnect resync)
+  useEffect(() => {
+    if (!activeEventId) return
+    const supabase = getSupabase()
+    let sawDisconnect = false
+
+    const handleRemovedPhoto = (photoId: string) => {
+      if (!photoId) return
+      seenPhotoIdsRef.current.delete(photoId)
+      commitWallCards((prev) => {
+        const next = prev.filter((card) => card.photo.id !== photoId)
+        return next.length === prev.length ? prev : next
+      })
+    }
+
+    const dbChannel = supabase
+      .channel(`album-wall-db:${activeEventId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'album_photos',
+          filter: `event_id=eq.${activeEventId}`,
+        },
+        (payload) => {
+          if (!mountedRef.current) return
+          const row = payload.new as Record<string, unknown> | undefined
+          if (!row) return
+          if (row.moderation_status === 'approved' && row.is_hidden !== true) {
+            scheduleLiveSync(60)
+          }
+        },
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'album_photos',
+          filter: `event_id=eq.${activeEventId}`,
+        },
+        (payload) => {
+          if (!mountedRef.current) return
+          const row = payload.new as Record<string, unknown> | undefined
+          if (!row) return
+          const id = typeof row.id === 'string' ? row.id : ''
+          const approvedVisible = row.moderation_status === 'approved' && row.is_hidden !== true
+          if (approvedVisible) {
+            scheduleLiveSync(60)
+          } else {
+            handleRemovedPhoto(id)
+            scheduleLiveSync(140)
+          }
+        },
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'album_photos',
+          filter: `event_id=eq.${activeEventId}`,
+        },
+        (payload) => {
+          if (!mountedRef.current) return
+          const oldRow = payload.old as Record<string, unknown> | undefined
+          const id = typeof oldRow?.id === 'string' ? oldRow.id : ''
+          handleRemovedPhoto(id)
+          scheduleLiveSync(140)
+        },
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'album_participants',
+          filter: `event_id=eq.${activeEventId}`,
+        },
+        () => {
+          if (!mountedRef.current) return
+          scheduleLiveSync(220)
+        },
+      )
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          sawDisconnect = true
+        } else if (status === 'SUBSCRIBED' && sawDisconnect) {
+          sawDisconnect = false
+          scheduleLiveSync(120)
+        }
+      })
+
+    // Saluran Broadcast sub-detik (bekerja untuk proyektor publik anon maupun sesi admin)
+    const broadcastChannel = supabase
+      .channel(`album-photos-live:${activeEventId}`)
+      .on('broadcast', { event: 'album_photo_changed' }, (msg) => {
+        if (!mountedRef.current) return
+        const payload = msg.payload as AlbumPhotoBroadcastPayload | undefined
+        if (!payload) {
+          scheduleLiveSync(60)
+          return
+        }
+        if (
+          payload.photoId &&
+          (payload.action === 'rejected' ||
+            payload.action === 'hidden' ||
+            payload.action === 'deleted' ||
+            payload.action === 'pending')
+        ) {
+          handleRemovedPhoto(payload.photoId)
+          scheduleLiveSync(120)
+          return
+        }
+        scheduleLiveSync(50)
+      })
+      .subscribe()
+
+    const onOnline = () => {
+      scheduleLiveSync(150)
+      void refreshWishesRef.current()
+    }
+    window.addEventListener('online', onOnline)
+
+    return () => {
+      window.removeEventListener('online', onOnline)
+      void supabase.removeChannel(dbChannel)
+      void supabase.removeChannel(broadcastChannel)
+    }
+  }, [activeEventId, commitWallCards, scheduleLiveSync])
+
+  // Cadangan polling ringan 15 detik khusus saat tab aktif
   useEffect(() => {
     if (!normalizedSlug || typeof document === 'undefined') return
 
@@ -456,7 +725,8 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
 
     const runPoll = () => {
       if (document.visibilityState !== 'visible') return
-      const activeCursor = pageIndexRef.current === 0 ? null : cursorHistory[pageIndexRef.current] ?? null
+      const activeCursor =
+        pageIndexRef.current === 0 ? null : cursorHistoryRef.current[pageIndexRef.current] ?? null
       void fetchWallSnapshot({ cursor: activeCursor })
       void refreshWishesRef.current()
     }
@@ -491,7 +761,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
       stopPolling()
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [cursorHistory, fetchWallSnapshot, normalizedSlug])
+  }, [fetchWallSnapshot, normalizedSlug])
 
   // Detak hitung mundur untuk album terjadwal & buka otomatis saat waktu reveal tercapai
   const revealMode = album?.config.revealMode ?? null
@@ -530,8 +800,8 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
   // Pastikan modal Spotlight tetap menunjuk foto valid apabila daftar berubah
   const spotlightIndex = useMemo(() => {
     if (!spotlight) return -1
-    return wallSlots.findIndex((s) => s.photo.id === spotlight.photoId)
-  }, [spotlight, wallSlots])
+    return wallCards.findIndex((c) => c.photo.id === spotlight.photoId)
+  }, [spotlight, wallCards])
 
   useEffect(() => {
     if (spotlight && spotlightIndex === -1) {
@@ -540,10 +810,9 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
   }, [spotlight, spotlightIndex])
 
   // Auto-Sorot: sorot Polaroid baru atau bergilir selama 7 detik setiap 18 detik
-  // Jeda otomatis jika seseorang membuka/berinteraksi secara manual atau tab disembunyikan.
   useEffect(() => {
-    if (!autoSpotlight || !canDisplayBoard || wallSlots.length === 0) return
-    if (spotlight?.source === 'manual') return
+    if (!autoSpotlight || !canDisplayBoard || wallCards.length === 0) return
+    if (spotlight?.source === 'manual' || activeDragId) return
 
     if (spotlight?.source === 'auto') {
       const closeTimer = window.setTimeout(() => {
@@ -554,20 +823,20 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
 
     const openTimer = window.setTimeout(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
-      if (wallSlots.length === 0) return
+      if (wallCards.length === 0) return
 
       let chosenId: string | null = null
       while (autoSpotlightQueueRef.current.length > 0 && !chosenId) {
         const candidate = autoSpotlightQueueRef.current.shift() ?? null
-        if (candidate && wallSlots.some((s) => s.photo.id === candidate)) {
+        if (candidate && wallCards.some((c) => c.photo.id === candidate)) {
           chosenId = candidate
         }
       }
 
       if (!chosenId) {
-        const idx = autoSpotlightRotateRef.current % wallSlots.length
+        const idx = autoSpotlightRotateRef.current % wallCards.length
         autoSpotlightRotateRef.current = idx + 1
-        chosenId = wallSlots[idx]?.photo.id ?? null
+        chosenId = wallCards[idx]?.photo.id ?? null
       }
 
       if (chosenId) {
@@ -576,20 +845,50 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
     }, AUTO_SPOTLIGHT_INTERVAL_MS)
 
     return () => window.clearTimeout(openTimer)
-  }, [autoSpotlight, canDisplayBoard, spotlight, wallSlots])
+  }, [activeDragId, autoSpotlight, canDisplayBoard, spotlight, wallCards])
 
   const handleOpenPolaroid = useCallback((photoId: string) => {
     setSpotlight({ photoId, source: 'manual' })
   }, [])
 
+  const handleBringToFront = useCallback(
+    (photoId: string) => {
+      commitWallCards((prev) => bringPolaroidToFront(prev, photoId))
+    },
+    [commitWallCards],
+  )
+
+  const handleMoveCommit = useCallback(
+    (photoId: string, next: { xPct: number; yPct: number; rotationDeg: number }) => {
+      commitWallCards((prev) => movePolaroidCard(prev, photoId, next))
+    },
+    [commitWallCards],
+  )
+
+  const handleDragStateChange = useCallback(
+    (photoId: string, dragging: boolean) => {
+      setActiveDragId((prev) => {
+        if (dragging) return photoId
+        return prev === photoId ? null : prev
+      })
+      if (dragging) pokeHud()
+    },
+    [pokeHud],
+  )
+
+  const handleTidyBoard = useCallback(() => {
+    commitWallCards((prev) => tidyPolaroidCards(prev))
+    pokeHud()
+  }, [commitWallCards, pokeHud])
+
   const handleStepSpotlight = useCallback(
     (delta: -1 | 1) => {
       if (spotlightIndex < 0) return
       const nextIdx = spotlightIndex + delta
-      if (nextIdx < 0 || nextIdx >= wallSlots.length) return
-      setSpotlight({ photoId: wallSlots[nextIdx].photo.id, source: 'manual' })
+      if (nextIdx < 0 || nextIdx >= wallCards.length) return
+      setSpotlight({ photoId: wallCards[nextIdx].photo.id, source: 'manual' })
     },
-    [spotlightIndex, wallSlots],
+    [spotlightIndex, wallCards],
   )
 
   const handlePromoteSpotlightManual = useCallback(() => {
@@ -617,7 +916,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
         await document.documentElement.requestFullscreen()
       }
     } catch {
-      // Browser/kiosk tertentu dapat membatasi API layar penuh; abaikan secara tenang
+      // Abaikan bila mode layar penuh dibatasi kiosk browser
     }
   }
 
@@ -666,7 +965,28 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
   const monogram = useMemo(() => extractEventMonogram(eventTitle), [eventTitle])
 
   const boardDensity: 'sparse' | 'medium' | 'full' =
-    wallSlots.length <= 6 ? 'sparse' : wallSlots.length <= 15 ? 'medium' : 'full'
+    wallCards.length <= 6 ? 'sparse' : wallCards.length <= 15 ? 'medium' : 'full'
+
+  // Hitung dimensi efektif area Polaroid yang terlihat (100% penuh saat Panel Kiri ditutup)
+  const stageBounds = useMemo<StageBounds>(() => {
+    const isDesktop = viewportMetrics.boardW >= 900
+    const visibleLeft = isDesktop && sidebarOpen ? viewportMetrics.sidebarW : 0
+    const visibleWidth = Math.max(320, viewportMetrics.boardW - visibleLeft)
+    const stageHeight = Math.max(320, viewportMetrics.boardH)
+    const factorW = boardDensity === 'sparse' ? 0.255 : boardDensity === 'medium' ? 0.21 : 0.175
+    const factorH = boardDensity === 'sparse' ? 0.295 : boardDensity === 'medium' ? 0.245 : 0.205
+    const rawCardW = Math.min(visibleWidth * factorW, stageHeight * factorH)
+    const cardWidth = Math.round(Math.max(132, Math.min(340, rawCardW)))
+
+    return {
+      stageWidth: viewportMetrics.boardW,
+      stageHeight,
+      visibleLeft,
+      visibleWidth,
+      cardWidth,
+      isDesktop,
+    }
+  }, [boardDensity, sidebarOpen, viewportMetrics])
 
   // =========================================================================
   //  1. STATUS MEMUAT AWAL
@@ -766,23 +1086,29 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
     return { value: 'Terbuka', label: 'Status' }
   })()
 
-  const activeSpotlightSlot = spotlightIndex >= 0 ? wallSlots[spotlightIndex] : null
+  const activeSpotlightCard = spotlightIndex >= 0 ? wallCards[spotlightIndex] : null
   const showPagination =
     canDisplayBoard && (pageIndex > 0 || pageHasMore || album.totalPhotos > ALBUM_WALL_MAX_PHOTOS)
   const batchStart = pageIndex * ALBUM_WALL_MAX_PHOTOS + 1
-  const batchEnd = batchStart + Math.max(0, wallSlots.length - 1)
+  const batchEnd = batchStart + Math.max(0, wallCards.length - 1)
+  const centerOffsetPx = stageBounds.isDesktop && sidebarOpen ? Math.round(viewportMetrics.sidebarW / 2) : 0
 
   return (
     <div
       data-wall-theme={theme}
       onPointerMove={pokeHud}
       onPointerDown={pokeHud}
-      className="album-wall-root relative flex h-dvh w-screen flex-col overflow-y-auto overflow-x-hidden select-none min-[900px]:flex-row min-[900px]:overflow-hidden"
+      className="album-wall-root relative flex h-dvh w-screen flex-col overflow-y-auto overflow-x-hidden select-none min-[900px]:overflow-hidden"
     >
-      {/* ==================== SIDEBAR EDITORIAL KIRI (~27%) ==================== */}
+      {/* ==================== SIDEBAR EDITORIAL KIRI (DAPAT DISEMBUNYIKAN) ==================== */}
       <aside
+        ref={sidebarRef}
+        data-open={sidebarOpen ? 'true' : 'false'}
         aria-label="Informasi Album Acara & Kode QR"
-        className="relative z-10 flex shrink-0 flex-col justify-between gap-4 border-b border-[color:var(--wall-hairline)] bg-[color:var(--wall-bg)] px-5 py-5 min-[900px]:h-full min-[900px]:w-[27%] min-[900px]:min-w-[290px] min-[900px]:max-w-[380px] min-[900px]:gap-3 min-[900px]:border-b-0 min-[900px]:border-r min-[900px]:px-6 min-[900px]:py-5 xl:px-7 xl:py-6"
+        aria-hidden={!sidebarOpen}
+        className={`album-wall-sidebar z-30 flex shrink-0 flex-col justify-between gap-4 border-b border-[color:var(--wall-hairline)] bg-[color:var(--wall-bg)] px-5 py-5 min-[900px]:fixed min-[900px]:bottom-0 min-[900px]:left-0 min-[900px]:top-0 min-[900px]:h-full min-[900px]:w-[clamp(290px,27vw,380px)] min-[900px]:gap-3 min-[900px]:border-b-0 min-[900px]:border-r min-[900px]:px-6 min-[900px]:py-5 xl:px-7 xl:py-6 ${
+          sidebarOpen ? 'flex' : 'hidden min-[900px]:flex'
+        }`}
       >
         {/* 1. Foto Sampul Berbingkai atau Monogram Fraunces */}
         <div className="mx-auto w-full max-w-[320px] min-[900px]:max-w-none">
@@ -825,7 +1151,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
             {conciseTitle}
           </h1>
 
-          {/* 3 Sel Statistik Berbatas Garis Rambut */}
+          {/* 3 Sel Statistik Berbatas Garis Rambut (diperbarui realtime) */}
           <dl className="mt-3.5 grid w-full max-w-[340px] grid-cols-3 gap-2 min-[900px]:max-w-none">
             <div className="flex flex-col-reverse rounded-xl border border-[color:var(--wall-hairline)] bg-[color:var(--wall-surface)] px-2 py-2 min-[900px]:py-2.5">
               <dt className="mt-0.5 text-[10.5px] font-medium text-[color:var(--wall-ink-muted)]">
@@ -881,15 +1207,23 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
         </div>
       </aside>
 
-      {/* ==================== PAPAN POLAROID INTERAKTIF KANAN (~73%) ==================== */}
+      {/* ==================== MEJA POLAROID INTERAKTIF PENUH LAYAR ==================== */}
       <main
+        ref={boardRef}
         aria-label="Papan Polaroid Album Acara"
         data-density={boardDensity}
-        className="album-wall-board relative min-h-[60dvh] flex-1 min-[900px]:h-full min-[900px]:min-h-0 min-[900px]:overflow-hidden"
+        className="album-wall-board relative min-h-[60dvh] w-full flex-1 min-[900px]:h-full min-[900px]:min-h-0 min-[900px]:overflow-hidden"
       >
         {/* Status 1: Pra-Reveal (Terkunci dengan hitung mundur) */}
         {!effectiveRevealed ? (
-          <div className="album-wall-initial-in flex h-full w-full items-center justify-center p-6 lg:p-12">
+          <div
+            style={
+              centerOffsetPx > 0
+                ? { transform: `translate3d(${centerOffsetPx}px, 0, 0)` }
+                : undefined
+            }
+            className="album-wall-center-shift album-wall-initial-in flex h-full w-full items-center justify-center p-6 lg:p-12"
+          >
             <div className="w-full max-w-lg rounded-3xl border border-[color:var(--wall-hairline)] bg-[color:var(--wall-surface)] px-8 py-10 text-center">
               <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-[color:var(--wall-hairline-strong)] bg-[color:var(--wall-accent-soft)] text-[color:var(--wall-accent)]">
                 <Lock size={22} aria-hidden />
@@ -911,13 +1245,20 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
                 siap ditampilkan saat reveal.
               </p>
               <p className="mt-2 text-xs text-[color:var(--wall-ink-muted)]">
-                Pindai kode QR di sisi kiri untuk terus mengabadikan momen sebelum galeri dibuka.
+                Pindai kode QR di panel informasi untuk terus mengabadikan momen sebelum galeri dibuka.
               </p>
             </div>
           </div>
         ) : !album.config.guestCanViewAll ? (
           /* Status 2: Galeri bersama disetel privat oleh host */
-          <div className="album-wall-initial-in flex h-full w-full items-center justify-center p-6 lg:p-12">
+          <div
+            style={
+              centerOffsetPx > 0
+                ? { transform: `translate3d(${centerOffsetPx}px, 0, 0)` }
+                : undefined
+            }
+            className="album-wall-center-shift album-wall-initial-in flex h-full w-full items-center justify-center p-6 lg:p-12"
+          >
             <div className="w-full max-w-lg rounded-3xl border border-[color:var(--wall-hairline)] bg-[color:var(--wall-surface)] px-8 py-10 text-center">
               <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-[color:var(--wall-hairline-strong)] bg-[color:var(--wall-accent-soft)] text-[color:var(--wall-accent)]">
                 <Lock size={22} aria-hidden />
@@ -931,9 +1272,16 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
               </p>
             </div>
           </div>
-        ) : wallSlots.length === 0 ? (
+        ) : wallCards.length === 0 ? (
           /* Status 3: Belum ada foto yang diunggah */
-          <div className="album-wall-initial-in flex h-full w-full items-center justify-center p-6 lg:p-12">
+          <div
+            style={
+              centerOffsetPx > 0
+                ? { transform: `translate3d(${centerOffsetPx}px, 0, 0)` }
+                : undefined
+            }
+            className="album-wall-center-shift album-wall-initial-in flex h-full w-full items-center justify-center p-6 lg:p-12"
+          >
             <div className="w-full max-w-md rounded-3xl border border-[color:var(--wall-hairline)] bg-[color:var(--wall-surface)] px-8 py-10 text-center">
               <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-[color:var(--wall-hairline-strong)] bg-[color:var(--wall-accent-soft)] text-[color:var(--wall-accent)]">
                 <Camera size={22} aria-hidden />
@@ -942,20 +1290,25 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
                 Jadilah yang pertama mengisi dinding kenangan
               </h2>
               <p className="mt-2.5 text-sm leading-relaxed text-[color:var(--wall-ink-muted)]">
-                Pindai kode QR di sisi kiri dengan kamera HP untuk memotret atau mengunggah momen
+                Pindai kode QR di panel informasi dengan kamera HP untuk memotret atau mengunggah momen
                 pertama dari acara ini.
               </p>
             </div>
           </div>
         ) : (
-          /* Status 4: Sebaran Polaroid deterministik (maksimal 30 kartu) */
-          <div className="album-wall-initial-in grid grid-cols-2 gap-4 p-5 sm:grid-cols-3 min-[900px]:block min-[900px]:h-full min-[900px]:w-full min-[900px]:p-0">
-            {wallSlots.map((slot) => (
+          /* Status 4: Panggung Polaroid hidup — bernapas organik, bisa diseret mouse/sentuh, drop-in realtime */
+          <div className="album-wall-initial-in relative isolate z-10 grid grid-cols-2 gap-4 p-5 sm:grid-cols-3 min-[900px]:block min-[900px]:h-full min-[900px]:w-full min-[900px]:p-0">
+            {wallCards.map((card) => (
               <PolaroidCard
-                key={slot.photo.id}
-                slot={slot}
-                isNewlyArrived={arrivedIds.has(slot.photo.id)}
+                key={card.photo.id}
+                card={card}
+                bounds={stageBounds}
+                isSpotlighted={spotlight?.photoId === card.photo.id}
+                reducedMotion={prefersReducedMotion}
                 onSelect={handleOpenPolaroid}
+                onBringToFront={handleBringToFront}
+                onMoveCommit={handleMoveCommit}
+                onDragStateChange={handleDragStateChange}
               />
             ))}
           </div>
@@ -975,7 +1328,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
           </div>
         )}
 
-        {/* Bubble Wishes langsung dari ucapan yang disetujui admin */}
+        {/* Bubble Wishes langsung dari ucapan yang disetujui admin (independen dari Panel Kiri) */}
         {showWishes && (
           <BubbleWishesOverlay
             wishes={approvedWishes}
@@ -1002,7 +1355,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
           <div
             role="toolbar"
             aria-label="Kontrol layar proyektor"
-            className="flex items-center gap-1 rounded-full border border-[color:var(--wall-hairline)] bg-[color:var(--wall-surface)] p-1 shadow-[0_10px_28px_-8px_rgba(0,0,0,0.45)]"
+            className="flex flex-wrap items-center gap-1 rounded-full border border-[color:var(--wall-hairline)] bg-[color:var(--wall-surface)] p-1 shadow-[0_10px_28px_-8px_rgba(0,0,0,0.45)]"
           >
             {/* Kontrol rotasi halaman opsional saat foto > 30 */}
             {showPagination && (
@@ -1033,7 +1386,20 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
               </div>
             )}
 
-            {/* 1. Auto-Sorot */}
+            {/* 1. Rapikan posisi Polaroid */}
+            {canDisplayBoard && wallCards.length > 0 && (
+              <button
+                type="button"
+                onClick={handleTidyBoard}
+                title="Susun ulang dan rapikan seluruh Polaroid di papan"
+                className="album-wall-press inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-[color:var(--wall-ink-soft)] hover:bg-[color:var(--wall-surface-elevated)] hover:text-[color:var(--wall-ink)]"
+              >
+                <LayoutGrid size={13} aria-hidden />
+                <span>Rapikan</span>
+              </button>
+            )}
+
+            {/* 2. Auto-Sorot */}
             <button
               type="button"
               aria-pressed={autoSpotlight}
@@ -1050,7 +1416,31 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
               <span>Auto-Sorot</span>
             </button>
 
-            {/* 1b. Bubble Wishes */}
+            {/* 3. Panel Kiri (toggle sidebar info & QR untuk layar sinema penuh) */}
+            <button
+              type="button"
+              aria-pressed={sidebarOpen}
+              onClick={() => setSidebarOpen((v) => !v)}
+              title={
+                sidebarOpen
+                  ? 'Sembunyikan Panel Kiri (pintasan B atau [)'
+                  : 'Tampilkan Panel Kiri (pintasan B atau [)'
+              }
+              className={`album-wall-press inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold ${
+                sidebarOpen
+                  ? 'bg-[color:var(--wall-accent)] text-[color:var(--wall-accent-ink)]'
+                  : 'text-[color:var(--wall-ink-soft)] hover:bg-[color:var(--wall-surface-elevated)] hover:text-[color:var(--wall-ink)]'
+              }`}
+            >
+              {sidebarOpen ? (
+                <PanelLeftClose size={13} aria-hidden />
+              ) : (
+                <PanelLeft size={13} aria-hidden />
+              )}
+              <span>Panel Kiri</span>
+            </button>
+
+            {/* 4. Bubble Wishes */}
             <button
               type="button"
               aria-pressed={showWishes}
@@ -1066,7 +1456,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
               <span>Ucapan</span>
             </button>
 
-            {/* 2. Tema (Mode Gelap Ballroom ↔ Mode Terang Siang) */}
+            {/* 5. Tema (Mode Gelap Ballroom ↔ Mode Terang Siang) */}
             <button
               type="button"
               onClick={handleToggleTheme}
@@ -1087,7 +1477,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
               )}
             </button>
 
-            {/* 3. Layar Penuh */}
+            {/* 6. Layar Penuh */}
             <button
               type="button"
               onClick={() => void handleToggleFullscreen()}
@@ -1112,21 +1502,21 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
       </main>
 
       {/* ==================== MODAL SPOTLIGHT ZOOM + QR UNDUH PER FOTO ==================== */}
-      {activeSpotlightSlot && spotlight && (
+      {activeSpotlightCard && spotlight && (
         <SpotlightZoomModal
-          photo={activeSpotlightSlot.photo}
+          photo={activeSpotlightCard.photo}
           index={spotlightIndex}
-          total={wallSlots.length}
+          total={wallCards.length}
           slug={resolvedSlug}
           origin={origin}
           isAutoMode={spotlight.source === 'auto'}
-          prevPhoto={spotlightIndex > 0 ? wallSlots[spotlightIndex - 1]?.photo ?? null : null}
+          prevPhoto={spotlightIndex > 0 ? wallCards[spotlightIndex - 1]?.photo ?? null : null}
           nextPhoto={
-            spotlightIndex < wallSlots.length - 1
-              ? wallSlots[spotlightIndex + 1]?.photo ?? null
+            spotlightIndex < wallCards.length - 1
+              ? wallCards[spotlightIndex + 1]?.photo ?? null
               : null
           }
-          isInitiallyLoaded={loadedFullIdsRef.current.has(activeSpotlightSlot.photo.id)}
+          isInitiallyLoaded={loadedFullIdsRef.current.has(activeSpotlightCard.photo.id)}
           onMarkFullLoaded={(id) => {
             loadedFullIdsRef.current.add(id)
           }}
@@ -1140,61 +1530,273 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
   )
 }
 
-/** Satu cetakan Polaroid di atas papan: hanya memuat `thumbPath` untuk menjaga memori GPU tetap datar. */
-function PolaroidCard({
-  slot,
-  isNewlyArrived,
+interface PolaroidDragSession {
+  pointerId: number
+  startClientX: number
+  startClientY: number
+  startPx: number
+  startPy: number
+  currentPx: number
+  currentPy: number
+  deltaX: number
+  maxDist: number
+}
+
+/**
+ * Satu cetakan Polaroid hidup di atas papan:
+ * - Lapisan 1: posisi absolut & rotasi dasar (langsung ditulis ke `style.transform` saat diseret).
+ * - Lapisan 2: Framer Motion drop-in realtime untuk foto yang baru disetujui Admin.
+ * - Lapisan 3: napas organik asinkron di kompositor CSS (terjeda saat diseret/disorot/mendarat).
+ * - Lapisan 4: efek angkat & bayangan kertas saat diseret atau di-hover kursor halus.
+ */
+const PolaroidCard = memo(function PolaroidCard({
+  card,
+  bounds,
+  isSpotlighted,
+  reducedMotion,
   onSelect,
+  onBringToFront,
+  onMoveCommit,
+  onDragStateChange,
 }: {
-  slot: PolaroidWallSlot<AlbumPhoto>
-  isNewlyArrived: boolean
+  card: PolaroidCardState<AlbumPhoto>
+  bounds: StageBounds
+  isSpotlighted: boolean
+  reducedMotion: boolean
   onSelect: (photoId: string) => void
+  onBringToFront: (photoId: string) => void
+  onMoveCommit: (
+    photoId: string,
+    next: { xPct: number; yPct: number; rotationDeg: number },
+  ) => void
+  onDragStateChange: (photoId: string, dragging: boolean) => void
 }) {
-  const thumbUrl = safePublicAssetUrl(slot.photo.thumbPath)
+  const slotRef = useRef<HTMLDivElement>(null)
+  const dragRef = useRef<PolaroidDragSession | null>(null)
+  const [dragging, setDragging] = useState(false)
+
+  const thumbUrl = safePublicAssetUrl(card.photo.thumbPath)
+  const breathing = useMemo(
+    () => computePolaroidBreathingParams(card.photo.id),
+    [card.photo.id],
+  )
+
+  const px = bounds.visibleLeft + (card.xPct / 100) * bounds.visibleWidth
+  const py = (card.yPct / 100) * bounds.stageHeight
+  const baseTransform = `translate3d(${px}px, ${py}px, 0) translate3d(-50%, -50%, 0) rotate(${card.rotationDeg}deg)`
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!bounds.isDesktop) return
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    if (dragRef.current !== null) return
+
+    e.stopPropagation()
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // Abaikan jika pointer capture tidak tersedia
+    }
+
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startPx: px,
+      startPy: py,
+      currentPx: px,
+      currentPy: py,
+      deltaX: 0,
+      maxDist: 0,
+    }
+
+    setDragging(true)
+    onDragStateChange(card.photo.id, true)
+    onBringToFront(card.photo.id)
+  }
+
+  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
+
+    const dx = e.clientX - drag.startClientX
+    const dy = e.clientY - drag.startClientY
+    drag.maxDist = Math.max(drag.maxDist, Math.hypot(dx, dy))
+    drag.deltaX = dx
+
+    const padX = Math.max(40, bounds.cardWidth * 0.32)
+    const padY = Math.max(44, bounds.cardWidth * 0.38)
+    const minPx = bounds.visibleLeft + padX
+    const maxPx = bounds.visibleLeft + bounds.visibleWidth - padX
+    const minPy = padY
+    const maxPy = bounds.stageHeight - padY
+
+    const nextPx = computeRubberBandCoord(drag.startPx + dx, minPx, maxPx)
+    const nextPy = computeRubberBandCoord(drag.startPy + dy, minPy, maxPy)
+    drag.currentPx = nextPx
+    drag.currentPy = nextPy
+
+    const liveTilt = card.rotationDeg + Math.max(-2.2, Math.min(2.2, dx * 0.008))
+    if (slotRef.current) {
+      slotRef.current.style.transform = `translate3d(${nextPx}px, ${nextPy}px, 0) translate3d(-50%, -50%, 0) rotate(${liveTilt.toFixed(2)}deg)`
+    }
+  }
+
+  const finishPointer = (e: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
+    dragRef.current = null
+
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId)
+      }
+    } catch {
+      // Abaikan
+    }
+
+    setDragging(false)
+    onDragStateChange(card.photo.id, false)
+
+    if (!cancelled && drag.maxDist < DRAG_TAP_THRESHOLD_PX) {
+      if (slotRef.current) slotRef.current.style.transform = baseTransform
+      onSelect(card.photo.id)
+      return
+    }
+
+    if (cancelled) {
+      if (slotRef.current) slotRef.current.style.transform = baseTransform
+      return
+    }
+
+    const rawXPct = ((drag.currentPx - bounds.visibleLeft) / bounds.visibleWidth) * 100
+    const rawYPct = (drag.currentPy / bounds.stageHeight) * 100
+    const clamped = clampPolaroidPosition(rawXPct, rawYPct)
+    const settleRot = computeDropSettleRotation(card.rotationDeg, drag.deltaX)
+
+    const finalPx = bounds.visibleLeft + (clamped.xPct / 100) * bounds.visibleWidth
+    const finalPy = (clamped.yPct / 100) * bounds.stageHeight
+    if (slotRef.current) {
+      slotRef.current.dataset.dragging = 'false'
+      slotRef.current.style.transform = `translate3d(${finalPx}px, ${finalPy}px, 0) translate3d(-50%, -50%, 0) rotate(${settleRot}deg)`
+    }
+
+    onMoveCommit(card.photo.id, {
+      xPct: clamped.xPct,
+      yPct: clamped.yPct,
+      rotationDeg: settleRot,
+    })
+  }
+
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      onSelect(card.photo.id)
+    }
+  }
+
+  const handleMobileClick = () => {
+    if (!bounds.isDesktop) {
+      onSelect(card.photo.id)
+    }
+  }
+
+  const initialRotateDelta = Math.round((-8 - card.rotationDeg) * 100) / 100
+  const pauseBreathing = dragging || isSpotlighted || card.isNewArrival || reducedMotion
 
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(slot.photo.id)}
-      aria-label={`Perbesar foto dari ${slot.photo.participantName}`}
-      style={{
-        left: `${slot.xPct}%`,
-        top: `${slot.yPct}%`,
-        zIndex: slot.zIndex,
-        transform: `translate3d(-50%, -50%, 0) rotate(${slot.rotationDeg}deg)`,
-      }}
-      className="album-wall-polaroid-btn group block w-full cursor-pointer rounded-[4px] text-left max-[899px]:!static max-[899px]:!transform-none"
+    <div
+      ref={slotRef}
+      role="button"
+      tabIndex={0}
+      data-dragging={dragging ? 'true' : 'false'}
+      data-arriving={card.isNewArrival ? 'true' : 'false'}
+      aria-label={`Foto dari ${card.photo.participantName} — ketuk untuk sorot atau seret untuk memindahkan`}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={(e) => finishPointer(e, false)}
+      onPointerCancel={(e) => finishPointer(e, true)}
+      onClick={handleMobileClick}
+      onKeyDown={handleKeyDown}
+      style={
+        bounds.isDesktop
+          ? {
+              width: `${bounds.cardWidth}px`,
+              zIndex: card.zIndex,
+              transform: baseTransform,
+            }
+          : undefined
+      }
+      className="album-wall-polaroid-slot group block w-full rounded-[4px] text-left"
     >
-      <div
-        className={`album-wall-polaroid-inner ${
-          isNewlyArrived ? 'album-wall-polaroid-arrive' : ''
-        }`}
+      {/* Lapisan 2: Pendaratan "hand-placed Polaroid" realtime saat foto baru disetujui Admin */}
+      <motion.div
+        key={`drop-${card.photo.id}-${card.arrivalNonce}`}
+        initial={
+          card.isNewArrival
+            ? reducedMotion
+              ? { opacity: 0 }
+              : {
+                  opacity: 0,
+                  scale: 1.34,
+                  y: -36,
+                  rotate: initialRotateDelta,
+                }
+            : false
+        }
+        animate={{
+          opacity: 1,
+          scale: 1,
+          y: 0,
+          rotate: 0,
+        }}
+        transition={
+          card.isNewArrival
+            ? reducedMotion
+              ? { duration: 0.24, ease: 'easeOut' }
+              : { duration: 0.95, ease: DROP_IN_EASE }
+            : { duration: 0 }
+        }
       >
-        <div className="album-wall-polaroid-frame rounded-[3px] p-[6%] pb-[8%]">
-          <div className="relative aspect-square w-full overflow-hidden bg-[#E5DDD2]">
-            {thumbUrl ? (
-              <img
-                src={thumbUrl}
-                alt={`Foto oleh ${slot.photo.participantName}`}
-                loading="lazy"
-                decoding="async"
-                draggable={false}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center text-xs text-[#6C645D]">
-                Foto
+        {/* Lapisan 3: Napas mengambang lambat asinkron di kompositor CSS */}
+        <div
+          data-variant={breathing.variant}
+          data-paused={pauseBreathing ? 'true' : 'false'}
+          style={{
+            animationDuration: `${breathing.durationSec}s`,
+            animationDelay: `${breathing.delaySec}s`,
+          }}
+          className="album-wall-polaroid-breathe"
+        >
+          {/* Lapisan 4: Efek angkat & kedalaman bayangan kertas saat diseret */}
+          <div className="album-wall-polaroid-lift">
+            <div className="album-wall-polaroid-frame rounded-[3px] p-[6%] pb-[8%]">
+              {card.isNewArrival && <span aria-hidden className="album-wall-arrival-pulse" />}
+              <div className="relative aspect-square w-full overflow-hidden bg-[#E5DDD2]">
+                {thumbUrl ? (
+                  <img
+                    src={thumbUrl}
+                    alt={`Foto oleh ${card.photo.participantName}`}
+                    loading="lazy"
+                    decoding="async"
+                    draggable={false}
+                    className="h-full w-full object-cover pointer-events-none"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-xs text-[#6C645D]">
+                    Foto
+                  </div>
+                )}
               </div>
-            )}
+              <p className="mt-[6.5%] truncate px-0.5 text-center font-display text-xs italic font-normal leading-tight tracking-[-0.01em] text-[#221F1C] min-[900px]:text-[clamp(11px,0.95vw,15px)]">
+                {card.photo.participantName}
+              </p>
+            </div>
           </div>
-          <p className="mt-[6.5%] truncate px-0.5 text-center font-display text-xs italic font-normal leading-tight tracking-[-0.01em] text-[#221F1C] min-[900px]:text-[clamp(11px,1.18cqw,15px)]">
-            {slot.photo.participantName}
-          </p>
         </div>
-      </div>
-    </button>
+      </motion.div>
+    </div>
   )
-}
+})
 
 /** Modal Spotlight Zoom terpusat: Polaroid besar (crossfade thumb -> HD) + kartu QR unduh per foto. */
 function SpotlightZoomModal({

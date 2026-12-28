@@ -676,18 +676,27 @@ export async function setAlbumPhotoHidden(
       .from('album_photos')
       .update({ is_hidden: isHidden })
       .eq('id', photoId)
-      .select('id, is_hidden')
+      .select('id, event_id, is_hidden')
       .maybeSingle()
 
     if (error) return fail(error)
     if (!data) return fail('foto_tidak_ditemukan')
 
     const row = data as Raw
+    const eventId = str(row.event_id)
+    const id = str(row.id, photoId)
+    const hidden = Boolean(row.is_hidden)
+    if (eventId) {
+      void broadcastAlbumPhotoChange(eventId, {
+        action: hidden ? 'hidden' : 'shown',
+        photoId: id,
+      })
+    }
     return {
       ok: true,
       data: {
-        id: str(row.id, photoId),
-        isHidden: Boolean(row.is_hidden),
+        id,
+        isHidden: hidden,
       },
     }
   } catch (err) {
@@ -704,19 +713,27 @@ export async function deleteHostAlbumPhoto(
       .from('album_photos')
       .delete()
       .eq('id', photoId)
-      .select('id, storage_path, thumb_path')
+      .select('id, event_id, storage_path, thumb_path')
       .maybeSingle()
 
     if (error) return fail(error)
     if (!data) return fail('foto_tidak_ditemukan')
 
     const row = data as Raw
+    const id = str(row.id, photoId)
+    const eventId = str(row.event_id)
     const paths = [str(row.storage_path), str(row.thumb_path)].filter(Boolean)
     if (paths.length > 0) {
       await storage.deletePaths(paths).catch(() => undefined)
     }
+    if (eventId) {
+      void broadcastAlbumPhotoChange(eventId, {
+        action: 'deleted',
+        photoId: id,
+      })
+    }
 
-    return { ok: true, data: { id: str(row.id, photoId) } }
+    return { ok: true, data: { id } }
   } catch (err) {
     return fail(err)
   }
@@ -759,11 +776,21 @@ export async function moderateAlbumPhoto(
     const root = data as Raw
     if (!root.ok) return fail(str(root.error, 'UNKNOWN'))
 
+    const id = str(root.id, photoId)
+    const eventId = str(root.event_id)
+    const moderationStatus = mapModerationStatus(root.moderation_status)
+    if (eventId) {
+      void broadcastAlbumPhotoChange(eventId, {
+        action: moderationStatus,
+        photoId: id,
+      })
+    }
+
     return {
       ok: true,
       data: {
-        id: str(root.id, photoId),
-        moderationStatus: mapModerationStatus(root.moderation_status),
+        id,
+        moderationStatus,
         moderatedAt:
           typeof root.moderated_at === 'string' && root.moderated_at.trim()
             ? root.moderated_at
@@ -789,14 +816,57 @@ export async function bulkApproveAlbumPhotos(
     const root = data as Raw
     if (!root.ok) return fail(str(root.error, 'UNKNOWN'))
 
+    const approvedCount = Math.max(0, Math.floor(num(root.approved_count, 0)))
+    if (approvedCount > 0) {
+      void broadcastAlbumPhotoChange(eventId, { action: 'bulk_approved' })
+    }
+
     return {
       ok: true,
       data: {
-        approvedCount: Math.max(0, Math.floor(num(root.approved_count, 0))),
+        approvedCount,
       },
     }
   } catch (err) {
     return fail(err)
+  }
+}
+
+export interface AlbumPhotoBroadcastPayload {
+  action: ModerationStatus | 'bulk_approved' | 'hidden' | 'shown' | 'deleted'
+  photoId?: string
+}
+
+/**
+ * Siaran sub-detik melalui Supabase Realtime Broadcast agar Layar Proyektor
+ * (termasuk layar kiosk publik tanpa login admin) segera menjatuhkan Polaroid baru
+ * begitu Admin menyetujui foto di Panel Moderasi.
+ */
+export async function broadcastAlbumPhotoChange(
+  eventId: string,
+  payload: AlbumPhotoBroadcastPayload,
+): Promise<void> {
+  if (!eventId) return
+  try {
+    const supabase = getSupabase()
+    const channel = supabase.channel(`album-photos-live:${eventId}`)
+    await new Promise<void>((resolve) => {
+      const timeout = globalThis.setTimeout(resolve, 1200)
+      channel.subscribe((status) => {
+        if (status === 'SUBSCRIBED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          globalThis.clearTimeout(timeout)
+          resolve()
+        }
+      })
+    })
+    await channel.send({
+      type: 'broadcast',
+      event: 'album_photo_changed',
+      payload,
+    })
+    void supabase.removeChannel(channel)
+  } catch {
+    // Abaikan kegagalan broadcast sementara; postgres_changes & poll tetap menjadi cadangan.
   }
 }
 

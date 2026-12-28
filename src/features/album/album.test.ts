@@ -81,10 +81,18 @@ import {
 } from './AlbumTableTentPrint'
 import {
   ALBUM_WALL_MAX_PHOTOS,
+  bringPolaroidToFront,
   buildAlbumPhotoDeepLinkUrl,
   buildAlbumPublicUrl,
+  clampPolaroidPosition,
+  clearPolaroidArrivalFlags,
+  computeDropSettleRotation,
+  computePolaroidBreathingParams,
   computePolaroidPhotoJitter,
   computePolaroidWallLayout,
+  movePolaroidCard,
+  reconcilePolaroidCards,
+  tidyPolaroidCards,
 } from './wallLayout'
 
 describe('normalizeAlbumSlug', () => {
@@ -1506,6 +1514,94 @@ describe('Album Wall Proyektor (/a/:slug/layar, tata letak Polaroid, & deep-link
       'https://pintu.example/a/shefa-adel',
     )
     expect(buildAlbumPhotoDeepLinkUrl('   !!!   ', 'p-1', 'https://pintu.example')).toBe('')
+  })
+
+  it('menghasilkan parameter napas organik deterministik (7.2–11.8d, fase negatif acak per kartu)', () => {
+    const a = computePolaroidBreathingParams('photo-alpha')
+    const aRepeat = computePolaroidBreathingParams('photo-alpha')
+    const b = computePolaroidBreathingParams('photo-beta')
+
+    expect(a).toEqual(aRepeat)
+    expect(a.durationSec).toBeGreaterThanOrEqual(7.2)
+    expect(a.durationSec).toBeLessThanOrEqual(11.8)
+    expect(a.delaySec).toBeLessThanOrEqual(0)
+    expect(a.delaySec).toBeGreaterThanOrEqual(-a.durationSec)
+    expect([0, 1, 2, 3]).toContain(a.variant)
+    expect(a.delaySec).not.toBe(b.delaySec)
+  })
+
+  it('mempertahankan posisi seret pengguna saat foto baru disetujui realtime & memberi zIndex puncak + isNewArrival', () => {
+    const initialPhotos = [{ id: 'p-3' }, { id: 'p-2' }, { id: 'p-1' }]
+    const seen = new Set(initialPhotos.map((p) => p.id))
+
+    // 1. Muatan awal tidak memicu animasi kedatangan baru
+    const boot = reconcilePolaroidCards([], initialPhotos, {
+      markUnseenAsArrival: false,
+      seenIds: new Set(),
+    })
+    expect(boot.arrivedIds).toEqual([])
+    expect(boot.cards.every((c) => !c.isNewArrival && !c.isManuallyPlaced)).toBe(true)
+
+    // 2. Operator menyeret p-2 ke posisi khusus di meja
+    const afterDrag = movePolaroidCard(boot.cards, 'p-2', {
+      xPct: 24.5,
+      yPct: 71.25,
+      rotationDeg: -4.5,
+    })
+    const draggedCard = afterDrag.find((c) => c.photo.id === 'p-2')!
+    expect(draggedCard.isManuallyPlaced).toBe(true)
+    expect(draggedCard.xPct).toBe(24.5)
+    expect(draggedCard.yPct).toBe(71.25)
+    expect(draggedCard.rotationDeg).toBe(-4.5)
+    const maxZBeforeArrival = Math.max(...afterDrag.map((c) => c.zIndex))
+    expect(draggedCard.zIndex).toBe(maxZBeforeArrival)
+
+    // 3. Admin menyetujui foto baru p-4 & p-5 (p-5 paling baru) secara realtime
+    const liveUpdate = reconcilePolaroidCards(
+      afterDrag,
+      [{ id: 'p-5' }, { id: 'p-4' }, ...initialPhotos],
+      {
+        markUnseenAsArrival: true,
+        seenIds: seen,
+        nextArrivalNonce: boot.nextArrivalNonce,
+      },
+    )
+
+    // Posisi hasil seret p-2 dan kartu lama lainnya TIDAK berubah sama sekali
+    const keptDragged = liveUpdate.cards.find((c) => c.photo.id === 'p-2')!
+    expect(keptDragged.xPct).toBe(24.5)
+    expect(keptDragged.yPct).toBe(71.25)
+    expect(keptDragged.rotationDeg).toBe(-4.5)
+    expect(keptDragged.isManuallyPlaced).toBe(true)
+    expect(keptDragged.isNewArrival).toBe(false)
+
+    // Foto baru mendapat tanda isNewArrival + zIndex paling atas (p-5 tertinggi)
+    const card4 = liveUpdate.cards.find((c) => c.photo.id === 'p-4')!
+    const card5 = liveUpdate.cards.find((c) => c.photo.id === 'p-5')!
+    expect(liveUpdate.arrivedIds).toEqual(['p-4', 'p-5'])
+    expect(card4.isNewArrival).toBe(true)
+    expect(card5.isNewArrival).toBe(true)
+    expect(card4.zIndex).toBeGreaterThan(maxZBeforeArrival)
+    expect(card5.zIndex).toBeGreaterThan(card4.zIndex)
+    expect(card5.arrivalNonce).toBeGreaterThan(card4.arrivalNonce)
+
+    // 4. Menghapus tanda isNewArrival tidak mengubah koordinat apa pun
+    const settled = clearPolaroidArrivalFlags(liveUpdate.cards, liveUpdate.arrivedIds)
+    expect(settled.every((c) => !c.isNewArrival)).toBe(true)
+    expect(settled.find((c) => c.photo.id === 'p-2')?.xPct).toBe(24.5)
+
+    // 5. Mengangkat p-1 ke depan & merapikan papan (`Rapikan`)
+    const front = bringPolaroidToFront(settled, 'p-1')
+    expect(front.find((c) => c.photo.id === 'p-1')?.zIndex).toBe(
+      Math.max(...front.map((c) => c.zIndex)),
+    )
+    const tidied = tidyPolaroidCards(front)
+    expect(tidied.every((c) => !c.isManuallyPlaced && !c.isNewArrival)).toBe(true)
+
+    // 6. Penjepitan koordinat & kemiringan drop
+    expect(clampPolaroidPosition(-20, 140)).toEqual({ xPct: 7, yPct: 90 })
+    expect(computeDropSettleRotation(0, 500)).toBeLessThanOrEqual(11)
+    expect(computeDropSettleRotation(0, -500)).toBeGreaterThanOrEqual(-11)
   })
 })
 

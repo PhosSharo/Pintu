@@ -373,6 +373,7 @@ export default function AdminGuestTableSection() {
       )}
 
       <NotionGuestTable
+        tableVariant="admin-guests"
         rows={tableRows}
         categories={categoryNames}
         tiers={tierNames}

@@ -328,7 +328,36 @@ export interface SelectOption<T extends string = string> {
   tone?: SelectTone
 }
 
-function selectTriggerToneClasses(tone: SelectTone, open: boolean, isPill: boolean): string {
+function selectTriggerToneClasses(
+  tone: SelectTone,
+  open: boolean,
+  variant: 'default' | 'pill' | 'tag',
+): string {
+  if (variant === 'tag') {
+    switch (tone) {
+      case 'primary':
+        return open
+          ? 'border-primary-solid/75 bg-primary-bg text-primary-text'
+          : 'border-transparent bg-primary-bg text-primary-text hover:brightness-95'
+      case 'vip':
+        return open
+          ? 'border-vip-text/65 bg-vip-bg text-vip-text'
+          : 'border-transparent bg-vip-bg text-vip-text hover:brightness-95'
+      case 'warn':
+        return open
+          ? 'border-warn-text/65 bg-warn-bg text-warn-text'
+          : 'border-transparent bg-warn-bg text-warn-text hover:brightness-95'
+      case 'muted':
+        return open
+          ? 'border-primary-solid/60 bg-subtle text-ink'
+          : 'border-transparent bg-subtle/75 text-mute hover:bg-subtle hover:text-ink'
+      default:
+        return open
+          ? 'border-primary-solid/60 bg-subtle text-ink'
+          : 'border-transparent bg-subtle/85 text-ink hover:bg-subtle'
+    }
+  }
+  const isPill = variant === 'pill'
   switch (tone) {
     case 'primary':
       return open
@@ -429,7 +458,7 @@ export function SelectDropdown<T extends string = string>({
   ariaLabel: string
   placeholder?: string
   compact?: boolean
-  variant?: 'default' | 'pill'
+  variant?: 'default' | 'pill' | 'tag'
   tone?: SelectTone
   /** Pastikan teks tombol pemicu selalu tampil utuh dalam satu baris tanpa terpotong elipsis. */
   noTruncate?: boolean
@@ -460,12 +489,14 @@ export function SelectDropdown<T extends string = string>({
   const selectedIndex = options.findIndex((o) => o.value === value)
   const selected = selectedIndex >= 0 ? options[selectedIndex] : undefined
   const isPill = variant === 'pill'
-  const resolvedTone: SelectTone = tone ?? (isPill && selected?.tone ? selected.tone : 'default')
+  const isTag = variant === 'tag'
+  const isCompactToken = isPill || isTag
+  const resolvedTone: SelectTone = tone ?? (isCompactToken && selected?.tone ? selected.tone : 'default')
   const triggerDotColor = selected?.dotColor
-  const triggerToneDot = !triggerDotColor && isPill && resolvedTone !== 'default'
+  const triggerToneDot = !triggerDotColor && isCompactToken && resolvedTone !== 'default'
     ? selectToneDotClass(resolvedTone)
     : null
-  const pillAutoWidth = isPill && !className.includes('w-full')
+  const tokenAutoWidth = isCompactToken && !className.includes('w-full')
 
   const openMenu = () => {
     if (disabled) return
@@ -595,13 +626,17 @@ export function SelectDropdown<T extends string = string>({
     }
   }, [open, options, activeIdx, onChange])
 
-  const triggerSizeClasses = isPill
+  const triggerSizeClasses = isTag
     ? compact
-      ? 'min-h-[34px] rounded-full pl-3 pr-2.5 py-1 text-xs font-bold'
-      : 'min-h-[38px] rounded-full pl-3.5 pr-2.5 py-1.5 text-xs font-bold'
-    : compact
-      ? 'min-h-[42px] rounded-xl px-3 py-1.5 text-sm font-semibold'
-      : 'min-h-[48px] rounded-xl px-3.5 py-2 text-sm font-semibold xl:text-base'
+      ? 'min-h-[26px] rounded-[3px] px-2 py-0.5 text-xs font-semibold leading-tight'
+      : 'min-h-[30px] rounded-[3px] px-2.5 py-1 text-xs font-semibold leading-tight'
+    : isPill
+      ? compact
+        ? 'min-h-[34px] rounded-full pl-3 pr-2.5 py-1 text-xs font-bold'
+        : 'min-h-[38px] rounded-full pl-3.5 pr-2.5 py-1.5 text-xs font-bold'
+      : compact
+        ? 'min-h-[42px] rounded-xl px-3 py-1.5 text-sm font-semibold'
+        : 'min-h-[48px] rounded-xl px-3.5 py-2 text-sm font-semibold xl:text-base'
 
   const chevronToneClass = open
     ? resolvedTone === 'vip'
@@ -616,7 +651,7 @@ export function SelectDropdown<T extends string = string>({
   return (
     <div
       ref={rootRef}
-      className={`relative ${pillAutoWidth ? 'inline-block max-w-full align-middle' : ''} ${className}`}
+      className={`relative ${tokenAutoWidth ? 'inline-block max-w-full align-middle' : ''} ${className}`}
     >
       <button
         ref={triggerRef}
@@ -630,29 +665,29 @@ export function SelectDropdown<T extends string = string>({
         data-cell-col={dataCellCol}
         onClick={toggleOpen}
         onKeyDown={(e) => {
+          onTriggerKeyDown?.(e)
+          if (e.defaultPrevented) return
           if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
             e.preventDefault()
             openMenu()
-            return
           }
-          onTriggerKeyDown?.(e)
         }}
-        className={`flex select-none items-center justify-between gap-2 border text-left transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.985] disabled:pointer-events-none ${
-          isPill ? 'disabled:opacity-80' : 'disabled:opacity-45'
-        } ${pillAutoWidth ? (noTruncate ? 'w-max' : 'w-max max-w-full') : 'w-full'} ${
-          insetFocus ? 'focus-inset' : ''
-        } ${triggerSizeClasses} ${selectTriggerToneClasses(resolvedTone, open, isPill)}`}
+        className={`flex select-none items-center justify-between ${isTag ? 'gap-1.5' : 'gap-2'} border text-left transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.985] disabled:pointer-events-none ${
+          isCompactToken ? 'disabled:opacity-80' : 'disabled:opacity-45'
+        } ${tokenAutoWidth ? (noTruncate ? 'w-max' : 'w-max max-w-full') : 'w-full'} ${
+          insetFocus ? (isTag ? 'notion-cell-focus' : 'focus-inset') : ''
+        } ${triggerSizeClasses} ${selectTriggerToneClasses(resolvedTone, open, variant)}`}
       >
-        <span className={`flex items-center gap-2 ${noTruncate ? 'shrink-0' : 'min-w-0 flex-1'}`}>
+        <span className={`flex items-center ${isTag ? 'gap-1.5' : 'gap-2'} ${noTruncate ? 'shrink-0' : 'min-w-0 flex-1'}`}>
           {leadingIcon && <span className="shrink-0 text-primary-text">{leadingIcon}</span>}
           {triggerDotColor ? (
             <span
               aria-hidden
-              className="h-2 w-2 shrink-0 rounded-full border border-ink/15"
+              className={`${isTag ? 'h-1.5 w-1.5 rounded-[2px]' : 'h-2 w-2 rounded-full'} shrink-0 border border-ink/15`}
               style={{ backgroundColor: triggerDotColor }}
             />
           ) : triggerToneDot ? (
-            <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${triggerToneDot}`} />
+            <span aria-hidden className={`${isTag ? 'h-1.5 w-1.5 rounded-[2px]' : 'h-2 w-2 rounded-full'} shrink-0 ${triggerToneDot}`} />
           ) : null}
           <span
             className={`${
@@ -666,7 +701,7 @@ export function SelectDropdown<T extends string = string>({
         </span>
         {!disabled && (
           <ChevronDown
-            size={isPill ? 14 : 16}
+            size={isTag ? 12 : isPill ? 14 : 16}
             aria-hidden
             className={`shrink-0 transition-transform duration-150 ${chevronToneClass}`}
           />

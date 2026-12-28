@@ -1,17 +1,20 @@
 /**
- * Tabel daftar tamu bergaya Notion / spreadsheet (dipakai bersama oleh
+ * Tabel daftar tamu bergaya database Notion / spreadsheet (dipakai bersama oleh
  * Portal Pengantin, Tinjauan Merge Admin, dan Panel Admin).
  *
- * 6 kolom inti persis sesuai template resmi NERO:
- *   Nama | Gelar | Jumlah Orang | Kategori | Tipe | No HP (+ Status & Aksi)
+ * 6 kolom inti sesuai template resmi NERO:
+ *   Nama | Gelar | Jumlah Orang | Kategori | Tipe | No HP (+ Status / Deteksi & Keputusan)
  *
- * Ergonomi papan ketik:
- * - Klik sel mana saja untuk langsung mengedit tanpa modal.
- * - `Tab` / `Shift+Tab` berpindah kolom secara horizontal (tombol +/- stepper dilewati).
- * - `Enter` pindah ke baris berikutnya pada kolom sama; di baris terakhir otomatis menambah baris baru.
- * - Tempel (Ctrl+V / Cmd+V) multi-baris TSV dari Excel / Google Sheets langsung mengisi banyak baris.
+ * Fitur & ergonomi:
+ * - Grid arsitektural bersudut tajam (`0px`), garis rambut 1px, cincin fokus inset aksen (`:focus-visible`).
+ * - Kolom dapat diubah lebar via seret mouse/sentuhan (`Pointer Events`), klik ganda untuk pas otomatis,
+ *   dan preferensi lebar tersimpan rapi di `localStorage` per varian tabel (+ tombol `Reset Lebar`).
+ * - Kolom `Nama` lengket di kiri (`sticky left-0`) dengan bayangan tepi kanan saat digulir horizontal.
+ * - Navigasi papan ketik: `Enter` (turun baris / tambah baris baru), `ArrowUp`/`ArrowDown` (pindah baris),
+ *   `Tab`/`Shift+Tab` (pindah kolom), dan tempel multi-baris TSV dari Excel/Google Sheets.
  */
 import {
+  useCallback,
   useDeferredValue,
   useEffect,
   useMemo,
@@ -19,10 +22,12 @@ import {
   useState,
   type ClipboardEvent,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
 import {
   ChevronDown,
+  Columns3,
   Download,
   FileSpreadsheet,
   FileText,
@@ -42,6 +47,18 @@ import {
   downloadGuestXlsx,
   parsePastedGuestRows,
 } from '../lib/guestExport'
+import {
+  clampNotionColumnWidth,
+  clearPersistedNotionColumnWidths,
+  computeAutoFitColumnWidth,
+  computeNotionTableTotalWidth,
+  hasCustomNotionColumnWidths,
+  loadPersistedNotionColumnWidths,
+  savePersistedNotionColumnWidths,
+  type NotionColumnId,
+  type NotionColumnWidths,
+  type NotionTableVariant,
+} from '../lib/notionTableColumns'
 import { SearchBar, SelectDropdown, useToast, type SelectOption } from './ui'
 
 export type NotionGuestBadgeTone = 'live' | 'new' | 'edited' | 'warn' | 'danger' | 'neutral'
@@ -76,9 +93,11 @@ export interface NotionGuestTableProps {
   rows: readonly NotionGuestRow[]
   categories: readonly string[]
   tiers: readonly string[]
-  /** Peta warna opsional per nama kategori (untuk titik warna pada pill & daftar dropdown). */
+  /** Kunci varian tabel untuk menyimpan lebar kolom di localStorage. */
+  tableVariant?: NotionTableVariant
+  /** Peta warna opsional per nama kategori (untuk titik warna pada tag & daftar dropdown). */
   categoryColors?: Readonly<Record<string, string>>
-  /** Peta warna opsional per nama tipe (untuk titik warna pada pill & daftar dropdown). */
+  /** Peta warna opsional per nama tipe (untuk titik warna pada tag & daftar dropdown). */
   tierColors?: Readonly<Record<string, string>>
   defaultTier?: string
   eventName?: string
@@ -87,7 +106,7 @@ export interface NotionGuestTableProps {
   allowImport?: boolean
   allowTemplateDownload?: boolean
   allowExport?: boolean
-  /** Lebar minimum kolom aksi/status di kanan (mis. untuk pemilih resolusi duplikat Admin). */
+  /** Label kolom aksi/status di kanan (mis. untuk pemilih resolusi duplikat Admin). */
   statusColumnLabel?: string
   emptyTitle?: string
   emptyHint?: string
@@ -104,7 +123,7 @@ type EditableCol = 'name' | 'title' | 'pax' | 'category' | 'tier' | 'phoneWa'
 
 const ALL = '__all__'
 
-function badgeClasses(tone: NotionGuestBadgeTone | undefined): string {
+function badgeTagClasses(tone: NotionGuestBadgeTone | undefined): string {
   switch (tone) {
     case 'live':
       return 'bg-primary-bg text-primary-text'
@@ -134,10 +153,34 @@ function isVipTierName(tier: string): boolean {
   return tier.trim().toLowerCase().includes('vip')
 }
 
+let measureCanvasCtx: CanvasRenderingContext2D | null = null
+
+function measureTextPx(text: string, font: string): number {
+  if (!text) return 0
+  if (typeof document === 'undefined') return text.length * 8
+  if (!measureCanvasCtx) {
+    const canvas = document.createElement('canvas')
+    measureCanvasCtx = canvas.getContext('2d')
+  }
+  if (!measureCanvasCtx) return text.length * 8
+  measureCanvasCtx.font = font
+  return measureCanvasCtx.measureText(text).width
+}
+
+interface ResizeDragState {
+  colId: NotionColumnId
+  pointerId: number
+  startX: number
+  startWidth: number
+  currentWidth: number
+  otherColsTotal: number
+}
+
 export default function NotionGuestTable({
   rows,
   categories,
   tiers,
+  tableVariant,
   categoryColors,
   tierColors,
   defaultTier,
@@ -162,6 +205,13 @@ export default function NotionGuestTable({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const exportMenuRef = useRef<HTMLDivElement>(null)
   const tableContainerRef = useRef<HTMLDivElement>(null)
+  const scrollWrapRef = useRef<HTMLDivElement>(null)
+  const tableElRef = useRef<HTMLTableElement>(null)
+  const colElRefs = useRef<Partial<Record<NotionColumnId, HTMLTableColElement | null>>>({})
+  const resizeDragRef = useRef<ResizeDragState | null>(null)
+
+  const resolvedVariant: NotionTableVariant =
+    tableVariant ?? (renderRowAction ? 'merge-review' : 'guest-list')
 
   const [query, setQuery] = useState('')
   const deferredQuery = useDeferredValue(query)
@@ -170,11 +220,24 @@ export default function NotionGuestTable({
   const [exportOpen, setExportOpen] = useState(false)
   const [importingFile, setImportingFile] = useState(false)
   const [mobileLayout, setMobileLayout] = useState<'cards' | 'table'>('cards')
-  const [pendingFocus, setPendingFocus] = useState<{ rowId?: string; col: EditableCol; focusLast?: boolean } | null>(null)
+  const [scrolledX, setScrolledX] = useState(false)
+  const [resizingCol, setResizingCol] = useState<NotionColumnId | null>(null)
+  const [colWidths, setColWidths] = useState<NotionColumnWidths>(() =>
+    loadPersistedNotionColumnWidths(resolvedVariant),
+  )
+  const [pendingFocus, setPendingFocus] = useState<{
+    rowId?: string
+    col: EditableCol
+    focusLast?: boolean
+  } | null>(null)
+
+  // Muat ulang lebar kolom bila varian tabel berganti.
+  useEffect(() => {
+    setColWidths(loadPersistedNotionColumnWidths(resolvedVariant))
+  }, [resolvedVariant])
 
   const resolvedDefaultTier = defaultTier || tiers[0] || ''
 
-  // Gabungkan daftar kategori & tipe acara dengan nilai kustom yang sudah ada di baris.
   const categoryChoices = useMemo(() => {
     const set = new Set<string>()
     for (const c of categories) if (c.trim()) set.add(c.trim())
@@ -252,12 +315,38 @@ export default function NotionGuestTable({
         return false
       }
       if (!q) return true
-      const hay = `${row.title} ${row.name} ${row.category} ${row.tier} ${row.phoneWa} ${row.badgeLabel ?? ''}`.toLowerCase()
+      const hay =
+        `${row.title} ${row.name} ${row.category} ${row.tier} ${row.phoneWa} ${row.badgeLabel ?? ''}`.toLowerCase()
       return hay.includes(q)
     })
   }, [rows, deferredQuery, categoryFilter, tierFilter])
 
   const isFiltered = Boolean(deferredQuery.trim()) || categoryFilter !== ALL || tierFilter !== ALL
+  const showStatusCol = Boolean(
+    renderRowAction || onDeleteRow || onRevertRow || rows.some((r) => r.badgeLabel),
+  )
+
+  const totalTableWidth = useMemo(
+    () => computeNotionTableTotalWidth(colWidths, showStatusCol),
+    [colWidths, showStatusCol],
+  )
+
+  const isResizedFromDefault = useMemo(
+    () => hasCustomNotionColumnWidths(colWidths, resolvedVariant, showStatusCol),
+    [colWidths, resolvedVariant, showStatusCol],
+  )
+
+  // Sinkronkan status bayangan kanan kolom Nama lengket saat gulir horizontal / ubah ukuran layar.
+  const syncHorizontalScroll = useCallback(() => {
+    const el = scrollWrapRef.current
+    if (!el) return
+    const nextScrolled = el.scrollLeft > 1
+    setScrolledX((prev) => (prev === nextScrolled ? prev : nextScrolled))
+  }, [])
+
+  useEffect(() => {
+    syncHorizontalScroll()
+  }, [syncHorizontalScroll, totalTableWidth, visibleRows.length])
 
   // Tutup popover ekspor saat klik di luar atau tekan Escape.
   useEffect(() => {
@@ -278,7 +367,7 @@ export default function NotionGuestTable({
     }
   }, [exportOpen])
 
-  // Fokus otomatis ke sel tujuan setelah baris baru ditambahkan (tanpa animasi agar terasa instan).
+  // Fokus otomatis ke sel tujuan setelah baris baru ditambahkan (instan tanpa animasi).
   useEffect(() => {
     if (!pendingFocus) return
     const container = tableContainerRef.current
@@ -308,9 +397,9 @@ export default function NotionGuestTable({
     const targetRow = visibleRows[rowIndex]
     const container = tableContainerRef.current
     if (!targetRow || !container) return
-    const el = container.querySelector<HTMLElement>(
-      `[data-cell-row="${CSS.escape(targetRow.id)}"][data-cell-col="${col}"]`,
-    )
+    const selector = `[data-cell-row="${CSS.escape(targetRow.id)}"][data-cell-col="${col}"]`
+    const candidates = Array.from(container.querySelectorAll<HTMLElement>(selector))
+    const el = candidates.find((node) => node.offsetParent !== null) ?? candidates[0]
     el?.focus()
   }
 
@@ -319,6 +408,20 @@ export default function NotionGuestTable({
     rowIndex: number,
     col: EditableCol,
   ) => {
+    if (e.key === 'ArrowUp') {
+      if (rowIndex > 0) {
+        e.preventDefault()
+        focusCellAt(rowIndex - 1, col)
+      }
+      return
+    }
+    if (e.key === 'ArrowDown') {
+      if (rowIndex < visibleRows.length - 1) {
+        e.preventDefault()
+        focusCellAt(rowIndex + 1, col)
+      }
+      return
+    }
     if (e.key !== 'Enter') return
     e.preventDefault()
     if (rowIndex < visibleRows.length - 1) {
@@ -333,6 +436,135 @@ export default function NotionGuestTable({
         focusLast: typeof createdId !== 'string',
       })
     }
+  }
+
+  // Seret tepi kanan header kolom (mouse & sentuhan) — langsung ubah lebar <col> tanpa re-render per frame.
+  const handleResizePointerDown = (
+    e: ReactPointerEvent<HTMLDivElement>,
+    colId: NotionColumnId,
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+
+    const startWidth = colWidths[colId]
+    const otherColsTotal = totalTableWidth - startWidth
+    resizeDragRef.current = {
+      colId,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startWidth,
+      currentWidth: startWidth,
+      otherColsTotal,
+    }
+    setResizingCol(colId)
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // Abaikan bila pointer capture tidak tersedia pada perangkat uji.
+    }
+  }
+
+  const handleResizePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = resizeDragRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
+    const nextWidth = clampNotionColumnWidth(
+      drag.colId,
+      drag.startWidth + (e.clientX - drag.startX),
+      resolvedVariant,
+    )
+    if (nextWidth === drag.currentWidth) return
+    drag.currentWidth = nextWidth
+
+    const colEl = colElRefs.current[drag.colId]
+    if (colEl) colEl.style.width = `${nextWidth}px`
+    if (tableElRef.current) {
+      tableElRef.current.style.width = `${drag.otherColsTotal + nextWidth}px`
+    }
+  }
+
+  const finishResizeDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = resizeDragRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
+    resizeDragRef.current = null
+    setResizingCol(null)
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId)
+      }
+    } catch {
+      // Abaikan
+    }
+
+    setColWidths((prev) => {
+      if (prev[drag.colId] === drag.currentWidth) return prev
+      const next = { ...prev, [drag.colId]: drag.currentWidth }
+      return savePersistedNotionColumnWidths(resolvedVariant, next)
+    })
+  }
+
+  // Klik ganda pada pemisah kolom: hitung lebar alami terlebar di kolom tersebut dan pas otomatis.
+  const handleAutoFitColumn = (colId: NotionColumnId) => {
+    const headerFont = '600 12px "Plus Jakarta Sans Variable", system-ui, sans-serif'
+    const bodyFont = '400 13.5px "Plus Jakarta Sans Variable", system-ui, sans-serif'
+    const boldBodyFont = '600 13.5px "Plus Jakarta Sans Variable", system-ui, sans-serif'
+    const tagFont = '600 12px "Plus Jakarta Sans Variable", system-ui, sans-serif'
+
+    let maxContentPx = 0
+    if (colId === 'name') {
+      maxContentPx = measureTextPx('Nama *', headerFont)
+      for (const row of visibleRows) {
+        maxContentPx = Math.max(maxContentPx, measureTextPx(row.name || 'Nama lengkap tamu…', boldBodyFont))
+        if (row.subHint) {
+          maxContentPx = Math.max(maxContentPx, measureTextPx(row.subHint, headerFont))
+        }
+      }
+    } else if (colId === 'title') {
+      maxContentPx = measureTextPx('Gelar', headerFont)
+      for (const row of visibleRows) {
+        maxContentPx = Math.max(maxContentPx, measureTextPx(row.title || 'Bapak / Ibu', bodyFont))
+      }
+    } else if (colId === 'pax') {
+      maxContentPx = Math.max(measureTextPx('Jumlah Orang', headerFont), 88)
+    } else if (colId === 'category') {
+      maxContentPx = measureTextPx('Kategori', headerFont)
+      for (const row of visibleRows) {
+        const label = row.category || 'Tanpa Kategori'
+        maxContentPx = Math.max(maxContentPx, measureTextPx(label, tagFont) + 36)
+      }
+    } else if (colId === 'tier') {
+      maxContentPx = measureTextPx('Tipe', headerFont)
+      for (const row of visibleRows) {
+        const label = row.tier || 'Pilih Tipe'
+        maxContentPx = Math.max(maxContentPx, measureTextPx(label, tagFont) + 36)
+      }
+    } else if (colId === 'phoneWa') {
+      maxContentPx = measureTextPx('No HP', headerFont)
+      for (const row of visibleRows) {
+        maxContentPx = Math.max(maxContentPx, measureTextPx(row.phoneWa || '081234567890', bodyFont))
+      }
+    } else if (colId === 'status') {
+      maxContentPx = measureTextPx(statusColumnLabel, headerFont)
+      const tableEl = tableElRef.current
+      if (tableEl) {
+        const cells = tableEl.querySelectorAll<HTMLElement>('[data-grid-status-content="true"]')
+        cells.forEach((node) => {
+          maxContentPx = Math.max(maxContentPx, node.scrollWidth)
+        })
+      }
+    }
+
+    const fitted = computeAutoFitColumnWidth(colId, maxContentPx, resolvedVariant, 30)
+    setColWidths((prev) => {
+      const next = { ...prev, [colId]: fitted }
+      return savePersistedNotionColumnWidths(resolvedVariant, next)
+    })
+  }
+
+  const handleResetColumnWidths = () => {
+    const defaults = clearPersistedNotionColumnWidths(resolvedVariant)
+    setColWidths(defaults)
+    toast('Lebar kolom dikembalikan ke ukuran bawaan')
   }
 
   const handleCellPaste = (e: ClipboardEvent<HTMLInputElement>) => {
@@ -435,11 +667,29 @@ export default function NotionGuestTable({
     })
   }
 
-  const showStatusCol = Boolean(renderRowAction || onDeleteRow || onRevertRow || rows.some((r) => r.badgeLabel))
+  const renderResizeHandle = (colId: NotionColumnId, colLabel: string) => (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={`Ubah lebar kolom ${colLabel}`}
+      title="Seret untuk ubah lebar · Klik ganda untuk pas otomatis"
+      data-resizing={resizingCol === colId ? 'true' : 'false'}
+      onPointerDown={(e) => handleResizePointerDown(e, colId)}
+      onPointerMove={handleResizePointerMove}
+      onPointerUp={finishResizeDrag}
+      onPointerCancel={finishResizeDrag}
+      onDoubleClick={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        handleAutoFitColumn(colId)
+      }}
+      className="notion-col-resizer"
+    />
+  )
 
   return (
     <div ref={tableContainerRef} className="space-y-3">
-      {/* Bilah Alat: Pencarian, Filter, Mode Tampilan HP, Template, Impor, Ekspor */}
+      {/* Bilah Alat: Pencarian, Filter, Reset Lebar, Mode Tampilan HP, Template, Impor, Ekspor */}
       <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
           <SearchBar
@@ -452,7 +702,7 @@ export default function NotionGuestTable({
 
           <div className="flex flex-wrap items-center gap-2">
             <SelectDropdown
-              variant="pill"
+              variant="tag"
               ariaLabel="Filter kategori"
               value={categoryFilter}
               options={categoryFilterOptions}
@@ -467,7 +717,7 @@ export default function NotionGuestTable({
             />
 
             <SelectDropdown
-              variant="pill"
+              variant="tag"
               ariaLabel="Filter tipe tamu"
               value={tierFilter}
               options={tierFilterOptions}
@@ -480,6 +730,18 @@ export default function NotionGuestTable({
               }
               onChange={setTierFilter}
             />
+
+            {isResizedFromDefault && (
+              <button
+                type="button"
+                onClick={handleResetColumnWidths}
+                title="Kembalikan seluruh lebar kolom ke ukuran bawaan"
+                className="inline-flex min-h-[30px] items-center gap-1.5 rounded-[3px] border border-line bg-surface px-2.5 text-xs font-semibold text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.97]"
+              >
+                <Columns3 size={13} aria-hidden />
+                <span>Reset Lebar</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -625,7 +887,7 @@ export default function NotionGuestTable({
       {mobileLayout === 'cards' && (
         <div className="space-y-2.5 md:hidden">
           {visibleRows.length === 0 ? (
-            <div className="card px-5 py-9 text-center">
+            <div className="border border-line bg-surface px-5 py-9 text-center">
               <p className="text-sm font-semibold text-ink">
                 {isFiltered ? 'Tidak ada tamu yang cocok dengan filter.' : emptyTitle}
               </p>
@@ -642,7 +904,7 @@ export default function NotionGuestTable({
                   key={row.id}
                   className={`card space-y-2.5 p-3.5 ${row.dimmed ? 'opacity-65' : ''}`}
                 >
-                  {/* Baris Nama + Badge + Aksi Baris */}
+                  {/* Baris Nama + Tag + Aksi Baris */}
                   <div className="flex items-start gap-2">
                     <div className="min-w-0 flex-1">
                       <input
@@ -655,7 +917,7 @@ export default function NotionGuestTable({
                         placeholder="Nama lengkap tamu…"
                         onChange={(e) => onUpdateRow?.(row.id, { name: e.target.value })}
                         onPaste={handleCellPaste}
-                        className="focus-inset min-h-[42px] w-full rounded-xl border border-line/80 bg-canvas px-3 text-base font-semibold text-ink placeholder:font-normal placeholder:text-mute/65 read-only:cursor-default"
+                        className="focus-inset min-h-[42px] w-full rounded-lg border border-line/80 bg-canvas px-3 text-base font-semibold text-ink placeholder:font-normal placeholder:text-mute/65 read-only:cursor-default"
                       />
                       {row.subHint && (
                         <p className="mt-1 px-0.5 text-[11px] font-semibold leading-snug text-warn-text">
@@ -667,7 +929,7 @@ export default function NotionGuestTable({
                     <div className="flex shrink-0 items-center gap-1 pt-0.5">
                       {row.badgeLabel && (
                         <span
-                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-bold ${badgeClasses(
+                          className={`inline-flex items-center rounded-[3px] px-2 py-0.5 text-[11px] font-semibold ${badgeTagClasses(
                             row.badgeTone,
                           )}`}
                         >
@@ -680,7 +942,7 @@ export default function NotionGuestTable({
                           title="Batalkan perubahan baris ini"
                           aria-label={`Batalkan perubahan ${row.name || `baris ${rowIndex + 1}`}`}
                           onClick={() => onRevertRow(row.id)}
-                          className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-canvas text-mute active:scale-[0.96]"
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-canvas text-mute active:scale-[0.96]"
                         >
                           <RotateCcw size={15} aria-hidden />
                         </button>
@@ -691,7 +953,7 @@ export default function NotionGuestTable({
                           title="Hapus baris"
                           aria-label={`Hapus baris ${row.name || `baris ${rowIndex + 1}`}`}
                           onClick={() => onDeleteRow(row.id)}
-                          className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-canvas text-mute hover:text-absent-text active:scale-[0.96]"
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-canvas text-mute hover:text-absent-text active:scale-[0.96]"
                         >
                           <Trash2 size={15} aria-hidden />
                         </button>
@@ -712,7 +974,7 @@ export default function NotionGuestTable({
                         readOnly={readOnly}
                         placeholder="Bapak / Ibu"
                         onChange={(e) => onUpdateRow?.(row.id, { title: e.target.value })}
-                        className="focus-inset min-h-[42px] w-full rounded-xl border border-line/80 bg-canvas px-3 text-base text-ink placeholder:text-mute/55 read-only:cursor-default"
+                        className="focus-inset min-h-[42px] w-full rounded-lg border border-line/80 bg-canvas px-3 text-base text-ink placeholder:text-mute/55 read-only:cursor-default"
                       />
                     </div>
 
@@ -720,7 +982,7 @@ export default function NotionGuestTable({
                       <span className="mb-1 block text-center text-[11px] font-semibold text-mute">
                         Jumlah
                       </span>
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center border border-line bg-canvas">
                         {!readOnly && (
                           <button
                             type="button"
@@ -729,9 +991,9 @@ export default function NotionGuestTable({
                             onClick={() =>
                               onUpdateRow?.(row.id, { pax: Math.max(1, row.pax - 1) })
                             }
-                            className="flex h-[42px] w-10 shrink-0 items-center justify-center rounded-xl border border-line bg-canvas text-ink active:scale-[0.95] disabled:opacity-35"
+                            className="flex h-[40px] w-9 shrink-0 items-center justify-center text-ink active:scale-[0.95] disabled:opacity-35"
                           >
-                            <Minus size={15} aria-hidden />
+                            <Minus size={14} aria-hidden />
                           </button>
                         )}
                         <input
@@ -750,7 +1012,7 @@ export default function NotionGuestTable({
                             })
                           }}
                           onFocus={(e) => !readOnly && e.target.select()}
-                          className="focus-inset h-[42px] w-12 rounded-xl border border-line/80 bg-canvas text-center text-base font-bold tabular-nums text-ink"
+                          className="focus-inset h-[40px] w-11 border-x border-line/60 bg-transparent text-center text-base font-bold tabular-nums text-ink"
                         />
                         {!readOnly && (
                           <button
@@ -760,9 +1022,9 @@ export default function NotionGuestTable({
                             onClick={() =>
                               onUpdateRow?.(row.id, { pax: Math.min(999, row.pax + 1) })
                             }
-                            className="flex h-[42px] w-10 shrink-0 items-center justify-center rounded-xl border border-line bg-canvas text-ink active:scale-[0.95] disabled:opacity-35"
+                            className="flex h-[40px] w-9 shrink-0 items-center justify-center text-ink active:scale-[0.95] disabled:opacity-35"
                           >
-                            <Plus size={15} aria-hidden />
+                            <Plus size={14} aria-hidden />
                           </button>
                         )}
                       </div>
@@ -774,7 +1036,7 @@ export default function NotionGuestTable({
                     <div className="min-w-0">
                       <label className="mb-1 block text-[11px] font-semibold text-mute">Kategori</label>
                       <SelectDropdown
-                        variant="pill"
+                        variant="tag"
                         insetFocus
                         dataCellRow={row.id}
                         dataCellCol="category"
@@ -791,7 +1053,7 @@ export default function NotionGuestTable({
                     <div className="min-w-0">
                       <label className="mb-1 block text-[11px] font-semibold text-mute">Tipe</label>
                       <SelectDropdown
-                        variant="pill"
+                        variant="tag"
                         insetFocus
                         dataCellRow={row.id}
                         dataCellCol="tier"
@@ -830,7 +1092,7 @@ export default function NotionGuestTable({
                             onUpdateRow?.(row.id, { phoneWa: normalized })
                           }
                         }}
-                        className="focus-inset min-h-[42px] w-full rounded-xl border border-line/80 bg-canvas px-3 text-base tabular-nums text-ink placeholder:text-mute/55 read-only:cursor-default"
+                        className="focus-inset min-h-[42px] w-full rounded-lg border border-line/80 bg-canvas px-3 text-base tabular-nums text-ink placeholder:text-mute/55 read-only:cursor-default"
                       />
                     </div>
 
@@ -850,7 +1112,7 @@ export default function NotionGuestTable({
             <button
               type="button"
               onClick={handleAddRowClick}
-              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-primary-solid/45 bg-primary-bg/30 px-4 text-sm font-bold text-primary-text transition-[transform,background-color] duration-150 active:scale-[0.98]"
+              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-none border border-dashed border-primary-solid/50 bg-primary-bg/25 px-4 text-sm font-bold text-primary-text transition-[transform,background-color] duration-150 active:scale-[0.98]"
             >
               <Plus size={16} aria-hidden />
               <span>Tambah Baris Tamu</span>
@@ -859,52 +1121,139 @@ export default function NotionGuestTable({
         </div>
       )}
 
-      {/* Wadah Tabel Bergaya Notion (selalu tampil di >= md, atau saat pengguna HP memilih mode Tabel) */}
+      {/* Grid Database Bergaya Notion — sudut tajam 0px, kolom dapat diubah lebar, Nama lengket kiri */}
       <div
-        className={`overflow-hidden rounded-2xl border border-line bg-surface shadow-soft ${
+        className={`rounded-none border border-line bg-surface ${
           mobileLayout === 'cards' ? 'hidden md:block' : 'block'
         }`}
       >
-        <div className="overflow-x-auto [overscroll-behavior-x:contain]">
-          <table className="w-full min-w-[740px] border-collapse text-left text-sm">
+        <div
+          ref={scrollWrapRef}
+          data-scrolled-x={scrolledX ? 'true' : 'false'}
+          onScroll={syncHorizontalScroll}
+          className={`notion-table-scroll overflow-x-auto [overscroll-behavior-x:contain] ${
+            resizingCol ? 'select-none cursor-col-resize' : ''
+          }`}
+        >
+          <table
+            ref={tableElRef}
+            style={{ width: `${totalTableWidth}px`, minWidth: '100%' }}
+            className="notion-grid-table table-fixed text-left text-sm"
+          >
+            <colgroup>
+              <col
+                ref={(el) => {
+                  colElRefs.current.name = el
+                }}
+                style={{ width: `${colWidths.name}px` }}
+              />
+              <col
+                ref={(el) => {
+                  colElRefs.current.title = el
+                }}
+                style={{ width: `${colWidths.title}px` }}
+              />
+              <col
+                ref={(el) => {
+                  colElRefs.current.pax = el
+                }}
+                style={{ width: `${colWidths.pax}px` }}
+              />
+              <col
+                ref={(el) => {
+                  colElRefs.current.category = el
+                }}
+                style={{ width: `${colWidths.category}px` }}
+              />
+              <col
+                ref={(el) => {
+                  colElRefs.current.tier = el
+                }}
+                style={{ width: `${colWidths.tier}px` }}
+              />
+              <col
+                ref={(el) => {
+                  colElRefs.current.phoneWa = el
+                }}
+                style={{ width: `${colWidths.phoneWa}px` }}
+              />
+              {showStatusCol && (
+                <col
+                  ref={(el) => {
+                    colElRefs.current.status = el
+                  }}
+                  style={{ width: `${colWidths.status}px` }}
+                />
+              )}
+            </colgroup>
+
             <thead>
-              <tr className="border-b border-line bg-subtle/75 text-xs font-bold text-mute">
+              <tr className="bg-subtle text-[12px] font-semibold tracking-[-0.005em] text-mute">
                 <th
                   scope="col"
-                  className="sticky left-0 z-20 min-w-[140px] max-w-[170px] border-r border-line bg-subtle px-3 py-2.5 text-ink sm:min-w-[200px] sm:max-w-none"
+                  className="notion-sticky-col sticky left-0 z-20 border-b border-r border-line bg-subtle px-3 py-2 text-ink"
                 >
-                  Nama <span className="text-absent-text" aria-hidden>*</span>
+                  <span className="block truncate">
+                    Nama <span className="text-absent-text" aria-hidden>*</span>
+                  </span>
+                  {renderResizeHandle('name', 'Nama')}
                 </th>
-                <th scope="col" className="w-[108px] border-r border-line/70 px-2.5 py-2.5">
-                  Gelar
+                <th
+                  scope="col"
+                  className="relative border-b border-r border-line bg-subtle px-3 py-2"
+                >
+                  <span className="block truncate">Gelar</span>
+                  {renderResizeHandle('title', 'Gelar')}
                 </th>
-                <th scope="col" className="w-[126px] border-r border-line/70 px-2.5 py-2.5 text-center">
-                  Jumlah Orang
+                <th
+                  scope="col"
+                  className="relative border-b border-r border-line bg-subtle px-2.5 py-2 text-center"
+                >
+                  <span className="block truncate">Jumlah Orang</span>
+                  {renderResizeHandle('pax', 'Jumlah Orang')}
                 </th>
-                <th scope="col" className="min-w-[168px] border-r border-line/70 px-2.5 py-2.5">
-                  Kategori
+                <th
+                  scope="col"
+                  className="relative border-b border-r border-line bg-subtle px-3 py-2"
+                >
+                  <span className="block truncate">Kategori</span>
+                  {renderResizeHandle('category', 'Kategori')}
                 </th>
-                <th scope="col" className="min-w-[128px] border-r border-line/70 px-2.5 py-2.5">
-                  Tipe
+                <th
+                  scope="col"
+                  className="relative border-b border-r border-line bg-subtle px-3 py-2"
+                >
+                  <span className="block truncate">Tipe</span>
+                  {renderResizeHandle('tier', 'Tipe')}
                 </th>
-                <th scope="col" className="min-w-[156px] border-r border-line/70 px-2.5 py-2.5">
-                  No HP
+                <th
+                  scope="col"
+                  className={`relative border-b bg-subtle px-3 py-2 ${
+                    showStatusCol ? 'border-r border-line' : ''
+                  }`}
+                >
+                  <span className="block truncate">No HP</span>
+                  {renderResizeHandle('phoneWa', 'No HP')}
                 </th>
                 {showStatusCol && (
                   <th
                     scope="col"
-                    className={`px-3 py-2.5 ${renderRowAction ? 'min-w-[310px]' : 'min-w-[164px]'}`}
+                    className="relative border-b border-line bg-subtle px-3 py-2"
                   >
-                    {statusColumnLabel}
+                    <span className="block truncate">{statusColumnLabel}</span>
+                    {renderResizeHandle('status', statusColumnLabel)}
                   </th>
                 )}
               </tr>
             </thead>
 
-            <tbody className="divide-y divide-line/80">
+            <tbody>
               {visibleRows.length === 0 ? (
                 <tr>
-                  <td colSpan={showStatusCol ? 7 : 6} className="px-6 py-10 text-center">
+                  <td
+                    colSpan={showStatusCol ? 7 : 6}
+                    className="border-b border-line px-6 py-10 text-center"
+                  >
                     <p className="text-sm font-semibold text-ink">
                       {isFiltered ? 'Tidak ada tamu yang cocok dengan filter.' : emptyTitle}
                     </p>
@@ -915,16 +1264,27 @@ export default function NotionGuestTable({
                 </tr>
               ) : (
                 visibleRows.map((row, rowIndex) => {
-                  const rowBg = row.dimmed ? 'bg-subtle/40 opacity-65' : 'bg-surface'
+                  const isLastRow = rowIndex === visibleRows.length - 1
+                  const hasFooter = !readOnly && allowAddRow && Boolean(onAddBlankRow)
+                  const bottomBorder = !isLastRow || hasFooter ? 'border-b border-line' : ''
                   const isPriorityTier = isVipTierName(row.tier)
+                  const rowBgClass = row.dimmed
+                    ? 'bg-[color-mix(in_srgb,var(--bg-subtle)_50%,var(--bg-surface))] opacity-70'
+                    : 'bg-surface'
+                  const stickyBgClass = row.dimmed
+                    ? 'bg-[color-mix(in_srgb,var(--bg-subtle)_50%,var(--bg-surface))]'
+                    : 'bg-surface group-hover:bg-[color-mix(in_srgb,var(--bg-subtle)_48%,var(--bg-surface))]'
+
                   return (
                     <tr
                       key={row.id}
-                      className={`group transition-colors duration-100 hover:bg-subtle/35 ${rowBg}`}
+                      className={`group transition-colors duration-100 hover:bg-[color-mix(in_srgb,var(--bg-subtle)_48%,var(--bg-surface))] ${rowBgClass}`}
                     >
-                      {/* 1. Nama (kolom lengket kiri, focus-inset agar cincin fokus tidak pernah terpotong) */}
-                      <td className="sticky left-0 z-10 border-r border-line bg-surface p-0 group-hover:bg-subtle/35">
-                        <div className="flex flex-col">
+                      {/* 1. Nama (kolom lengket kiri dengan latar solid anti-tembus & bayangan kanan saat gulir) */}
+                      <td
+                        className={`notion-sticky-col sticky left-0 z-10 border-r border-line p-0 align-top transition-colors duration-100 ${bottomBorder} ${stickyBgClass}`}
+                      >
+                        <div className="flex min-h-[40px] flex-col justify-center">
                           <input
                             type="text"
                             data-cell-row={row.id}
@@ -936,10 +1296,10 @@ export default function NotionGuestTable({
                             onChange={(e) => onUpdateRow?.(row.id, { name: e.target.value })}
                             onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'name')}
                             onPaste={handleCellPaste}
-                            className="focus-inset min-h-[42px] w-full bg-transparent px-3 py-2 text-sm font-semibold text-ink placeholder:font-normal placeholder:text-mute/65 read-only:cursor-default"
+                            className="notion-cell-focus block min-h-[40px] w-full rounded-none border-0 bg-transparent px-3 py-2 text-[13.5px] font-semibold leading-snug text-ink placeholder:font-normal placeholder:text-mute/60 read-only:cursor-default"
                           />
                           {row.subHint && (
-                            <span className="px-3 pb-1.5 text-[11px] font-medium leading-tight text-warn-text">
+                            <span className="block px-3 pb-1.5 text-[11px] font-medium leading-tight text-warn-text">
                               {row.subHint}
                             </span>
                           )}
@@ -947,7 +1307,7 @@ export default function NotionGuestTable({
                       </td>
 
                       {/* 2. Gelar */}
-                      <td className="border-r border-line/60 p-0">
+                      <td className={`border-r border-line p-0 align-middle ${bottomBorder}`}>
                         <input
                           type="text"
                           data-cell-row={row.id}
@@ -959,13 +1319,13 @@ export default function NotionGuestTable({
                           onChange={(e) => onUpdateRow?.(row.id, { title: e.target.value })}
                           onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'title')}
                           onPaste={handleCellPaste}
-                          className="focus-inset min-h-[42px] w-full bg-transparent px-2.5 py-2 text-sm text-ink placeholder:text-mute/55 read-only:cursor-default"
+                          className="notion-cell-focus block min-h-[40px] w-full rounded-none border-0 bg-transparent px-3 py-2 text-[13.5px] leading-snug text-ink placeholder:text-mute/50 read-only:cursor-default"
                         />
                       </td>
 
-                      {/* 3. Jumlah Orang */}
-                      <td className="border-r border-line/60 px-1.5 py-1">
-                        <div className="flex items-center justify-center gap-1">
+                      {/* 3. Jumlah Orang (stepper datar tanpa kotak membulat tebal) */}
+                      <td className={`border-r border-line p-0 align-middle ${bottomBorder}`}>
+                        <div className="flex min-h-[40px] items-stretch justify-between">
                           {!readOnly && (
                             <button
                               type="button"
@@ -975,7 +1335,7 @@ export default function NotionGuestTable({
                               onClick={() =>
                                 onUpdateRow?.(row.id, { pax: Math.max(1, row.pax - 1) })
                               }
-                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-canvas text-mute transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.95] disabled:opacity-35"
+                              className="flex w-8 shrink-0 items-center justify-center rounded-none text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-95 disabled:pointer-events-none disabled:opacity-25"
                             >
                               <Minus size={13} aria-hidden />
                             </button>
@@ -992,12 +1352,15 @@ export default function NotionGuestTable({
                               const digits = e.target.value.replace(/\D/g, '')
                               const parsed = parseInt(digits, 10)
                               onUpdateRow?.(row.id, {
-                                pax: Number.isFinite(parsed) && parsed >= 1 ? Math.min(999, parsed) : 1,
+                                pax:
+                                  Number.isFinite(parsed) && parsed >= 1
+                                    ? Math.min(999, parsed)
+                                    : 1,
                               })
                             }}
                             onFocus={(e) => !readOnly && e.target.select()}
                             onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'pax')}
-                            className="focus-inset h-8 w-11 rounded-lg bg-transparent text-center text-sm font-bold tabular-nums text-ink"
+                            className="notion-cell-focus min-h-[40px] min-w-0 flex-1 rounded-none border-0 bg-transparent px-1 text-center text-[13.5px] font-semibold tabular-nums text-ink read-only:cursor-default"
                           />
                           {!readOnly && (
                             <button
@@ -1008,7 +1371,7 @@ export default function NotionGuestTable({
                               onClick={() =>
                                 onUpdateRow?.(row.id, { pax: Math.min(999, row.pax + 1) })
                               }
-                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-canvas text-mute transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.95] disabled:opacity-35"
+                              className="flex w-8 shrink-0 items-center justify-center rounded-none text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-95 disabled:pointer-events-none disabled:opacity-25"
                             >
                               <Plus size={13} aria-hidden />
                             </button>
@@ -1016,12 +1379,11 @@ export default function NotionGuestTable({
                         </div>
                       </td>
 
-                      {/* 4. Kategori */}
-                      <td className="border-r border-line/60 px-2 py-1.5 align-middle">
+                      {/* 4. Kategori (tag datar bergaya Notion rounded-[3px]) */}
+                      <td className={`border-r border-line px-2 py-1.5 align-middle ${bottomBorder}`}>
                         <SelectDropdown
-                          variant="pill"
+                          variant="tag"
                           compact
-                          noTruncate
                           insetFocus
                           dataCellRow={row.id}
                           dataCellCol="category"
@@ -1035,12 +1397,11 @@ export default function NotionGuestTable({
                         />
                       </td>
 
-                      {/* 5. Tipe */}
-                      <td className="border-r border-line/60 px-2 py-1.5 align-middle">
+                      {/* 5. Tipe (tag datar bergaya Notion rounded-[3px]) */}
+                      <td className={`border-r border-line px-2 py-1.5 align-middle ${bottomBorder}`}>
                         <SelectDropdown
-                          variant="pill"
+                          variant="tag"
                           compact
-                          noTruncate
                           insetFocus
                           dataCellRow={row.id}
                           dataCellCol="tier"
@@ -1056,7 +1417,9 @@ export default function NotionGuestTable({
                       </td>
 
                       {/* 6. No HP */}
-                      <td className="border-r border-line/60 p-0">
+                      <td
+                        className={`p-0 align-middle ${showStatusCol ? 'border-r border-line' : ''} ${bottomBorder}`}
+                      >
                         <input
                           type="tel"
                           inputMode="tel"
@@ -1076,21 +1439,22 @@ export default function NotionGuestTable({
                           }}
                           onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'phoneWa')}
                           onPaste={handleCellPaste}
-                          className="focus-inset min-h-[42px] w-full bg-transparent px-2.5 py-2 text-sm tabular-nums text-ink placeholder:text-mute/55 read-only:cursor-default"
+                          className="notion-cell-focus block min-h-[40px] w-full rounded-none border-0 bg-transparent px-3 py-2 text-[13.5px] tabular-nums leading-snug text-ink placeholder:text-mute/50 read-only:cursor-default"
                         />
                       </td>
 
-                      {/* 7. Status & Aksi */}
+                      {/* 7. Status / Deteksi & Keputusan */}
                       {showStatusCol && (
-                        <td className="px-2.5 py-1.5 align-middle">
+                        <td className={`px-2.5 py-1.5 align-middle ${bottomBorder}`}>
                           <div
+                            data-grid-status-content="true"
                             className={`flex items-center justify-between gap-2 ${
                               renderRowAction ? 'flex-nowrap' : 'flex-wrap'
                             }`}
                           >
                             {row.badgeLabel && (
                               <span
-                                className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold leading-none ${badgeClasses(
+                                className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-[3px] px-2 py-0.5 text-[11px] font-semibold leading-tight ${badgeTagClasses(
                                   row.badgeTone,
                                 )}`}
                               >
@@ -1098,7 +1462,7 @@ export default function NotionGuestTable({
                               </span>
                             )}
 
-                            <div className="ml-auto flex items-center gap-1">
+                            <div className="ml-auto flex shrink-0 items-center gap-1">
                               {renderRowAction?.(row)}
                               {!readOnly && row.canRevert && onRevertRow && (
                                 <button
@@ -1106,20 +1470,20 @@ export default function NotionGuestTable({
                                   title="Batalkan perubahan baris ini"
                                   aria-label={`Batalkan perubahan ${row.name || `baris ${rowIndex + 1}`}`}
                                   onClick={() => onRevertRow(row.id)}
-                                  className="flex h-8 w-8 items-center justify-center rounded-lg text-mute transition-colors hover:bg-subtle hover:text-ink"
+                                  className="flex h-7 w-7 items-center justify-center rounded-[3px] text-mute transition-colors hover:bg-subtle hover:text-ink"
                                 >
-                                  <RotateCcw size={14} aria-hidden />
+                                  <RotateCcw size={13} aria-hidden />
                                 </button>
                               )}
                               {!readOnly && row.canDelete && onDeleteRow && (
                                 <button
                                   type="button"
                                   title="Hapus baris"
-                                  aria-label={`Hapus baris ${row.name || rowIndex + 1}`}
+                                  aria-label={`Hapus baris ${row.name || `baris ${rowIndex + 1}`}`}
                                   onClick={() => onDeleteRow(row.id)}
-                                  className="flex h-8 w-8 items-center justify-center rounded-lg text-mute transition-colors hover:bg-absent-bg hover:text-absent-text"
+                                  className="flex h-7 w-7 items-center justify-center rounded-[3px] text-mute transition-colors hover:bg-absent-bg hover:text-absent-text"
                                 >
-                                  <Trash2 size={14} aria-hidden />
+                                  <Trash2 size={13} aria-hidden />
                                 </button>
                               )}
                             </div>
@@ -1135,17 +1499,17 @@ export default function NotionGuestTable({
             {/* Baris Hantu "+ Tambah Baris" bergaya Notion */}
             {!readOnly && allowAddRow && onAddBlankRow && (
               <tfoot>
-                <tr className="border-t border-line bg-canvas/60">
+                <tr className="bg-canvas/55">
                   <td colSpan={showStatusCol ? 7 : 6} className="p-0">
                     <button
                       type="button"
                       onClick={handleAddRowClick}
-                      className="focus-inset flex min-h-[44px] w-full items-center gap-2 px-3.5 text-left text-xs font-bold text-primary-text transition-colors hover:bg-primary-bg/45"
+                      className="notion-cell-focus flex min-h-[40px] w-full items-center gap-2 rounded-none px-3 text-left text-xs font-semibold text-primary-text transition-colors hover:bg-primary-bg/40"
                     >
-                      <Plus size={15} aria-hidden />
+                      <Plus size={14} aria-hidden />
                       <span>Tambah Baris</span>
                       <span className="ml-1 hidden font-normal text-mute sm:inline">
-                        · Tekan Enter di baris terakhir atau tempel langsung dari Excel / Google Sheets
+                        · Tekan Enter di baris terakhir, pakai panah ↑/↓, atau tempel dari Excel / Google Sheets
                       </span>
                     </button>
                   </td>

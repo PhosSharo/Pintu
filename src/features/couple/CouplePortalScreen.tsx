@@ -1129,6 +1129,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
 
             {/* Tabel Tamu Notion-Style */}
             <NotionGuestTable
+              tableVariant="couple-guests"
               rows={tableRows}
               categories={categoryNames}
               tiers={tierNames}

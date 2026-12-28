@@ -42,6 +42,40 @@ export interface PolaroidWallSlot<T extends { id: string }> {
   zIndex: number
 }
 
+export interface PolaroidBreathingParams {
+  /** Durasi satu siklus napas lambat dalam detik (7.2–11.8s). */
+  durationSec: number
+  /** Offset fase negatif deterministik dalam detik agar kartu tidak bergerak serempak. */
+  delaySec: number
+  /** Varian lintasan napas organik CSS (`0 | 1 | 2 | 3`). */
+  variant: 0 | 1 | 2 | 3
+}
+
+export interface PolaroidCardState<T extends { id: string }> extends PolaroidWallSlot<T> {
+  /** True jika pengguna sudah menyeret & meletakkan kartu secara manual. */
+  isManuallyPlaced: boolean
+  /** True saat foto baru saja tiba secara realtime (memicu animasi pendaratan & sorot hangat). */
+  isNewArrival: boolean
+  /** Nomor urut kedatangan agar animasi masuk hanya diputar satu kali per foto baru. */
+  arrivalNonce: number
+}
+
+export interface ReconcilePolaroidCardsOptions {
+  maxItems?: number
+  /** Tandai foto baru yang belum dikenal sebagai `isNewArrival` dengan `zIndex` teratas. */
+  markUnseenAsArrival?: boolean
+  /** Daftar ID foto yang sudah pernah terlihat sebelumnya. */
+  seenIds?: ReadonlySet<string>
+  /** Counter nonce kedatangan berjalan. */
+  nextArrivalNonce?: number
+}
+
+export interface ReconcilePolaroidCardsResult<T extends { id: string }> {
+  cards: PolaroidCardState<T>[]
+  arrivedIds: string[]
+  nextArrivalNonce: number
+}
+
 export interface PolaroidWallLayoutOptions {
   /** Batas maksimal kartu Polaroid yang dirender (default 30, selalu dijepit <= 30). */
   maxItems?: number
@@ -97,6 +131,291 @@ export function computePolaroidPhotoJitter(photoId: string): {
   const rotationDeg = round2((uRot * 2 - 1) * 8)
 
   return { jitterXPct, jitterYPct, rotationDeg }
+}
+
+/** Parameter gerak napas organik (7.2–11.8 detik, offset fase negatif deterministik). */
+export function computePolaroidBreathingParams(photoId: string): PolaroidBreathingParams {
+  const s1 = nextXorShift32(hashPhotoId(`breathe:${photoId}`))
+  const s2 = nextXorShift32(s1)
+  const s3 = nextXorShift32(s2)
+
+  const uDur = s1 / 0x100000000 // [0, 1)
+  const uPhase = s2 / 0x100000000 // [0, 1)
+  const durationSec = round2(7.2 + uDur * 4.6)
+  const delaySec = round2(-uPhase * durationSec)
+  const variant = (s3 % 4) as 0 | 1 | 2 | 3
+
+  return { durationSec, delaySec, variant }
+}
+
+/** Menjepit posisi kartu Polaroid yang diseret pengguna ke dalam batas aman papan. */
+export function clampPolaroidPosition(
+  xPct: number,
+  yPct: number,
+): { xPct: number; yPct: number } {
+  return {
+    xPct: round2(clamp(Number.isFinite(xPct) ? xPct : 50, 7, 93)),
+    yPct: round2(clamp(Number.isFinite(yPct) ? yPct : 50, 10, 90)),
+  }
+}
+
+/** Menghitung kemiringan halus saat Polaroid dilepaskan di atas meja. */
+export function computeDropSettleRotation(currentDeg: number, deltaXPx: number): number {
+  const base = Number.isFinite(currentDeg) ? currentDeg : 0
+  const nudge = Number.isFinite(deltaXPx) ? clamp(deltaXPx * 0.014, -2.4, 2.4) : 0
+  return round2(clamp(base + nudge, -11, 11))
+}
+
+function computeCellCoordinates(cellIndex: number, photoId: string): {
+  xPct: number
+  yPct: number
+  rotationDeg: number
+} {
+  const col = cellIndex % ALBUM_WALL_COLS
+  const row = Math.floor(cellIndex / ALBUM_WALL_COLS)
+  const rowBrickShift = row % 2 === 1 ? 1.6 : -1.6
+  const baseX = 11.5 + (col / (ALBUM_WALL_COLS - 1)) * 77 + rowBrickShift
+  const baseY = 14 + (row / (ALBUM_WALL_ROWS - 1)) * 72
+  const { jitterXPct, jitterYPct, rotationDeg } = computePolaroidPhotoJitter(photoId)
+  return {
+    xPct: round2(clamp(baseX + jitterXPct, 9.5, 90.5)),
+    yPct: round2(clamp(baseY + jitterYPct, 13, 87)),
+    rotationDeg,
+  }
+}
+
+/**
+ * Memilih titik pendaratan terbaik bagi foto baru yang tiba realtime:
+ * mengutamakan area tengah/hero yang terbuka & berjarak nyaman dari kartu lain.
+ */
+function pickOpenHeroSlot(
+  photoId: string,
+  usedCells: ReadonlySet<number>,
+  occupiedPoints: readonly { xPct: number; yPct: number }[],
+): { cellIndex: number; xPct: number; yPct: number; rotationDeg: number } {
+  const candidateCells = BALANCED_CELL_ORDER.filter((cell) => !usedCells.has(cell))
+  const pool = candidateCells.length > 0 ? candidateCells : BALANCED_CELL_ORDER
+
+  let bestCell = pool[0]
+  let bestCoords = computeCellCoordinates(bestCell, photoId)
+  let bestScore = -Infinity
+
+  for (let idx = 0; idx < pool.length; idx++) {
+    const cell = pool[idx]
+    const coords = computeCellCoordinates(cell, photoId)
+    let minDist = Infinity
+    for (const pt of occupiedPoints) {
+      const d = Math.hypot(coords.xPct - pt.xPct, coords.yPct - pt.yPct)
+      if (d < minDist) minDist = d
+    }
+    const ringOrder = BALANCED_CELL_ORDER.indexOf(cell)
+    const isHeroZone = ringOrder >= 0 && ringOrder < 16
+    if (isHeroZone && minDist >= 15) {
+      return { cellIndex: cell, ...coords }
+    }
+    // Bonus ringan untuk cincin tengah ketika papan padat.
+    const score = (Number.isFinite(minDist) ? minDist : 50) + (isHeroZone ? 4 : 0) - idx * 0.15
+    if (score > bestScore) {
+      bestScore = score
+      bestCell = cell
+      bestCoords = coords
+    }
+  }
+
+  return { cellIndex: bestCell, ...bestCoords }
+}
+
+/**
+ * Menyelaraskan daftar foto masuk (initial / realtime / poll) terhadap state kartu hidup:
+ * - Mempertahankan 100% posisi hasil seret (`xPct`, `yPct`, `rotationDeg`, `zIndex`, `isManuallyPlaced`)
+ *   untuk seluruh kartu yang sudah ada di meja.
+ * - Menempatkan foto yang baru disetujui admin ke area terbuka dengan `zIndex` paling atas
+ *   dan tanda `isNewArrival: true` agar animasi pendaratan langsung menarik perhatian.
+ */
+export function reconcilePolaroidCards<T extends { id: string }>(
+  prevCards: readonly PolaroidCardState<T>[],
+  incomingPhotos: readonly T[],
+  options?: ReconcilePolaroidCardsOptions,
+): ReconcilePolaroidCardsResult<T> {
+  const rawMax = options?.maxItems ?? ALBUM_WALL_MAX_PHOTOS
+  const cap = clamp(
+    Number.isFinite(rawMax) ? Math.floor(rawMax) : ALBUM_WALL_MAX_PHOTOS,
+    1,
+    ALBUM_WALL_MAX_PHOTOS,
+  )
+  const visible = incomingPhotos.slice(0, cap)
+  let nonce = options?.nextArrivalNonce ?? 0
+
+  if (visible.length === 0) {
+    return { cards: [], arrivedIds: [], nextArrivalNonce: nonce }
+  }
+
+  if (prevCards.length === 0 && !options?.markUnseenAsArrival) {
+    const baseSlots = computePolaroidWallLayout(visible, { maxItems: cap })
+    return {
+      cards: baseSlots.map((slot) => ({
+        ...slot,
+        isManuallyPlaced: false,
+        isNewArrival: false,
+        arrivalNonce: 0,
+      })),
+      arrivedIds: [],
+      nextArrivalNonce: nonce,
+    }
+  }
+
+  const prevById = new Map<string, PolaroidCardState<T>>()
+  for (const card of prevCards) prevById.set(card.photo.id, card)
+
+  const usedCells = new Set<number>()
+  const occupiedPoints: { xPct: number; yPct: number }[] = []
+  let topZ = visible.length
+
+  const keptById = new Map<string, PolaroidCardState<T>>()
+  for (const photo of visible) {
+    const existing = prevById.get(photo.id)
+    if (!existing) continue
+    keptById.set(photo.id, { ...existing, photo })
+    if (!existing.isManuallyPlaced) usedCells.add(existing.cellIndex)
+    occupiedPoints.push({ xPct: existing.xPct, yPct: existing.yPct })
+    if (existing.zIndex > topZ) topZ = existing.zIndex
+  }
+
+  const arrivedIds: string[] = []
+  const newById = new Map<string, PolaroidCardState<T>>()
+
+  // Proses foto baru dari yang lebih lama ke terbaru agar foto paling baru selalu di zIndex puncak.
+  for (let i = visible.length - 1; i >= 0; i--) {
+    const photo = visible[i]
+    if (keptById.has(photo.id)) continue
+
+    const isUnseen = !options?.seenIds || !options.seenIds.has(photo.id)
+    const isNewArrival = Boolean(options?.markUnseenAsArrival && isUnseen)
+    const placed = pickOpenHeroSlot(photo.id, usedCells, occupiedPoints)
+    usedCells.add(placed.cellIndex)
+    occupiedPoints.push({ xPct: placed.xPct, yPct: placed.yPct })
+
+    topZ += 1
+    if (isNewArrival) {
+      nonce += 1
+      arrivedIds.push(photo.id)
+    }
+
+    newById.set(photo.id, {
+      photo,
+      cellIndex: placed.cellIndex,
+      xPct: placed.xPct,
+      yPct: placed.yPct,
+      rotationDeg: placed.rotationDeg,
+      zIndex: topZ,
+      isManuallyPlaced: false,
+      isNewArrival,
+      arrivalNonce: isNewArrival ? nonce : 0,
+    })
+  }
+
+  const cards = visible.map((photo) => keptById.get(photo.id) ?? newById.get(photo.id)!)
+  return {
+    cards,
+    arrivedIds,
+    nextArrivalNonce: nonce,
+  }
+}
+
+/** Mengangkat satu kartu ke lapisan paling atas (dipanggil saat mulai diseret atau disentuh). */
+export function bringPolaroidToFront<T extends { id: string }>(
+  cards: readonly PolaroidCardState<T>[],
+  photoId: string,
+): PolaroidCardState<T>[] {
+  if (cards.length === 0) return []
+  const target = cards.find((c) => c.photo.id === photoId)
+  if (!target) return [...cards]
+
+  let maxZ = 0
+  for (const card of cards) {
+    if (card.zIndex > maxZ) maxZ = card.zIndex
+  }
+  if (target.zIndex === maxZ && cards.filter((c) => c.zIndex === maxZ).length === 1) {
+    return [...cards]
+  }
+
+  // Padatkan z-index secara aman bila sudah tinggi agar tetap terkelola rapi.
+  if (maxZ > 400) {
+    const sortedIds = [...cards]
+      .filter((c) => c.photo.id !== photoId)
+      .sort((a, b) => a.zIndex - b.zIndex)
+      .map((c) => c.photo.id)
+    const rankById = new Map<string, number>()
+    sortedIds.forEach((id, idx) => rankById.set(id, idx + 1))
+    rankById.set(photoId, sortedIds.length + 1)
+    return cards.map((card) => ({
+      ...card,
+      zIndex: rankById.get(card.photo.id) ?? card.zIndex,
+    }))
+  }
+
+  const nextZ = maxZ + 1
+  return cards.map((card) =>
+    card.photo.id === photoId ? { ...card, zIndex: nextZ } : card,
+  )
+}
+
+/** Menyimpan posisi baru sebuah kartu setelah pengguna menyeret & meletakkannya. */
+export function movePolaroidCard<T extends { id: string }>(
+  cards: readonly PolaroidCardState<T>[],
+  photoId: string,
+  next: { xPct: number; yPct: number; rotationDeg?: number },
+): PolaroidCardState<T>[] {
+  const clamped = clampPolaroidPosition(next.xPct, next.yPct)
+  const promoted = bringPolaroidToFront(cards, photoId)
+  return promoted.map((card) =>
+    card.photo.id === photoId
+      ? {
+          ...card,
+          xPct: clamped.xPct,
+          yPct: clamped.yPct,
+          rotationDeg:
+            typeof next.rotationDeg === 'number' && Number.isFinite(next.rotationDeg)
+              ? round2(clamp(next.rotationDeg, -14, 14))
+              : card.rotationDeg,
+          isManuallyPlaced: true,
+          isNewArrival: false,
+        }
+      : card,
+  )
+}
+
+/** Mengembalikan seluruh Polaroid ke tata letak seimbang & terpusat (aksi tombol `Rapikan`). */
+export function tidyPolaroidCards<T extends { id: string }>(
+  cards: readonly PolaroidCardState<T>[],
+): PolaroidCardState<T>[] {
+  if (cards.length === 0) return []
+  const photos = cards.map((c) => c.photo)
+  const fresh = computePolaroidWallLayout(photos, { maxItems: ALBUM_WALL_MAX_PHOTOS })
+  return fresh.map((slot) => ({
+    ...slot,
+    isManuallyPlaced: false,
+    isNewArrival: false,
+    arrivalNonce: 0,
+  }))
+}
+
+/** Membersihkan tanda kedatangan baru setelah animasi pendaratan & sorot selesai. */
+export function clearPolaroidArrivalFlags<T extends { id: string }>(
+  cards: readonly PolaroidCardState<T>[],
+  photoIds: readonly string[],
+): PolaroidCardState<T>[] {
+  if (photoIds.length === 0) return [...cards]
+  const idSet = new Set(photoIds)
+  let changed = false
+  const next = cards.map((card) => {
+    if (card.isNewArrival && idSet.has(card.photo.id)) {
+      changed = true
+      return { ...card, isNewArrival: false }
+    }
+    return card
+  })
+  return changed ? next : [...cards]
 }
 
 /**
