@@ -14,6 +14,7 @@ import type {
   GuestCategory,
   GuestTier,
   InvitationConfig,
+  InvitationVideoMode,
   Room,
   RundownItem,
   RsvpStatus,
@@ -31,13 +32,14 @@ const num = (v: unknown, fallback = 0): number =>
 const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback)
 
 export const mapInvitationConfig = (raw: unknown): InvitationConfig => {
-  if (!raw || typeof raw !== 'object') return {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
   const r = raw as Record<string, unknown>
   const opt = (key: keyof InvitationConfig) => {
     const v = r[key]
     return typeof v === 'string' && v.trim() ? v.trim() : undefined
   }
   return {
+    ...r,
     coupleNames: opt('coupleNames'),
     eventDate: opt('eventDate'),
     eventTime: opt('eventTime'),
@@ -48,6 +50,25 @@ export const mapInvitationConfig = (raw: unknown): InvitationConfig => {
     welcomeNote: opt('welcomeNote'),
     giftBankInfo: opt('giftBankInfo'),
   }
+}
+
+export const mapInvitationVideoMode = (raw: unknown): InvitationVideoMode | null => {
+  if (raw === 'none' || raw === 'embed' || raw === 'embed_and_upload') return raw
+  return null
+}
+
+const mapStringArrayOrNull = (raw: unknown): string[] | null => {
+  if (!Array.isArray(raw)) return null
+  const items = raw
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map((item) => item.trim())
+  return items.length > 0 ? items : null
+}
+
+const mapNullableInt = (raw: unknown): number | null => {
+  if (raw === null || raw === undefined || raw === '') return null
+  const n = Number(raw)
+  return Number.isFinite(n) ? Math.round(n) : null
 }
 
 const mapRsvpStatus = (v: unknown): RsvpStatus =>
@@ -95,6 +116,14 @@ export const mapEvent = (r: Raw): EventRecord => ({
     album: Boolean((r.module_flags as Raw | null)?.album),
     tips: Boolean((r.module_flags as Raw | null)?.tips),
   },
+  invitationTemplate:
+    typeof r.invitation_template === 'string' && r.invitation_template.trim()
+      ? r.invitation_template.trim()
+      : 'ivory-editorial',
+  allowedInvitationTemplates: mapStringArrayOrNull(r.allowed_invitation_templates),
+  maxInvitationPhotos: mapNullableInt(r.max_invitation_photos),
+  maxAlbumPhotos: mapNullableInt(r.max_album_photos),
+  invitationVideoMode: mapInvitationVideoMode(r.invitation_video_mode),
   invitationConfig: mapInvitationConfig(r.invitation_config),
   waInviteTemplate:
     typeof r.wa_invite_template === 'string' && r.wa_invite_template.trim()

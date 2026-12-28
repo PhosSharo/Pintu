@@ -13,9 +13,12 @@ import {
   AlertTriangle,
   Building2,
   Check,
+  ChevronDown,
+  ChevronUp,
   ClipboardList,
   Clock,
   Copy,
+  Crown,
   Eye,
   EyeOff,
   KeyRound,
@@ -26,9 +29,11 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
   ShieldX,
+  Sparkles,
   Trash2,
   UserCog,
   UserPlus,
@@ -68,6 +73,12 @@ import {
   type SupportSessionInfo,
 } from '../lib/console'
 import { buildCrewAccessUrl, normalizeEventCode } from '../lib/eventPass'
+import {
+  ALL_TEMPLATE_IDS,
+  BASIC_TEMPLATE_IDS,
+  INVITATION_TEMPLATES,
+  type InvitationTemplateId,
+} from '../features/invitation/schema'
 import { isSupabaseConfigured } from '../lib/supabase'
 import { ThemeToggleButton } from '../components/ThemeToggle'
 import { SelectDropdown, useToast } from '../components/ui'
@@ -1757,6 +1768,19 @@ function TenantDetailModal({
           </div>
         </section>
 
+        <TenantInvitationPlanSection
+          tenant={tenant}
+          onUpdated={(patch) => {
+            onPatchTenant(tenant.id, (prev) => ({
+              ...prev,
+              ...patch,
+            }))
+            onToast(`Paket undangan & kuota media "${tenant.name}" disimpan`)
+            void loadEvents()
+            void onChanged()
+          }}
+        />
+
         <section className="rounded-2xl border border-line p-4">
           <h3 className="flex items-center gap-2 font-display text-lg font-semibold text-ink">
             <ClipboardList size={18} className="text-primary-text" aria-hidden /> Daftar Acara &amp; Kode Acara
@@ -1840,6 +1864,19 @@ function TenantDetailModal({
                           ),
                         )
                         onToast(`Kuota Blast WA "${ev.name}" diatur ke ${nextQuota} tamu`)
+                        void onChanged()
+                      }}
+                    />
+                    <EventInvitationPlanControl
+                      event={ev}
+                      tenant={tenant}
+                      onUpdated={(updated) => {
+                        setEvents((prev) =>
+                          prev.map((item) =>
+                            item.id === ev.id ? { ...item, ...updated } : item,
+                          ),
+                        )
+                        onToast(`Paket undangan & kuota media "${ev.name}" diperbarui`)
                         void onChanged()
                       }}
                     />
@@ -1957,6 +1994,609 @@ function EventWaBlastQuotaControl({
         </button>
       </div>
       {err && <p className="mt-1.5 text-xs font-semibold text-warn-text">{err}</p>}
+    </div>
+  )
+}
+
+/* --------------------- Undangan Digital & Kuota Media --------------------- */
+
+type ConsoleVideoMode = 'none' | 'embed' | 'embed_and_upload'
+
+const VIDEO_MODE_OPTIONS: readonly { id: ConsoleVideoMode; label: string }[] = [
+  { id: 'none', label: 'Nonaktif' },
+  { id: 'embed', label: 'Embed YouTube/Vimeo' },
+  { id: 'embed_and_upload', label: 'Embed + Unggah Langsung' },
+]
+
+function videoModeLabel(mode: ConsoleVideoMode): string {
+  return VIDEO_MODE_OPTIONS.find((o) => o.id === mode)?.label ?? 'Embed YouTube/Vimeo'
+}
+
+function normalizeTemplateArray(raw: string[] | null | undefined): InvitationTemplateId[] {
+  const valid = (raw ?? []).filter((id): id is InvitationTemplateId =>
+    ALL_TEMPLATE_IDS.includes(id as InvitationTemplateId),
+  )
+  return valid.length > 0 ? Array.from(new Set(valid)).sort() : [...BASIC_TEMPLATE_IDS].sort()
+}
+
+function sameTemplateArrays(a: readonly string[], b: readonly string[]): boolean {
+  const sa = Array.from(new Set(a)).sort()
+  const sb = Array.from(new Set(b)).sort()
+  return sa.length === sb.length && sa.every((v, i) => v === sb[i])
+}
+
+function TenantInvitationPlanSection({
+  tenant,
+  onUpdated,
+}: {
+  tenant: ConsoleTenant
+  onUpdated: (patch: {
+    allowed_invitation_templates: string[]
+    max_invitation_photos: number
+    max_album_photos: number
+    invitation_video_mode: ConsoleVideoMode
+  }) => void
+}) {
+  const savedTemplates = useMemo(
+    () => normalizeTemplateArray(tenant.allowed_invitation_templates),
+    [tenant.allowed_invitation_templates],
+  )
+  const savedMaxInv = Math.max(0, Math.min(100, Number(tenant.max_invitation_photos ?? 8)))
+  const savedMaxAlb = Math.max(0, Math.min(5000, Number(tenant.max_album_photos ?? 150)))
+  const savedVideo: ConsoleVideoMode =
+    tenant.invitation_video_mode === 'none' ||
+    tenant.invitation_video_mode === 'embed_and_upload'
+      ? tenant.invitation_video_mode
+      : 'embed'
+
+  const [templates, setTemplates] = useState<InvitationTemplateId[]>(savedTemplates)
+  const [maxInv, setMaxInv] = useState<number>(savedMaxInv)
+  const [maxAlb, setMaxAlb] = useState<number>(savedMaxAlb)
+  const [videoMode, setVideoMode] = useState<ConsoleVideoMode>(savedVideo)
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    setTemplates(savedTemplates)
+    setMaxInv(savedMaxInv)
+    setMaxAlb(savedMaxAlb)
+    setVideoMode(savedVideo)
+  }, [tenant.id, savedTemplates, savedMaxInv, savedMaxAlb, savedVideo])
+
+  const dirty =
+    !sameTemplateArrays(templates, savedTemplates) ||
+    maxInv !== savedMaxInv ||
+    maxAlb !== savedMaxAlb ||
+    videoMode !== savedVideo
+
+  const toggleTemplate = (id: InvitationTemplateId) => {
+    setTemplates((prev) => {
+      if (prev.includes(id)) {
+        if (prev.length <= 1) return prev
+        return prev.filter((item) => item !== id)
+      }
+      return [...prev, id]
+    })
+  }
+
+  const applyPreset = (preset: 'basic' | 'premium') => {
+    if (preset === 'basic') {
+      setTemplates([...BASIC_TEMPLATE_IDS])
+      setMaxInv(8)
+      setMaxAlb(150)
+      setVideoMode('embed')
+    } else {
+      setTemplates([...ALL_TEMPLATE_IDS])
+      setMaxInv(24)
+      setMaxAlb(500)
+      setVideoMode('embed_and_upload')
+    }
+  }
+
+  const savePlan = async () => {
+    if (saving || !dirty || templates.length === 0) return
+    setSaving(true)
+    setErr(null)
+    const res = await consoleApi.setTenantInvitationPlan({
+      tenantId: tenant.id,
+      allowedTemplates: templates,
+      maxInvitationPhotos: maxInv,
+      maxAlbumPhotos: maxAlb,
+      videoMode,
+    })
+    setSaving(false)
+    if (!res.ok) {
+      setErr(res.message)
+      return
+    }
+    onUpdated({
+      allowed_invitation_templates: res.data.allowed_invitation_templates,
+      max_invitation_photos: res.data.max_invitation_photos,
+      max_album_photos: res.data.max_album_photos,
+      invitation_video_mode: res.data.invitation_video_mode,
+    })
+  }
+
+  const hasPremium = templates.includes('keraton-noir-25d')
+
+  return (
+    <section className="rounded-2xl border border-line p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="flex items-center gap-2 font-display text-lg font-semibold text-ink">
+            <Sparkles size={18} className="text-primary-text" aria-hidden />
+            Undangan Digital &amp; Kuota Media (Bawaan Instansi)
+          </h3>
+          <p className="mt-0.5 text-xs text-mute">
+            Diwarisi otomatis oleh seluruh acara instansi ini kecuali ada override per acara di bawah.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => applyPreset('basic')}
+            className={`min-h-[32px] rounded-lg border px-2.5 text-xs font-bold ${
+              !hasPremium && videoMode === 'embed'
+                ? 'border-primary-solid bg-primary-bg text-primary-text'
+                : 'border-line bg-canvas text-ink hover:bg-subtle'
+            }`}
+          >
+            Paket Basic
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => applyPreset('premium')}
+            className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg border px-2.5 text-xs font-bold ${
+              hasPremium && videoMode === 'embed_and_upload'
+                ? 'border-primary-solid bg-vip-bg text-vip-text'
+                : 'border-line bg-canvas text-ink hover:bg-subtle'
+            }`}
+          >
+            <Crown size={12} aria-hidden /> Paket Premium
+          </button>
+        </div>
+      </div>
+
+      {/* Checklist Template */}
+      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+        {INVITATION_TEMPLATES.map((tpl) => {
+          const checked = templates.includes(tpl.id)
+          return (
+            <label
+              key={tpl.id}
+              className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 text-xs ${
+                checked
+                  ? 'border-primary-solid/55 bg-primary-bg/30 text-ink'
+                  : 'border-line bg-canvas text-mute'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={checked}
+                disabled={saving || (checked && templates.length <= 1)}
+                onChange={() => toggleTemplate(tpl.id)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[#4E8A6E]"
+              />
+              <span className="min-w-0">
+                <span className="flex flex-wrap items-center gap-1.5 font-bold text-ink">
+                  {tpl.name}
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                      tpl.tier === 'premium'
+                        ? 'bg-vip-bg text-vip-text'
+                        : 'bg-subtle text-mute'
+                    }`}
+                  >
+                    {tpl.tier === 'premium' ? 'Premium' : 'Basic'}
+                  </span>
+                </span>
+                <span className="mt-0.5 block text-[11px] text-mute">{tpl.tagline}</span>
+              </span>
+            </label>
+          )
+        })}
+      </div>
+
+      {/* Kuota Foto & Mode Video */}
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-ink" htmlFor={`tn-max-inv-${tenant.id}`}>
+            Maks. Foto Undangan
+          </label>
+          <input
+            id={`tn-max-inv-${tenant.id}`}
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={100}
+            disabled={saving}
+            value={maxInv}
+            onChange={(e) =>
+              setMaxInv(Math.max(0, Math.min(100, Number.parseInt(e.target.value, 10) || 0)))
+            }
+            className="field !min-h-[40px] text-xs font-bold tabular-nums"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-ink" htmlFor={`tn-max-alb-${tenant.id}`}>
+            Maks. Foto Album
+          </label>
+          <input
+            id={`tn-max-alb-${tenant.id}`}
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={5000}
+            disabled={saving}
+            value={maxAlb}
+            onChange={(e) =>
+              setMaxAlb(Math.max(0, Math.min(5000, Number.parseInt(e.target.value, 10) || 0)))
+            }
+            className="field !min-h-[40px] text-xs font-bold tabular-nums"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-ink" htmlFor={`tn-video-mode-${tenant.id}`}>
+            Mode Video
+          </label>
+          <select
+            id={`tn-video-mode-${tenant.id}`}
+            disabled={saving}
+            value={videoMode}
+            onChange={(e) => setVideoMode(e.target.value as ConsoleVideoMode)}
+            className="field !min-h-[40px] text-xs font-semibold"
+          >
+            {VIDEO_MODE_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {err && <p className="mt-2 text-xs font-semibold text-warn-text">{err}</p>}
+
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] text-mute">
+          Bawaan aktif: {savedTemplates.length} template · {savedMaxInv} foto undangan · {savedMaxAlb} foto album · {videoModeLabel(savedVideo)}
+        </span>
+        <button
+          type="button"
+          className="btn-primary !min-h-[36px] !px-3.5 text-xs"
+          disabled={saving || !dirty}
+          onClick={() => void savePlan()}
+        >
+          {saving ? <Loader2 size={13} className="animate-spin" aria-hidden /> : <Check size={13} aria-hidden />}
+          <span>{saving ? 'Menyimpan…' : 'Simpan Paket Instansi'}</span>
+        </button>
+      </div>
+    </section>
+  )
+}
+
+function EventInvitationPlanControl({
+  event,
+  tenant,
+  onUpdated,
+}: {
+  event: ConsoleEvent
+  tenant: ConsoleTenant
+  onUpdated: (patch: Partial<ConsoleEvent>) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const hasOverride =
+    event.allowed_invitation_templates !== null &&
+    event.allowed_invitation_templates !== undefined
+      ? true
+      : event.max_invitation_photos != null ||
+        event.max_album_photos != null ||
+        event.invitation_video_mode != null
+
+  const effectiveTemplates = useMemo(
+    () =>
+      normalizeTemplateArray(
+        event.effective_allowed_invitation_templates ??
+          event.allowed_invitation_templates ??
+          tenant.allowed_invitation_templates,
+      ),
+    [
+      event.effective_allowed_invitation_templates,
+      event.allowed_invitation_templates,
+      tenant.allowed_invitation_templates,
+    ],
+  )
+  const effectiveMaxInv = Math.max(
+    0,
+    Math.min(
+      100,
+      Number(
+        event.effective_max_invitation_photos ??
+          event.max_invitation_photos ??
+          tenant.max_invitation_photos ??
+          8,
+      ),
+    ),
+  )
+  const effectiveMaxAlb = Math.max(
+    0,
+    Math.min(
+      5000,
+      Number(
+        event.effective_max_album_photos ??
+          event.max_album_photos ??
+          tenant.max_album_photos ??
+          150,
+      ),
+    ),
+  )
+  const rawEffectiveVideo =
+    event.effective_invitation_video_mode ??
+    event.invitation_video_mode ??
+    tenant.invitation_video_mode
+  const effectiveVideo: ConsoleVideoMode =
+    rawEffectiveVideo === 'none' || rawEffectiveVideo === 'embed_and_upload'
+      ? rawEffectiveVideo
+      : 'embed'
+
+  const [templates, setTemplates] = useState<InvitationTemplateId[]>(effectiveTemplates)
+  const [maxInv, setMaxInv] = useState(effectiveMaxInv)
+  const [maxAlb, setMaxAlb] = useState(effectiveMaxAlb)
+  const [videoMode, setVideoMode] = useState<ConsoleVideoMode>(effectiveVideo)
+
+  useEffect(() => {
+    setTemplates(effectiveTemplates)
+    setMaxInv(effectiveMaxInv)
+    setMaxAlb(effectiveMaxAlb)
+    setVideoMode(effectiveVideo)
+  }, [event.id, effectiveTemplates, effectiveMaxInv, effectiveMaxAlb, effectiveVideo])
+
+  const dirty =
+    !sameTemplateArrays(templates, effectiveTemplates) ||
+    maxInv !== effectiveMaxInv ||
+    maxAlb !== effectiveMaxAlb ||
+    videoMode !== effectiveVideo
+
+  const toggleTemplate = (id: InvitationTemplateId) => {
+    setTemplates((prev) => {
+      if (prev.includes(id)) {
+        if (prev.length <= 1) return prev
+        return prev.filter((item) => item !== id)
+      }
+      return [...prev, id]
+    })
+  }
+
+  const applyPreset = (preset: 'basic' | 'premium') => {
+    if (preset === 'basic') {
+      setTemplates([...BASIC_TEMPLATE_IDS])
+      setMaxInv(8)
+      setMaxAlb(150)
+      setVideoMode('embed')
+    } else {
+      setTemplates([...ALL_TEMPLATE_IDS])
+      setMaxInv(24)
+      setMaxAlb(500)
+      setVideoMode('embed_and_upload')
+    }
+  }
+
+  const saveOverride = async () => {
+    if (saving || templates.length === 0) return
+    setSaving(true)
+    setErr(null)
+    const res = await consoleApi.setEventInvitationPlan({
+      eventId: event.id,
+      allowedTemplates: templates,
+      maxInvitationPhotos: maxInv,
+      maxAlbumPhotos: maxAlb,
+      videoMode,
+    })
+    setSaving(false)
+    if (!res.ok) {
+      setErr(res.message)
+      return
+    }
+    onUpdated({
+      allowed_invitation_templates: res.data.allowed_invitation_templates,
+      max_invitation_photos: res.data.max_invitation_photos,
+      max_album_photos: res.data.max_album_photos,
+      invitation_video_mode: res.data.invitation_video_mode,
+      effective_allowed_invitation_templates: res.data.effective_allowed_invitation_templates,
+      effective_max_invitation_photos: res.data.effective_max_invitation_photos,
+      effective_max_album_photos: res.data.effective_max_album_photos,
+      effective_invitation_video_mode: res.data.effective_invitation_video_mode,
+    })
+  }
+
+  const resetToTenant = async () => {
+    if (saving) return
+    setSaving(true)
+    setErr(null)
+    const res = await consoleApi.setEventInvitationPlan({
+      eventId: event.id,
+      allowedTemplates: null,
+      maxInvitationPhotos: null,
+      maxAlbumPhotos: null,
+      videoMode: null,
+    })
+    setSaving(false)
+    if (!res.ok) {
+      setErr(res.message)
+      return
+    }
+    onUpdated({
+      allowed_invitation_templates: null,
+      max_invitation_photos: null,
+      max_album_photos: null,
+      invitation_video_mode: null,
+      effective_allowed_invitation_templates: res.data.effective_allowed_invitation_templates,
+      effective_max_invitation_photos: res.data.effective_max_invitation_photos,
+      effective_max_album_photos: res.data.effective_max_album_photos,
+      effective_invitation_video_mode: res.data.effective_invitation_video_mode,
+    })
+  }
+
+  return (
+    <div className="mt-2.5 rounded-lg border border-line bg-surface px-3 py-2.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full flex-wrap items-center justify-between gap-2 text-left"
+      >
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+          <Sparkles size={13} className="shrink-0 text-primary-text" aria-hidden />
+          <span>Undangan Digital &amp; Kuota Media</span>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+              hasOverride ? 'bg-vip-bg text-vip-text' : 'bg-subtle text-mute'
+            }`}
+          >
+            {hasOverride ? 'Override Acara' : 'Ikuti Instansi'}
+          </span>
+        </span>
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tabular-nums text-mute">
+          <span>
+            {effectiveTemplates.length} tema · {effectiveMaxInv} foto · {effectiveMaxAlb} album · {videoModeLabel(effectiveVideo)}
+          </span>
+          {open ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+        </span>
+      </button>
+
+      {open && (
+        <div className="mt-3 space-y-3 border-t border-line pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => applyPreset('basic')}
+                className="min-h-[30px] rounded-lg border border-line bg-canvas px-2.5 text-[11px] font-bold text-ink hover:bg-subtle"
+              >
+                Paket Basic
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => applyPreset('premium')}
+                className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-line bg-canvas px-2.5 text-[11px] font-bold text-ink hover:bg-subtle"
+              >
+                <Crown size={11} aria-hidden /> Paket Premium
+              </button>
+            </div>
+            {hasOverride && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void resetToTenant()}
+                className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-line bg-canvas px-2.5 text-[11px] font-semibold text-mute hover:text-ink"
+              >
+                <RotateCcw size={11} aria-hidden /> Ikuti Bawaan Instansi
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {INVITATION_TEMPLATES.map((tpl) => {
+              const checked = templates.includes(tpl.id)
+              return (
+                <label
+                  key={tpl.id}
+                  className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                    checked
+                      ? 'border-primary-solid/55 bg-primary-bg/30 text-ink'
+                      : 'border-line bg-canvas text-mute'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={saving || (checked && templates.length <= 1)}
+                    onChange={() => toggleTemplate(tpl.id)}
+                    className="h-3.5 w-3.5 accent-[#4E8A6E]"
+                  />
+                  <span>{tpl.name}</span>
+                  <span className="text-[10px] opacity-75">
+                    ({tpl.tier === 'premium' ? 'Premium' : 'Basic'})
+                  </span>
+                </label>
+              )
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-mute">
+                Maks. Foto Undangan
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={100}
+                disabled={saving}
+                value={maxInv}
+                onChange={(e) =>
+                  setMaxInv(Math.max(0, Math.min(100, Number.parseInt(e.target.value, 10) || 0)))
+                }
+                className="h-8 w-full rounded-lg border border-line bg-canvas px-2.5 text-xs font-bold tabular-nums text-ink"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-mute">
+                Maks. Foto Album
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={5000}
+                disabled={saving}
+                value={maxAlb}
+                onChange={(e) =>
+                  setMaxAlb(Math.max(0, Math.min(5000, Number.parseInt(e.target.value, 10) || 0)))
+                }
+                className="h-8 w-full rounded-lg border border-line bg-canvas px-2.5 text-xs font-bold tabular-nums text-ink"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-mute">Mode Video</label>
+              <select
+                disabled={saving}
+                value={videoMode}
+                onChange={(e) => setVideoMode(e.target.value as ConsoleVideoMode)}
+                className="h-8 w-full rounded-lg border border-line bg-canvas px-2.5 text-xs font-semibold text-ink"
+              >
+                {VIDEO_MODE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {err && <p className="text-xs font-semibold text-warn-text">{err}</p>}
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              className="btn-tint !min-h-[34px] !px-3 text-xs"
+              disabled={saving || (!dirty && hasOverride)}
+              onClick={() => void saveOverride()}
+            >
+              {saving ? <Loader2 size={13} className="animate-spin" aria-hidden /> : <Check size={13} aria-hidden />}
+              <span>{saving ? 'Menyimpan…' : 'Simpan Override Acara'}</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

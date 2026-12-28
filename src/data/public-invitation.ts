@@ -1,6 +1,10 @@
 import { getSupabase } from '../lib/supabase'
-import type { InvitationConfig, RsvpStatus } from './types'
-import { mapInvitationConfig } from './queries'
+import type { InvitationConfig, InvitationVideoMode, RsvpStatus } from './types'
+import {
+  mapInvitationConfig,
+  mapInvitationVideoMode,
+  mapWelcomeBackdropUrls,
+} from './queries'
 
 export interface PublicInvitationGuest {
   id: string
@@ -21,7 +25,11 @@ export interface PublicInvitationData {
     id: string
     name: string
     date: string | null
+    invitationTemplate: string
     invitationConfig: InvitationConfig
+    invitationVideoMode: InvitationVideoMode
+    maxInvitationPhotos: number
+    welcomeBackdropUrls: string[]
     albumSlug: string | null
   }
 }
@@ -82,7 +90,19 @@ export async function fetchPublicInvitation(token: string): Promise<PublicInvita
           id: String(root.event.id ?? ''),
           name: String(root.event.name ?? ''),
           date: (root.event.date as string | null) ?? null,
+          invitationTemplate:
+            typeof root.event.invitation_template === 'string' && root.event.invitation_template.trim()
+              ? root.event.invitation_template.trim()
+              : 'ivory-editorial',
           invitationConfig: mapInvitationConfig(root.event.invitation_config),
+          invitationVideoMode: mapInvitationVideoMode(root.event.invitation_video_mode) ?? 'embed',
+          maxInvitationPhotos: Math.max(
+            0,
+            Number.isFinite(Number(root.event.max_invitation_photos))
+              ? Math.round(Number(root.event.max_invitation_photos))
+              : 8,
+          ),
+          welcomeBackdropUrls: mapWelcomeBackdropUrls(root.event.welcome_backdrop_urls),
           albumSlug,
         },
       },

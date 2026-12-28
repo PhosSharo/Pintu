@@ -124,6 +124,10 @@ const RPC_ERROR_MAP: Record<string, { code: AlbumErrorCode; message: string }> =
     code: 'QUOTA_FULL',
     message: 'Kuota unggah foto Anda untuk acara ini sudah penuh.',
   },
+  kuota_album_acara_penuh: {
+    code: 'QUOTA_FULL',
+    message: 'Kuota penyimpanan foto untuk Album Acara ini sudah penuh. Hubungi panitia acara.',
+  },
   nama_tidak_valid: {
     code: 'INVALID_NAME',
     message: 'Nama tampilan wajib diisi (maksimal 60 karakter).',

@@ -38,7 +38,9 @@ export interface ModuleFlags {
   tips: boolean
 }
 
-/** Isi undangan digital yang bisa diedit admin per acara. */
+export type InvitationVideoMode = 'none' | 'embed' | 'embed_and_upload'
+
+/** Isi undangan digital (v1 lama + v2 Studio) yang disimpan di `events.invitation_config`. */
 export interface InvitationConfig {
   coupleNames?: string
   eventDate?: string
@@ -49,6 +51,8 @@ export interface InvitationConfig {
   dressCode?: string
   welcomeNote?: string
   giftBankInfo?: string
+  version?: number
+  [key: string]: unknown
 }
 
 export type RsvpStatus = 'pending' | 'attending' | 'declined'
@@ -123,6 +127,11 @@ export interface EventRecord {
   type: EventType
   status: EventStatus
   moduleFlags: ModuleFlags
+  invitationTemplate: string
+  allowedInvitationTemplates: string[] | null
+  maxInvitationPhotos: number | null
+  maxAlbumPhotos: number | null
+  invitationVideoMode: InvitationVideoMode | null
   invitationConfig: InvitationConfig
   waInviteTemplate: string | null
   waBlastQuota: number

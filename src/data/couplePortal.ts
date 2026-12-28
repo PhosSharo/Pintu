@@ -20,7 +20,15 @@ import type {
   GuestMergeRequestStatus,
   GuestMergeSummary,
   GuestTier,
+  InvitationConfig,
+  InvitationVideoMode,
 } from './types'
+import {
+  DEFAULT_INVITATION_ENTITLEMENTS,
+  isValidTemplateId,
+  type InvitationEntitlements,
+  type InvitationTemplateId,
+} from '../features/invitation/schema'
 import type { AlbumConfig, AlbumPhoto } from '../features/album/types'
 
 type Raw = Record<string, unknown>
@@ -475,6 +483,90 @@ export async function updateCoupleEventPhotos(params: {
     }
   } catch {
     return { ok: false, message: 'Koneksi terganggu saat menyimpan foto.' }
+  }
+}
+
+export async function fetchEventInvitationEntitlements(
+  eventId: string,
+): Promise<PortalApiResult<InvitationEntitlements>> {
+  try {
+    const { data, error } = await getSupabase().rpc('get_event_invitation_entitlements', {
+      p_event_id: eventId,
+    })
+    if (error || !data || typeof data !== 'object') {
+      return { ok: true, data: DEFAULT_INVITATION_ENTITLEMENTS }
+    }
+    const root = data as Raw
+    if (!root.ok || !root.entitlements || typeof root.entitlements !== 'object') {
+      return { ok: true, data: DEFAULT_INVITATION_ENTITLEMENTS }
+    }
+    const ent = root.entitlements as Raw
+    const rawTemplates = Array.isArray(ent.allowed_invitation_templates)
+      ? ent.allowed_invitation_templates.filter(isValidTemplateId)
+      : []
+    const allowedTemplates: InvitationTemplateId[] =
+      rawTemplates.length > 0 ? rawTemplates : [...DEFAULT_INVITATION_ENTITLEMENTS.allowedTemplates]
+    const rawVideo = ent.invitation_video_mode
+    const videoMode: InvitationVideoMode =
+      rawVideo === 'none' || rawVideo === 'embed' || rawVideo === 'embed_and_upload'
+        ? rawVideo
+        : 'embed'
+
+    return {
+      ok: true,
+      data: {
+        allowedTemplates,
+        maxInvitationPhotos: Math.max(0, Math.min(100, Math.round(num(ent.max_invitation_photos, 8)))),
+        maxAlbumPhotos: Math.max(0, Math.min(5000, Math.round(num(ent.max_album_photos, 150)))),
+        videoMode,
+      },
+    }
+  } catch {
+    return { ok: true, data: DEFAULT_INVITATION_ENTITLEMENTS }
+  }
+}
+
+export async function saveInvitationStudio(params: {
+  eventId: string
+  invitationTemplate: InvitationTemplateId
+  invitationConfig: InvitationConfig
+}): Promise<
+  PortalApiResult<{
+    invitationTemplate: InvitationTemplateId
+    invitationConfig: InvitationConfig
+    updatedAt: string
+  }>
+> {
+  try {
+    const { data, error } = await getSupabase().rpc('couple_update_invitation_studio', {
+      p_event_id: params.eventId,
+      p_invitation_template: params.invitationTemplate,
+      p_invitation_config: params.invitationConfig,
+    })
+
+    if (error) {
+      return { ok: false, message: error.message || 'Gagal menyimpan undangan digital.' }
+    }
+    const root = (data ?? {}) as Raw
+    if (!root.ok) {
+      return {
+        ok: false,
+        message: str(root.message) || 'Tidak dapat menyimpan undangan. Periksa kuota atau paket acara Anda.',
+      }
+    }
+    const tpl = isValidTemplateId(root.invitation_template)
+      ? root.invitation_template
+      : params.invitationTemplate
+    return {
+      ok: true,
+      data: {
+        invitationTemplate: tpl,
+        invitationConfig: (root.invitation_config as InvitationConfig) ?? params.invitationConfig,
+        updatedAt: str(root.updated_at, new Date().toISOString()),
+      },
+    }
+  } catch {
+    return { ok: false, message: 'Koneksi terganggu saat menyimpan undangan digital.' }
   }
 }
 

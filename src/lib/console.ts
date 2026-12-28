@@ -45,6 +45,10 @@ export interface ConsoleTenant {
   max_events: number
   valid_until: string | null
   created_at: string
+  allowed_invitation_templates?: string[]
+  max_invitation_photos?: number
+  max_album_photos?: number
+  invitation_video_mode?: 'none' | 'embed' | 'embed_and_upload'
   used_events: number
   total_guests: number
   total_staff: number
@@ -71,6 +75,15 @@ export interface ConsoleEvent {
   module_flags: ModuleFlags
   wa_blast_quota?: number
   wa_blast_used?: number
+  invitation_template?: string
+  allowed_invitation_templates?: string[] | null
+  max_invitation_photos?: number | null
+  max_album_photos?: number | null
+  invitation_video_mode?: 'none' | 'embed' | 'embed_and_upload' | null
+  effective_allowed_invitation_templates?: string[]
+  effective_max_invitation_photos?: number
+  effective_max_album_photos?: number
+  effective_invitation_video_mode?: 'none' | 'embed' | 'embed_and_upload'
   updated_at: string
   guest_count: number
   arrived_count: number
@@ -356,6 +369,66 @@ export const consoleApi = {
       'console_set_tenant_wa_blast_quota',
       { p_tenant_id: tenantId, p_quota: quota },
       'Kuota Blast WA instansi tidak dapat diperbarui.',
+    )
+  },
+
+  async setTenantInvitationPlan(input: {
+    tenantId: string
+    allowedTemplates: string[]
+    maxInvitationPhotos: number
+    maxAlbumPhotos: number
+    videoMode: 'none' | 'embed' | 'embed_and_upload'
+  }): Promise<
+    ActionResult<{
+      tenant_id: string
+      allowed_invitation_templates: string[]
+      max_invitation_photos: number
+      max_album_photos: number
+      invitation_video_mode: 'none' | 'embed' | 'embed_and_upload'
+    }>
+  > {
+    return rpc(
+      'console_set_tenant_invitation_plan',
+      {
+        p_tenant_id: input.tenantId,
+        p_allowed_templates: input.allowedTemplates,
+        p_max_invitation_photos: input.maxInvitationPhotos,
+        p_max_album_photos: input.maxAlbumPhotos,
+        p_video_mode: input.videoMode,
+      },
+      'Paket undangan & kuota media instansi tidak dapat diperbarui.',
+    )
+  },
+
+  async setEventInvitationPlan(input: {
+    eventId: string
+    allowedTemplates: string[] | null
+    maxInvitationPhotos: number | null
+    maxAlbumPhotos: number | null
+    videoMode: 'none' | 'embed' | 'embed_and_upload' | null
+  }): Promise<
+    ActionResult<{
+      event_id: string
+      allowed_invitation_templates: string[] | null
+      max_invitation_photos: number | null
+      max_album_photos: number | null
+      invitation_video_mode: 'none' | 'embed' | 'embed_and_upload' | null
+      effective_allowed_invitation_templates: string[]
+      effective_max_invitation_photos: number
+      effective_max_album_photos: number
+      effective_invitation_video_mode: 'none' | 'embed' | 'embed_and_upload'
+    }>
+  > {
+    return rpc(
+      'console_set_event_invitation_plan',
+      {
+        p_event_id: input.eventId,
+        p_allowed_templates: input.allowedTemplates,
+        p_max_invitation_photos: input.maxInvitationPhotos,
+        p_max_album_photos: input.maxAlbumPhotos,
+        p_video_mode: input.videoMode,
+      },
+      'Override paket undangan & kuota media acara tidak dapat diperbarui.',
     )
   },
 

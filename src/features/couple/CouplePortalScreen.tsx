@@ -32,7 +32,6 @@ import {
   MessageSquareHeart,
   RefreshCw,
   Send,
-  Sparkles,
   Trash2,
   Upload,
   Users,
@@ -66,6 +65,7 @@ import NotionGuestTable, {
 import { ThemeToggleButton } from '../../components/ThemeToggle'
 import { SearchBar, useToast } from '../../components/ui'
 import { RingsIcon } from '../../icons'
+import InvitationStudioEditor from '../invitation/InvitationStudioEditor'
 
 type CoupleTab = 'tamu' | 'ucapan' | 'galeri' | 'foto'
 
@@ -1443,8 +1443,42 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
 
         {/* ======================== TAB 4: FOTO & UNDANGAN ======================== */}
         {tab === 'foto' && (
-          <div className="screen-in mx-auto max-w-4xl space-y-5">
-            {/* 1. Foto Mempelai (Latar Layar Sapa TV) */}
+          <div className="screen-in mx-auto max-w-6xl space-y-5">
+            {/* 1. Studio Undangan Digital Interaktif (Live-Canvas Editor) */}
+            <InvitationStudioEditor
+              event={workspace.event}
+              albumSlug={workspace.albumConfig?.slug ?? null}
+              canEdit
+              approvedWishes={workspace.wishes}
+              sampleGuest={
+                sampleGuestWithToken
+                  ? {
+                      id: sampleGuestWithToken.id,
+                      title: sampleGuestWithToken.title,
+                      name: sampleGuestWithToken.name,
+                      peopleInvited: sampleGuestWithToken.peopleInvited,
+                      inviteToken: sampleGuestWithToken.inviteToken,
+                      tableName: null,
+                    }
+                  : null
+              }
+              onSaved={({ invitationTemplate, invitationConfig }) => {
+                setWorkspace((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        event: {
+                          ...prev.event,
+                          invitationTemplate,
+                          invitationConfig,
+                        },
+                      }
+                    : prev,
+                )
+              }}
+            />
+
+            {/* 2. Foto Mempelai (Latar Layar Sapa TV) */}
             <section className="card space-y-4 p-5 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
@@ -1676,66 +1710,6 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                 )}
               </section>
             )}
-
-            {/* 3. Kustomisasi Undangan Digital (Fondasi Fase 4) */}
-            <section className="card space-y-4 p-4 sm:p-6">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text sm:h-11 sm:w-11">
-                    <Sparkles size={19} aria-hidden />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-display text-lg font-semibold text-ink sm:text-xl">
-                        Kustomisasi Undangan Digital
-                      </h2>
-                      <span className="rounded-full bg-subtle px-2.5 py-0.5 text-[11px] font-bold text-mute">
-                        Fase Berikutnya
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed text-mute sm:text-sm">
-                      Pratinjau undangan aktif Anda sudah terhubung dengan Kartu QR Hari-H. Editor kanvas kustomisasi undangan (pilihan tema, kutipan, &amp; galeri undangan) sedang disiapkan untuk pembaruan berikutnya.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 rounded-2xl border border-line bg-canvas p-3.5 sm:grid-cols-2 sm:p-4">
-                <div>
-                  <p className="text-[11px] font-semibold text-mute">Nama Mempelai / Acara</p>
-                  <p className="mt-0.5 break-words text-sm font-bold text-ink">{displayTitle}</p>
-                </div>
-                <div>
-                  <p className="text-[11px] font-semibold text-mute">Lokasi / Venue</p>
-                  <p className="mt-0.5 break-words text-sm font-bold text-ink">
-                    {workspace.event.invitationConfig.venueName || 'Diatur oleh WO'}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[11px] font-semibold text-mute">Tanggal &amp; Waktu</p>
-                  <p className="mt-0.5 break-words text-sm font-bold text-ink">
-                    {[formattedDate, workspace.event.invitationConfig.eventTime].filter(Boolean).join(' · ') || 'Belum diatur'}
-                  </p>
-                </div>
-                <div className="flex items-center sm:justify-end">
-                  {workspace.event.moduleFlags.invitation && sampleGuestWithToken ? (
-                    <a
-                      href={`/i/${encodeURIComponent(sampleGuestWithToken.inviteToken)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn-tint !min-h-[42px] w-full !px-4 text-xs font-bold sm:w-auto"
-                    >
-                      <span>Lihat Pratinjau Undangan</span>
-                      <ExternalLink size={14} aria-hidden />
-                    </a>
-                  ) : (
-                    <span className="text-xs text-mute">
-                      Pratinjau undangan muncul setelah minimal 1 tamu live terdaftar.
-                    </span>
-                  )}
-                </div>
-              </div>
-            </section>
           </div>
         )}
       </main>

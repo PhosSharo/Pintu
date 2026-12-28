@@ -1,14 +1,12 @@
 /**
  * Seksi 3 Panel Admin: Undangan & WA
- * - Template Pesan WhatsApp (chip placeholder + pratinjau langsung)
- * - Readout Kuota Blast WA
- * - Pengaturan Kartu Akses QR & Detail Undangan Digital (slot perluasan undangan)
+ * - Studio Undangan Digital Interaktif (Live-Canvas Editor 390px + 3 Template + Kuota Media)
+ * - Kontrol Aktifkan Modul Undangan, Pratinjau Langsung, & Preset Cetak Kartu QR
+ * - Template Pesan WhatsApp (chip placeholder + pratinjau langsung + Kuota Blast WA)
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
-  ChevronDown,
-  ChevronUp,
   ExternalLink,
   Eye,
   Loader2,
@@ -24,8 +22,10 @@ import {
   useEventId,
   useGuests,
   useTables,
-  type InvitationConfig,
 } from '../../data/repository'
+import { optimisticPatch } from '../../data/optimistic'
+import { requestResync } from '../../data/refresh'
+import { getHostAlbumConfig } from '../album/albumApi'
 import { useCan } from '../../lib/permissions'
 import { formatDate } from '../../lib/format'
 import { publicInvitationUrl } from '../../lib/inviteToken'
@@ -46,80 +46,7 @@ import {
   type QrPrintPreset,
 } from '../../lib/qrPrint'
 import { SelectDropdown, useToast } from '../../components/ui'
-
-const INVITATION_ALL_KEYS: readonly (keyof InvitationConfig)[] = [
-  'coupleNames',
-  'eventDate',
-  'eventTime',
-  'venueName',
-  'venueAddress',
-  'mapsUrl',
-  'dressCode',
-  'giftBankInfo',
-  'welcomeNote',
-]
-
-const EXTRA_INVITATION_FIELDS: readonly {
-  key: keyof InvitationConfig
-  label: string
-  placeholder: string
-  multiline?: boolean
-  inputType?: 'text' | 'url'
-}[] = [
-  {
-    key: 'venueAddress',
-    label: 'Alamat Venue',
-    multiline: true,
-    placeholder: 'Contoh: Jl. Asia Afrika No. 8, Senayan, Jakarta Pusat',
-  },
-  {
-    key: 'mapsUrl',
-    label: 'Link Google Maps',
-    inputType: 'url',
-    placeholder: 'https://maps.app.goo.gl/...',
-  },
-  {
-    key: 'dressCode',
-    label: 'Dress code',
-    placeholder: 'Contoh: Batik / Formal Earth Tone',
-  },
-  {
-    key: 'giftBankInfo',
-    label: 'Amplop Digital',
-    multiline: true,
-    placeholder: 'Contoh: Bank BCA · 1234567890 a.n. Shefa & Adel',
-  },
-  {
-    key: 'welcomeNote',
-    label: 'Pesan Sambutan',
-    multiline: true,
-    placeholder: 'Merupakan suatu kehormatan apabila Bapak/Ibu/Saudara/i berkenan hadir…',
-  },
-]
-
-function normalizeInvitationDraft(draft: InvitationConfig): InvitationConfig {
-  const out: InvitationConfig = {}
-  for (const key of INVITATION_ALL_KEYS) {
-    const val = draft[key]?.trim()
-    if (val) out[key] = val
-  }
-  return out
-}
-
-function buildInvitationFormState(
-  cfg: InvitationConfig | undefined,
-  fallbackName: string,
-  fallbackDate: string | null,
-): InvitationConfig {
-  const next: InvitationConfig = { ...cfg }
-  if (!next.coupleNames?.trim() && fallbackName.trim()) {
-    next.coupleNames = fallbackName.trim()
-  }
-  if (!next.eventDate?.trim() && fallbackDate) {
-    next.eventDate = formatDate(fallbackDate)
-  }
-  return next
-}
+import InvitationStudioEditor from '../invitation/InvitationStudioEditor'
 
 function WaTemplateCard({
   eventId,
@@ -393,14 +320,18 @@ export default function AdminInvitationWaSection() {
   const toast = useToast()
   const canManageEvent = useCan('manage_event')
 
-  const [inv, setInv] = useState<InvitationConfig>({})
-  const [invBusy, setInvBusy] = useState(false)
-  const [invSaved, setInvSaved] = useState(false)
-  const [invExtraOpen, setInvExtraOpen] = useState(false)
   const [flagBusy, setFlagBusy] = useState(false)
+  const [albumSlug, setAlbumSlug] = useState<string | null>(null)
   const [printPreset, setPrintPresetState] = useState<QrPrintPreset>(() => getQrPrintPreset())
 
   const sampleGuest = useMemo(() => guests.find((g) => Boolean(g.inviteToken)), [guests])
+  const sampleTableName = useMemo(
+    () =>
+      sampleGuest?.tableId
+        ? (tables.find((t) => t.id === sampleGuest.tableId)?.name ?? null)
+        : null,
+    [sampleGuest?.tableId, tables],
+  )
   const printPresetOptions = useMemo(
     () => QR_PRINT_PRESETS.map((p) => ({ value: p.id, label: p.label })),
     [],
@@ -409,22 +340,19 @@ export default function AdminInvitationWaSection() {
   useEffect(() => subscribeQrPrintPreset(setPrintPresetState), [])
 
   useEffect(() => {
-    if (!event) return
-    setInv(buildInvitationFormState(event.invitationConfig, event.name, event.date))
-    setInvSaved(false)
-    setInvExtraOpen(false)
-  }, [event?.id]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const invBaseline = useMemo(() => {
-    if (!event) return {}
-    return normalizeInvitationDraft(buildInvitationFormState(event.invitationConfig, event.name, event.date))
-  }, [event])
-
-  const invNormalized = useMemo(() => normalizeInvitationDraft(inv), [inv])
-  const extraFilledCount = useMemo(
-    () => EXTRA_INVITATION_FIELDS.filter((f) => Boolean(inv[f.key]?.trim())).length,
-    [inv],
-  )
+    if (!event?.id) {
+      setAlbumSlug(null)
+      return
+    }
+    let alive = true
+    void getHostAlbumConfig(event.id).then((res) => {
+      if (!alive) return
+      setAlbumSlug(res.ok ? res.data?.slug ?? null : null)
+    })
+    return () => {
+      alive = false
+    }
+  }, [event?.id])
 
   if (!event) {
     return (
@@ -437,12 +365,6 @@ export default function AdminInvitationWaSection() {
   }
 
   const invitationActive = Boolean(event.moduleFlags?.invitation)
-  const invDirty = JSON.stringify(invNormalized) !== JSON.stringify(invBaseline)
-
-  const setInvField = (key: keyof InvitationConfig, value: string) => {
-    setInvSaved(false)
-    setInv((prev) => ({ ...prev, [key]: value }))
-  }
 
   const toggleInvitationModule = async () => {
     if (!eventId || flagBusy || !canManageEvent) return
@@ -464,27 +386,12 @@ export default function AdminInvitationWaSection() {
     )
   }
 
-  const saveInvitation = async () => {
-    if (!eventId || invBusy) return
-    setInvBusy(true)
-    const payload = normalizeInvitationDraft(inv)
-    const res = await updateEvent(eventId, { invitationConfig: payload })
-    setInvBusy(false)
-    if (res.ok) {
-      setInv(buildInvitationFormState(payload, event.name, event.date))
-      setInvSaved(true)
-      toast('Pengaturan Undangan & Kartu QR disimpan')
-    } else {
-      toast(res.message)
-    }
-  }
-
   const testPrintQr = async () => {
     if (!sampleGuest) return
-    const sampleTable = sampleGuest.tableId ? tables.find((t) => t.id === sampleGuest.tableId)?.name : null
-    const couple = inv.coupleNames?.trim() || event.name
-    const evDate = inv.eventDate?.trim() || (event.date ? formatDate(event.date) : undefined)
-    const venue = inv.venueName?.trim() || undefined
+    const couple = event.invitationConfig.coupleNames?.trim() || event.name
+    const evDate =
+      event.invitationConfig.eventDate?.trim() || (event.date ? formatDate(event.date) : undefined)
+    const venue = event.invitationConfig.venueName?.trim() || undefined
     await printQrCard({
       inviteToken: sampleGuest.inviteToken,
       guestTitle: sampleGuest.title,
@@ -493,7 +400,7 @@ export default function AdminInvitationWaSection() {
         sampleGuest.rsvpStatus === 'attending' && sampleGuest.rsvpPax
           ? Math.min(sampleGuest.peopleInvited, sampleGuest.rsvpPax)
           : sampleGuest.peopleInvited,
-      tableName: sampleTable,
+      tableName: sampleTableName,
       coupleNames: couple,
       eventDate: evDate,
       venueName: venue,
@@ -502,30 +409,8 @@ export default function AdminInvitationWaSection() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4 pb-6">
-      {/* 1. Template Pesan WhatsApp + Kuota Blast WA */}
-      <WaTemplateCard
-        eventId={event.id}
-        eventName={event.name}
-        savedTemplate={event.waInviteTemplate}
-        waBlastQuota={event.waBlastQuota}
-        waBlastUsed={event.waBlastUsed}
-        canManageEvent={canManageEvent}
-        previewGuest={
-          sampleGuest
-            ? {
-                title: sampleGuest.title,
-                name: sampleGuest.name,
-                inviteToken: sampleGuest.inviteToken,
-                tableName: sampleGuest.tableId
-                  ? (tables.find((t) => t.id === sampleGuest.tableId)?.name ?? null)
-                  : null,
-              }
-            : null
-        }
-      />
-
-      {/* 2. Pengaturan Undangan Digital, Kartu Akses QR & Ukuran Cetak */}
+    <div className="mx-auto max-w-7xl space-y-5 pb-6">
+      {/* 1. Status Modul Undangan Digital, Pratinjau Langsung & Preset Cetak QR */}
       <section className="card min-w-0 p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -538,7 +423,9 @@ export default function AdminInvitationWaSection() {
             </span>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-display text-2xl font-semibold text-ink">Undangan Digital &amp; Kartu QR</h2>
+                <h2 className="font-display text-2xl font-semibold text-ink">
+                  Undangan Digital &amp; Kartu QR
+                </h2>
                 <span
                   className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                     invitationActive ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-mute'
@@ -548,7 +435,8 @@ export default function AdminInvitationWaSection() {
                 </span>
               </div>
               <p className="mt-1 text-sm text-mute">
-                Identitas yang tampil pada halaman undangan tamu (<code className="font-mono text-xs">/i/:token</code>), formulir Ucapan &amp; Doa, Kartu QR, serta Layar Sapa TV.
+                Halaman undangan tamu personal (<code className="font-mono text-xs">/i/:token</code>),
+                mode Kartu QR cepat (<code className="font-mono text-xs">?qr=1</code>), Ucapan &amp; Doa, serta Layar Sapa TV.
               </p>
             </div>
           </div>
@@ -584,12 +472,12 @@ export default function AdminInvitationWaSection() {
                   rel="noopener noreferrer"
                   className="btn-tint !min-h-[40px] !px-3.5 text-xs font-bold"
                 >
-                  <Eye size={15} aria-hidden /> Buka Pratinjau Undangan &amp; QR
+                  <Eye size={15} aria-hidden /> Buka Tautan Undangan Tamu
                   <ExternalLink size={13} aria-hidden />
                 </a>
               ) : (
                 <span className="text-xs text-mute">
-                  Tambahkan minimal 1 tamu di tab <strong className="text-ink">Tamu</strong> untuk membuka pratinjau undangan.
+                  Tambahkan minimal 1 tamu di tab <strong className="text-ink">Tamu</strong> untuk membuka tautan undangan publik.
                 </span>
               )}
             </div>
@@ -618,145 +506,57 @@ export default function AdminInvitationWaSection() {
             </div>
           </div>
         )}
-
-        <form
-          className="mt-4 space-y-3.5"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void saveInvitation()
-          }}
-        >
-          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-            <div>
-              <label className="label" htmlFor="inv-coupleNames">
-                Nama Acara / Mempelai
-              </label>
-              <input
-                id="inv-coupleNames"
-                className="field"
-                value={inv.coupleNames ?? ''}
-                placeholder="Contoh: Shefa & Adel"
-                onChange={(e) => setInvField('coupleNames', e.target.value)}
-                disabled={!canManageEvent}
-              />
-            </div>
-
-            <div>
-              <label className="label" htmlFor="inv-venueName">
-                Lokasi / Venue <span className="font-normal text-mute">(opsional)</span>
-              </label>
-              <input
-                id="inv-venueName"
-                className="field"
-                value={inv.venueName ?? ''}
-                placeholder="Contoh: Grand Ballroom Hotel Mulia"
-                onChange={(e) => setInvField('venueName', e.target.value)}
-                disabled={!canManageEvent}
-              />
-            </div>
-
-            <div>
-              <label className="label" htmlFor="inv-eventDate">
-                Tanggal Tampilan
-              </label>
-              <input
-                id="inv-eventDate"
-                className="field"
-                value={inv.eventDate ?? ''}
-                placeholder="Contoh: Sabtu, 24 Mei 2026"
-                onChange={(e) => setInvField('eventDate', e.target.value)}
-                disabled={!canManageEvent}
-              />
-            </div>
-
-            <div>
-              <label className="label" htmlFor="inv-eventTime">
-                Waktu Acara
-              </label>
-              <input
-                id="inv-eventTime"
-                className="field"
-                value={inv.eventTime ?? ''}
-                placeholder="Contoh: 09.00 – 13.00 WIB"
-                onChange={(e) => setInvField('eventTime', e.target.value)}
-                disabled={!canManageEvent}
-              />
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-line/90 bg-subtle/35">
-            <button
-              type="button"
-              aria-expanded={invExtraOpen}
-              onClick={() => setInvExtraOpen((open) => !open)}
-              className="flex min-h-[46px] w-full items-center justify-between gap-2 px-3.5 text-left text-sm font-semibold text-ink transition-colors hover:bg-subtle/60"
-            >
-              <span className="flex items-center gap-2">
-                <span>Detail tambahan undangan (opsional)</span>
-                {extraFilledCount > 0 && !invExtraOpen && (
-                  <span className="rounded-full bg-surface px-2 py-0.5 text-[11px] font-bold text-primary-text ring-1 ring-line">
-                    {extraFilledCount} terisi
-                  </span>
-                )}
-              </span>
-              {invExtraOpen ? (
-                <ChevronUp size={17} className="shrink-0 text-mute" aria-hidden />
-              ) : (
-                <ChevronDown size={17} className="shrink-0 text-mute" aria-hidden />
-              )}
-            </button>
-
-            {invExtraOpen && (
-              <div className="grid grid-cols-1 gap-3 border-t border-line/80 px-3.5 py-3.5 md:grid-cols-2">
-                {EXTRA_INVITATION_FIELDS.map((field) => (
-                  <div key={field.key} className={field.multiline ? 'md:col-span-2' : ''}>
-                    <label className="label" htmlFor={`inv-${field.key}`}>
-                      {field.label} <span className="font-normal text-mute">(opsional)</span>
-                    </label>
-                    {field.multiline ? (
-                      <textarea
-                        id={`inv-${field.key}`}
-                        className="field min-h-[72px] resize-y py-2"
-                        value={inv[field.key] ?? ''}
-                        placeholder={field.placeholder}
-                        onChange={(e) => setInvField(field.key, e.target.value)}
-                        disabled={!canManageEvent}
-                      />
-                    ) : (
-                      <input
-                        id={`inv-${field.key}`}
-                        type={field.inputType ?? 'text'}
-                        className="field"
-                        value={inv[field.key] ?? ''}
-                        placeholder={field.placeholder}
-                        onChange={(e) => setInvField(field.key, e.target.value)}
-                        disabled={!canManageEvent}
-                      />
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {canManageEvent && (
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <button type="submit" className="btn-primary" disabled={!invDirty || invBusy}>
-                <Check size={19} aria-hidden /> {invBusy ? 'Menyimpan…' : 'Simpan Pengaturan Undangan'}
-              </button>
-              {invDirty ? (
-                <span className="rounded-full bg-warn-bg px-3 py-1 text-xs font-bold text-warn-text">
-                  Perubahan belum disimpan
-                </span>
-              ) : invSaved ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-primary-bg px-3 py-1 text-xs font-bold text-primary-text">
-                  <Check size={14} aria-hidden /> Tersimpan
-                </span>
-              ) : null}
-            </div>
-          )}
-        </form>
       </section>
+
+      {/* 2. Live-Canvas Invitation Studio Editor */}
+      <InvitationStudioEditor
+        event={event}
+        albumSlug={albumSlug}
+        canEdit={canManageEvent}
+        sampleGuest={
+          sampleGuest
+            ? {
+                id: sampleGuest.id,
+                title: sampleGuest.title,
+                name: sampleGuest.name,
+                peopleInvited: sampleGuest.peopleInvited,
+                inviteToken: sampleGuest.inviteToken,
+                tableName: sampleTableName,
+              }
+            : null
+        }
+        onSaved={({ invitationTemplate, invitationConfig }) => {
+          optimisticPatch((snap) => ({
+            ...snap,
+            event: {
+              ...snap.event,
+              invitationTemplate,
+              invitationConfig,
+            },
+          }))
+          requestResync()
+        }}
+      />
+
+      {/* 3. Template Pesan WhatsApp + Kuota Blast WA */}
+      <WaTemplateCard
+        eventId={event.id}
+        eventName={event.name}
+        savedTemplate={event.waInviteTemplate}
+        waBlastQuota={event.waBlastQuota}
+        waBlastUsed={event.waBlastUsed}
+        canManageEvent={canManageEvent}
+        previewGuest={
+          sampleGuest
+            ? {
+                title: sampleGuest.title,
+                name: sampleGuest.name,
+                inviteToken: sampleGuest.inviteToken,
+                tableName: sampleTableName,
+              }
+            : null
+        }
+      />
     </div>
   )
 }

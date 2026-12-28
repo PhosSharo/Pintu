@@ -141,6 +141,7 @@ export async function updateEvent(
     status: EventStatus
     seatedTrackingEnabled: boolean
     moduleFlags: ModuleFlags
+    invitationTemplate: string
     invitationConfig: InvitationConfig
     waInviteTemplate: string | null
     welcomeBackdropUrls: string[]
@@ -161,6 +162,7 @@ export async function updateEvent(
   if (patch.status !== undefined) body.status = patch.status
   if (patch.seatedTrackingEnabled !== undefined) body.seated_tracking_enabled = patch.seatedTrackingEnabled
   if (patch.moduleFlags !== undefined) body.module_flags = patch.moduleFlags
+  if (patch.invitationTemplate !== undefined) body.invitation_template = patch.invitationTemplate.trim()
   if (patch.invitationConfig !== undefined) body.invitation_config = patch.invitationConfig
   const normalizedWaTemplate =
     patch.waInviteTemplate === undefined
@@ -200,6 +202,9 @@ export async function updateEvent(
         ? { seatedTrackingEnabled: patch.seatedTrackingEnabled }
         : {}),
       ...(patch.moduleFlags !== undefined ? { moduleFlags: patch.moduleFlags } : {}),
+      ...(patch.invitationTemplate !== undefined
+        ? { invitationTemplate: patch.invitationTemplate.trim() }
+        : {}),
       ...(patch.invitationConfig !== undefined ? { invitationConfig: patch.invitationConfig } : {}),
       ...(normalizedWaTemplate !== undefined ? { waInviteTemplate: normalizedWaTemplate } : {}),
       ...(normalizedBackdrops !== undefined ? { welcomeBackdropUrls: normalizedBackdrops } : {}),

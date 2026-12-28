@@ -488,6 +488,9 @@
     },
     "manage-couple-account": {
       "verify_jwt": false
+    },
+    "sign-media-upload": {
+      "verify_jwt": false
     }
   },
 

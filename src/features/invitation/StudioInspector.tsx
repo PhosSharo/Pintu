@@ -1,0 +1,1635 @@
+/**
+ * Panel Inspektor Properti Kontekstual untuk NERO Invitation Studio.
+ * Mengedit konten tiap bagian (Sampul, Kutipan, Mempelai, Hitung Mundur, Jadwal,
+ * Video dengan aturan mode paket, Kisah Cinta, Galeri dengan meter kuota `X / Y foto`,
+ * Kartu QR, Album Acara, Amplop Digital / QRIS, Ucapan & Doa, Musik, dan Aset 2.5D).
+ */
+import { useRef, useState } from 'react'
+import {
+  Check,
+  Film,
+  ImagePlus,
+  Loader2,
+  Lock,
+  Music,
+  Plus,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react'
+import { uploadStudioMedia, type MediaPurpose } from '../../lib/mediaStorage'
+import {
+  parseVideoEmbedUrl,
+  SECTION_LABELS,
+  type InvitationEntitlements,
+  type InvitationStudioConfig,
+  type StudioEditableTarget,
+} from './schema'
+
+function makeItemId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+}
+
+interface MediaUploadButtonProps {
+  eventId: string
+  purpose: MediaPurpose
+  accept: string
+  label: string
+  disabled?: boolean
+  currentGalleryCount?: number
+  onUploaded: (url: string) => void
+  onError: (msg: string) => void
+}
+
+function MediaUploadButton({
+  eventId,
+  purpose,
+  accept,
+  label,
+  disabled,
+  currentGalleryCount,
+  onUploaded,
+  onError,
+}: MediaUploadButtonProps) {
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState(0)
+
+  const handleFile = async (file?: File) => {
+    if (!file || busy) return
+    setBusy(true)
+    setProgress(5)
+    try {
+      const res = await uploadStudioMedia({
+        eventId,
+        purpose,
+        file,
+        currentGalleryCount,
+        onProgress: setProgress,
+      })
+      onUploaded(res.publicUrl)
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Gagal mengunggah media.')
+    } finally {
+      setBusy(false)
+      setProgress(0)
+      if (inputRef.current) inputRef.current.value = ''
+    }
+  }
+
+  return (
+    <div className="inline-flex items-center gap-2">
+      <input
+        ref={inputRef}
+        type="file"
+        accept={accept}
+        className="sr-only"
+        disabled={disabled || busy}
+        onChange={(e) => void handleFile(e.target.files?.[0])}
+      />
+      <button
+        type="button"
+        disabled={disabled || busy}
+        onClick={() => inputRef.current?.click()}
+        className="btn-soft !min-h-[40px] !px-3.5 text-xs font-bold"
+      >
+        {busy ? (
+          <Loader2 size={14} className="animate-spin" aria-hidden />
+        ) : (
+          <Upload size={14} aria-hidden />
+        )}
+        <span>{busy ? `Mengunggah ${progress}%` : label}</span>
+      </button>
+    </div>
+  )
+}
+
+export interface StudioInspectorProps {
+  eventId: string
+  target: StudioEditableTarget
+  config: InvitationStudioConfig
+  entitlements: InvitationEntitlements
+  disabled?: boolean
+  onChange: (updater: (prev: InvitationStudioConfig) => InvitationStudioConfig) => void
+  onSelectTarget: (target: StudioEditableTarget) => void
+  onNotify: (msg: string) => void
+}
+
+export default function StudioInspector({
+  eventId,
+  target,
+  config,
+  entitlements,
+  disabled = false,
+  onChange,
+  onSelectTarget,
+  onNotify,
+}: StudioInspectorProps) {
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const galleryMultiRef = useRef<HTMLInputElement>(null)
+  const [galleryBusy, setGalleryBusy] = useState(false)
+  const [galleryProgress, setGalleryProgress] = useState(0)
+
+  const handleUploadError = (msg: string) => {
+    setUploadError(msg)
+    onNotify(msg)
+  }
+
+  const galleryCount = config.gallery.photos.length
+  const maxGallery = entitlements.maxInvitationPhotos
+  const galleryRemaining = Math.max(0, maxGallery - galleryCount)
+  const galleryPct = maxGallery > 0 ? Math.min(100, Math.round((galleryCount / maxGallery) * 100)) : 100
+
+  const handleUploadGalleryFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0 || galleryBusy || disabled) return
+    if (galleryRemaining <= 0) {
+      handleUploadError(`Kuota foto galeri undangan penuh (${maxGallery} foto).`)
+      return
+    }
+    const batch = Array.from(files).slice(0, galleryRemaining)
+    setUploadError(null)
+    setGalleryBusy(true)
+    setGalleryProgress(5)
+
+    const added: { id: string; url: string; caption: string }[] = []
+    let failed = 0
+
+    for (let i = 0; i < batch.length; i++) {
+      try {
+        const res = await uploadStudioMedia({
+          eventId,
+          purpose: 'invitation_gallery',
+          file: batch[i],
+          currentGalleryCount: galleryCount + added.length,
+          onProgress: (p) => {
+            const overall = Math.round(((i + p / 100) / batch.length) * 100)
+            setGalleryProgress(overall)
+          },
+        })
+        added.push({ id: makeItemId('photo'), url: res.publicUrl, caption: '' })
+      } catch (err) {
+        failed += 1
+        if (batch.length === 1 && err instanceof Error) {
+          setUploadError(err.message)
+        }
+      }
+    }
+
+    setGalleryBusy(false)
+    setGalleryProgress(0)
+    if (galleryMultiRef.current) galleryMultiRef.current.value = ''
+
+    if (added.length > 0) {
+      onChange((prev) => ({
+        ...prev,
+        gallery: {
+          ...prev.gallery,
+          photos: [...prev.gallery.photos, ...added].slice(0, maxGallery),
+        },
+      }))
+      onNotify(
+        failed > 0
+          ? `${added.length} foto diunggah (${failed} gagal)`
+          : `${added.length} foto ditambahkan ke galeri`,
+      )
+    } else if (failed > 0 && !uploadError) {
+      handleUploadError('Gagal mengunggah foto galeri. Coba lagi.')
+    }
+  }
+
+  const quickTabs: { id: StudioEditableTarget; label: string }[] = [
+    { id: 'cover', label: 'Sampul' },
+    ...config.sections.map((s) => ({
+      id: s.id as StudioEditableTarget,
+      label: SECTION_LABELS[s.id].shortLabel,
+    })),
+  ]
+
+  const parsedEmbed = parseVideoEmbedUrl(config.video.embedUrl)
+
+  return (
+    <div className="space-y-4">
+      {/* Pemilih cepat bagian yang sedang diedit */}
+      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Pilih seksi untuk diedit">
+        {quickTabs.map((item) => {
+          const active = target === item.id
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => {
+                setUploadError(null)
+                onSelectTarget(item.id)
+              }}
+              className={`min-h-[34px] rounded-xl border px-2.5 text-xs font-semibold transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.97] ${
+                active
+                  ? 'border-primary-solid bg-primary-bg text-primary-text'
+                  : 'border-line bg-surface text-mute hover:bg-subtle hover:text-ink'
+              }`}
+            >
+              {item.label}
+            </button>
+          )
+        })}
+      </div>
+
+      {uploadError && (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-2 rounded-xl bg-warn-bg px-3.5 py-2.5 text-xs font-semibold text-warn-text"
+        >
+          <span>{uploadError}</span>
+          <button
+            type="button"
+            onClick={() => setUploadError(null)}
+            aria-label="Tutup pesan galat"
+            className="shrink-0"
+          >
+            <X size={14} aria-hidden />
+          </button>
+        </div>
+      )}
+
+      {/* ==================== SAMPUL ==================== */}
+      {target === 'cover' && (
+        <div className="space-y-3.5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="label text-xs" htmlFor="st-cover-eyebrow">
+                Label Pembuka
+              </label>
+              <input
+                id="st-cover-eyebrow"
+                className="field !min-h-[44px] text-sm"
+                disabled={disabled}
+                value={config.cover.eyebrow}
+                onChange={(e) =>
+                  onChange((p) => ({ ...p, cover: { ...p.cover, eyebrow: e.target.value } }))
+                }
+                placeholder="The Wedding of"
+              />
+            </div>
+            <div>
+              <label className="label text-xs" htmlFor="st-cover-date">
+                Tanggal Tampilan
+              </label>
+              <input
+                id="st-cover-date"
+                className="field !min-h-[44px] text-sm"
+                disabled={disabled}
+                value={config.cover.dateLabel}
+                onChange={(e) =>
+                  onChange((p) => ({ ...p, cover: { ...p.cover, dateLabel: e.target.value } }))
+                }
+                placeholder="Sabtu, 24 Mei 2026"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="label text-xs" htmlFor="st-cover-title">
+              Nama Mempelai / Judul Utama
+            </label>
+            <input
+              id="st-cover-title"
+              className="field !min-h-[44px] text-sm"
+              disabled={disabled}
+              value={config.cover.title}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, cover: { ...p.cover, title: e.target.value } }))
+              }
+              placeholder="Adinda & Raka"
+            />
+          </div>
+
+          <div>
+            <label className="label text-xs" htmlFor="st-cover-sub">
+              Subjudul Pengantar
+            </label>
+            <textarea
+              id="st-cover-sub"
+              rows={2}
+              className="field min-h-[76px] resize-y py-2 text-sm"
+              disabled={disabled}
+              value={config.cover.subtitle}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, cover: { ...p.cover, subtitle: e.target.value } }))
+              }
+            />
+          </div>
+
+          <div>
+            <label className="label text-xs" htmlFor="st-cover-cta">
+              Teks Tombol Pembuka
+            </label>
+            <input
+              id="st-cover-cta"
+              className="field !min-h-[44px] text-sm"
+              disabled={disabled}
+              value={config.cover.openButtonLabel}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, cover: { ...p.cover, openButtonLabel: e.target.value } }))
+              }
+              placeholder="Buka Undangan"
+            />
+          </div>
+
+          <div className="rounded-2xl border border-line bg-canvas p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-ink">Foto Utama Sampul</span>
+              <div className="flex items-center gap-2">
+                {config.cover.heroPhotoUrl && (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() =>
+                      onChange((p) => ({ ...p, cover: { ...p.cover, heroPhotoUrl: '' } }))
+                    }
+                    className="btn-soft !min-h-[36px] !px-2.5 text-xs text-absent-text"
+                  >
+                    <Trash2 size={13} aria-hidden /> Hapus
+                  </button>
+                )}
+                <MediaUploadButton
+                  eventId={eventId}
+                  purpose="invitation_cover"
+                  accept="image/*"
+                  label={config.cover.heroPhotoUrl ? 'Ganti Foto' : 'Unggah Foto'}
+                  disabled={disabled}
+                  onUploaded={(url) => {
+                    onChange((p) => ({ ...p, cover: { ...p.cover, heroPhotoUrl: url } }))
+                    onNotify('Foto sampul diperbarui')
+                  }}
+                  onError={handleUploadError}
+                />
+              </div>
+            </div>
+            {config.cover.heroPhotoUrl && (
+              <img
+                src={config.cover.heroPhotoUrl}
+                alt="Pratinjau foto sampul"
+                className="max-h-40 w-full rounded-xl object-cover"
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== KUTIPAN / AYAT ==================== */}
+      {target === 'quote' && (
+        <div className="space-y-3.5">
+          <div>
+            <label className="label text-xs" htmlFor="st-quote-text">
+              Teks Kutipan / Ayat Suci / Sambutan
+            </label>
+            <textarea
+              id="st-quote-text"
+              rows={4}
+              className="field min-h-[112px] resize-y py-2.5 text-sm leading-relaxed"
+              disabled={disabled}
+              value={config.quote.text}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, quote: { ...p.quote, text: e.target.value } }))
+              }
+            />
+          </div>
+          <div>
+            <label className="label text-xs" htmlFor="st-quote-source">
+              Sumber / Penulis
+            </label>
+            <input
+              id="st-quote-source"
+              className="field !min-h-[44px] text-sm"
+              disabled={disabled}
+              value={config.quote.source}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, quote: { ...p.quote, source: e.target.value } }))
+              }
+              placeholder="QS. Ar-Rum: 21"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* ==================== PROFIL MEMPELAI ==================== */}
+      {target === 'couple' && (
+        <div className="space-y-4">
+          <div>
+            <label className="label text-xs" htmlFor="st-couple-intro">
+              Kalimat Pengantar
+            </label>
+            <textarea
+              id="st-couple-intro"
+              rows={2}
+              className="field min-h-[72px] resize-y py-2 text-sm"
+              disabled={disabled}
+              value={config.couple.introNote}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, couple: { ...p.couple, introNote: e.target.value } }))
+              }
+            />
+          </div>
+
+          {(['bride', 'groom'] as const).map((side) => {
+            const person = config.couple[side]
+            const heading = side === 'bride' ? 'Mempelai Pertama / Wanita' : 'Mempelai Kedua / Pria'
+            return (
+              <div key={side} className="space-y-3 rounded-2xl border border-line bg-canvas p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-ink">{heading}</p>
+                  <div className="flex items-center gap-1.5">
+                    {person.photoUrl && (
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() =>
+                          onChange((p) => ({
+                            ...p,
+                            couple: { ...p.couple, [side]: { ...p.couple[side], photoUrl: '' } },
+                          }))
+                        }
+                        className="btn-soft !min-h-[36px] !px-2.5 text-xs text-absent-text"
+                      >
+                        <Trash2 size={13} aria-hidden />
+                      </button>
+                    )}
+                    <MediaUploadButton
+                      eventId={eventId}
+                      purpose="invitation_couple"
+                      accept="image/*"
+                      label={person.photoUrl ? 'Ganti Foto' : 'Unggah Foto'}
+                      disabled={disabled}
+                      onUploaded={(url) => {
+                        onChange((p) => ({
+                          ...p,
+                          couple: { ...p.couple, [side]: { ...p.couple[side], photoUrl: url } },
+                        }))
+                        onNotify('Foto mempelai diperbarui')
+                      }}
+                      onError={handleUploadError}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="label text-xs" htmlFor={`st-${side}-full`}>
+                      Nama Lengkap &amp; Gelar
+                    </label>
+                    <input
+                      id={`st-${side}-full`}
+                      className="field !min-h-[42px] text-sm"
+                      disabled={disabled}
+                      value={person.fullName}
+                      onChange={(e) =>
+                        onChange((p) => ({
+                          ...p,
+                          couple: {
+                            ...p.couple,
+                            [side]: { ...p.couple[side], fullName: e.target.value },
+                          },
+                        }))
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="label text-xs" htmlFor={`st-${side}-ig`}>
+                      Instagram (opsional)
+                    </label>
+                    <input
+                      id={`st-${side}-ig`}
+                      className="field !min-h-[42px] text-sm"
+                      disabled={disabled}
+                      value={person.instagram}
+                      placeholder="@namapengantin"
+                      onChange={(e) =>
+                        onChange((p) => ({
+                          ...p,
+                          couple: {
+                            ...p.couple,
+                            [side]: { ...p.couple[side], instagram: e.target.value },
+                          },
+                        }))
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="label text-xs" htmlFor={`st-${side}-parent`}>
+                    Keterangan Putra/Putri dari Orang Tua
+                  </label>
+                  <input
+                    id={`st-${side}-parent`}
+                    className="field !min-h-[42px] text-sm"
+                    disabled={disabled}
+                    value={person.parentNote}
+                    placeholder="Putri pertama dari Bapak ... & Ibu ..."
+                    onChange={(e) =>
+                      onChange((p) => ({
+                        ...p,
+                        couple: {
+                          ...p.couple,
+                          [side]: { ...p.couple[side], parentNote: e.target.value },
+                        },
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {/* ==================== HITUNG MUNDUR & KALENDER ==================== */}
+      {target === 'countdown' && (
+        <div className="space-y-3.5">
+          <div>
+            <label className="label text-xs" htmlFor="st-cd-heading">
+              Judul Seksi
+            </label>
+            <input
+              id="st-cd-heading"
+              className="field !min-h-[44px] text-sm"
+              disabled={disabled}
+              value={config.countdown.heading}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, countdown: { ...p.countdown, heading: e.target.value } }))
+              }
+            />
+          </div>
+          <div>
+            <label className="label text-xs" htmlFor="st-cd-iso">
+              Tanggal &amp; Jam Target (ISO / Lokal)
+            </label>
+            <input
+              id="st-cd-iso"
+              type="datetime-local"
+              className="field !min-h-[44px] text-sm"
+              disabled={disabled}
+              value={config.countdown.targetIso.slice(0, 16)}
+              onChange={(e) => {
+                const raw = e.target.value
+                onChange((p) => ({
+                  ...p,
+                  countdown: {
+                    ...p.countdown,
+                    targetIso: raw ? `${raw}:00+07:00` : '',
+                  },
+                }))
+              }}
+            />
+          </div>
+          <div>
+            <label className="label text-xs" htmlFor="st-cd-cal-title">
+              Judul Agenda Kalender (.ics)
+            </label>
+            <input
+              id="st-cd-cal-title"
+              className="field !min-h-[44px] text-sm"
+              disabled={disabled}
+              value={config.countdown.calendarTitle}
+              onChange={(e) =>
+                onChange((p) => ({
+                  ...p,
+                  countdown: { ...p.countdown, calendarTitle: e.target.value },
+                }))
+              }
+            />
+          </div>
+          <div>
+            <label className="label text-xs" htmlFor="st-cd-cal-loc">
+              Lokasi di Kalender (.ics)
+            </label>
+            <input
+              id="st-cd-cal-loc"
+              className="field !min-h-[44px] text-sm"
+              disabled={disabled}
+              value={config.countdown.calendarLocation}
+              onChange={(e) =>
+                onChange((p) => ({
+                  ...p,
+                  countdown: { ...p.countdown, calendarLocation: e.target.value },
+                }))
+              }
+            />
+          </div>
+        </div>
+      )}
+
+      {/* ==================== JADWAL AKAD & RESEPSI ==================== */}
+      {target === 'schedules' && (
+        <div className="space-y-4">
+          {(['akad', 'resepsi'] as const).map((slot) => {
+            const item = config.schedules[slot]
+            return (
+              <div key={slot} className="space-y-3 rounded-2xl border border-line bg-canvas p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-ink">
+                    {slot === 'akad' ? 'Sesi 1 (Akad / Pemberkatan)' : 'Sesi 2 (Resepsi)'}
+                  </span>
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-mute">
+                    <input
+                      type="checkbox"
+                      checked={item.enabled}
+                      disabled={disabled}
+                      onChange={(e) =>
+                        onChange((p) => ({
+                          ...p,
+                          schedules: {
+                            ...p.schedules,
+                            [slot]: { ...p.schedules[slot], enabled: e.target.checked },
+                          },
+                        }))
+                      }
+                      className="h-4 w-4 accent-[#4E8A6E]"
+                    />
+                    Tampilkan
+                  </label>
+                </div>
+
+                {item.enabled && (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div className="sm:col-span-2">
+                      <label className="label text-xs" htmlFor={`st-${slot}-title`}>
+                        Nama Sesi
+                      </label>
+                      <input
+                        id={`st-${slot}-title`}
+                        className="field !min-h-[42px] text-sm"
+                        disabled={disabled}
+                        value={item.title}
+                        onChange={(e) =>
+                          onChange((p) => ({
+                            ...p,
+                            schedules: {
+                              ...p.schedules,
+                              [slot]: { ...p.schedules[slot], title: e.target.value },
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                    <div>
+                      <label className="label text-xs" htmlFor={`st-${slot}-date`}>
+                        Tanggal
+                      </label>
+                      <input
+                        id={`st-${slot}-date`}
+                        className="field !min-h-[42px] text-sm"
+                        disabled={disabled}
+                        value={item.dateLabel}
+                        onChange={(e) =>
+                          onChange((p) => ({
+                            ...p,
+                            schedules: {
+                              ...p.schedules,
+                              [slot]: { ...p.schedules[slot], dateLabel: e.target.value },
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                    <div>
+                      <label className="label text-xs" htmlFor={`st-${slot}-time`}>
+                        Jam
+                      </label>
+                      <input
+                        id={`st-${slot}-time`}
+                        className="field !min-h-[42px] text-sm"
+                        disabled={disabled}
+                        value={item.timeLabel}
+                        onChange={(e) =>
+                          onChange((p) => ({
+                            ...p,
+                            schedules: {
+                              ...p.schedules,
+                              [slot]: { ...p.schedules[slot], timeLabel: e.target.value },
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="label text-xs" htmlFor={`st-${slot}-venue`}>
+                        Nama Tempat / Venue
+                      </label>
+                      <input
+                        id={`st-${slot}-venue`}
+                        className="field !min-h-[42px] text-sm"
+                        disabled={disabled}
+                        value={item.venueName}
+                        onChange={(e) =>
+                          onChange((p) => ({
+                            ...p,
+                            schedules: {
+                              ...p.schedules,
+                              [slot]: { ...p.schedules[slot], venueName: e.target.value },
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="label text-xs" htmlFor={`st-${slot}-addr`}>
+                        Alamat Lengkap
+                      </label>
+                      <textarea
+                        id={`st-${slot}-addr`}
+                        rows={2}
+                        className="field min-h-[64px] resize-y py-2 text-sm"
+                        disabled={disabled}
+                        value={item.address}
+                        onChange={(e) =>
+                          onChange((p) => ({
+                            ...p,
+                            schedules: {
+                              ...p.schedules,
+                              [slot]: { ...p.schedules[slot], address: e.target.value },
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="label text-xs" htmlFor={`st-${slot}-maps`}>
+                        Tautan Google Maps
+                      </label>
+                      <input
+                        id={`st-${slot}-maps`}
+                        type="url"
+                        className="field !min-h-[42px] text-sm"
+                        disabled={disabled}
+                        value={item.mapsUrl}
+                        placeholder="https://maps.app.goo.gl/..."
+                        onChange={(e) =>
+                          onChange((p) => ({
+                            ...p,
+                            schedules: {
+                              ...p.schedules,
+                              [slot]: { ...p.schedules[slot], mapsUrl: e.target.value },
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+
+          <div>
+            <label className="label text-xs" htmlFor="st-dresscode">
+              Dress Code (opsional)
+            </label>
+            <input
+              id="st-dresscode"
+              className="field !min-h-[44px] text-sm"
+              disabled={disabled}
+              value={config.schedules.dressCode}
+              placeholder="Contoh: Formal Earth Tone / Batik Elegan"
+              onChange={(e) =>
+                onChange((p) => ({
+                  ...p,
+                  schedules: { ...p.schedules, dressCode: e.target.value },
+                }))
+              }
+            />
+          </div>
+        </div>
+      )}
+
+      {/* ==================== VIDEO PERNIKAHAN ==================== */}
+      {target === 'video' && (
+        <div className="space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-xs">
+            <span className="flex items-center gap-1.5 font-bold text-ink">
+              <Film size={14} className="text-primary-text" aria-hidden />
+              Mode Video Paket
+            </span>
+            <span className="rounded-full bg-primary-bg px-2.5 py-0.5 text-[11px] font-bold text-primary-text">
+              {entitlements.videoMode === 'none'
+                ? 'Nonaktif'
+                : entitlements.videoMode === 'embed_and_upload'
+                  ? 'Embed + Unggah Langsung'
+                  : 'Embed YouTube / Vimeo'}
+            </span>
+          </div>
+
+          {entitlements.videoMode === 'none' ? (
+            <p className="rounded-xl bg-warn-bg px-3.5 py-3 text-xs font-semibold text-warn-text">
+              Fitur Video Pernikahan sedang dinonaktifkan pada paket acara ini. Hubungi Superadmin / WO untuk mengaktifkan Embed atau Unggah Langsung.
+            </p>
+          ) : (
+            <>
+              <div>
+                <label className="label text-xs" htmlFor="st-video-heading">
+                  Judul Seksi Video
+                </label>
+                <input
+                  id="st-video-heading"
+                  className="field !min-h-[44px] text-sm"
+                  disabled={disabled}
+                  value={config.video.heading}
+                  onChange={(e) =>
+                    onChange((p) => ({ ...p, video: { ...p.video, heading: e.target.value } }))
+                  }
+                />
+              </div>
+
+              <div>
+                <label className="label text-xs" htmlFor="st-video-caption">
+                  Keterangan Singkat
+                </label>
+                <input
+                  id="st-video-caption"
+                  className="field !min-h-[44px] text-sm"
+                  disabled={disabled}
+                  value={config.video.caption}
+                  onChange={(e) =>
+                    onChange((p) => ({ ...p, video: { ...p.video, caption: e.target.value } }))
+                  }
+                />
+              </div>
+
+              {/* Sumber Video */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() =>
+                    onChange((p) => ({ ...p, video: { ...p.video, sourceType: 'embed' } }))
+                  }
+                  className={`min-h-[42px] rounded-xl border px-3 text-xs font-bold ${
+                    config.video.sourceType === 'embed'
+                      ? 'border-primary-solid bg-primary-bg text-primary-text'
+                      : 'border-line bg-surface text-ink hover:bg-subtle'
+                  }`}
+                >
+                  Embed YouTube / Vimeo
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled || entitlements.videoMode !== 'embed_and_upload'}
+                  onClick={() =>
+                    onChange((p) => ({ ...p, video: { ...p.video, sourceType: 'upload' } }))
+                  }
+                  className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold disabled:opacity-55 ${
+                    config.video.sourceType === 'upload'
+                      ? 'border-primary-solid bg-primary-bg text-primary-text'
+                      : 'border-line bg-surface text-ink hover:bg-subtle'
+                  }`}
+                >
+                  {entitlements.videoMode !== 'embed_and_upload' && <Lock size={12} aria-hidden />}
+                  <span>Unggah MP4 / WebM</span>
+                </button>
+              </div>
+
+              {config.video.sourceType === 'embed' ? (
+                <div className="space-y-2">
+                  <label className="label text-xs" htmlFor="st-video-embed">
+                    Tautan YouTube atau Vimeo
+                  </label>
+                  <input
+                    id="st-video-embed"
+                    type="url"
+                    className="field !min-h-[44px] text-sm"
+                    disabled={disabled}
+                    value={config.video.embedUrl}
+                    placeholder="https://youtu.be/... atau https://vimeo.com/..."
+                    onChange={(e) =>
+                      onChange((p) => ({ ...p, video: { ...p.video, embedUrl: e.target.value } }))
+                    }
+                  />
+                  {config.video.embedUrl.trim() && (
+                    <p
+                      className={`text-xs font-semibold ${
+                        parsedEmbed ? 'text-primary-text' : 'text-warn-text'
+                      }`}
+                    >
+                      {parsedEmbed
+                        ? `Tautan ${parsedEmbed.provider === 'youtube' ? 'YouTube (ramah privasi)' : 'Vimeo (DNT)'} valid dan siap diputar.`
+                        : 'Gunakan tautan resmi YouTube atau Vimeo yang valid.'}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2.5 rounded-2xl border border-line bg-canvas p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-ink">Unggah Video Langsung</p>
+                      <p className="text-[11px] text-mute">Format MP4 atau WebM · Maksimal 30 MB</p>
+                    </div>
+                    <MediaUploadButton
+                      eventId={eventId}
+                      purpose="invitation_video"
+                      accept="video/mp4,video/webm"
+                      label={config.video.uploadedUrl ? 'Ganti Video' : 'Pilih Video'}
+                      disabled={disabled || entitlements.videoMode !== 'embed_and_upload'}
+                      onUploaded={(url) => {
+                        onChange((p) => ({
+                          ...p,
+                          video: { ...p.video, sourceType: 'upload', uploadedUrl: url },
+                        }))
+                        onNotify('Video pernikahan berhasil diunggah')
+                      }}
+                      onError={handleUploadError}
+                    />
+                  </div>
+                  {config.video.uploadedUrl && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-primary-text">
+                        <Check size={14} aria-hidden /> Video tersimpan
+                      </span>
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() =>
+                          onChange((p) => ({ ...p, video: { ...p.video, uploadedUrl: '' } }))
+                        }
+                        className="text-xs font-semibold text-absent-text"
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ==================== KISAH CINTA ==================== */}
+      {target === 'story' && (
+        <div className="space-y-3.5">
+          <div>
+            <label className="label text-xs" htmlFor="st-story-heading">
+              Judul Seksi
+            </label>
+            <input
+              id="st-story-heading"
+              className="field !min-h-[44px] text-sm"
+              disabled={disabled}
+              value={config.story.heading}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, story: { ...p.story, heading: e.target.value } }))
+              }
+            />
+          </div>
+
+          <div className="space-y-3">
+            {config.story.items.map((item, idx) => (
+              <div key={item.id} className="space-y-2.5 rounded-2xl border border-line bg-canvas p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-ink">Babak {idx + 1}</span>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() =>
+                      onChange((p) => ({
+                        ...p,
+                        story: {
+                          ...p.story,
+                          items: p.story.items.filter((x) => x.id !== item.id),
+                        },
+                      }))
+                    }
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-mute hover:bg-absent-bg hover:text-absent-text"
+                    aria-label={`Hapus babak ${idx + 1}`}
+                  >
+                    <Trash2 size={14} aria-hidden />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-[110px_minmax(0,1fr)]">
+                  <input
+                    className="field !min-h-[40px] text-xs"
+                    disabled={disabled}
+                    value={item.year}
+                    placeholder="Tahun"
+                    aria-label={`Tahun babak ${idx + 1}`}
+                    onChange={(e) =>
+                      onChange((p) => ({
+                        ...p,
+                        story: {
+                          ...p.story,
+                          items: p.story.items.map((x) =>
+                            x.id === item.id ? { ...x, year: e.target.value } : x,
+                          ),
+                        },
+                      }))
+                    }
+                  />
+                  <input
+                    className="field !min-h-[40px] text-xs"
+                    disabled={disabled}
+                    value={item.title}
+                    placeholder="Judul momen"
+                    aria-label={`Judul babak ${idx + 1}`}
+                    onChange={(e) =>
+                      onChange((p) => ({
+                        ...p,
+                        story: {
+                          ...p.story,
+                          items: p.story.items.map((x) =>
+                            x.id === item.id ? { ...x, title: e.target.value } : x,
+                          ),
+                        },
+                      }))
+                    }
+                  />
+                </div>
+                <textarea
+                  rows={2}
+                  className="field min-h-[64px] resize-y py-2 text-xs"
+                  disabled={disabled}
+                  value={item.narrative}
+                  placeholder="Ceritakan momen berharga ini…"
+                  onChange={(e) =>
+                    onChange((p) => ({
+                      ...p,
+                      story: {
+                        ...p.story,
+                        items: p.story.items.map((x) =>
+                          x.id === item.id ? { ...x, narrative: e.target.value } : x,
+                        ),
+                      },
+                    }))
+                  }
+                />
+              </div>
+            ))}
+
+            {config.story.items.length < 8 && (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() =>
+                  onChange((p) => ({
+                    ...p,
+                    story: {
+                      ...p.story,
+                      items: [
+                        ...p.story.items,
+                        {
+                          id: makeItemId('story'),
+                          year: '2026',
+                          title: 'Babak Baru',
+                          narrative: '',
+                          photoUrl: '',
+                        },
+                      ],
+                    },
+                  }))
+                }
+                className="btn-soft !min-h-[42px] w-full text-xs font-bold"
+              >
+                <Plus size={14} aria-hidden /> Tambah Babak Kisah
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== GALERI FOTO + KUOTA X / Y ==================== */}
+      {target === 'gallery' && (
+        <div className="space-y-3.5">
+          <div className="rounded-2xl border border-line bg-canvas p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-ink">Kuota Foto Undangan</span>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
+                  galleryCount >= maxGallery
+                    ? 'bg-warn-bg text-warn-text'
+                    : 'bg-primary-bg text-primary-text'
+                }`}
+              >
+                {galleryCount} / {maxGallery} foto
+              </span>
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-subtle">
+              <div
+                className={`h-full origin-left rounded-full transition-transform duration-200 ${
+                  galleryCount >= maxGallery ? 'bg-warn-text' : 'bg-primary-solid'
+                }`}
+                style={{ transform: `scaleX(${galleryPct / 100})` }}
+              />
+            </div>
+            <p className="mt-1.5 text-[11px] text-mute">
+              Gambar otomatis dikompresi ke WebP (maks 1600px) agar cepat dibuka tamu di jaringan seluler.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div>
+              <label className="label text-xs" htmlFor="st-gal-heading">
+                Judul Galeri
+              </label>
+              <input
+                id="st-gal-heading"
+                className="field !min-h-[42px] text-sm"
+                disabled={disabled}
+                value={config.gallery.heading}
+                onChange={(e) =>
+                  onChange((p) => ({ ...p, gallery: { ...p.gallery, heading: e.target.value } }))
+                }
+              />
+            </div>
+            <div>
+              <label className="label text-xs" htmlFor="st-gal-sub">
+                Subjudul
+              </label>
+              <input
+                id="st-gal-sub"
+                className="field !min-h-[42px] text-sm"
+                disabled={disabled}
+                value={config.gallery.subtitle}
+                onChange={(e) =>
+                  onChange((p) => ({ ...p, gallery: { ...p.gallery, subtitle: e.target.value } }))
+                }
+              />
+            </div>
+          </div>
+
+          <input
+            ref={galleryMultiRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="sr-only"
+            disabled={disabled || galleryBusy || galleryRemaining <= 0}
+            onChange={(e) => void handleUploadGalleryFiles(e.target.files)}
+          />
+
+          <button
+            type="button"
+            disabled={disabled || galleryBusy || galleryRemaining <= 0}
+            onClick={() => galleryMultiRef.current?.click()}
+            className="btn-primary !min-h-[44px] w-full text-xs font-bold"
+          >
+            {galleryBusy ? (
+              <Loader2 size={15} className="animate-spin" aria-hidden />
+            ) : (
+              <ImagePlus size={15} aria-hidden />
+            )}
+            <span>
+              {galleryBusy
+                ? `Mengunggah… ${galleryProgress}%`
+                : galleryRemaining <= 0
+                  ? `Kuota Penuh (${maxGallery} foto)`
+                  : `Unggah Foto Galeri (tersisa ${galleryRemaining} slot)`}
+            </span>
+          </button>
+
+          {config.gallery.photos.length > 0 && (
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              {config.gallery.photos.map((photo, idx) => (
+                <div
+                  key={photo.id}
+                  className="overflow-hidden rounded-xl border border-line bg-canvas"
+                >
+                  <div className="relative aspect-[4/5] bg-subtle">
+                    <img
+                      src={photo.url}
+                      alt={photo.caption || `Foto ${idx + 1}`}
+                      loading="lazy"
+                      className="h-full w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() =>
+                        onChange((p) => ({
+                          ...p,
+                          gallery: {
+                            ...p.gallery,
+                            photos: p.gallery.photos.filter((x) => x.id !== photo.id),
+                          },
+                        }))
+                      }
+                      aria-label={`Hapus foto ${idx + 1}`}
+                      className="absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-surface text-absent-text shadow-soft"
+                    >
+                      <Trash2 size={13} aria-hidden />
+                    </button>
+                  </div>
+                  <input
+                    className="w-full border-t border-line bg-surface px-2 py-1.5 text-[11px] text-ink placeholder:text-mute"
+                    disabled={disabled}
+                    value={photo.caption}
+                    placeholder="Keterangan singkat…"
+                    onChange={(e) =>
+                      onChange((p) => ({
+                        ...p,
+                        gallery: {
+                          ...p.gallery,
+                          photos: p.gallery.photos.map((x) =>
+                            x.id === photo.id ? { ...x, caption: e.target.value } : x,
+                          ),
+                        },
+                      }))
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== KARTU QR HARI-H ==================== */}
+      {target === 'qr' && (
+        <div className="space-y-3.5">
+          <p className="rounded-xl bg-primary-bg px-3.5 py-2.5 text-xs font-semibold text-primary-text">
+            Terhubung otomatis dengan sistem Check-in &amp; Meja NERO. Setiap tamu menerima QR personal dan tombol Unduh PNG 1-ketuk.
+          </p>
+          <div>
+            <label className="label text-xs" htmlFor="st-qr-heading">
+              Judul Kartu QR
+            </label>
+            <input
+              id="st-qr-heading"
+              className="field !min-h-[44px] text-sm"
+              disabled={disabled}
+              value={config.qr.heading}
+              onChange={(e) => onChange((p) => ({ ...p, qr: { ...p.qr, heading: e.target.value } }))}
+            />
+          </div>
+          <div>
+            <label className="label text-xs" htmlFor="st-qr-note">
+              Instruksi Registrasi
+            </label>
+            <textarea
+              id="st-qr-note"
+              rows={2}
+              className="field min-h-[72px] resize-y py-2 text-sm"
+              disabled={disabled}
+              value={config.qr.note}
+              onChange={(e) => onChange((p) => ({ ...p, qr: { ...p.qr, note: e.target.value } }))}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* ==================== ALBUM ACARA ==================== */}
+      {target === 'album' && (
+        <div className="space-y-3.5">
+          <p className="rounded-xl bg-subtle px-3.5 py-2.5 text-xs text-mute">
+            Kartu ini otomatis muncul ke tamu bila modul <strong className="text-ink">Album Acara</strong> aktif, mengarah ke <code className="font-mono">/a/:slug?invite=:token</code>.
+          </p>
+          <div>
+            <label className="label text-xs" htmlFor="st-alb-heading">
+              Judul Kartu Album
+            </label>
+            <input
+              id="st-alb-heading"
+              className="field !min-h-[44px] text-sm"
+              disabled={disabled}
+              value={config.album.heading}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, album: { ...p.album, heading: e.target.value } }))
+              }
+            />
+          </div>
+          <div>
+            <label className="label text-xs" htmlFor="st-alb-note">
+              Deskripsi Ajakan
+            </label>
+            <textarea
+              id="st-alb-note"
+              rows={2}
+              className="field min-h-[72px] resize-y py-2 text-sm"
+              disabled={disabled}
+              value={config.album.note}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, album: { ...p.album, note: e.target.value } }))
+              }
+            />
+          </div>
+          <div>
+            <label className="label text-xs" htmlFor="st-alb-cta">
+              Label Tombol
+            </label>
+            <input
+              id="st-alb-cta"
+              className="field !min-h-[44px] text-sm"
+              disabled={disabled}
+              value={config.album.ctaLabel}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, album: { ...p.album, ctaLabel: e.target.value } }))
+              }
+            />
+          </div>
+        </div>
+      )}
+
+      {/* ==================== AMPLOP DIGITAL / E-GIFT ==================== */}
+      {target === 'gift' && (
+        <div className="space-y-4">
+          <div>
+            <label className="label text-xs" htmlFor="st-gift-heading">
+              Judul Seksi
+            </label>
+            <input
+              id="st-gift-heading"
+              className="field !min-h-[44px] text-sm"
+              disabled={disabled}
+              value={config.gift.heading}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, gift: { ...p.gift, heading: e.target.value } }))
+              }
+            />
+          </div>
+          <div>
+            <label className="label text-xs" htmlFor="st-gift-intro">
+              Kalimat Pengantar
+            </label>
+            <textarea
+              id="st-gift-intro"
+              rows={2}
+              className="field min-h-[72px] resize-y py-2 text-sm"
+              disabled={disabled}
+              value={config.gift.intro}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, gift: { ...p.gift, intro: e.target.value } }))
+              }
+            />
+          </div>
+
+          {/* Daftar Rekening Bank */}
+          <div className="space-y-2.5">
+            <p className="text-xs font-bold text-ink">Rekening Bank / E-Wallet</p>
+            {config.gift.accounts.map((acc, idx) => (
+              <div key={acc.id} className="space-y-2 rounded-2xl border border-line bg-canvas p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-mute">Rekening #{idx + 1}</span>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() =>
+                      onChange((p) => ({
+                        ...p,
+                        gift: {
+                          ...p.gift,
+                          accounts: p.gift.accounts.filter((x) => x.id !== acc.id),
+                        },
+                      }))
+                    }
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-mute hover:bg-absent-bg hover:text-absent-text"
+                    aria-label={`Hapus rekening ${idx + 1}`}
+                  >
+                    <Trash2 size={14} aria-hidden />
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    className="field !min-h-[40px] text-xs"
+                    disabled={disabled}
+                    value={acc.bankName}
+                    placeholder="Nama Bank (mis. Bank BCA)"
+                    onChange={(e) =>
+                      onChange((p) => ({
+                        ...p,
+                        gift: {
+                          ...p.gift,
+                          accounts: p.gift.accounts.map((x) =>
+                            x.id === acc.id ? { ...x, bankName: e.target.value } : x,
+                          ),
+                        },
+                      }))
+                    }
+                  />
+                  <input
+                    className="field !min-h-[40px] font-mono text-xs"
+                    disabled={disabled}
+                    value={acc.accountNumber}
+                    placeholder="Nomor Rekening"
+                    onChange={(e) =>
+                      onChange((p) => ({
+                        ...p,
+                        gift: {
+                          ...p.gift,
+                          accounts: p.gift.accounts.map((x) =>
+                            x.id === acc.id ? { ...x, accountNumber: e.target.value } : x,
+                          ),
+                        },
+                      }))
+                    }
+                  />
+                  <input
+                    className="field !min-h-[40px] text-xs sm:col-span-2"
+                    disabled={disabled}
+                    value={acc.accountHolder}
+                    placeholder="Atas Nama (mis. Adinda Putri)"
+                    onChange={(e) =>
+                      onChange((p) => ({
+                        ...p,
+                        gift: {
+                          ...p.gift,
+                          accounts: p.gift.accounts.map((x) =>
+                            x.id === acc.id ? { ...x, accountHolder: e.target.value } : x,
+                          ),
+                        },
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+            ))}
+
+            {config.gift.accounts.length < 6 && (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() =>
+                  onChange((p) => ({
+                    ...p,
+                    gift: {
+                      ...p.gift,
+                      accounts: [
+                        ...p.gift.accounts,
+                        {
+                          id: makeItemId('bank'),
+                          bankName: 'Bank BCA',
+                          accountNumber: '',
+                          accountHolder: '',
+                        },
+                      ],
+                    },
+                  }))
+                }
+                className="btn-soft !min-h-[40px] w-full text-xs font-bold"
+              >
+                <Plus size={14} aria-hidden /> Tambah Rekening
+              </button>
+            )}
+          </div>
+
+          {/* Unggah QRIS */}
+          <div className="space-y-2.5 rounded-2xl border border-line bg-canvas p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-ink">Gambar QRIS (opsional)</p>
+                <p className="text-[11px] text-mute">Tamu dapat mengetuk untuk memperbesar &amp; menyimpan QRIS.</p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {config.gift.qrisImageUrl && (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() =>
+                      onChange((p) => ({ ...p, gift: { ...p.gift, qrisImageUrl: '' } }))
+                    }
+                    className="btn-soft !min-h-[36px] !px-2.5 text-xs text-absent-text"
+                  >
+                    <Trash2 size={13} aria-hidden />
+                  </button>
+                )}
+                <MediaUploadButton
+                  eventId={eventId}
+                  purpose="invitation_qris"
+                  accept="image/*"
+                  label={config.gift.qrisImageUrl ? 'Ganti QRIS' : 'Unggah QRIS'}
+                  disabled={disabled}
+                  onUploaded={(url) => {
+                    onChange((p) => ({ ...p, gift: { ...p.gift, qrisImageUrl: url } }))
+                    onNotify('Gambar QRIS diunggah')
+                  }}
+                  onError={handleUploadError}
+                />
+              </div>
+            </div>
+            {config.gift.qrisImageUrl && (
+              <img
+                src={config.gift.qrisImageUrl}
+                alt="Pratinjau QRIS"
+                className="mx-auto max-h-36 rounded-xl bg-white p-2 object-contain"
+              />
+            )}
+          </div>
+
+          {/* Alamat kirim kado fisik */}
+          <div className="space-y-2.5 rounded-2xl border border-line bg-canvas p-3.5">
+            <p className="text-xs font-bold text-ink">Alamat Kirim Kado Fisik (opsional)</p>
+            <input
+              className="field !min-h-[40px] text-xs"
+              disabled={disabled}
+              value={config.gift.shippingRecipient}
+              placeholder="Nama Penerima & No. HP"
+              onChange={(e) =>
+                onChange((p) => ({ ...p, gift: { ...p.gift, shippingRecipient: e.target.value } }))
+              }
+            />
+            <textarea
+              rows={2}
+              className="field min-h-[64px] resize-y py-2 text-xs"
+              disabled={disabled}
+              value={config.gift.shippingAddress}
+              placeholder="Alamat lengkap pengiriman kado…"
+              onChange={(e) =>
+                onChange((p) => ({ ...p, gift: { ...p.gift, shippingAddress: e.target.value } }))
+              }
+            />
+          </div>
+        </div>
+      )}
+
+      {/* ==================== UCAPAN & DOA ==================== */}
+      {target === 'wishes' && (
+        <div className="space-y-3.5">
+          <p className="rounded-xl bg-primary-bg px-3.5 py-2.5 text-xs font-semibold text-primary-text">
+            Terhubung langsung dengan moderasi 2-langkah NERO &amp; Balasan Pengantin di Portal Pengantin.
+          </p>
+          <div>
+            <label className="label text-xs" htmlFor="st-wish-heading">
+              Judul Seksi
+            </label>
+            <input
+              id="st-wish-heading"
+              className="field !min-h-[44px] text-sm"
+              disabled={disabled}
+              value={config.wishes.heading}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, wishes: { ...p.wishes, heading: e.target.value } }))
+              }
+            />
+          </div>
+          <div>
+            <label className="label text-xs" htmlFor="st-wish-sub">
+              Keterangan Singkat
+            </label>
+            <textarea
+              id="st-wish-sub"
+              rows={2}
+              className="field min-h-[72px] resize-y py-2 text-sm"
+              disabled={disabled}
+              value={config.wishes.subtitle}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, wishes: { ...p.wishes, subtitle: e.target.value } }))
+              }
+            />
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MUSIK LATAR (bila dipanggil langsung) ==================== */}
+      {target === 'music' && (
+        <div className="space-y-3.5 rounded-2xl border border-line bg-canvas p-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-bold text-ink">
+              <Music size={14} className="text-primary-text" aria-hidden />
+              Musik Latar Undangan (MP3)
+            </span>
+            <MediaUploadButton
+              eventId={eventId}
+              purpose="invitation_audio"
+              accept="audio/mpeg,.mp3"
+              label={config.music.audioUrl ? 'Ganti MP3' : 'Unggah MP3'}
+              disabled={disabled}
+              onUploaded={(url) => {
+                onChange((p) => ({
+                  ...p,
+                  music: { ...p.music, enabled: true, audioUrl: url },
+                }))
+                onNotify('Musik latar berhasil diunggah')
+              }}
+              onError={handleUploadError}
+            />
+          </div>
+          <input
+            className="field !min-h-[42px] text-sm"
+            disabled={disabled}
+            value={config.music.title}
+            placeholder="Judul lagu latar"
+            onChange={(e) =>
+              onChange((p) => ({ ...p, music: { ...p.music, title: e.target.value } }))
+            }
+          />
+          {config.music.audioUrl && (
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-primary-text">Audio MP3 siap diputar saat Buka Undangan</span>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() =>
+                  onChange((p) => ({
+                    ...p,
+                    music: { ...p.music, enabled: false, audioUrl: '' },
+                  }))
+                }
+                className="font-semibold text-absent-text"
+              >
+                Hapus
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
