@@ -1110,9 +1110,7 @@ function PalembangStoryCarousel({
                     : `color-mix(in srgb, ${palette.borderGold} 46%, transparent)`,
                 }}
                 className={`absolute inset-0 overflow-hidden rounded-[22px] border bg-[#2C1013] ${
-                  isCenter
-                    ? 'shadow-[0_24px_46px_-14px_rgb(44_12_15/0.52)]'
-                    : 'cursor-pointer shadow-[0_14px_30px_-14px_rgb(44_12_15/0.38)]'
+                  isCenter ? '' : 'cursor-pointer'
                 }`}
               >
                 <img
