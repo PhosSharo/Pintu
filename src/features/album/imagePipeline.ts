@@ -1,18 +1,15 @@
 /**
  * Pipeline pemrosesan gambar sisi klien untuk Album Acara (murni Canvas/Web API).
  *
- * - Tanpa dependensi npm tambahan.
+ * - Tanpa dependensi npm tambahan dan tanpa filter/tone buatan (seluruh foto diproses
+ *   dalam warna asli natural agar tajam & cepat di ponsel).
  * - Menghormati orientasi EXIF secara otomatis (`createImageBitmap` dengan
  *   `imageOrientation: 'from-image'` + fallback `HTMLImageElement`).
- * - Memakai tabel pencarian (LUT 256 entri) agar pewarnaan film konsisten di
- *   semua peramban ponsel (termasuk iOS Safari) dan tetap cepat pada perangkat
- *   kelas menengah.
  * - Langsung membebaskan `ImageBitmap`, URL objek, dan buffer kanvas agar tidak
  *   memicu lonjakan memori saat unggah beruntun di Safari ponsel.
  */
 import type { AlbumImageExt } from '../../data/albumStorage'
 import type {
-  AlbumFilmPreset,
   AlbumFilterId,
   ProcessedAlbumCover,
   ProcessedAlbumPhoto,
@@ -28,134 +25,6 @@ const THUMB_WEBP_QUALITY = 0.72
 const THUMB_JPEG_QUALITY = 0.78
 const COVER_WEBP_QUALITY = 0.84
 const COVER_JPEG_QUALITY = 0.86
-
-function clampByte(v: number): number {
-  if (v <= 0) return 0
-  if (v >= 255) return 255
-  return Math.round(v)
-}
-
-function softSCurve(n: number, strength: number): number {
-  return n - strength * Math.sin(2 * Math.PI * n)
-}
-
-// ------------------------------------------------------------------ LUT FILM
-const WARM_R_LUT = new Uint8ClampedArray(256)
-const WARM_G_LUT = new Uint8ClampedArray(256)
-const WARM_B_LUT = new Uint8ClampedArray(256)
-
-const MONO_LUT = new Uint8ClampedArray(256)
-
-const NIGHT_TONE_LUT = new Uint8ClampedArray(256)
-const NIGHT_R_OFFSET = new Int8Array(256)
-const NIGHT_G_OFFSET = new Int8Array(256)
-const NIGHT_B_OFFSET = new Int8Array(256)
-
-for (let i = 0; i < 256; i++) {
-  const n = i / 255
-  const shadowWeight = (1 - n) * (1 - n)
-  const highlightWeight = n * n
-
-  // Hangat: bayangan terangkat lembut + sorotan keemasan tipis ala film Kodak
-  const warmBase = softSCurve(n, 0.022) * 255 + 6.5 * shadowWeight
-  WARM_R_LUT[i] = clampByte(warmBase + 6.5 * n + 2 * shadowWeight)
-  WARM_G_LUT[i] = clampByte(warmBase + 2 * n + 1 * shadowWeight)
-  WARM_B_LUT[i] = clampByte(warmBase - 7.5 * n + 2.5 * shadowWeight)
-
-  // Monokrom: hitam putih editorial tajam dengan kontras midtone seimbang
-  const monoVal = softSCurve(n, 0.042) * 255 + 4 * shadowWeight
-  MONO_LUT[i] = clampByte(monoVal)
-
-  // Malam: pemulihan bayangan halus + split-tone sejuk (bayangan) & tungsten (sorotan)
-  const nightLift = n + 0.032 * shadowWeight * n * 4
-  NIGHT_TONE_LUT[i] = clampByte(softSCurve(Math.min(1, nightLift), 0.024) * 255)
-  NIGHT_R_OFFSET[i] = Math.round(-7 * shadowWeight + 8 * highlightWeight)
-  NIGHT_G_OFFSET[i] = Math.round(-1 * shadowWeight + 3 * highlightWeight)
-  NIGHT_B_OFFSET[i] = Math.round(9 * shadowWeight - 6 * highlightWeight)
-}
-
-function applyWarmGrade(ctx: CanvasRenderingContext2D, width: number, height: number): void {
-  const imageData = ctx.getImageData(0, 0, width, height)
-  const data = imageData.data
-  for (let i = 0; i < data.length; i += 4) {
-    data[i] = WARM_R_LUT[data[i]]
-    data[i + 1] = WARM_G_LUT[data[i + 1]]
-    data[i + 2] = WARM_B_LUT[data[i + 2]]
-  }
-  ctx.putImageData(imageData, 0, 0)
-}
-
-function applyMonoGrade(ctx: CanvasRenderingContext2D, width: number, height: number): void {
-  const imageData = ctx.getImageData(0, 0, width, height)
-  const data = imageData.data
-  for (let i = 0; i < data.length; i += 4) {
-    // Bobot luminans yang ramah terhadap warna kulit
-    const luma = (84 * data[i] + 144 * data[i + 1] + 28 * data[i + 2]) >> 8
-    const graded = MONO_LUT[luma]
-    data[i] = graded
-    data[i + 1] = graded
-    data[i + 2] = graded
-  }
-  ctx.putImageData(imageData, 0, 0)
-}
-
-function applyNightGrade(ctx: CanvasRenderingContext2D, width: number, height: number): void {
-  const imageData = ctx.getImageData(0, 0, width, height)
-  const data = imageData.data
-  for (let i = 0; i < data.length; i += 4) {
-    const r = NIGHT_TONE_LUT[data[i]]
-    const g = NIGHT_TONE_LUT[data[i + 1]]
-    const b = NIGHT_TONE_LUT[data[i + 2]]
-    const luma = (77 * r + 150 * g + 29 * b) >> 8
-    data[i] = clampByte(r + NIGHT_R_OFFSET[luma])
-    data[i + 1] = clampByte(g + NIGHT_G_OFFSET[luma])
-    data[i + 2] = clampByte(b + NIGHT_B_OFFSET[luma])
-  }
-  ctx.putImageData(imageData, 0, 0)
-}
-
-/** 4 preset film editorial terkurasi untuk Album Acara. */
-export const ALBUM_FILM_PRESETS: readonly AlbumFilmPreset[] = [
-  {
-    id: 'original',
-    label: 'Asli',
-    description: 'Warna natural apa adanya tanpa filter tambahan',
-    cssFilter: 'none',
-    applyCanvasGrade: () => undefined,
-  },
-  {
-    id: 'warm',
-    label: 'Hangat',
-    description: 'Sorotan hangat lembut dengan bayangan ringan ala film klasik',
-    cssFilter: 'contrast(1.04) saturate(1.08) sepia(0.14) brightness(1.02)',
-    applyCanvasGrade: applyWarmGrade,
-  },
-  {
-    id: 'mono',
-    label: 'Monokrom',
-    description: 'Hitam putih editorial bersih dengan kontras midtone seimbang',
-    cssFilter: 'grayscale(1) contrast(1.12) brightness(1.02)',
-    applyCanvasGrade: applyMonoGrade,
-  },
-  {
-    id: 'night',
-    label: 'Malam',
-    description: 'Bayangan sejuk dan cahaya hangat yang pas untuk ruang resepsi malam',
-    cssFilter: 'contrast(1.08) saturate(0.94) brightness(1.03) hue-rotate(-4deg)',
-    applyCanvasGrade: applyNightGrade,
-  },
-] as const
-
-const PRESET_BY_ID: Record<AlbumFilterId, AlbumFilmPreset> = {
-  original: ALBUM_FILM_PRESETS[0],
-  warm: ALBUM_FILM_PRESETS[1],
-  mono: ALBUM_FILM_PRESETS[2],
-  night: ALBUM_FILM_PRESETS[3],
-}
-
-export function getAlbumFilmPreset(filterId: AlbumFilterId): AlbumFilmPreset {
-  return PRESET_BY_ID[filterId] ?? PRESET_BY_ID.original
-}
 
 /** Menghitung dimensi baru tanpa pernah memperbesar gambar asli. */
 export function computeScaledDimensions(
@@ -272,7 +141,7 @@ function createCanvas(width: number, height: number): {
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  const ctx = canvas.getContext('2d')
   if (!ctx) {
     canvas.width = 0
     canvas.height = 0
@@ -326,17 +195,17 @@ async function encodePreferredFormat(
 }
 
 /**
- * Memproses foto dari kamera (`HTMLVideoElement`) atau galeri (`File`/`Blob`):
+ * Memproses foto dari kamera (`HTMLVideoElement`) atau galeri (`File`/`Blob`) dalam warna asli:
  * 1. Menghormati orientasi EXIF.
- * 2. Mengecilkan ke sisi terpanjang maks 1800px & membakar preset film editorial.
- * 3. Menghasilkan thumbnail maks 400px dari kanvas yang sudah diwarnai.
+ * 2. Mengecilkan ke sisi terpanjang maks 1800px tanpa modifikasi warna/filter.
+ * 3. Menghasilkan thumbnail maks 400px.
  * 4. Mengompresi ke WebP (otomatis jatuh ke JPEG bila browser belum mendukung WebP).
  */
 export async function processAlbumPhoto(
   input: Blob | File | HTMLVideoElement,
-  filterId: AlbumFilterId,
+  _filterId: AlbumFilterId = 'original',
 ): Promise<ProcessedAlbumPhoto> {
-  const preset = getAlbumFilmPreset(filterId)
+  void _filterId
   const decoded = await decodeSource(input)
 
   let displayCanvas: HTMLCanvasElement | null = null
@@ -352,12 +221,8 @@ export async function processAlbumPhoto(
     displayCanvas = display.canvas
     display.ctx.drawImage(decoded.source, 0, 0, displaySize.width, displaySize.height)
 
-    // Bebaskan sumber asli secepat mungkin sebelum proses piksel dan encoding.
+    // Bebaskan sumber asli secepat mungkin sebelum encoding.
     decoded.release()
-
-    if (preset.id !== 'original') {
-      preset.applyCanvasGrade(display.ctx, displaySize.width, displaySize.height)
-    }
 
     const displayEncoded = await encodePreferredFormat(
       display.canvas,

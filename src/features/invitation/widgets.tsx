@@ -1237,6 +1237,10 @@ export function QrAccessCardBlock({
     const primarySchedule = config.schedules.resepsi.enabled
       ? config.schedules.resepsi
       : config.schedules.akad
+    const templateId =
+      tokens.qrCardVariant === 'royal-vip' || tokens.isDark
+        ? 'keraton-noir-25d'
+        : 'ivory-editorial'
     void import('../../lib/qrPassCard').then(({ downloadQrPassCard }) => {
       downloadQrPassCard({
         inviteToken: guest.inviteToken,
@@ -1247,6 +1251,8 @@ export function QrAccessCardBlock({
         coupleNames: coupleTitle,
         eventDate: config.cover.dateLabel || primarySchedule.dateLabel || undefined,
         venueName: primarySchedule.venueName || undefined,
+        templateId,
+        accentColor: tokens.accentColor,
       })
       setDownloaded(true)
       if (timerRef.current !== null) window.clearTimeout(timerRef.current)

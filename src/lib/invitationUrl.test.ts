@@ -20,6 +20,7 @@ import {
   getPrefetchedInvitation,
   prefetchPublicInvitation,
 } from '../data/public-invitation'
+import { resolveQrPassTheme } from './qrPassCard'
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -479,5 +480,32 @@ describe('prefetchPublicInvitation & jalur RPC publik ringan', () => {
     const recovered = await fetchPublicInvitation('RETRY99')
     expect(recovered.ok).toBe(true)
     expect(fetchSpy).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('resolveQrPassTheme (latar dinamis Kartu QR sesuai template undangan)', () => {
+  it('mengikuti palet dan motif masing-masing template undangan serta menjaga kotak QR putih bersih', () => {
+    const ivory = resolveQrPassTheme('ivory-editorial', '#9E8356')
+    expect(ivory.templateId).toBe('ivory-editorial')
+    expect(ivory.outerBg).toBe('#F8F5F0')
+    expect(ivory.pattern).toBe('editorial')
+    expect(ivory.qrBoxBg).toBe('#FFFFFF')
+
+    const keraton = resolveQrPassTheme('keraton-noir-25d', '#C9A25B')
+    expect(keraton.templateId).toBe('keraton-noir-25d')
+    expect(keraton.outerBg).toBe('#090B0A')
+    expect(keraton.accent).toBe('#C9A25B')
+    expect(keraton.pattern).toBe('keraton')
+    expect(keraton.qrBoxBg).toBe('#FFFFFF')
+
+    const palembang = resolveQrPassTheme('palembang-papercut')
+    expect(palembang.templateId).toBe('palembang-papercut')
+    expect(palembang.outerBg).toBe('#4A1619')
+    expect(palembang.pattern).toBe('palembang')
+    expect(palembang.qrBoxBg).toBe('#FFFFFF')
+
+    // Fallback aman ke ivory-editorial untuk template legacy / kosong
+    expect(resolveQrPassTheme('sage-botanika').templateId).toBe('ivory-editorial')
+    expect(resolveQrPassTheme(null).templateId).toBe('ivory-editorial')
   })
 })

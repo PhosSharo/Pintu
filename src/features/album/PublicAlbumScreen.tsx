@@ -40,7 +40,6 @@ import {
   RotateCcw,
   Rows3,
   Search,
-  SlidersHorizontal,
   Square,
   User,
   WifiOff,
@@ -50,12 +49,12 @@ import '@fontsource-variable/fraunces/wght-italic.css'
 import { albumStorage } from '../../data/albumStorage'
 import { formatDate, formatDateShort, initials } from '../../lib/format'
 import {
+  DEFAULT_MAX_PHOTOS_PER_GUEST,
   deleteOwnAlbumPhoto,
   fetchPublicAlbum,
   fetchPublicAlbumPhotos,
   joinPublicAlbum,
 } from './albumApi'
-import AlbumCameraView from './AlbumCameraView'
 import AlbumInfoSheet, {
   MOBILE_ZIP_PHOTO_LIMIT,
   type ZipProgressBannerState,
@@ -81,10 +80,8 @@ import {
   writeAlbumViewMode,
   type AlbumViewMode,
 } from './helpers'
-import { getAlbumFilmPreset } from './imagePipeline'
 import type {
   AlbumErrorCode,
-  AlbumFilterId,
   AlbumPhoto,
   PublicAlbumInfo,
 } from './types'
@@ -101,13 +98,6 @@ type ActiveFilter =
   | { kind: 'all' }
   | { kind: 'mine' }
   | { kind: 'contributor'; participantId: string }
-
-const TONE_DOT_COLOR: Record<AlbumFilterId, string> = {
-  original: '#CFC5B9',
-  warm: '#D8A366',
-  mono: '#4A4744',
-  night: '#364958',
-}
 
 function safePublicAssetUrl(relativePath: string | null | undefined): string | null {
   if (!relativePath) return null
@@ -213,11 +203,9 @@ export default function PublicAlbumScreen({
   const [mobileZipWarningOpen, setMobileZipWarningOpen] = useState(false)
 
   // Lembar / overlay interaktif
-  const [selectedFilter, setSelectedFilter] = useState<AlbumFilterId>('warm')
   const [postSheetOpen, setPostSheetOpen] = useState(false)
   const [infoSheetOpen, setInfoSheetOpen] = useState(false)
   const [contributorSheetOpen, setContributorSheetOpen] = useState(false)
-  const [cameraOpen, setCameraOpen] = useState(false)
   const [lightboxState, setLightboxState] = useState<{
     photos: AlbumPhoto[]
     index: number
@@ -340,7 +328,6 @@ export default function PublicAlbumScreen({
     setPostSheetOpen(false)
     setInfoSheetOpen(false)
     setContributorSheetOpen(false)
-    setCameraOpen(false)
     setJoinError(null)
     handledDeepLinkPhotoRef.current = null
     deepLinkSearchingRef.current = false
@@ -358,7 +345,6 @@ export default function PublicAlbumScreen({
         return
       }
       setAlbum(res.data)
-      setSelectedFilter(res.data.config.defaultFilter)
       setGuestNameInput((prev) => {
         if (prev.trim()) return prev
         return res.data.prefillGuestName ?? ''
@@ -629,14 +615,14 @@ export default function PublicAlbumScreen({
     slug: album?.config.slug ?? null,
     eventId: album?.config.eventId ?? null,
     deviceToken,
-    maxPhotosPerGuest: album?.config.maxPhotosPerGuest ?? 20,
+    maxPhotosPerGuest: album?.config.maxPhotosPerGuest ?? DEFAULT_MAX_PHOTOS_PER_GUEST,
     persistedPhotoCount: album?.participant?.photoCount ?? 0,
     onUploaded: handlePhotoUploaded,
   })
 
   const handleIncomingFiles = useCallback(
-    (files: FileList | readonly File[], filterId: AlbumFilterId) => {
-      const summary = uploadQueue.enqueueFiles(files, filterId)
+    (files: FileList | readonly File[]) => {
+      const summary = uploadQueue.enqueueFiles(files, 'original')
 
       if (summary.accepted === 0) {
         if (summary.skippedForQuota > 0) {
@@ -786,7 +772,6 @@ export default function PublicAlbumScreen({
     setMobileZipWarningOpen(false)
     setPostSheetOpen(false)
     setLightboxState(null)
-    setCameraOpen(false)
 
     if (typeof window !== 'undefined' && window.history?.replaceState) {
       const url = new URL(window.location.href)
@@ -1224,7 +1209,7 @@ export default function PublicAlbumScreen({
     if (postSheetOpen) return
     const dropped = e.dataTransfer.files
     if (dropped && dropped.length > 0) {
-      handleIncomingFiles(dropped, selectedFilter)
+      handleIncomingFiles(dropped)
     }
   }
 
@@ -1232,12 +1217,6 @@ export default function PublicAlbumScreen({
     () => safePublicAssetUrl(album?.config.coverPath),
     [album?.config.coverPath],
   )
-
-  const recentThumbUrl = useMemo(() => {
-    if (uploadQueue.items.length > 0) return uploadQueue.items[0].previewUrl
-    if (myPhotos.length > 0) return safePublicAssetUrl(myPhotos[0].thumbPath)
-    return null
-  }, [myPhotos, uploadQueue.items])
 
   const effectiveRevealed = useMemo(() => {
     if (!album) return false
@@ -1505,7 +1484,6 @@ export default function PublicAlbumScreen({
   const revealScheduleLabel = formatRevealScheduleLabel(album.config.revealAt)
   const countdownHeadline = formatCountdownPhrase(album.config.revealAt, nowMs)
   const compactCountdown = formatRevealCountdownCompact(album.config.revealAt, nowMs)
-  const activePreset = getAlbumFilmPreset(selectedFilter)
 
   const downloadableCount = canViewShared
     ? Math.max(album.totalPhotos, sharedPhotos.length)
@@ -1583,17 +1561,12 @@ export default function PublicAlbumScreen({
     fileInputRef.current?.click()
   }
 
-  const openNativeCameraFromViewfinder = () => {
-    nativeCameraRef.current?.click()
-    setCameraOpen(false)
-  }
-
   const scrollToTop = () => {
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   const overlayLocked =
-    cameraOpen || lightboxState !== null || postSheetOpen || infoSheetOpen || contributorSheetOpen
+    lightboxState !== null || postSheetOpen || infoSheetOpen || contributorSheetOpen
 
   const totalVisibleCount =
     activeFilter.kind === 'all' && canViewShared
@@ -1640,11 +1613,10 @@ export default function PublicAlbumScreen({
       maxPhotos={maxPhotos}
       rollProgressRatio={rollProgressRatio}
       isQuotaFull={isQuotaFull}
-      activeToneLabel={activePreset.label}
       downloadableCount={downloadableCount}
       isZipBusy={isZipBusy}
       onOpenPostSheet={() => setPostSheetOpen(true)}
-      onDropFiles={(files) => handleIncomingFiles(files, selectedFilter)}
+      onDropFiles={(files) => handleIncomingFiles(files)}
       onDownloadZip={() => void runZipExport('all')}
     />
   )
@@ -1670,7 +1642,7 @@ export default function PublicAlbumScreen({
         disabled={isQuotaFull}
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {
-            handleIncomingFiles(e.target.files, selectedFilter)
+            handleIncomingFiles(e.target.files)
           }
           e.target.value = ''
         }}
@@ -1684,7 +1656,7 @@ export default function PublicAlbumScreen({
         disabled={isQuotaFull}
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {
-            handleIncomingFiles(e.target.files, selectedFilter)
+            handleIncomingFiles(e.target.files)
           }
           e.target.value = ''
         }}
@@ -1792,21 +1764,6 @@ export default function PublicAlbumScreen({
             className="album-press flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-ink transition-[transform,background-color] duration-150 hover:bg-subtle"
           >
             <Images size={18} strokeWidth={1.85} aria-hidden />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setPostSheetOpen(true)}
-            aria-label={`Pilih tone film (${activePreset.label}) dan pratinjau filter`}
-            title={`Tone · ${activePreset.label}`}
-            className="album-press relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-ink transition-[transform,background-color] duration-150 hover:bg-subtle"
-          >
-            <SlidersHorizontal size={17} strokeWidth={1.85} aria-hidden />
-            <span
-              aria-hidden
-              className="absolute right-2 top-2 h-2 w-2 rounded-full ring-1 ring-surface"
-              style={{ backgroundColor: TONE_DOT_COLOR[selectedFilter] }}
-            />
           </button>
 
           <button
@@ -2398,7 +2355,7 @@ export default function PublicAlbumScreen({
               Lepaskan foto untuk mengunggah
             </p>
             <p className="text-xs text-mute">
-              Diproses otomatis dengan tone <strong className="text-ink">{activePreset.label}</strong>
+              Foto akan langsung disimpan dalam kualitas asli ke album acara
             </p>
           </div>
         </div>
@@ -2410,12 +2367,9 @@ export default function PublicAlbumScreen({
         usedCount={usedCount}
         maxPhotos={maxPhotos}
         remaining={remaining}
-        selectedFilter={selectedFilter}
-        onSelectFilter={setSelectedFilter}
         onPickNativeCamera={openNativeCamera}
         onPickGallery={openGalleryPicker}
-        onOpenBrowserCamera={() => setCameraOpen(true)}
-        onDropFiles={(files) => handleIncomingFiles(files, selectedFilter)}
+        onDropFiles={(files) => handleIncomingFiles(files)}
         onClose={() => setPostSheetOpen(false)}
       />
 
@@ -2465,23 +2419,6 @@ export default function PublicAlbumScreen({
           setContributorSheetOpen(false)
         }}
         onClose={() => setContributorSheetOpen(false)}
-      />
-
-      {/* ==================== KAMERA BROWSER (PRATINJAU FILTER OPSIONAL) ==================== */}
-      <AlbumCameraView
-        open={cameraOpen}
-        onOpenNativeCapture={openNativeCameraFromViewfinder}
-        selectedFilter={selectedFilter}
-        onSelectFilter={setSelectedFilter}
-        remainingSlots={uploadQueue.remainingSlots}
-        maxPhotosPerGuest={maxPhotos}
-        activeUploadCount={uploadQueue.activeUploadCount}
-        recentThumbUrl={recentThumbUrl}
-        onCaptureVideoFrame={uploadQueue.captureVideoFrame}
-        onPickFiles={(files, filterId) => {
-          handleIncomingFiles(files, filterId)
-        }}
-        onClose={() => setCameraOpen(false)}
       />
 
       {/* ==================== LIGHTBOX LAYAR PENUH ==================== */}
@@ -2633,7 +2570,6 @@ function DesktopFeedSidebar({
   maxPhotos,
   rollProgressRatio,
   isQuotaFull,
-  activeToneLabel,
   downloadableCount,
   isZipBusy,
   onOpenPostSheet,
@@ -2653,7 +2589,6 @@ function DesktopFeedSidebar({
   maxPhotos: number
   rollProgressRatio: number
   isQuotaFull: boolean
-  activeToneLabel: string
   downloadableCount: number
   isZipBusy: boolean
   onOpenPostSheet: () => void
@@ -2752,9 +2687,6 @@ function DesktopFeedSidebar({
                 ? 'Lepaskan foto di sini'
                 : 'Tarik foto ke sini atau klik'}
           </span>
-          {!isQuotaFull && (
-            <span className="text-[11px] text-mute">Tone aktif: {activeToneLabel}</span>
-          )}
         </button>
 
         {/* Aksi cepat Unduh Semua (ZIP) */}

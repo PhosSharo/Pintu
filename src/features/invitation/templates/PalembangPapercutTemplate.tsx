@@ -1674,6 +1674,8 @@ function PalembangUnifiedQrAlbumPass({
         coupleNames: coupleTitle,
         eventDate: config.cover.dateLabel || primarySchedule.dateLabel || undefined,
         venueName: primarySchedule.venueName || undefined,
+        templateId: 'palembang-papercut',
+        accentColor: palette.borderGold,
       })
       setDownloaded(true)
       if (timerRef.current !== null) window.clearTimeout(timerRef.current)

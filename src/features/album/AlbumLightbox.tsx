@@ -37,7 +37,6 @@ import {
 import { albumStorage } from '../../data/albumStorage'
 import { formatDateShort, formatTime, initials, relativeTime } from '../../lib/format'
 import { buildSinglePhotoDownloadName } from './helpers'
-import { getAlbumFilmPreset } from './imagePipeline'
 import type { AlbumPhoto } from './types'
 
 export interface AlbumLightboxProps {
@@ -511,7 +510,6 @@ export default function AlbumLightbox({
 
   if (!open || !activePhoto) return null
 
-  const preset = getAlbumFilmPreset(activePhoto.filterUsed)
   const canDelete =
     activePhoto.isMine === true ||
     (currentParticipantId !== null && activePhoto.participantId === currentParticipantId)
@@ -533,23 +531,18 @@ export default function AlbumLightbox({
     >
       {/* ======================== BILAH ATAS MELAYANG ======================== */}
       <header className="relative z-20 flex shrink-0 items-center justify-between gap-3 bg-gradient-to-b from-[#0F1210]/90 via-[#0F1210]/45 to-transparent px-4 pb-2.5 pt-[max(0.85rem,env(safe-area-inset-top))] md:px-6">
-        {/* Identitas kontributor + waktu + tone film */}
+        {/* Identitas kontributor + waktu */}
         <div className="flex min-w-0 items-center gap-2.5">
           <span
             aria-hidden
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-[#1F2A24] text-[11px] font-semibold text-[#DCE7DF]"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-[#1B3329] text-[11px] font-semibold text-[#DCE7DF]"
           >
             {avatarLetters}
           </span>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <p className="truncate text-sm font-semibold leading-tight text-[#FAF7F4]">
-                {activePhoto.participantName}
-              </p>
-              <span className="inline-flex shrink-0 items-center rounded-full border border-white/15 bg-white/[0.07] px-2 py-0.5 text-[10.5px] font-medium text-[#DCE7DF]">
-                {preset.label}
-              </span>
-            </div>
+            <p className="truncate text-sm font-semibold leading-tight text-[#FAF7F4]">
+              {activePhoto.participantName}
+            </p>
             {captureMeta && (
               <p className="mt-0.5 truncate text-[11.5px] leading-tight text-[#A5ADA7] tabular-nums">
                 {captureMeta}

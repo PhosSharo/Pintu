@@ -44,7 +44,6 @@ import {
   formatRevealCountdownCompact,
   isAlbumRevealed,
 } from './helpers'
-import { getAlbumFilmPreset } from './imagePipeline'
 import type { AlbumConfig, AlbumPhoto } from './types'
 
 const PAGE_SIZE = 48
@@ -1110,7 +1109,6 @@ export default function AlbumHostModeration({
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
             {filteredPhotos.map((photo) => {
               const thumbUrl = safeAssetUrl(photo.thumbPath)
-              const preset = getAlbumFilmPreset(photo.filterUsed)
               const isToggleBusy = busyToggleIds.has(photo.id)
               const isDeleting = deletingIds.has(photo.id)
               const isConfirmingDelete = confirmDeleteId === photo.id
@@ -1150,11 +1148,6 @@ export default function AlbumHostModeration({
                         Pratinjau tidak tersedia
                       </div>
                     )}
-
-                    {/* Badge Preset Film */}
-                    <span className="pointer-events-none absolute left-2 top-2 inline-flex items-center rounded-full bg-surface/90 px-2 py-0.5 text-[11px] font-semibold text-ink ring-1 ring-line/80">
-                      {preset.label}
-                    </span>
 
                     {/* Pil Status Tersembunyi */}
                     {photo.isHidden && (
@@ -1402,7 +1395,6 @@ function HostPhotoPreviewModal({
 
   if (!open || !activePhoto) return null
 
-  const preset = getAlbumFilmPreset(activePhoto.filterUsed)
   const isFullReady = fullLoadedId === activePhoto.id
   const isToggleBusy = busyToggleIds.has(activePhoto.id)
   const isDeleting = deletingIds.has(activePhoto.id)
@@ -1469,9 +1461,6 @@ function HostPhotoPreviewModal({
               {safeIndex + 1} / {photos.length}
             </span>
             <p className="truncate text-sm font-bold text-ink">{activePhoto.participantName}</p>
-            <span className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-semibold text-mute">
-              {preset.label}
-            </span>
             <span
               className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
                 activePhoto.isHidden

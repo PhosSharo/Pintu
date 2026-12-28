@@ -5,6 +5,146 @@ import { formatTableBadgeLabel } from './format'
 
 export const DUMMY_QRIS_PAYLOAD = 'https://nero.id/404-qris-contoh'
 
+export type QrPassTemplateId = 'ivory-editorial' | 'keraton-noir-25d' | 'palembang-papercut'
+
+export interface QrPassTheme {
+  templateId: QrPassTemplateId
+  outerBg: string
+  cardBgTop: string
+  cardBgBottom: string
+  cardBorder: string
+  innerBorder: string
+  accent: string
+  eyebrowLabel: string
+  eyebrowColor: string
+  titleColor: string
+  metaColor: string
+  dividerColor: string
+  paxPillBg: string
+  paxPillText: string
+  paxPillBorder: string
+  tablePillBg: string
+  tablePillText: string
+  qrBoxBg: string
+  qrBoxBorder: string
+  qrModuleDark: string
+  codeColor: string
+  footerColor: string
+  pattern: 'editorial' | 'keraton' | 'palembang'
+}
+
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i
+
+function normalizeQrTemplateId(raw?: string | null): QrPassTemplateId {
+  const clean = (raw ?? '').trim().toLowerCase()
+  if (clean === 'palembang-papercut') return 'palembang-papercut'
+  if (clean === 'keraton-noir-25d') return 'keraton-noir-25d'
+  return 'ivory-editorial'
+}
+
+function safeHex(raw: string | null | undefined, fallback: string): string {
+  const clean = (raw ?? '').trim()
+  return HEX_COLOR_RE.test(clean) ? clean : fallback
+}
+
+/**
+ * Menyelesaikan palet visual Kartu QR Hari-H agar selaras dinamis dengan tema
+ * Undangan Digital aktif (`Ivory Editorial`, `Keraton Royal`, `Palembang Papercut`).
+ * Kotak QR selalu berkontras putih bersih agar pemindai Pintu tetap sub-detik.
+ */
+export function resolveQrPassTheme(
+  rawTemplateId?: string | null,
+  rawAccentColor?: string | null,
+): QrPassTheme {
+  const templateId = normalizeQrTemplateId(rawTemplateId)
+
+  if (templateId === 'keraton-noir-25d') {
+    const gold = safeHex(rawAccentColor, '#D8B779')
+    return {
+      templateId,
+      outerBg: '#090B0A',
+      cardBgTop: '#181C1A',
+      cardBgBottom: '#0E1110',
+      cardBorder: gold,
+      innerBorder: 'rgba(216, 183, 121, 0.36)',
+      accent: gold,
+      eyebrowLabel: 'ROYAL VIP ACCESS · KARTU AKSES TAMU',
+      eyebrowColor: gold,
+      titleColor: '#F5EFE4',
+      metaColor: '#C5B89F',
+      dividerColor: 'rgba(216, 183, 121, 0.34)',
+      paxPillBg: '#202422',
+      paxPillText: '#F5EFE4',
+      paxPillBorder: 'rgba(216, 183, 121, 0.35)',
+      tablePillBg: gold,
+      tablePillText: '#111312',
+      qrBoxBg: '#FFFFFF',
+      qrBoxBorder: gold,
+      qrModuleDark: '#141414',
+      codeColor: '#F5EFE4',
+      footerColor: '#B8AA92',
+      pattern: 'keraton',
+    }
+  }
+
+  if (templateId === 'palembang-papercut') {
+    const gold = '#DFC079'
+    const borderGold = '#C9A25B'
+    return {
+      templateId,
+      outerBg: '#4A1619',
+      cardBgTop: '#5B1D21',
+      cardBgBottom: '#431316',
+      cardBorder: borderGold,
+      innerBorder: 'rgba(223, 192, 121, 0.45)',
+      accent: gold,
+      eyebrowLabel: 'KARTU AKSES TAMU',
+      eyebrowColor: gold,
+      titleColor: '#FAF4E8',
+      metaColor: '#E5CFAF',
+      dividerColor: 'rgba(223, 192, 121, 0.42)',
+      paxPillBg: '#3D1114',
+      paxPillText: '#FAF4E8',
+      paxPillBorder: 'rgba(201, 162, 91, 0.55)',
+      tablePillBg: gold,
+      tablePillText: '#3A1114',
+      qrBoxBg: '#FFFFFF',
+      qrBoxBorder: borderGold,
+      qrModuleDark: '#1E1412',
+      codeColor: '#FAF4E8',
+      footerColor: '#E5CFAF',
+      pattern: 'palembang',
+    }
+  }
+
+  const accent = safeHex(rawAccentColor, '#9E8356')
+  return {
+    templateId: 'ivory-editorial',
+    outerBg: '#F8F5F0',
+    cardBgTop: '#FFFFFF',
+    cardBgBottom: '#FCF9F5',
+    cardBorder: '#161513',
+    innerBorder: '#DDD5C8',
+    accent,
+    eyebrowLabel: 'KARTU AKSES TAMU',
+    eyebrowColor: accent,
+    titleColor: '#161513',
+    metaColor: '#6A635A',
+    dividerColor: '#DDD5C8',
+    paxPillBg: '#F1ECE3',
+    paxPillText: '#161513',
+    paxPillBorder: '#DDD5C8',
+    tablePillBg: accent,
+    tablePillText: '#FAF7F4',
+    qrBoxBg: '#FFFFFF',
+    qrBoxBorder: '#DDD5C8',
+    qrModuleDark: '#161513',
+    codeColor: '#161513',
+    footerColor: '#6A635A',
+    pattern: 'editorial',
+  }
+}
+
 export function drawQrToCanvas(
   canvas: HTMLCanvasElement,
   payload: string,
@@ -176,6 +316,139 @@ function slugifyName(name: string): string {
     .slice(0, 32)
 }
 
+function drawTemplateBackdropMotif(
+  ctx: CanvasRenderingContext2D,
+  theme: QrPassTheme,
+  w: number,
+  h: number,
+  cardX: number,
+  cardY: number,
+  cardW: number,
+  cardH: number,
+): void {
+  // 1. Latar luar atmosferik sesuai tema
+  ctx.fillStyle = theme.outerBg
+  ctx.fillRect(0, 0, w, h)
+
+  if (theme.pattern === 'palembang') {
+    // Kisi ketupat songket halus pada latar marun luar
+    ctx.save()
+    ctx.strokeStyle = 'rgba(223, 192, 121, 0.11)'
+    ctx.lineWidth = 1.5
+    const step = 76
+    for (let y = -step; y < h + step; y += step) {
+      for (let x = -step; x < w + step; x += step) {
+        ctx.beginPath()
+        ctx.moveTo(x, y - 22)
+        ctx.lineTo(x + 22, y)
+        ctx.lineTo(x, y + 22)
+        ctx.lineTo(x - 22, y)
+        ctx.closePath()
+        ctx.stroke()
+      }
+    }
+    ctx.restore()
+  } else if (theme.pattern === 'keraton') {
+    const glow = ctx.createRadialGradient(w / 2, 180, 30, w / 2, 220, 760)
+    glow.addColorStop(0, 'rgba(216, 183, 121, 0.14)')
+    glow.addColorStop(1, 'rgba(9, 11, 10, 0)')
+    ctx.fillStyle = glow
+    ctx.fillRect(0, 0, w, h)
+  } else {
+    const glow = ctx.createRadialGradient(w / 2, 160, 40, w / 2, 240, 720)
+    glow.addColorStop(0, 'rgba(158, 131, 86, 0.12)')
+    glow.addColorStop(1, 'rgba(248, 245, 240, 0)')
+    ctx.fillStyle = glow
+    ctx.fillRect(0, 0, w, h)
+  }
+
+  // 2. Permukaan kartu utama dengan gradien halus
+  const cardRadius = theme.pattern === 'editorial' ? 24 : 38
+  const cardGrad = ctx.createLinearGradient(cardX, cardY, cardX, cardY + cardH)
+  cardGrad.addColorStop(0, theme.cardBgTop)
+  cardGrad.addColorStop(1, theme.cardBgBottom)
+
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, cardRadius)
+  ctx.fillStyle = cardGrad
+  ctx.fill()
+  ctx.strokeStyle = theme.cardBorder
+  ctx.lineWidth = theme.pattern === 'editorial' ? 3 : 3.5
+  ctx.stroke()
+
+  // 3. Ornamen bingkai dalam kartu (terklip rapi)
+  ctx.save()
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, cardRadius)
+  ctx.clip()
+
+  if (theme.pattern === 'palembang') {
+    // Pita pucuk rebung emas di tepi atas & bawah kartu
+    const drawChevronBand = (baseY: number, flip: boolean) => {
+      ctx.fillStyle = theme.accent
+      ctx.fillRect(cardX, flip ? baseY - 12 : baseY, cardW, 12)
+      const toothW = 36
+      const toothH = 18
+      ctx.beginPath()
+      for (let x = cardX; x < cardX + cardW + toothW; x += toothW) {
+        const yBase = flip ? baseY - 12 : baseY + 12
+        const yTip = flip ? yBase - toothH : yBase + toothH
+        ctx.moveTo(x, yBase)
+        ctx.lineTo(x + toothW / 2, yTip)
+        ctx.lineTo(x + toothW, yBase)
+      }
+      ctx.closePath()
+      ctx.fillStyle = 'rgba(223, 192, 121, 0.35)'
+      ctx.fill()
+    }
+    drawChevronBand(cardY, false)
+    drawChevronBand(cardY + cardH, true)
+
+    // Bingkai dalam emas tipis
+    drawRoundedRect(ctx, cardX + 20, cardY + 34, cardW - 40, cardH - 68, 24)
+    ctx.strokeStyle = theme.innerBorder
+    ctx.lineWidth = 2
+    ctx.stroke()
+  } else if (theme.pattern === 'keraton') {
+    // Pita emas tipis di atas & sudut siku arsitektural Keraton
+    ctx.fillStyle = theme.accent
+    ctx.fillRect(cardX, cardY, cardW, 12)
+
+    drawRoundedRect(ctx, cardX + 20, cardY + 26, cardW - 40, cardH - 52, 24)
+    ctx.strokeStyle = theme.innerBorder
+    ctx.lineWidth = 1.75
+    ctx.stroke()
+
+    // Siku emas 4 penjuru
+    const arm = 36
+    const pad = 34
+    ctx.strokeStyle = theme.accent
+    ctx.lineWidth = 3
+    const corners: [number, number, number, number][] = [
+      [cardX + pad, cardY + pad + 8, 1, 1],
+      [cardX + cardW - pad, cardY + pad + 8, -1, 1],
+      [cardX + pad, cardY + cardH - pad, 1, -1],
+      [cardX + cardW - pad, cardY + cardH - pad, -1, -1],
+    ]
+    for (const [cx, cy, dx, dy] of corners) {
+      ctx.beginPath()
+      ctx.moveTo(cx + dx * arm, cy)
+      ctx.lineTo(cx, cy)
+      ctx.lineTo(cx, cy + dy * arm)
+      ctx.stroke()
+    }
+  } else {
+    // Ivory Editorial: pita sampanye atas + garis tepi dalam majalah
+    ctx.fillStyle = theme.accent
+    ctx.fillRect(cardX, cardY, cardW, 14)
+
+    drawRoundedRect(ctx, cardX + 18, cardY + 28, cardW - 36, cardH - 56, 14)
+    ctx.strokeStyle = theme.innerBorder
+    ctx.lineWidth = 1.5
+    ctx.stroke()
+  }
+
+  ctx.restore()
+}
+
 export function downloadQrPassCard(input: {
   inviteToken: string
   guestTitle: string | null
@@ -185,6 +458,8 @@ export function downloadQrPassCard(input: {
   coupleNames?: string
   eventDate?: string
   venueName?: string
+  templateId?: string | null
+  accentColor?: string | null
 }): void {
   const w = 1080
   const h = 1660
@@ -193,7 +468,7 @@ export function downloadQrPassCard(input: {
   const cardH = h - 144
   const cardX = padX
   const cardY = 72
-  const maxTextW = cardW - 120
+  const maxTextW = cardW - 128
 
   const canvas = document.createElement('canvas')
   canvas.width = w
@@ -201,96 +476,79 @@ export function downloadQrPassCard(input: {
   const ctx = canvas.getContext('2d')
   if (!ctx) return
 
-  const bg = '#FAF7F4'
-  const surface = '#FFFFFF'
-  const subtle = '#F4EDE8'
-  const line = '#EAE2DA'
-  const ink = '#1F1D1B'
-  const mute = '#5B544F'
-  const sage = '#4E8A6E'
-  const sageBg = '#DCECE3'
-  const sageText = '#23533E'
-
-  ctx.fillStyle = bg
-  ctx.fillRect(0, 0, w, h)
-
-  // Kartu boarding-pass utama
-  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 40)
-  ctx.fillStyle = surface
-  ctx.fill()
-  ctx.strokeStyle = line
-  ctx.lineWidth = 3
-  ctx.stroke()
-
-  // Pita sage di tepi atas kartu (clipped ke sudut membulat kartu)
-  ctx.save()
-  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 40)
-  ctx.clip()
-  ctx.fillStyle = sage
-  ctx.fillRect(cardX, cardY, cardW, 20)
-  ctx.restore()
+  const theme = resolveQrPassTheme(input.templateId, input.accentColor)
+  drawTemplateBackdropMotif(ctx, theme, w, h, cardX, cardY, cardW, cardH)
 
   ctx.textAlign = 'center'
 
   // Header acara
-  ctx.fillStyle = sageText
-  ctx.font = '700 24px "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif'
-  ctx.fillText('KARTU AKSES TAMU', w / 2, cardY + 88, maxTextW)
+  ctx.fillStyle = theme.eyebrowColor
+  ctx.font = '700 22px "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif'
+  ctx.fillText(theme.eyebrowLabel, w / 2, cardY + 94, maxTextW)
 
-  ctx.fillStyle = ink
+  ctx.fillStyle = theme.titleColor
   ctx.font = '600 54px "Fraunces Variable", "Fraunces", Georgia, serif'
   const couple = input.coupleNames?.trim() || 'Kartu Akses Tamu'
-  ctx.fillText(couple, w / 2, cardY + 166, maxTextW)
+  ctx.fillText(couple, w / 2, cardY + 170, maxTextW)
 
   const eventMetaParts = [input.eventDate?.trim(), input.venueName?.trim()].filter(Boolean)
   const hasEventMeta = eventMetaParts.length > 0
   if (hasEventMeta) {
-    ctx.fillStyle = mute
+    ctx.fillStyle = theme.metaColor
     ctx.font = '500 28px "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif'
-    ctx.fillText(eventMetaParts.join('  ·  '), w / 2, cardY + 224, maxTextW)
+    ctx.fillText(eventMetaParts.join('  ·  '), w / 2, cardY + 228, maxTextW)
   }
 
-  // Garis perforasi tiket + takik kiri/kanan
-  const dividerY = hasEventMeta ? cardY + 286 : cardY + 242
+  // Garis perforasi tiket + takik kiri/kanan menyatu ke latar luar template
+  const dividerY = hasEventMeta ? cardY + 290 : cardY + 246
   ctx.save()
-  ctx.strokeStyle = line
+  ctx.strokeStyle = theme.dividerColor
   ctx.lineWidth = 3
   ctx.setLineDash([12, 12])
   ctx.beginPath()
-  ctx.moveTo(cardX + 36, dividerY)
-  ctx.lineTo(cardX + cardW - 36, dividerY)
+  ctx.moveTo(cardX + 40, dividerY)
+  ctx.lineTo(cardX + cardW - 40, dividerY)
   ctx.stroke()
   ctx.restore()
 
   for (const notchX of [cardX, cardX + cardW]) {
     ctx.beginPath()
     ctx.arc(notchX, dividerY, 24, 0, Math.PI * 2)
-    ctx.fillStyle = bg
+    ctx.fillStyle = theme.outerBg
     ctx.fill()
-    ctx.strokeStyle = line
+    ctx.strokeStyle = theme.cardBorder
     ctx.lineWidth = 3
     ctx.stroke()
   }
 
   // Identitas tamu
   const guestTop = dividerY + 72
-  ctx.fillStyle = mute
+  ctx.fillStyle = theme.metaColor
   ctx.font = '600 24px "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif'
   ctx.fillText('KEPADA YTH.', w / 2, guestTop, maxTextW)
 
-  ctx.fillStyle = ink
+  ctx.fillStyle = theme.titleColor
   ctx.font = '700 44px "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif'
   const guestFullName = fullName({ title: input.guestTitle, name: input.guestName })
   ctx.fillText(guestFullName, w / 2, guestTop + 62, maxTextW)
 
   // Pil pax & meja
   const pillY = guestTop + 98
-  const pills: { text: string; bgColor: string; textColor: string }[] = [
-    { text: `${Math.max(1, input.pax)} orang`, bgColor: subtle, textColor: ink },
+  const pills: { text: string; bgColor: string; textColor: string; borderColor?: string }[] = [
+    {
+      text: `${Math.max(1, input.pax)} orang`,
+      bgColor: theme.paxPillBg,
+      textColor: theme.paxPillText,
+      borderColor: theme.paxPillBorder,
+    },
   ]
   const tableLabel = formatTableBadgeLabel(input.tableName)
   if (tableLabel) {
-    pills.push({ text: tableLabel, bgColor: sageBg, textColor: sageText })
+    pills.push({
+      text: tableLabel,
+      bgColor: theme.tablePillBg,
+      textColor: theme.tablePillText,
+    })
   }
 
   ctx.font = '700 28px "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif'
@@ -305,46 +563,53 @@ export function downloadQrPassCard(input: {
     drawRoundedRect(ctx, cursorX, pillY, pw, pillH, 28)
     ctx.fillStyle = p.bgColor
     ctx.fill()
+    if (p.borderColor) {
+      ctx.strokeStyle = p.borderColor
+      ctx.lineWidth = 2
+      ctx.stroke()
+    }
     ctx.fillStyle = p.textColor
     ctx.fillText(p.text, cursorX + pw / 2, pillY + 38, pw - 24)
     cursorX += pw + pillGap
   })
 
-  // Kotak QR kontras tinggi
+  // Kotak QR putih kontras tinggi agar pemindaian Hari-H selalu sub-detik
   const qrCanvas = document.createElement('canvas')
   drawQrToCanvas(qrCanvas, qrPassPayload(input.inviteToken), {
     modulePx: 14,
     padModules: 3,
-    dark: ink,
-    light: surface,
+    dark: theme.qrModuleDark,
+    light: theme.qrBoxBg,
   })
   const qrSize = 620
   const boxPad = 36
   const boxSize = qrSize + boxPad * 2
   const boxX = (w - boxSize) / 2
-  const boxY = pillY + pillH + 54
+  const boxY = pillY + pillH + 52
 
   drawRoundedRect(ctx, boxX, boxY, boxSize, boxSize, 28)
-  ctx.fillStyle = surface
+  ctx.fillStyle = theme.qrBoxBg
   ctx.fill()
-  ctx.strokeStyle = line
-  ctx.lineWidth = 3
+  ctx.strokeStyle = theme.qrBoxBorder
+  ctx.lineWidth = 3.5
   ctx.stroke()
 
   ctx.imageSmoothingEnabled = false
   ctx.drawImage(qrCanvas, boxX + boxPad, boxY + boxPad, qrSize, qrSize)
   ctx.imageSmoothingEnabled = true
 
-  ctx.fillStyle = ink
+  ctx.fillStyle = theme.codeColor
   ctx.font = '700 32px ui-monospace, SFMono-Regular, Menlo, monospace'
-  ctx.fillText(`Kode: ${input.inviteToken}`, w / 2, boxY + boxSize + 64, maxTextW)
+  ctx.fillText(`Kode: ${input.inviteToken}`, w / 2, boxY + boxSize + 62, maxTextW)
 
-  ctx.fillStyle = mute
+  ctx.fillStyle = theme.footerColor
   ctx.font = '500 26px "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif'
-  ctx.fillText('Tunjukkan Kartu QR ini di meja registrasi', w / 2, boxY + boxSize + 112, maxTextW)
+  ctx.fillText('Tunjukkan Kartu QR ini di meja registrasi', w / 2, boxY + boxSize + 108, maxTextW)
 
   const slug = slugifyName(input.guestName)
-  const filename = slug ? `kartu-qr-${slug}-${input.inviteToken}.png` : `kartu-qr-${input.inviteToken}.png`
+  const filename = slug
+    ? `kartu-qr-${slug}-${input.inviteToken}.png`
+    : `kartu-qr-${input.inviteToken}.png`
   if (typeof canvas.toBlob === 'function') {
     canvas.toBlob((blob) => {
       if (blob) {

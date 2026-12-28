@@ -18,7 +18,6 @@ import {
   SwitchCamera,
   X,
 } from 'lucide-react'
-import { ALBUM_FILM_PRESETS, getAlbumFilmPreset } from './imagePipeline'
 import type { AlbumFilterId } from './types'
 import type { CaptureVideoFrameResult } from './useAlbumUploadQueue'
 
@@ -27,8 +26,6 @@ type FacingMode = 'environment' | 'user'
 
 export interface AlbumCameraViewProps {
   open: boolean
-  selectedFilter: AlbumFilterId
-  onSelectFilter: (filterId: AlbumFilterId) => void
   remainingSlots: number
   maxPhotosPerGuest: number
   activeUploadCount: number
@@ -63,8 +60,6 @@ function describeCameraError(err: unknown): string {
 
 export default function AlbumCameraView({
   open,
-  selectedFilter,
-  onSelectFilter,
   remainingSlots,
   maxPhotosPerGuest,
   activeUploadCount,
@@ -302,7 +297,7 @@ export default function AlbumCameraView({
     }
 
     try {
-      const result = await onCaptureVideoFrame(video, selectedFilter)
+      const result = await onCaptureVideoFrame(video, 'original')
       if (!result.ok) {
         showTransientNotice(result.message)
       }
@@ -313,7 +308,7 @@ export default function AlbumCameraView({
 
   const handleFileInputChange = (files: FileList | null, inputEl: HTMLInputElement | null) => {
     if (files && files.length > 0) {
-      onPickFiles(files, selectedFilter)
+      onPickFiles(files, 'original')
     }
     if (inputEl) inputEl.value = ''
   }
@@ -326,7 +321,6 @@ export default function AlbumCameraView({
 
   if (!open) return null
 
-  const activePreset = getAlbumFilmPreset(selectedFilter)
   const isQuotaFull = remainingSlots <= 0
   const isFrontCamera = facingMode === 'user'
 
@@ -414,9 +408,6 @@ export default function AlbumCameraView({
           className={`h-full w-full object-cover ${isFrontCamera ? '-scale-x-100' : ''} ${
             phase === 'fallback' ? 'hidden' : ''
           }`}
-          style={{
-            filter: activePreset.cssFilter === 'none' ? undefined : activePreset.cssFilter,
-          }}
         />
 
         {/* Tanda pembidik sudut optik analog */}
@@ -449,7 +440,7 @@ export default function AlbumCameraView({
               </h2>
               <p className="text-sm leading-relaxed text-[#A89F94]">
                 {fallbackMessage ??
-                  'Gunakan kamera bawaan ponsel atau pilih foto dari galerimu. Filter pilihan tetap diterapkan.'}
+                  'Gunakan kamera bawaan ponsel atau pilih foto dari galerimu.'}
               </p>
             </div>
             <div className="flex w-full max-w-xs flex-col gap-2.5">
@@ -525,33 +516,6 @@ export default function AlbumCameraView({
             </button>
           </div>
         )}
-
-        {/* Pemilih 4 preset film horizontal */}
-        <div
-          className="mx-auto mb-4 flex max-w-md items-center justify-center gap-2 overflow-x-auto pb-0.5"
-          role="radiogroup"
-          aria-label="Pilih tone film"
-        >
-          {ALBUM_FILM_PRESETS.map((preset) => {
-            const active = preset.id === selectedFilter
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => onSelectFilter(preset.id)}
-                className={`album-press shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-[transform,background-color,border-color,color] duration-150 ${
-                  active
-                    ? 'border-[#D8A866] bg-[#2B2217] text-[#F2D3A2]'
-                    : 'border-[rgba(245,240,232,0.12)] bg-[#191715] text-[#A89F94] hover:border-[rgba(245,240,232,0.24)] hover:text-[#F5F0E8]'
-                }`}
-              >
-                {preset.label}
-              </button>
-            )
-          })}
-        </div>
 
         {/* Bilah rana taktil: Galeri | Rana | Pratinjau bidikan terbaru */}
         <div className="mx-auto grid max-w-md grid-cols-3 items-center">

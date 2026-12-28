@@ -34,7 +34,6 @@ import {
   getContributorShortName,
   type AlbumViewMode,
 } from './helpers'
-import { getAlbumFilmPreset } from './imagePipeline'
 import type { AlbumPhoto } from './types'
 import type { AlbumUploadQueueItem } from './useAlbumUploadQueue'
 
@@ -501,7 +500,7 @@ export default function AlbumPhotoFeed({
                         onClick={() => void handleDownloadPhoto(photo, photoIndex)}
                         aria-label={`Unduh foto oleh ${photo.participantName}`}
                         title="Unduh foto"
-                        className="album-press album-masonry-action absolute bottom-2 right-2 hidden h-7 w-7 items-center justify-center rounded-full bg-[#FAF7F4]/95 text-[#1F2A24] transition-[transform,opacity,background-color] duration-150 hover:bg-[#FAF7F4] disabled:opacity-60 md:flex"
+                        className="album-press album-masonry-action absolute bottom-2 right-2 hidden h-7 w-7 items-center justify-center rounded-full bg-[#FAF7F4]/95 text-primary-text transition-[transform,opacity,background-color] duration-150 hover:bg-[#FAF7F4] disabled:opacity-60 md:flex"
                       >
                         {isDownloading ? (
                           <Loader2 size={13} className="animate-spin text-primary-text" aria-hidden />
@@ -560,7 +559,6 @@ export default function AlbumPhotoFeed({
           const fullUrl = safeAssetUrl(photo.storagePath)
           const thumbUrl = safeAssetUrl(photo.thumbPath)
           const mediaUrl = fullUrl || thumbUrl
-          const preset = getAlbumFilmPreset(photo.filterUsed)
           const timeLabel = formatSocialPostTime(photo.createdAt)
           const aspectRatio = clampPhotoAspectRatio(photo.width, photo.height)
           const isMine =
@@ -610,9 +608,6 @@ export default function AlbumPhotoFeed({
                       <span>Menunggu Persetujuan</span>
                     </span>
                   )}
-                  <span className="inline-flex items-center rounded-full border border-line/80 bg-canvas px-2.5 py-0.5 text-[10.5px] font-medium text-mute">
-                    {preset.label}
-                  </span>
 
                   {selectMode && (
                     <button
@@ -758,7 +753,6 @@ function FeedUploadCard({
 }) {
   const isError = item.status === 'error'
   const isQuotaError = item.errorCode === 'QUOTA_FULL'
-  const preset = getAlbumFilmPreset(item.filterUsed)
   const statusLabel = isError
     ? 'Gagal diunggah'
     : item.status === 'processing'
@@ -795,9 +789,6 @@ function FeedUploadCard({
             </p>
           </div>
         </div>
-        <span className="inline-flex shrink-0 items-center rounded-full border border-line/80 bg-canvas px-2.5 py-0.5 text-[10.5px] font-medium text-mute">
-          {preset.label}
-        </span>
       </header>
 
       <div className="relative aspect-[4/5] w-full overflow-hidden bg-subtle">

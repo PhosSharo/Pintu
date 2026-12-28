@@ -4,32 +4,20 @@
  * - Mobile (`< 768px`): bottom sheet slide-up dengan kurva iOS (`--ease-drawer`).
  * - Desktop (`>= 768px`): modal ringkas di tengah layar dengan dukungan drag-and-drop.
  * - Urutan aksi jelas: Kamera HP (utama, tajam di ruangan redup) -> Pilih dari Galeri
- *   (multi-foto) -> Pratinjau Filter (Kamera Browser), plus pemilih 4 tone film 2×2 / 4 kolom.
+ *   (multi-foto), seluruh foto disimpan dalam warna asli natural tanpa filter tambahan.
  */
 import { useEffect, useState, type DragEvent } from 'react'
-import { Camera, Images, SlidersHorizontal, X } from 'lucide-react'
-import { ALBUM_FILM_PRESETS, getAlbumFilmPreset } from './imagePipeline'
-import type { AlbumFilterId } from './types'
+import { Camera, Images, X } from 'lucide-react'
 
 export interface AlbumPostSheetProps {
   open: boolean
   usedCount: number
   maxPhotos: number
   remaining: number
-  selectedFilter: AlbumFilterId
-  onSelectFilter: (filterId: AlbumFilterId) => void
   onPickNativeCamera: () => void
   onPickGallery: () => void
-  onOpenBrowserCamera: () => void
   onDropFiles: (files: FileList) => void
   onClose: () => void
-}
-
-const TONE_SWATCH_COLOR: Record<AlbumFilterId, string> = {
-  original: '#DFD5C9',
-  warm: '#D8A366',
-  mono: '#4A4744',
-  night: '#364958',
 }
 
 export default function AlbumPostSheet({
@@ -37,11 +25,8 @@ export default function AlbumPostSheet({
   usedCount,
   maxPhotos,
   remaining,
-  selectedFilter,
-  onSelectFilter,
   onPickNativeCamera,
   onPickGallery,
-  onOpenBrowserCamera,
   onDropFiles,
   onClose,
 }: AlbumPostSheetProps) {
@@ -66,7 +51,6 @@ export default function AlbumPostSheet({
 
   const isQuotaFull = remaining <= 0
   const progressRatio = maxPhotos > 0 ? Math.min(1, usedCount / maxPhotos) : 0
-  const activePreset = getAlbumFilmPreset(selectedFilter)
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault()
@@ -162,8 +146,8 @@ export default function AlbumPostSheet({
           )}
         </div>
 
-        {/* Aksi utama bertumpuk — Kamera HP pertama */}
-        <div className="mt-4 space-y-2.5 px-5">
+        {/* Aksi utama bertumpuk — Kamera HP (hijau NERO konsisten) & Pilih dari Galeri */}
+        <div className="mt-4 space-y-2.5 px-5 pb-1">
           <button
             type="button"
             disabled={isQuotaFull}
@@ -171,7 +155,7 @@ export default function AlbumPostSheet({
               onClose()
               onPickNativeCamera()
             }}
-            className="album-press flex w-full items-center gap-3.5 rounded-2xl bg-primary-solid px-4 py-3.5 text-left text-white transition-[transform,opacity] duration-150 hover:brightness-95 disabled:opacity-40"
+            className="album-press flex w-full items-center gap-3.5 rounded-2xl bg-[var(--album-forest)] px-4 py-3.5 text-left text-[var(--album-forest-ink)] transition-[transform,opacity] duration-150 hover:opacity-95 disabled:opacity-40"
           >
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/15">
               <Camera size={19} aria-hidden />
@@ -209,59 +193,6 @@ export default function AlbumPostSheet({
               </span>
             </span>
           </button>
-
-          <div className="flex justify-center pt-0.5">
-            <button
-              type="button"
-              disabled={isQuotaFull}
-              onClick={() => {
-                onClose()
-                onOpenBrowserCamera()
-              }}
-              className="album-press inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-medium text-mute transition-[transform,color] duration-150 hover:text-ink disabled:opacity-40"
-            >
-              <SlidersHorizontal size={13} aria-hidden />
-              Pratinjau Filter (Kamera Browser)
-            </button>
-          </div>
-        </div>
-
-        {/* Pemilih 4 tone film: 2×2 di ponsel, 4 kolom di layar lebih lebar (Monokrom tidak pernah terpotong) */}
-        <div className="mt-3.5 border-t border-line/80 px-5 pt-4">
-          <div className="mb-2.5 flex items-baseline justify-between gap-2">
-            <span className="text-xs font-semibold text-ink">Tone film</span>
-            <span className="truncate text-[11px] text-mute">{activePreset.description}</span>
-          </div>
-          <div
-            className="grid grid-cols-2 gap-2 sm:grid-cols-4"
-            role="radiogroup"
-            aria-label="Pilih tone film"
-          >
-            {ALBUM_FILM_PRESETS.map((preset) => {
-              const active = preset.id === selectedFilter
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => onSelectFilter(preset.id)}
-                  className={`album-press flex min-h-[42px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs transition-[transform,background-color,border-color,color] duration-150 ${
-                    active
-                      ? 'border-primary-solid bg-primary-bg/75 font-semibold text-primary-text'
-                      : 'border-line bg-canvas text-ink/85 hover:bg-subtle'
-                  }`}
-                >
-                  <span
-                    aria-hidden
-                    className="h-2 w-2 shrink-0 rounded-full ring-1 ring-ink/15"
-                    style={{ backgroundColor: TONE_SWATCH_COLOR[preset.id] }}
-                  />
-                  <span>{preset.label}</span>
-                </button>
-              )
-            })}
-          </div>
         </div>
       </div>
     </div>

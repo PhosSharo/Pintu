@@ -7,8 +7,8 @@
 .album-theme {
   --album-ease-out: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   --album-ease-drawer: var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
-  --album-forest: #1f2a24;
-  --album-forest-ink: #faf7f4;
+  --album-forest: var(--primary-solid, #4e8a6e);
+  --album-forest-ink: #ffffff;
   --album-stone: #eae4dc;
   --album-sage-soft: #dce7df;
 

@@ -30,11 +30,13 @@ const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : 
 const num = (v: unknown, fallback = 0): number =>
   typeof v === 'number' && Number.isFinite(v) ? v : Number(v ?? fallback) || fallback
 
+export const DEFAULT_MAX_PHOTOS_PER_GUEST = 5
+export const MAX_PHOTOS_PER_GUEST_LIMIT = 5
+
 const mapRevealMode = (v: unknown): AlbumRevealMode =>
   v === 'live' ? 'live' : 'scheduled'
 
-const mapFilterId = (v: unknown): AlbumFilterId =>
-  v === 'warm' || v === 'mono' || v === 'night' ? v : 'original'
+const mapFilterId = (_v: unknown): AlbumFilterId => 'original'
 
 const mapModerationStatus = (v: unknown): ModerationStatus =>
   v === 'pending' || v === 'rejected' ? v : 'approved'
@@ -46,7 +48,13 @@ function mapConfigRow(raw: Raw): AlbumConfig {
     coverPath: typeof raw.cover_path === 'string' && raw.cover_path.trim() ? raw.cover_path.trim() : null,
     revealMode: mapRevealMode(raw.reveal_mode),
     revealAt: typeof raw.reveal_at === 'string' && raw.reveal_at.trim() ? raw.reveal_at : null,
-    maxPhotosPerGuest: Math.max(1, Math.min(200, Math.round(num(raw.max_photos_per_guest, 20)))),
+    maxPhotosPerGuest: Math.max(
+      1,
+      Math.min(
+        MAX_PHOTOS_PER_GUEST_LIMIT,
+        Math.round(num(raw.max_photos_per_guest, DEFAULT_MAX_PHOTOS_PER_GUEST)),
+      ),
+    ),
     defaultFilter: mapFilterId(raw.default_filter),
     guestCanViewAll: raw.guest_can_view_all !== false,
     createdAt: str(raw.created_at),
@@ -551,8 +559,8 @@ export async function upsertHostAlbumConfig(
 
   const maxPhotos =
     input.maxPhotosPerGuest === undefined
-      ? 20
-      : Math.max(1, Math.min(200, Math.round(input.maxPhotosPerGuest)))
+      ? DEFAULT_MAX_PHOTOS_PER_GUEST
+      : Math.max(1, Math.min(MAX_PHOTOS_PER_GUEST_LIMIT, Math.round(input.maxPhotosPerGuest)))
 
   const payload: Record<string, unknown> = {
     event_id: input.eventId,
@@ -560,7 +568,7 @@ export async function upsertHostAlbumConfig(
     reveal_mode: input.revealMode ?? 'scheduled',
     reveal_at: input.revealAt ?? null,
     max_photos_per_guest: maxPhotos,
-    default_filter: input.defaultFilter ?? 'warm',
+    default_filter: 'original',
     guest_can_view_all: input.guestCanViewAll ?? true,
   }
   if (input.coverPath !== undefined) {

@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildAlbumCoverPath, buildAlbumPhotoPaths } from '../../data/albumStorage'
 import { matchPublicRoute, parsePublicRoute } from '../../lib/publicRoutes'
-import { fetchPublicAlbum, joinPublicAlbum, mapAlbumError } from './albumApi'
+import {
+  DEFAULT_MAX_PHOTOS_PER_GUEST,
+  MAX_PHOTOS_PER_GUEST_LIMIT,
+  fetchPublicAlbum,
+  joinPublicAlbum,
+  mapAlbumError,
+} from './albumApi'
 
 type RpcHandler = (
   fnName: string,
@@ -68,10 +74,8 @@ import {
 } from './useAlbumUploadQueue'
 import {
   ALBUM_DISPLAY_MAX_EDGE,
-  ALBUM_FILM_PRESETS,
   ALBUM_THUMB_MAX_EDGE,
   computeScaledDimensions,
-  getAlbumFilmPreset,
 } from './imagePipeline'
 import {
   ALBUM_GUEST_GUIDE_TEXT,
@@ -213,27 +217,13 @@ describe('buildAlbumPhotoPaths & buildAlbumCoverPath', () => {
   })
 })
 
-describe('ALBUM_FILM_PRESETS & skala gambar', () => {
-  it('menyediakan 4 preset editorial lengkap berlabel Bahasa Indonesia', () => {
-    expect(ALBUM_FILM_PRESETS).toHaveLength(4)
-
-    const ids = ALBUM_FILM_PRESETS.map((p) => p.id)
-    expect(ids).toEqual(['original', 'warm', 'mono', 'night'])
-    expect(new Set(ids).size).toBe(4)
-
-    expect(ALBUM_FILM_PRESETS.map((p) => p.label)).toEqual([
-      'Asli',
-      'Hangat',
-      'Monokrom',
-      'Malam',
-    ])
-
-    for (const preset of ALBUM_FILM_PRESETS) {
-      expect(preset.description.trim().length).toBeGreaterThan(0)
-      expect(preset.cssFilter.trim().length).toBeGreaterThan(0)
-      expect(typeof preset.applyCanvasGrade).toBe('function')
-      expect(getAlbumFilmPreset(preset.id)).toBe(preset)
-    }
+describe('Batas kuota 5 foto/tamu & skala gambar asli (tanpa filter film)', () => {
+  it('menetapkan kuota bawaan dan batas atas maksimal 5 foto per tamu', () => {
+    expect(DEFAULT_MAX_PHOTOS_PER_GUEST).toBe(5)
+    expect(MAX_PHOTOS_PER_GUEST_LIMIT).toBe(5)
+    expect(remainingQuota(DEFAULT_MAX_PHOTOS_PER_GUEST, 0)).toBe(5)
+    expect(remainingQuota(DEFAULT_MAX_PHOTOS_PER_GUEST, 5)).toBe(0)
+    expect(remainingQuota(DEFAULT_MAX_PHOTOS_PER_GUEST, 8)).toBe(0)
   })
 
   it('menskalakan dimensi secara proporsional tanpa memperbesar gambar kecil', () => {
@@ -1207,6 +1197,8 @@ describe('isolasi slug lintas album (tidak pernah auto-login ke slug sebelumnya)
       expect(crossEventRes.ok).toBe(true)
       if (crossEventRes.ok) {
         expect(crossEventRes.data.config.slug).toBe('slug-b')
+        expect(crossEventRes.data.config.maxPhotosPerGuest).toBe(5)
+        expect(crossEventRes.data.config.defaultFilter).toBe('original')
         expect(crossEventRes.data.participant).toBeNull()
       }
     } finally {

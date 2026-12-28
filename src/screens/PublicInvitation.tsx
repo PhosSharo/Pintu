@@ -290,6 +290,8 @@ export default function PublicInvitation({ token }: { token: string }) {
         coupleNames: couple,
         eventDate: displayDate || undefined,
         venueName: venueName || undefined,
+        templateId: activeTemplateId,
+        accentColor: hydratedConfig?.style.accentColor,
       })
       setQrDownloaded(true)
       if (qrTimerRef.current !== null) window.clearTimeout(qrTimerRef.current)
@@ -310,40 +312,135 @@ export default function PublicInvitation({ token }: { token: string }) {
 
   /* ======================== MODE INSTAN: /i/:token?qr=1 ======================== */
   if (quickQrMode) {
+    const isKeratonQr = activeTemplateId === 'keraton-noir-25d'
+    const isPalembangQr = activeTemplateId === 'palembang-papercut'
+    const qrAccent = hydratedConfig?.style.accentColor || (isKeratonQr ? '#D8B779' : isPalembangQr ? '#DFC079' : '#9E8356')
+    const qrTheme = isPalembangQr
+      ? {
+          pageBg: '#4A1619',
+          cardBg: '#541B1E',
+          cardBorder: '#C9A25B',
+          stripeBg: '#DFC079',
+          badgeBg: 'rgba(223, 192, 121, 0.16)',
+          badgeText: '#DFC079',
+          ink: '#FAF4E8',
+          mute: '#E5CFAF',
+          guestBoxBg: '#3D1114',
+          pillBg: '#541B1E',
+          pillBorder: 'rgba(201, 162, 91, 0.45)',
+          tableBg: '#DFC079',
+          tableText: '#3A1114',
+          btnBg: '#DFC079',
+          btnText: '#3A1114',
+        }
+      : isKeratonQr
+        ? {
+            pageBg: '#090B0A',
+            cardBg: '#141715',
+            cardBorder: qrAccent,
+            stripeBg: qrAccent,
+            badgeBg: 'rgba(216, 183, 121, 0.14)',
+            badgeText: qrAccent,
+            ink: '#F5EFE4',
+            mute: '#C5B89F',
+            guestBoxBg: '#1B1F1D',
+            pillBg: '#141715',
+            pillBorder: 'rgba(216, 183, 121, 0.32)',
+            tableBg: qrAccent,
+            tableText: '#111312',
+            btnBg: qrAccent,
+            btnText: '#111312',
+          }
+        : {
+            pageBg: '#F8F5F0',
+            cardBg: '#FFFFFF',
+            cardBorder: '#DDD5C8',
+            stripeBg: qrAccent,
+            badgeBg: '#F1ECE3',
+            badgeText: qrAccent,
+            ink: '#161513',
+            mute: '#6A635A',
+            guestBoxBg: '#F8F5F0',
+            pillBg: '#FFFFFF',
+            pillBorder: '#DDD5C8',
+            tableBg: qrAccent,
+            tableText: '#FAF7F4',
+            btnBg: '#161513',
+            btnText: '#FAF7F4',
+          }
+
     return (
-      <div className="invite-page min-h-[100dvh] overflow-y-auto bg-canvas">
+      <div
+        className="invite-page min-h-[100dvh] overflow-y-auto"
+        style={{ backgroundColor: qrTheme.pageBg }}
+      >
         <main className="mx-auto flex min-h-[100dvh] w-full max-w-[420px] flex-col px-4 py-6 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
           {data && guest ? (
-            <article className="my-auto overflow-hidden rounded-3xl border border-line bg-surface shadow-soft">
-              <div className="h-1.5 bg-primary-solid" aria-hidden />
+            <article
+              className="my-auto overflow-hidden rounded-3xl border shadow-soft"
+              style={{
+                backgroundColor: qrTheme.cardBg,
+                borderColor: qrTheme.cardBorder,
+                color: qrTheme.ink,
+              }}
+            >
+              <div className="h-1.5" style={{ backgroundColor: qrTheme.stripeBg }} aria-hidden />
               <div className="px-5 pb-6 pt-6 text-center sm:px-6">
-                <div className="inline-flex items-center gap-1.5 rounded-full bg-primary-bg px-3 py-1 text-[11px] font-bold uppercase tracking-[0.16em] text-primary-text">
+                <div
+                  className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold uppercase tracking-[0.16em]"
+                  style={{ backgroundColor: qrTheme.badgeBg, color: qrTheme.badgeText }}
+                >
                   <QrCode size={13} aria-hidden />
                   Kartu QR Hari-H
                 </div>
-                <h1 className="mt-2 font-display text-xl font-semibold leading-tight text-ink [overflow-wrap:anywhere] sm:text-2xl">
+                <h1
+                  className="mt-2 font-display text-xl font-semibold leading-tight [overflow-wrap:anywhere] sm:text-2xl"
+                  style={{ color: qrTheme.ink }}
+                >
                   {couple}
                 </h1>
                 {(displayDate || venueName) && (
-                  <p className="mt-1 text-xs font-medium text-mute">
+                  <p className="mt-1 text-xs font-medium" style={{ color: qrTheme.mute }}>
                     {[displayDate, venueName].filter(Boolean).join(' · ')}
                   </p>
                 )}
 
-                <div className="mt-4 rounded-2xl bg-subtle/60 px-4 py-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-mute">
+                <div
+                  className="mt-4 rounded-2xl px-4 py-3"
+                  style={{ backgroundColor: qrTheme.guestBoxBg }}
+                >
+                  <p
+                    className="text-[11px] font-semibold uppercase tracking-[0.16em]"
+                    style={{ color: qrTheme.mute }}
+                  >
                     Tamu Undangan
                   </p>
-                  <p className="mt-0.5 text-lg font-bold leading-snug text-ink [overflow-wrap:anywhere]">
+                  <p
+                    className="mt-0.5 text-lg font-bold leading-snug [overflow-wrap:anywhere]"
+                    style={{ color: qrTheme.ink }}
+                  >
                     {guestLine}
                   </p>
                   <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-0.5 text-xs font-bold tabular-nums text-ink ring-1 ring-line">
-                      <Users size={12} className="text-mute" aria-hidden />
+                    <span
+                      className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-bold tabular-nums"
+                      style={{
+                        backgroundColor: qrTheme.pillBg,
+                        borderColor: qrTheme.pillBorder,
+                        color: qrTheme.ink,
+                      }}
+                    >
+                      <Users size={12} style={{ color: qrTheme.mute }} aria-hidden />
                       {displayPax} orang
                     </span>
                     {tableBadge && (
-                      <span className="inline-flex items-center rounded-full bg-primary-bg px-2.5 py-0.5 text-xs font-bold text-primary-text">
+                      <span
+                        className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold"
+                        style={{
+                          backgroundColor: qrTheme.tableBg,
+                          color: qrTheme.tableText,
+                        }}
+                      >
                         {tableBadge}
                       </span>
                     )}
@@ -351,7 +448,10 @@ export default function PublicInvitation({ token }: { token: string }) {
                 </div>
 
                 <div className="mt-5 space-y-3">
-                  <div className="mx-auto inline-block max-w-full rounded-2xl border border-line bg-white p-3 shadow-soft">
+                  <div
+                    className="mx-auto inline-block max-w-full rounded-2xl border bg-white p-3 shadow-soft"
+                    style={{ borderColor: qrTheme.cardBorder }}
+                  >
                     <canvas
                       ref={qrRef}
                       className="mx-auto block max-w-full rounded-lg"
@@ -360,23 +460,27 @@ export default function PublicInvitation({ token }: { token: string }) {
                     />
                   </div>
                   <div>
-                    <p className="font-mono text-xs font-bold tracking-wider text-ink">
+                    <p
+                      className="font-mono text-xs font-bold tracking-wider"
+                      style={{ color: qrTheme.ink }}
+                    >
                       Kode: {guest.inviteToken}
                     </p>
-                    <p className="mt-0.5 text-xs text-mute">
+                    <p className="mt-0.5 text-xs" style={{ color: qrTheme.mute }}>
                       Simpan gambar QR ini agar registrasi Hari-H lebih cepat
                     </p>
                   </div>
                   <div className="space-y-2 pt-1">
                     <button
                       type="button"
-                      className="btn-primary flex min-h-[50px] w-full items-center justify-center gap-2 text-sm font-bold"
+                      className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-sm font-bold transition-[transform,opacity] duration-150 active:scale-[0.98]"
+                      style={{ backgroundColor: qrTheme.btnBg, color: qrTheme.btnText }}
                       onClick={triggerDownloadQr}
                     >
                       <Download size={18} aria-hidden /> Unduh / Simpan QR
                     </button>
                     {qrDownloaded && (
-                      <p className="text-xs font-semibold text-primary-text">
+                      <p className="text-xs font-semibold" style={{ color: qrTheme.badgeText }}>
                         Kartu QR disimpan ke perangkat Anda.
                       </p>
                     )}
@@ -386,7 +490,8 @@ export default function PublicInvitation({ token }: { token: string }) {
                         e.preventDefault()
                         openFullInvitation()
                       }}
-                      className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-mute transition-colors hover:bg-subtle hover:text-ink"
+                      className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-opacity hover:opacity-80"
+                      style={{ color: qrTheme.mute }}
                     >
                       <span>Lihat undangan lengkap</span>
                       <ArrowRight size={13} aria-hidden />

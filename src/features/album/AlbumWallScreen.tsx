@@ -72,7 +72,6 @@ import {
   normalizeAlbumSlug,
   stripEventTitlePrefixes,
 } from './helpers'
-import { getAlbumFilmPreset } from './imagePipeline'
 import type { AlbumErrorCode, AlbumPhoto, PublicAlbumInfo } from './types'
 import {
   ALBUM_WALL_MAX_PHOTOS,
@@ -2316,7 +2315,6 @@ function SpotlightZoomModal({
     () => buildAlbumPhotoDeepLinkUrl(slug, photo.id, origin),
     [origin, photo.id, slug],
   )
-  const preset = useMemo(() => getAlbumFilmPreset(photo.filterUsed), [photo.filterUsed])
   const captureTime = useMemo(() => formatCaptureTimestamp(photo.createdAt), [photo.createdAt])
 
   const hasPrev = index > 0
@@ -2492,9 +2490,6 @@ function SpotlightZoomModal({
             </p>
             <div className="flex shrink-0 items-center gap-2 text-xs text-[#5B544F]">
               {captureTime && <span className="tabular-nums">{captureTime}</span>}
-              <span className="inline-flex items-center rounded-full border border-[#D8CEC2] bg-[#F2ECE3] px-2.5 py-0.5 text-[11px] font-semibold text-[#3C3631]">
-                {preset.label}
-              </span>
             </div>
           </div>
         </div>

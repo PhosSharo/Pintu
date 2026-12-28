@@ -8,7 +8,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import {
   AlertTriangle,
   CalendarClock,
-  Camera,
   Check,
   ChevronDown,
   Copy,
@@ -29,28 +28,23 @@ import { useToast } from '../../components/ui'
 import { formatDate } from '../../lib/format'
 import { drawQrToCanvas } from '../../lib/qrPassCard'
 import {
+  DEFAULT_MAX_PHOTOS_PER_GUEST,
   getHostAlbumConfig,
   getHostAlbumPhotoCounts,
+  MAX_PHOTOS_PER_GUEST_LIMIT,
   upsertHostAlbumConfig,
   type HostAlbumPhotoCounts,
 } from './albumApi'
 import AlbumHostModeration from './AlbumHostModeration'
 import { formatRevealCountdown, normalizeAlbumSlug } from './helpers'
-import { ALBUM_FILM_PRESETS, getAlbumFilmPreset, processAlbumCover } from './imagePipeline'
+import { processAlbumCover } from './imagePipeline'
 import AlbumTableTentPrint, { ALBUM_GUEST_GUIDE_TEXT } from './AlbumTableTentPrint'
-import type { AlbumConfig, AlbumFilterId, AlbumRevealMode } from './types'
+import type { AlbumConfig, AlbumRevealMode } from './types'
 
-const QUOTA_PRESETS = [10, 20, 30, 50] as const
+const QUOTA_PRESETS = [1, 2, 3, 5] as const
 const MIN_QUOTA = 1
-const MAX_QUOTA = 200
+const MAX_QUOTA = MAX_PHOTOS_PER_GUEST_LIMIT
 const MAX_COVER_INPUT_BYTES = 20 * 1024 * 1024
-
-const FILTER_PALETTE_DOTS: Record<AlbumFilterId, readonly [string, string, string]> = {
-  original: ['#E8E0D6', '#6E8F7B', '#4A433D'],
-  warm: ['#F3DEC0', '#C98A54', '#5A4332'],
-  mono: ['#E6E6E6', '#888888', '#222222'],
-  night: ['#D8C6A8', '#526B82', '#1F2A38'],
-}
 
 export interface AlbumHostSettingsProps {
   event: EventRecord
@@ -59,7 +53,7 @@ export interface AlbumHostSettingsProps {
 }
 
 function clampQuota(raw: number): number {
-  if (!Number.isFinite(raw)) return 20
+  if (!Number.isFinite(raw)) return DEFAULT_MAX_PHOTOS_PER_GUEST
   return Math.max(MIN_QUOTA, Math.min(MAX_QUOTA, Math.round(raw)))
 }
 
@@ -159,47 +153,6 @@ function triggerBlobDownload(canvas: HTMLCanvasElement, filename: string): void 
   runDownload(canvas.toDataURL('image/png'))
 }
 
-/** Miniatur pemandangan resepsi hangat untuk memvisualisasikan filter film ketika belum ada foto sampul. */
-function FilmSwatchArtwork({ presetId, cssFilter }: { presetId: AlbumFilterId; cssFilter: string }) {
-  const skyId = `album-swatch-sky-${presetId}`
-  const glowId = `album-swatch-glow-${presetId}`
-  return (
-    <svg
-      viewBox="0 0 180 76"
-      preserveAspectRatio="xMidYMid slice"
-      className="h-full w-full"
-      style={{ filter: cssFilter === 'none' ? undefined : cssFilter }}
-      aria-hidden
-    >
-      <defs>
-        <linearGradient id={skyId} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#F5E9DC" />
-          <stop offset="55%" stopColor="#E6CEB8" />
-          <stop offset="100%" stopColor="#C9A88C" />
-        </linearGradient>
-        <radialGradient id={glowId} cx="72%" cy="28%" r="48%">
-          <stop offset="0%" stopColor="#FFF7E4" stopOpacity="0.95" />
-          <stop offset="100%" stopColor="#FFF7E4" stopOpacity="0" />
-        </radialGradient>
-      </defs>
-      <rect width="180" height="76" fill={`url(#${skyId})`} />
-      <rect width="180" height="76" fill={`url(#${glowId})`} />
-      {/* Lengkung dekorasi pelaminan */}
-      <path d="M52 76V34a38 38 0 0 1 76 0v42" fill="#FBF7F2" fillOpacity="0.82" />
-      <path d="M62 76V38a28 28 0 0 1 56 0v38" fill="#EFE4D7" fillOpacity="0.7" />
-      {/* Rangkaian dedaunan sage & bunga hangat */}
-      <circle cx="44" cy="54" r="18" fill="#5B866E" fillOpacity="0.82" />
-      <circle cx="136" cy="56" r="16" fill="#4D755F" fillOpacity="0.82" />
-      <circle cx="58" cy="60" r="11" fill="#D28E76" fillOpacity="0.85" />
-      <circle cx="122" cy="62" r="9" fill="#E3B389" fillOpacity="0.9" />
-      {/* Siluet meja & lilin resepsi */}
-      <rect x="0" y="64" width="180" height="12" fill="#3B312B" fillOpacity="0.72" />
-      <circle cx="90" cy="48" r="5" fill="#F9E0AF" fillOpacity="0.9" />
-      <rect x="88.5" y="53" width="3" height="11" rx="1.5" fill="#FAF6F0" />
-    </svg>
-  )
-}
-
 export default function AlbumHostSettings({
   event,
   canManageEvent,
@@ -232,8 +185,7 @@ export default function AlbumHostSettings({
   const [revealDate, setRevealDate] = useState(() => defaultScheduledDate(event.date))
   const [revealTime, setRevealTime] = useState('21:00')
   const [guestCanViewAll, setGuestCanViewAll] = useState(true)
-  const [maxPhotosInput, setMaxPhotosInput] = useState('20')
-  const [defaultFilter, setDefaultFilter] = useState<AlbumFilterId>('warm')
+  const [maxPhotosInput, setMaxPhotosInput] = useState(String(DEFAULT_MAX_PHOTOS_PER_GUEST))
 
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -307,14 +259,14 @@ export default function AlbumHostSettings({
         let cfg = res.data
 
         // Zero-config fallback untuk acara lama yang belum sempat menyimpan slug:
-        // otomatis buat konfigurasi album siap pakai (langsung terbuka, 20 foto/tamu).
+        // otomatis buat konfigurasi album siap pakai (langsung terbuka, 5 foto/tamu, foto asli).
         if (!cfg && canManageEvent && fallbackSlug) {
           const basePayload = {
             eventId: targetEventId,
             revealMode: 'live' as const,
             revealAt: null,
-            maxPhotosPerGuest: 20,
-            defaultFilter: 'warm' as const,
+            maxPhotosPerGuest: DEFAULT_MAX_PHOTOS_PER_GUEST,
+            defaultFilter: 'original' as const,
             guestCanViewAll: true,
           }
           let autoRes = await upsertHostAlbumConfig({ ...basePayload, slug: fallbackSlug })
@@ -343,8 +295,7 @@ export default function AlbumHostSettings({
           setRevealDate(parts.date || defaultScheduledDate(fallbackEventDate))
           setRevealTime(parts.time || '21:00')
           setGuestCanViewAll(cfg.guestCanViewAll)
-          setMaxPhotosInput(String(cfg.maxPhotosPerGuest))
-          setDefaultFilter(cfg.defaultFilter)
+          setMaxPhotosInput(String(clampQuota(cfg.maxPhotosPerGuest)))
         } else {
           setSlugInput(fallbackSlug)
           setCoverPath(null)
@@ -352,8 +303,7 @@ export default function AlbumHostSettings({
           setRevealDate(defaultScheduledDate(fallbackEventDate))
           setRevealTime('21:00')
           setGuestCanViewAll(true)
-          setMaxPhotosInput('20')
-          setDefaultFilter('warm')
+          setMaxPhotosInput(String(DEFAULT_MAX_PHOTOS_PER_GUEST))
         }
       },
     )
@@ -392,7 +342,7 @@ export default function AlbumHostSettings({
 
   const parsedMaxPhotos = useMemo(() => {
     const parsed = Number.parseInt(maxPhotosInput, 10)
-    return clampQuota(Number.isNaN(parsed) ? 20 : parsed)
+    return clampQuota(Number.isNaN(parsed) ? DEFAULT_MAX_PHOTOS_PER_GUEST : parsed)
   }, [maxPhotosInput])
 
   const draftRevealAtIso = useMemo(
@@ -408,7 +358,6 @@ export default function AlbumHostSettings({
     if (revealMode === 'scheduled' && !sameTimestamp(draftRevealAtIso, savedConfig.revealAt)) return true
     if (guestCanViewAll !== savedConfig.guestCanViewAll) return true
     if (parsedMaxPhotos !== savedConfig.maxPhotosPerGuest) return true
-    if (defaultFilter !== savedConfig.defaultFilter) return true
     return false
   }, [
     savedConfig,
@@ -418,11 +367,9 @@ export default function AlbumHostSettings({
     draftRevealAtIso,
     guestCanViewAll,
     parsedMaxPhotos,
-    defaultFilter,
   ])
 
   const hasUnsavedSlug = !savedConfig || normalizedSlug !== savedConfig.slug
-  const activeFilterPreset = useMemo(() => getAlbumFilmPreset(defaultFilter), [defaultFilter])
 
   useEffect(() => {
     if (loading || activeTab !== 'settings') return
@@ -609,7 +556,7 @@ export default function AlbumHostSettings({
       revealMode,
       revealAt: revealMode === 'scheduled' ? draftRevealAtIso : null,
       maxPhotosPerGuest: nextQuota,
-      defaultFilter,
+      defaultFilter: 'original',
       guestCanViewAll,
     })
     if (activeEventIdRef.current !== targetEventId) return
@@ -631,7 +578,6 @@ export default function AlbumHostSettings({
     setCoverPath(res.data.coverPath)
     setRevealMode(res.data.revealMode)
     setGuestCanViewAll(res.data.guestCanViewAll)
-    setDefaultFilter(res.data.defaultFilter)
     setMaxPhotosInput(String(res.data.maxPhotosPerGuest))
     setJustSaved(true)
     toast('Pengaturan Album Acara disimpan')
@@ -951,7 +897,7 @@ export default function AlbumHostSettings({
             )}
           </div>
 
-          {/* 3. Pengaturan Lanjutan Album (slug kustom, jadwal reveal, kuota, filter film) */}
+          {/* 3. Pengaturan Lanjutan Album (slug kustom, jadwal reveal, kuota) */}
           <div className="overflow-hidden rounded-2xl border border-line bg-surface">
             <button
               type="button"
@@ -970,8 +916,7 @@ export default function AlbumHostSettings({
                   )}
                 </div>
                 <p className="mt-0.5 truncate text-xs text-mute">
-                  {revealMode === 'live' ? 'Langsung tampil' : 'Jadwal reveal'} · {parsedMaxPhotos} foto/tamu ·{' '}
-                  {activeFilterPreset.label}
+                  {revealMode === 'live' ? 'Langsung tampil' : 'Jadwal reveal'} · {parsedMaxPhotos} foto/tamu
                 </p>
               </div>
               <ChevronDown
@@ -1206,81 +1151,18 @@ export default function AlbumHostSettings({
                         }}
                         onBlur={() => {
                           const parsed = Number.parseInt(maxPhotosInput, 10)
-                          setMaxPhotosInput(String(clampQuota(Number.isNaN(parsed) ? 20 : parsed)))
+                          setMaxPhotosInput(
+                            String(clampQuota(Number.isNaN(parsed) ? DEFAULT_MAX_PHOTOS_PER_GUEST : parsed)),
+                          )
                         }}
                         className="field !min-h-[44px] !w-[86px] !px-3 text-center text-sm font-bold tabular-nums"
                       />
-                      <span className="text-xs font-semibold text-mute">foto / tamu (1–200)</span>
+                      <span className="text-xs font-semibold text-mute">foto / tamu (1–{MAX_QUOTA})</span>
                     </div>
                   </div>
                 </div>
 
-                {/* 3d. Filter Film Bawaan */}
-                <div className="border-t border-line/80 pt-5">
-                  <span className="label">Filter Film Bawaan</span>
-                  <p className="mb-3 text-xs text-mute">
-                    Dipilih otomatis saat tamu membuka kamera; tamu tetap bisa menggantinya sebelum memotret.
-                  </p>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2" role="radiogroup" aria-label="Filter film bawaan">
-                    {ALBUM_FILM_PRESETS.map((preset) => {
-                      const selected = defaultFilter === preset.id
-                      const dots = FILTER_PALETTE_DOTS[preset.id]
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={selected}
-                          disabled={!canManageEvent}
-                          onClick={() => {
-                            setDefaultFilter(preset.id)
-                            markEdited()
-                          }}
-                          className={`flex flex-col overflow-hidden rounded-xl border text-left transition-[transform,border-color,background-color] duration-150 active:scale-[0.97] disabled:opacity-55 ${
-                            selected
-                              ? 'border-primary-solid bg-primary-bg/45'
-                              : 'border-line bg-surface hover:bg-subtle/45'
-                          }`}
-                        >
-                          <div className="relative h-[68px] w-full overflow-hidden border-b border-line/70 bg-subtle">
-                            {resolvedCoverUrl ? (
-                              <img
-                                src={resolvedCoverUrl}
-                                alt=""
-                                aria-hidden
-                                className="h-full w-full object-cover"
-                                style={{ filter: preset.cssFilter === 'none' ? undefined : preset.cssFilter }}
-                              />
-                            ) : (
-                              <FilmSwatchArtwork presetId={preset.id} cssFilter={preset.cssFilter} />
-                            )}
-                            <div className="absolute bottom-2 left-2.5 flex items-center gap-1 rounded-full bg-surface/90 px-1.5 py-1 ring-1 ring-line/80">
-                              {dots.map((hex) => (
-                                <span
-                                  key={hex}
-                                  className="h-2.5 w-2.5 rounded-full border border-black/10"
-                                  style={{ backgroundColor: hex }}
-                                  aria-hidden
-                                />
-                              ))}
-                            </div>
-                            {selected && (
-                              <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-primary-solid text-white">
-                                <Check size={12} aria-hidden />
-                              </span>
-                            )}
-                          </div>
-                          <div className="p-3">
-                            <p className="text-sm font-bold text-ink">{preset.label}</p>
-                            <p className="mt-0.5 text-xs leading-snug text-mute">{preset.description}</p>
-                          </div>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                {/* 3e. Simpan Pengaturan */}
+                {/* 3d. Simpan Pengaturan */}
                 {saveError && (
                   <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm font-semibold text-warn-text">
                     {saveError}
@@ -1323,9 +1205,6 @@ export default function AlbumHostSettings({
           <div className="rounded-2xl border border-line bg-subtle/55 p-4">
             <div className="mb-3 flex items-center justify-between gap-2">
               <p className="text-xs font-bold text-ink">Pratinjau Kartu Meja QR</p>
-              <span className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-0.5 text-[11px] font-semibold text-mute ring-1 ring-line">
-                <Camera size={12} className="text-primary-text" aria-hidden /> {activeFilterPreset.label}
-              </span>
             </div>
 
             {/* Standee stationery mini (selalu bertema kertas cetak agar akurat sebagai pratinjau cetak) */}

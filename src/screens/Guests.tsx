@@ -143,6 +143,7 @@ export default function Guests({
 
   const downloadGuestQr = async (g: Guest, tableName?: string) => {
     const { downloadQrPassCard } = await import('../lib/qrPassCard')
+    const cfgStyle = (snapshot?.event.invitationConfig as { style?: { accentColor?: string } } | undefined)?.style
     downloadQrPassCard({
       inviteToken: g.inviteToken,
       guestTitle: g.title,
@@ -152,6 +153,8 @@ export default function Guests({
       coupleNames: invitationTitle,
       eventDate: invitationDate || undefined,
       venueName: invitationVenue,
+      templateId: snapshot?.event.invitationTemplate,
+      accentColor: cfgStyle?.accentColor,
     })
     flashNotice(`Kartu QR ${fullName(g)} diunduh`)
   }
