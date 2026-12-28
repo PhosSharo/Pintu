@@ -410,6 +410,50 @@
   transform: scale(0.97);
 }
 
+/* Unified Palembang Royal Button System (Antique Gold Primary + Deep Maroon Outline Secondary) */
+.inv-palembang-btn-primary {
+  background-color: #DFC079;
+  border: 1px solid rgb(140 98 57 / 0.35);
+  color: #3A1114;
+  transition:
+    transform 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    opacity 150ms ease;
+}
+.inv-palembang-btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.inv-palembang-btn-primary:disabled {
+  background-color: #DFC079;
+  border-color: rgb(140 98 57 / 0.35);
+  color: #3A1114;
+  opacity: 0.62;
+}
+
+.inv-palembang-btn-secondary {
+  background-color: #4D181C;
+  border: 1px solid #C9A25B;
+  color: #FAF4E8;
+  transition:
+    transform 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    opacity 150ms ease;
+}
+.inv-palembang-btn-secondary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .inv-palembang-btn-primary:hover:not(:disabled) {
+    background-color: #D2B064;
+  }
+  .inv-palembang-btn-secondary:hover:not(:disabled) {
+    background-color: #5E1E23;
+  }
+}
+
 /* Live-Canvas Studio: tenang & presisi — tidak menampilkan kotak hijau mencolok kecuali saat dipilih atau disorot kursor */
 .inv-edit-section {
   position: relative;
@@ -446,7 +490,9 @@
   .inv-palembang-ken-burns {
     animation: none;
   }
-  .inv-press:active {
+  .inv-press:active,
+  .inv-palembang-btn-primary:active:not(:disabled),
+  .inv-palembang-btn-secondary:active:not(:disabled) {
     transform: none;
   }
   .inv-venue-map-iframe {

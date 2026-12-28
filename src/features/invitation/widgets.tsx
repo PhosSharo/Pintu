@@ -87,6 +87,17 @@ export function notifyInvitationVideoPlay(): void {
   window.dispatchEvent(new CustomEvent(INVITATION_VIDEO_PLAY_EVENT))
 }
 
+export interface TemplateCtaTheme {
+  primaryClassName?: string
+  primaryBg: string
+  primaryBorder: string
+  primaryText: string
+  secondaryClassName?: string
+  secondaryBg: string
+  secondaryBorder: string
+  secondaryText: string
+}
+
 export interface TemplateVisualTokens {
   isDark: boolean
   canvasBg: string
@@ -100,6 +111,7 @@ export interface TemplateVisualTokens {
   accentSoftBg: string
   cardRadius: string
   qrCardVariant?: 'editorial' | 'royal-vip'
+  ctaTheme?: TemplateCtaTheme
 }
 
 export interface InvitationTemplateProps {
@@ -443,12 +455,24 @@ export function CountdownBlock({
         <button
           type="button"
           onClick={handleSaveCalendar}
-          className="inv-press inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full border px-5 text-[11px] font-bold uppercase tracking-[0.14em]"
-          style={{
-            backgroundColor: isDarkBand ? 'transparent' : tokens.surfaceBg,
-            borderColor: isDarkBand ? tokens.accentColor : tokens.accentColor,
-            color: isDarkBand ? tokens.accentColor : tokens.accentColor,
-          }}
+          className={
+            tokens.ctaTheme
+              ? `${tokens.ctaTheme.primaryClassName ?? 'inv-press'} inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full px-6 text-[11px] font-semibold uppercase tracking-[0.16em] shadow-soft`
+              : 'inv-press inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full border px-5 text-[11px] font-bold uppercase tracking-[0.14em]'
+          }
+          style={
+            tokens.ctaTheme
+              ? {
+                  backgroundColor: tokens.ctaTheme.primaryBg,
+                  borderColor: tokens.ctaTheme.primaryBorder,
+                  color: tokens.ctaTheme.primaryText,
+                }
+              : {
+                  backgroundColor: isDarkBand ? 'transparent' : tokens.surfaceBg,
+                  borderColor: isDarkBand ? tokens.accentColor : tokens.accentColor,
+                  color: isDarkBand ? tokens.accentColor : tokens.accentColor,
+                }
+          }
         >
           {icsSaved ? <Check size={14} aria-hidden /> : <CalendarPlus size={14} aria-hidden />}
           <span>{icsSaved ? 'Tersimpan (.ics)' : 'Simpan ke Kalender'}</span>
@@ -1034,12 +1058,34 @@ export function GiftBlock({
             type="button"
             onClick={() => setDrawerOpen((v) => !v)}
             aria-expanded={isExpanded}
-            className="inv-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border px-6 text-xs font-bold uppercase tracking-[0.14em]"
-            style={{
-              backgroundColor: isExpanded ? tokens.accentSoftBg : tokens.accentColor,
-              borderColor: tokens.accentColor,
-              color: isExpanded ? tokens.accentColor : tokens.accentTextOnSolid,
-            }}
+            className={
+              tokens.ctaTheme
+                ? `${
+                    isExpanded
+                      ? (tokens.ctaTheme.secondaryClassName ?? 'inv-press')
+                      : (tokens.ctaTheme.primaryClassName ?? 'inv-press')
+                  } inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full px-6 text-[11px] font-semibold uppercase tracking-[0.16em] shadow-soft`
+                : 'inv-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border px-6 text-xs font-bold uppercase tracking-[0.14em]'
+            }
+            style={
+              tokens.ctaTheme
+                ? isExpanded
+                  ? {
+                      backgroundColor: tokens.ctaTheme.secondaryBg,
+                      borderColor: tokens.ctaTheme.secondaryBorder,
+                      color: tokens.ctaTheme.secondaryText,
+                    }
+                  : {
+                      backgroundColor: tokens.ctaTheme.primaryBg,
+                      borderColor: tokens.ctaTheme.primaryBorder,
+                      color: tokens.ctaTheme.primaryText,
+                    }
+                : {
+                    backgroundColor: isExpanded ? tokens.accentSoftBg : tokens.accentColor,
+                    borderColor: tokens.accentColor,
+                    color: isExpanded ? tokens.accentColor : tokens.accentTextOnSolid,
+                  }
+            }
           >
             <Gift size={14} aria-hidden />
             <span>{isExpanded ? 'Sembunyikan Tanda Kasih' : 'Kirim Tanda Kasih'}</span>
@@ -1106,15 +1152,37 @@ export function GiftBlock({
                     <button
                       type="button"
                       onClick={() => void handleCopy(acc.id, acc.accountNumber)}
-                      className="inv-press inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold"
-                      style={{
-                        backgroundColor: isCopied ? tokens.accentColor : tokens.accentSoftBg,
-                        borderColor: tokens.borderColor,
-                        color: isCopied ? tokens.accentTextOnSolid : tokens.accentColor,
-                      }}
+                      className={
+                        tokens.ctaTheme
+                          ? `${
+                              isCopied
+                                ? (tokens.ctaTheme.secondaryClassName ?? 'inv-press')
+                                : (tokens.ctaTheme.primaryClassName ?? 'inv-press')
+                            } inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[10.5px] font-semibold uppercase tracking-[0.12em]`
+                          : 'inv-press inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold'
+                      }
+                      style={
+                        tokens.ctaTheme
+                          ? isCopied
+                            ? {
+                                backgroundColor: tokens.ctaTheme.secondaryBg,
+                                borderColor: tokens.ctaTheme.secondaryBorder,
+                                color: tokens.ctaTheme.secondaryText,
+                              }
+                            : {
+                                backgroundColor: tokens.ctaTheme.primaryBg,
+                                borderColor: tokens.ctaTheme.primaryBorder,
+                                color: tokens.ctaTheme.primaryText,
+                              }
+                          : {
+                              backgroundColor: isCopied ? tokens.accentColor : tokens.accentSoftBg,
+                              borderColor: tokens.borderColor,
+                              color: isCopied ? tokens.accentTextOnSolid : tokens.accentColor,
+                            }
+                      }
                     >
                       {isCopied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
-                      <span>{isCopied ? 'Tersalin' : 'Salin'}</span>
+                      <span>{isCopied ? 'Tersalin' : 'Salin Nomor'}</span>
                     </button>
                   </div>
                 </div>
@@ -1193,14 +1261,36 @@ export function GiftBlock({
                           .join(' — '),
                       )
                     }
-                    className="inv-press inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-bold"
-                    style={{
-                      backgroundColor:
-                        copiedId === 'shipping' ? tokens.accentColor : tokens.accentSoftBg,
-                      borderColor: tokens.borderColor,
-                      color:
-                        copiedId === 'shipping' ? tokens.accentTextOnSolid : tokens.accentColor,
-                    }}
+                    className={
+                      tokens.ctaTheme
+                        ? `${
+                            copiedId === 'shipping'
+                              ? (tokens.ctaTheme.secondaryClassName ?? 'inv-press')
+                              : (tokens.ctaTheme.primaryClassName ?? 'inv-press')
+                          } inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full px-3.5 text-[10.5px] font-semibold uppercase tracking-[0.12em]`
+                        : 'inv-press inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-bold'
+                    }
+                    style={
+                      tokens.ctaTheme
+                        ? copiedId === 'shipping'
+                          ? {
+                              backgroundColor: tokens.ctaTheme.secondaryBg,
+                              borderColor: tokens.ctaTheme.secondaryBorder,
+                              color: tokens.ctaTheme.secondaryText,
+                            }
+                          : {
+                              backgroundColor: tokens.ctaTheme.primaryBg,
+                              borderColor: tokens.ctaTheme.primaryBorder,
+                              color: tokens.ctaTheme.primaryText,
+                            }
+                        : {
+                            backgroundColor:
+                              copiedId === 'shipping' ? tokens.accentColor : tokens.accentSoftBg,
+                            borderColor: tokens.borderColor,
+                            color:
+                              copiedId === 'shipping' ? tokens.accentTextOnSolid : tokens.accentColor,
+                          }
+                    }
                   >
                     {copiedId === 'shipping' ? (
                       <Check size={12} aria-hidden />
@@ -1457,11 +1547,23 @@ export function WishesBlock({
         <button
           type="submit"
           disabled={editMode || submitting || !authorName.trim() || !message.trim()}
-          className="inv-press inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full px-4 text-xs font-bold uppercase tracking-[0.12em] disabled:opacity-45"
-          style={{
-            backgroundColor: tokens.accentColor,
-            color: tokens.accentTextOnSolid,
-          }}
+          className={
+            tokens.ctaTheme
+              ? `${tokens.ctaTheme.primaryClassName ?? 'inv-press'} inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full px-5 text-[11px] font-semibold uppercase tracking-[0.16em] shadow-soft`
+              : 'inv-press inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full px-4 text-xs font-bold uppercase tracking-[0.12em] disabled:opacity-45'
+          }
+          style={
+            tokens.ctaTheme
+              ? {
+                  backgroundColor: tokens.ctaTheme.primaryBg,
+                  borderColor: tokens.ctaTheme.primaryBorder,
+                  color: tokens.ctaTheme.primaryText,
+                }
+              : {
+                  backgroundColor: tokens.accentColor,
+                  color: tokens.accentTextOnSolid,
+                }
+          }
         >
           {submitting ? (
             <>
@@ -1907,15 +2009,27 @@ export function StylizedVenueMap({
           onClick={(e) => {
             if (editMode) e.preventDefault()
           }}
-          className="inv-press inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full border px-6 text-[11px] font-bold uppercase tracking-[0.14em]"
-          style={{
-            backgroundColor:
-              ctaBgColor || (isIvory ? '#161513' : tokens.accentSoftBg),
-            borderColor:
-              ctaBorderColor || (isIvory ? '#161513' : accentBorderColor || tokens.accentColor),
-            color:
-              ctaTextColor || (isIvory ? '#F8F5F0' : tokens.accentColor),
-          }}
+          className={
+            tokens.ctaTheme
+              ? `${tokens.ctaTheme.primaryClassName ?? 'inv-press'} inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-6 text-[11px] font-semibold uppercase tracking-[0.16em] shadow-soft`
+              : 'inv-press inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full border px-6 text-[11px] font-bold uppercase tracking-[0.14em]'
+          }
+          style={
+            tokens.ctaTheme
+              ? {
+                  backgroundColor: ctaBgColor || tokens.ctaTheme.primaryBg,
+                  borderColor: ctaBorderColor || tokens.ctaTheme.primaryBorder,
+                  color: ctaTextColor || tokens.ctaTheme.primaryText,
+                }
+              : {
+                  backgroundColor:
+                    ctaBgColor || (isIvory ? '#161513' : tokens.accentSoftBg),
+                  borderColor:
+                    ctaBorderColor || (isIvory ? '#161513' : accentBorderColor || tokens.accentColor),
+                  color:
+                    ctaTextColor || (isIvory ? '#F8F5F0' : tokens.accentColor),
+                }
+          }
         >
           <MapPin size={13} aria-hidden />
           <span>Buka di Google Maps</span>
