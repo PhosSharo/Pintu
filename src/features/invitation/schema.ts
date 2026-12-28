@@ -376,6 +376,42 @@ export interface InvitationCouplePerson {
   instagram: string
 }
 
+export interface SpouseNameLike {
+  fullName?: string | null
+  name?: string | null
+  shortName?: string | null
+  nickName?: string | null
+}
+
+/**
+ * Resolusi nama lengkap (dan gelar) mempelai untuk seksi Profil Mempelai.
+ * Memprioritaskan `fullName`, lalu jatuh ke `name` / `shortName` / `nickName` bila kosong.
+ */
+export function resolveSpouseFullName(person: SpouseNameLike | null | undefined): string {
+  if (!person) return ''
+  return (
+    person.fullName?.trim() ||
+    person.name?.trim() ||
+    person.shortName?.trim() ||
+    person.nickName?.trim() ||
+    ''
+  )
+}
+
+/**
+ * Resolusi nama panggilan mempelai untuk Sampul & Hero.
+ * Memprioritaskan `shortName` / `nickName` / `name`, lalu kata pertama `fullName`.
+ */
+export function resolveSpouseNickName(person: SpouseNameLike | null | undefined): string {
+  if (!person) return ''
+  const direct =
+    person.shortName?.trim() || person.nickName?.trim() || person.name?.trim() || ''
+  if (direct) return direct
+  const full = person.fullName?.trim() || ''
+  if (!full) return ''
+  return full.split(/\s+/)[0] ?? full
+}
+
 export interface InvitationScheduleItem {
   enabled: boolean
   title: string
@@ -451,6 +487,7 @@ export interface InvitationStudioConfig {
     calendarDescription: string
   }
   schedules: {
+    showMap: boolean
     akad: InvitationScheduleItem
     resepsi: InvitationScheduleItem
     dressCode: string
@@ -619,6 +656,157 @@ export function sanitizeAssetUrl(raw: string | null | undefined): string | null 
     return trimmed
   }
   return sanitizeExternalHttpUrl(trimmed)
+}
+
+export interface ParsedGoogleMapsLocation {
+  query: string
+  embedUrl: string
+  externalUrl: string
+  source: 'coords' | 'query' | 'place' | 'fallback'
+}
+
+const RAW_COORDS_RE = /^@?\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)(?:\s*,\s*[\d.]+z?)?\s*$/i
+const AT_COORDS_IN_URL_RE = /@(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)/
+const DATA_PIN_COORDS_RE = /!3d(-?\d{1,2}(?:\.\d+)?)!4d(-?\d{1,3}(?:\.\d+)?)/
+const URI_SCHEME_PREFIX_RE = /^[a-z][a-z0-9+.-]*:/i
+
+function isValidLatLng(latRaw: string, lngRaw: string): boolean {
+  const lat = Number(latRaw)
+  const lng = Number(lngRaw)
+  return Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180
+}
+
+function encodeMapsQueryParam(query: string): string {
+  // Pertahankan koma pada koordinat agar URL embed tetap ringkas & ramah dibaca
+  return encodeURIComponent(query).replace(/%2C/gi, ',')
+}
+
+function buildEmbedAndExternal(
+  query: string,
+  source: ParsedGoogleMapsLocation['source'],
+  preferredExternalUrl?: string | null,
+): ParsedGoogleMapsLocation {
+  const encoded = encodeMapsQueryParam(query)
+  return {
+    query,
+    embedUrl: `https://maps.google.com/maps?q=${encoded}&z=15&output=embed`,
+    externalUrl:
+      preferredExternalUrl || `https://www.google.com/maps/search/?api=1&query=${encoded}`,
+    source,
+  }
+}
+
+function isGoogleMapsHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^www\./, '')
+  if (host === 'maps.app.goo.gl' || host === 'goo.gl' || host === 'g.co') return true
+  if (host === 'maps.google.com' || host === 'maps.google.co.id') return true
+  return /^(?:maps\.)?google\.[a-z]{2,}(?:\.[a-z]{2,})?$/.test(host)
+}
+
+/**
+ * Mengurai tautan Google Maps (`maps.google.com/?q=...`, `@lat,lng`, `/place/...`, shortlink),
+ * koordinat mentah (`-2.9761, 104.7429`), atau teks alamat menjadi URL iframe zero-API-key yang aman
+ * (`https://maps.google.com/maps?q=...&z=15&output=embed`) + tautan tombol "Buka di Google Maps".
+ * Menolak skema berbahaya (`javascript:`, `data:`, `vbscript:`, `file:`) dan otomatis jatuh ke
+ * `venueName + address` bila tersedia.
+ */
+export function parseGoogleMapsLocation(input: {
+  mapsUrl?: string | null
+  venueName?: string | null
+  address?: string | null
+}): ParsedGoogleMapsLocation | null {
+  const rawMaps = input.mapsUrl?.trim() ?? ''
+  const fallbackQuery = [input.venueName?.trim(), input.address?.trim()]
+    .filter(Boolean)
+    .join(', ')
+
+  if (rawMaps) {
+    // 1. Koordinat langsung (mis. `-2.9761, 104.7429` atau `@-6.2088,106.8456,17z`)
+    const rawCoordsMatch = rawMaps.match(RAW_COORDS_RE)
+    if (rawCoordsMatch && isValidLatLng(rawCoordsMatch[1], rawCoordsMatch[2])) {
+      const coords = `${rawCoordsMatch[1]},${rawCoordsMatch[2]}`
+      return buildEmbedAndExternal(coords, 'coords')
+    }
+
+    // 2. Cek apakah input berawalan skema URI (http/https valid vs skema berbahaya)
+    if (URI_SCHEME_PREFIX_RE.test(rawMaps)) {
+      const safeHttpUrl = sanitizeExternalHttpUrl(rawMaps)
+      if (!safeHttpUrl) {
+        // Skema tidak aman (javascript:, data:, file:, dll.) — abaikan dan jatuh ke venue+address
+        return fallbackQuery ? buildEmbedAndExternal(fallbackQuery, 'fallback') : null
+      }
+
+      try {
+        const parsed = new URL(safeHttpUrl)
+        if (isGoogleMapsHost(parsed.hostname)) {
+          // 2a. Parameter eksplisit `q=`, `query=`, `destination=`, `ll=`
+          const paramQuery = (
+            parsed.searchParams.get('q') ||
+            parsed.searchParams.get('query') ||
+            parsed.searchParams.get('destination') ||
+            parsed.searchParams.get('ll') ||
+            ''
+          ).trim()
+          if (paramQuery) {
+            const coordParam = paramQuery.match(RAW_COORDS_RE)
+            if (coordParam && isValidLatLng(coordParam[1], coordParam[2])) {
+              return buildEmbedAndExternal(
+                `${coordParam[1]},${coordParam[2]}`,
+                'coords',
+                safeHttpUrl,
+              )
+            }
+            return buildEmbedAndExternal(paramQuery, 'query', safeHttpUrl)
+          }
+
+          // 2b. Koordinat pin presisi (`!3d<lat>!4d<lng>`) atau pusat tampilan (`@<lat>,<lng>`)
+          const fullPathAndSearch = `${parsed.pathname}${parsed.search}${parsed.hash}`
+          const pinMatch = fullPathAndSearch.match(DATA_PIN_COORDS_RE)
+          if (pinMatch && isValidLatLng(pinMatch[1], pinMatch[2])) {
+            return buildEmbedAndExternal(`${pinMatch[1]},${pinMatch[2]}`, 'coords', safeHttpUrl)
+          }
+          const atMatch = fullPathAndSearch.match(AT_COORDS_IN_URL_RE)
+          if (atMatch && isValidLatLng(atMatch[1], atMatch[2])) {
+            return buildEmbedAndExternal(`${atMatch[1]},${atMatch[2]}`, 'coords', safeHttpUrl)
+          }
+
+          // 2c. Jalur `/place/<Nama+Tempat>/...`
+          const placeMatch = parsed.pathname.match(/\/place\/([^/]+)/i)
+          if (placeMatch?.[1]) {
+            let decodedPlace = placeMatch[1].replace(/\+/g, ' ')
+            try {
+              decodedPlace = decodeURIComponent(decodedPlace)
+            } catch {
+              // gunakan string asli bila percent-encoding tidak baku
+            }
+            const cleanPlace = decodedPlace.trim()
+            if (cleanPlace) {
+              return buildEmbedAndExternal(cleanPlace, 'place', safeHttpUrl)
+            }
+          }
+        }
+
+        // Shortlink (`maps.app.goo.gl/...`) atau tautan http(s) lain: pakai fallback venue+address untuk embed,
+        // tetap pertahankan tautan asli untuk tombol "Buka di Google Maps"
+        return fallbackQuery ? buildEmbedAndExternal(fallbackQuery, 'fallback', safeHttpUrl) : null
+      } catch {
+        return fallbackQuery ? buildEmbedAndExternal(fallbackQuery, 'fallback') : null
+      }
+    }
+
+    // 3. Teks alamat / nama tempat bebas tanpa skema (mis. "Hotel Aryaduta Palembang")
+    return buildEmbedAndExternal(rawMaps, 'query')
+  }
+
+  return fallbackQuery ? buildEmbedAndExternal(fallbackQuery, 'fallback') : null
+}
+
+export function buildGoogleMapsEmbedUrl(input: {
+  mapsUrl?: string | null
+  venueName?: string | null
+  address?: string | null
+}): string | null {
+  return parseGoogleMapsLocation(input)?.embedUrl ?? null
 }
 
 export interface ParsedVideoEmbed {
@@ -884,8 +1072,35 @@ export function hydrateInvitationConfig(
   const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const templateMeta = getTemplateMeta(resolveTemplateId(ctx.templateId))
 
+  const hasExplicitCoupleSource = Boolean(cleanStr(r.coupleNames) || cleanStr(ctx.eventName))
   const legacyCouple = cleanStr(r.coupleNames) || cleanStr(ctx.eventName) || 'Adinda & Raka'
   const [firstName, secondName] = splitCoupleNames(legacyCouple)
+
+  const hydrateSpouse = (
+    rawSpouse: Record<string, unknown>,
+    fallbackShort: string,
+    defaultShowcaseFull: string,
+    defaultShowcaseParent: string,
+  ): InvitationCouplePerson => {
+    const rawShort =
+      cleanStr(rawSpouse.shortName) || cleanStr(rawSpouse.nickName) || cleanStr(rawSpouse.name)
+    const rawFull = cleanStr(rawSpouse.fullName)
+    const shortName = rawShort || (rawFull ? rawFull.split(/\s+/)[0] || fallbackShort : fallbackShort)
+    const fullName =
+      rawFull ||
+      rawShort ||
+      (hasExplicitCoupleSource ? fallbackShort : defaultShowcaseFull)
+    const parentNote =
+      cleanStr(rawSpouse.parentNote) ||
+      (hasExplicitCoupleSource ? 'Keluarga Bapak & Ibu' : defaultShowcaseParent)
+    return {
+      shortName,
+      fullName,
+      parentNote,
+      photoUrl: cleanStr(rawSpouse.photoUrl),
+      instagram: cleanStr(rawSpouse.instagram),
+    }
+  }
   const legacyDateLabel =
     cleanStr(r.eventDate) || (ctx.eventDate ? formatDate(ctx.eventDate) : 'Sabtu, 24 Mei 2026')
   const legacyTime = cleanStr(r.eventTime) || '11.00 – 14.00 WIB'
@@ -1063,20 +1278,18 @@ export function hydrateInvitationConfig(
       introNote:
         cleanStr(rawCouple.introNote) ||
         'Merupakan suatu kehormatan dan kebahagiaan bagi kami apabila Bapak/Ibu/Saudara/i berkenan hadir serta memberikan doa restu.',
-      bride: {
-        shortName: cleanStr(rawBride.shortName) || firstName,
-        fullName: cleanStr(rawBride.fullName) || firstName,
-        parentNote: cleanStr(rawBride.parentNote) || 'Keluarga Bapak & Ibu',
-        photoUrl: cleanStr(rawBride.photoUrl),
-        instagram: cleanStr(rawBride.instagram),
-      },
-      groom: {
-        shortName: cleanStr(rawGroom.shortName) || secondName,
-        fullName: cleanStr(rawGroom.fullName) || secondName,
-        parentNote: cleanStr(rawGroom.parentNote) || 'Keluarga Bapak & Ibu',
-        photoUrl: cleanStr(rawGroom.photoUrl),
-        instagram: cleanStr(rawGroom.instagram),
-      },
+      bride: hydrateSpouse(
+        rawBride,
+        firstName,
+        'Adinda Putri Maharani, S.E.',
+        'Putri pertama dari Bapak H. Hendra Wijaya & Ibu Hj. Siti Rahmawati',
+      ),
+      groom: hydrateSpouse(
+        rawGroom,
+        secondName,
+        'Raka Pratama Wijaya, S.T.',
+        'Putra kedua dari Bapak Drs. Ahmad Santoso & Ibu Ratna Dewi',
+      ),
     },
     countdown: {
       heading: cleanStr(rawCountdown.heading) || 'Menuju Hari Bahagia',
@@ -1090,6 +1303,7 @@ export function hydrateInvitationConfig(
         `Undangan Pernikahan ${legacyCouple}. Simpan Kartu QR Hari-H untuk registrasi cepat di lokasi.`,
     },
     schedules: {
+      showMap: rawSchedules.showMap !== false,
       akad: {
         enabled: rawAkad.enabled !== false,
         title: cleanStr(rawAkad.title) || 'Akad Nikah',

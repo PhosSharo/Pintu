@@ -9,6 +9,7 @@ import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import { ArrowDown, AtSign } from 'lucide-react'
 import { fullName } from '../../../lib/guests'
 import {
+  resolveSpouseFullName,
   sanitizeAssetUrl,
   sanitizeExternalHttpUrl,
   TEMPLATE_SHOWCASE_MEDIA,
@@ -28,6 +29,7 @@ import {
   ScheduleCard,
   splitCouplePair,
   SpringReveal,
+  StylizedVenueMap,
   useInvitationAudio,
   VideoBlock,
   WishesBlock,
@@ -264,7 +266,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                     className="inv-display mt-1 text-3xl font-normal leading-tight"
                     style={{ color: tokens.inkColor }}
                   >
-                    {config.couple.bride.fullName || config.couple.bride.shortName}
+                    {resolveSpouseFullName(config.couple.bride)}
                   </h3>
                   {config.couple.bride.parentNote && (
                     <p
@@ -332,7 +334,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                     className="inv-display mt-1 text-3xl font-normal leading-tight"
                     style={{ color: tokens.inkColor }}
                   >
-                    {config.couple.groom.fullName || config.couple.groom.shortName}
+                    {resolveSpouseFullName(config.couple.groom)}
                   </h3>
                   {config.couple.groom.parentNote && (
                     <p
@@ -391,6 +393,30 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
       case 'schedules': {
         const hasAny = config.schedules.akad.enabled || config.schedules.resepsi.enabled
         if (!hasAny && !editMode) return null
+        const mapLocations = [
+          ...(config.schedules.resepsi.enabled
+            ? [
+                {
+                  id: 'resepsi',
+                  label: config.schedules.resepsi.title || 'Resepsi',
+                  mapsUrl: config.schedules.resepsi.mapsUrl,
+                  venueName: config.schedules.resepsi.venueName,
+                  address: config.schedules.resepsi.address,
+                },
+              ]
+            : []),
+          ...(config.schedules.akad.enabled
+            ? [
+                {
+                  id: 'akad',
+                  label: config.schedules.akad.title || 'Akad Nikah',
+                  mapsUrl: config.schedules.akad.mapsUrl,
+                  venueName: config.schedules.akad.venueName,
+                  address: config.schedules.akad.address,
+                },
+              ]
+            : []),
+        ]
         return (
           <section className="px-6 py-12">
             <div className="mb-7 flex items-end justify-between border-b pb-4" style={{ borderColor: '#161513' }}>
@@ -417,6 +443,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                   tokens={tokens}
                   editMode={editMode}
                   indexLabel="01 / AKAD"
+                  hideMapsButton={config.schedules.showMap}
                 />
               )}
               {config.schedules.resepsi.enabled && (
@@ -425,9 +452,21 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                   tokens={tokens}
                   editMode={editMode}
                   indexLabel="02 / RESEPSI"
+                  hideMapsButton={config.schedules.showMap}
                 />
               )}
             </div>
+
+            {config.schedules.showMap && mapLocations.length > 0 && (
+              <div className="mt-6">
+                <StylizedVenueMap
+                  locations={mapLocations}
+                  variant="ivory"
+                  tokens={tokens}
+                  editMode={editMode}
+                />
+              </div>
+            )}
 
             {config.schedules.dressCode && (
               <div

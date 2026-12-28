@@ -12,6 +12,7 @@ import {
   Link2,
   Loader2,
   Lock,
+  MapPin,
   Monitor,
   Music,
   Play,
@@ -811,6 +812,41 @@ export default function StudioInspector({
 
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div>
+                    <label className="label text-xs" htmlFor={`st-${side}-short`}>
+                      Nama Panggilan (Sampul &amp; Hero)
+                    </label>
+                    <input
+                      id={`st-${side}-short`}
+                      className="field !min-h-[42px] text-sm"
+                      disabled={disabled}
+                      value={person.shortName}
+                      placeholder={side === 'bride' ? 'Adinda' : 'Raka'}
+                      onChange={(e) => {
+                        const nextShort = e.target.value
+                        onChange((p) => {
+                          const prevPair = `${p.couple.bride.shortName.trim()} & ${p.couple.groom.shortName.trim()}`
+                          const nextBrideShort =
+                            side === 'bride' ? nextShort.trim() : p.couple.bride.shortName.trim()
+                          const nextGroomShort =
+                            side === 'groom' ? nextShort.trim() : p.couple.groom.shortName.trim()
+                          const shouldSyncCover =
+                            Boolean(nextBrideShort && nextGroomShort) &&
+                            p.cover.title.trim().toLowerCase() === prevPair.toLowerCase()
+                          return {
+                            ...p,
+                            cover: shouldSyncCover
+                              ? { ...p.cover, title: `${nextBrideShort} & ${nextGroomShort}` }
+                              : p.cover,
+                            couple: {
+                              ...p.couple,
+                              [side]: { ...p.couple[side], shortName: nextShort },
+                            },
+                          }
+                        })
+                      }}
+                    />
+                  </div>
+                  <div>
                     <label className="label text-xs" htmlFor={`st-${side}-full`}>
                       Nama Lengkap &amp; Gelar
                     </label>
@@ -819,12 +855,45 @@ export default function StudioInspector({
                       className="field !min-h-[42px] text-sm"
                       disabled={disabled}
                       value={person.fullName}
+                      placeholder={
+                        side === 'bride'
+                          ? 'Adinda Putri Maharani, S.E.'
+                          : 'Raka Pratama Wijaya, S.T.'
+                      }
                       onChange={(e) =>
                         onChange((p) => ({
                           ...p,
                           couple: {
                             ...p.couple,
                             [side]: { ...p.couple[side], fullName: e.target.value },
+                          },
+                        }))
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="label text-xs" htmlFor={`st-${side}-parent`}>
+                      Keterangan Putra/Putri dari Orang Tua
+                    </label>
+                    <input
+                      id={`st-${side}-parent`}
+                      className="field !min-h-[42px] text-sm"
+                      disabled={disabled}
+                      value={person.parentNote}
+                      placeholder={
+                        side === 'bride'
+                          ? 'Putri pertama dari Bapak ... & Ibu ...'
+                          : 'Putra kedua dari Bapak ... & Ibu ...'
+                      }
+                      onChange={(e) =>
+                        onChange((p) => ({
+                          ...p,
+                          couple: {
+                            ...p.couple,
+                            [side]: { ...p.couple[side], parentNote: e.target.value },
                           },
                         }))
                       }
@@ -851,28 +920,6 @@ export default function StudioInspector({
                       }
                     />
                   </div>
-                </div>
-
-                <div>
-                  <label className="label text-xs" htmlFor={`st-${side}-parent`}>
-                    Keterangan Putra/Putri dari Orang Tua
-                  </label>
-                  <input
-                    id={`st-${side}-parent`}
-                    className="field !min-h-[42px] text-sm"
-                    disabled={disabled}
-                    value={person.parentNote}
-                    placeholder="Putri pertama dari Bapak ... & Ibu ..."
-                    onChange={(e) =>
-                      onChange((p) => ({
-                        ...p,
-                        couple: {
-                          ...p.couple,
-                          [side]: { ...p.couple[side], parentNote: e.target.value },
-                        },
-                      }))
-                    }
-                  />
                 </div>
               </div>
             )
@@ -959,6 +1006,45 @@ export default function StudioInspector({
       {/* ==================== JADWAL AKAD & RESEPSI ==================== */}
       {target === 'schedules' && (
         <div className="space-y-4">
+          {/* Saklar Peta Lokasi Bergaya */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-canvas p-3.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <MapPin size={15} className="shrink-0 text-primary-text" aria-hidden />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-ink">Tampilkan Peta Lokasi Bergaya</p>
+                <p className="text-[11px] text-mute">
+                  Otomatis menampilkan peta bergaya &amp; tombol arah Google Maps di seksi jadwal.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={config.schedules.showMap}
+              aria-label="Tampilkan Peta Lokasi Bergaya"
+              disabled={disabled}
+              onClick={() =>
+                onChange((p) => ({
+                  ...p,
+                  schedules: { ...p.schedules, showMap: !p.schedules.showMap },
+                }))
+              }
+              className={`inline-flex min-h-[34px] shrink-0 items-center gap-2 rounded-full border px-3 text-[11px] font-bold transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.97] ${
+                config.schedules.showMap
+                  ? 'border-primary-solid bg-primary-bg text-primary-text'
+                  : 'border-line bg-surface text-mute'
+              }`}
+            >
+              <span
+                aria-hidden
+                className={`h-2.5 w-2.5 rounded-full ${
+                  config.schedules.showMap ? 'bg-primary-solid' : 'bg-[var(--switch-off)]'
+                }`}
+              />
+              <span>{config.schedules.showMap ? 'Aktif' : 'Nonaktif'}</span>
+            </button>
+          </div>
+
           {(['akad', 'resepsi'] as const).map((slot) => {
             const item = config.schedules[slot]
             return (
@@ -1092,15 +1178,15 @@ export default function StudioInspector({
                     </div>
                     <div className="sm:col-span-2">
                       <label className="label text-xs" htmlFor={`st-${slot}-maps`}>
-                        Tautan Google Maps
+                        Tautan Google Maps / Koordinat
                       </label>
                       <input
                         id={`st-${slot}-maps`}
-                        type="url"
+                        type="text"
                         className="field !min-h-[42px] text-sm"
                         disabled={disabled}
                         value={item.mapsUrl}
-                        placeholder="https://maps.app.goo.gl/..."
+                        placeholder="https://maps.app.goo.gl/... atau -2.9761, 104.7429"
                         onChange={(e) =>
                           onChange((p) => ({
                             ...p,
@@ -1111,6 +1197,9 @@ export default function StudioInspector({
                           }))
                         }
                       />
+                      <p className="mt-1 text-[11px] text-mute">
+                        Otomatis menampilkan peta bergaya &amp; tombol arah Google Maps
+                      </p>
                     </div>
                   </div>
                 )}

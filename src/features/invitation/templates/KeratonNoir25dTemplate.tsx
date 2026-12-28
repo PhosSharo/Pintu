@@ -18,6 +18,7 @@ import { AnimatePresence, MotionConfig, motion, useScroll, useTransform } from '
 import { ArrowDown, AtSign, Crown, Sparkles } from 'lucide-react'
 import { fullName } from '../../../lib/guests'
 import {
+  resolveSpouseFullName,
   sanitizeAssetUrl,
   sanitizeExternalHttpUrl,
   TEMPLATE_SHOWCASE_MEDIA,
@@ -37,6 +38,7 @@ import {
   ScheduleCard,
   splitCouplePair,
   SpringReveal,
+  StylizedVenueMap,
   useInvitationAudio,
   VideoBlock,
   WishesBlock,
@@ -354,7 +356,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                               className="inv-display mt-0.5 text-3xl font-normal leading-tight"
                               style={{ color: tokens.inkColor }}
                             >
-                              {person.fullName || person.shortName}
+                              {resolveSpouseFullName(person)}
                             </h3>
                             <div
                               className="my-2.5 h-px w-12"
@@ -457,6 +459,30 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
       case 'schedules': {
         const hasAny = config.schedules.akad.enabled || config.schedules.resepsi.enabled
         if (!hasAny && !editMode) return null
+        const mapLocations = [
+          ...(config.schedules.resepsi.enabled
+            ? [
+                {
+                  id: 'resepsi',
+                  label: config.schedules.resepsi.title || 'Resepsi',
+                  mapsUrl: config.schedules.resepsi.mapsUrl,
+                  venueName: config.schedules.resepsi.venueName,
+                  address: config.schedules.resepsi.address,
+                },
+              ]
+            : []),
+          ...(config.schedules.akad.enabled
+            ? [
+                {
+                  id: 'akad',
+                  label: config.schedules.akad.title || 'Akad Nikah',
+                  mapsUrl: config.schedules.akad.mapsUrl,
+                  venueName: config.schedules.akad.venueName,
+                  address: config.schedules.akad.address,
+                },
+              ]
+            : []),
+        ]
         return (
           <section className="px-5 py-12">
             <div className="mb-7 text-center">
@@ -480,6 +506,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                     tokens={tokens}
                     editMode={editMode}
                     indexLabel="01 · AKAD"
+                    hideMapsButton={config.schedules.showMap}
                   />
                 </SpringReveal>
               )}
@@ -490,10 +517,23 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                     tokens={tokens}
                     editMode={editMode}
                     indexLabel="02 · RESEPSI"
+                    hideMapsButton={config.schedules.showMap}
                   />
                 </SpringReveal>
               )}
             </div>
+
+            {config.schedules.showMap && mapLocations.length > 0 && (
+              <SpringReveal instant={editMode} delay={0.12} className="mt-6">
+                <StylizedVenueMap
+                  locations={mapLocations}
+                  variant="keraton"
+                  tokens={tokens}
+                  editMode={editMode}
+                  reducedMotion={reducedMotion}
+                />
+              </SpringReveal>
+            )}
 
             {config.schedules.dressCode && (
               <div

@@ -2,22 +2,25 @@
  * Template Premium Flagship: Palembang Royal Papercut 2.5D (`palembang-papercut`)
  *
  * Filosofi desain (Photo-First · Ceremonial Luxury Monograph):
- * - Fotografi mempelai adalah HERO utama; 12 ornamen papercut Palembang asli (`01`–`10`, `12`, `14`)
- *   hadir secara terukur dan seremonial untuk membingkai foto tanpa pernah bertabrakan dengan teks.
+ * - Fotografi mempelai adalah HERO utama; 17 ornamen papercut Palembang asli (`01`–`10`, `12`, `14`,
+ *   serta `16`–`20`) hadir secara terukur dan seremonial untuk membingkai foto tanpa menyentuh teks.
  * - Tipografi pahatan berkontras kaya: Playfair Display (500/600) + Cormorant Garamond (600/700 Italic)
  *   + Plus Jakarta Sans — bebas hairline rapuh di layar standar Windows maupun retina.
- * - Panggung Pembuka & Lanjutan Interior Tanpa Celah: potret penuh di balik mahkota `02-top-arch.webp`
- *   melebur halus ke `12-clouds-awan.webp` & `05-bottom-limas.webp` via CSS mist-feather mask dengan
- *   paralaks multi-bidang (`useScroll` + `useTransform` terikat `scrollContainerRef` / window).
+ * - Panggung Pembuka & Lanjutan Interior Tinggi (`min-h-[78svh]`–`82svh`): potret penuh di balik
+ *   mahkota `02-top-arch.webp` dan bingkai sulur ramping `16/17-side-vine` melebur halus ke
+ *   `12-clouds-awan.webp` & `05-bottom-limas.webp` dengan paralaks multi-bidang (`useScroll`/`useTransform`).
  * - Komposisi Berbeda untuk Setiap Bagian:
- *   * Profil Mempelai: Diptik Editorial Saling Bertaut + ampersand emas mengambang (nol tabrakan flora/teks).
+ *   * Profil Mempelai: Diptik Diagonal Ringkas 2-Baris Asimetris (`56% / 44%` & `44% / 56%`) dengan
+ *     medali segel lilin `19-wax-seal-crest.webp` ber-ampersand emas & nama lengkap + gelar.
+ *   * Rangkaian Acara: Pita Songket Pucuk Rebung (`18-songket-band-divider.webp`) + Peta Lokasi
+ *     Interaktif Bergaya Palembang bermahkota `20-arch-corner-crown.webp`.
  *   * Kisah Cinta: Karusel 3D Perspektif Minimalis (tanpa pill melayang, tanpa teks tetangga terpotong).
- *   * Galeri Foto: Kolase Art-Book Editorial Asimetris dengan paralaks gulir 2-kolom + lightbox layar penuh.
+ *   * Galeri Foto: Kolase Art-Book Tajam Tanpa Bingkai (`rounded-none`, gutter `7px`, paralaks gulir 2-kolom).
  *   * VIP Palembang QR Pass + Album Acara menyatu dalam satu kartu songket emas berperforasi.
  *   * Penutup Songket Marun duduk 100% rapat di tepi bawah tanpa celah parchment dan tanpa dock bawah.
  *
  * Nol `backdrop-filter: blur()`, nol `transition: all`, animasi GPU-composited (`transform`,
- * `opacity`, `clip-path`), ketat `:focus-visible`, patuh `<MotionConfig reducedMotion="user">`.
+ * `opacity`), ketat `:focus-visible`, patuh `<MotionConfig reducedMotion="user">`.
  */
 import {
   useEffect,
@@ -55,6 +58,8 @@ import { fullName } from '../../../lib/guests'
 import { formatTableBadgeLabel } from '../../../lib/format'
 import { downloadQrPassCard, drawQrToCanvas } from '../../../lib/qrPassCard'
 import {
+  resolveSpouseFullName,
+  resolveSpouseNickName,
   sanitizeAssetUrl,
   sanitizeExternalHttpUrl,
   TEMPLATE_SHOWCASE_MEDIA,
@@ -69,6 +74,7 @@ import {
   GiftBlock,
   LUXURY_EASE,
   splitCouplePair,
+  StylizedVenueMap,
   useInvitationAudio,
   VideoBlock,
   WishesBlock,
@@ -78,7 +84,7 @@ import {
 
 const ASSET_BASE = '/templates/palembang-papercut'
 
-/** 12 aset papercut Palembang terkurasi. */
+/** 17 aset papercut Palembang terkurasi (`01`–`10`, `12`, `14`, serta `16`–`20`). */
 const ASSETS = {
   bgParchment: `${ASSET_BASE}/01-bg-parchment.webp`,
   topArch: `${ASSET_BASE}/02-top-arch.webp`,
@@ -92,6 +98,11 @@ const ASSETS = {
   bgMaroonSongket: `${ASSET_BASE}/10-bg-maroon-songket.webp`,
   cloudsAwan: `${ASSET_BASE}/12-clouds-awan.webp`,
   hangingTassels: `${ASSET_BASE}/14-hanging-tassels.webp`,
+  sideVineL: `${ASSET_BASE}/16-side-vine-l.webp`,
+  sideVineR: `${ASSET_BASE}/17-side-vine-r.webp`,
+  songketBandDivider: `${ASSET_BASE}/18-songket-band-divider.webp`,
+  waxSealCrest: `${ASSET_BASE}/19-wax-seal-crest.webp`,
+  archCornerCrown: `${ASSET_BASE}/20-arch-corner-crown.webp`,
 } as const
 
 const SHOWCASE = TEMPLATE_SHOWCASE_MEDIA['palembang-papercut']
@@ -292,6 +303,221 @@ function PalembangCrestDivider({
 }
 
 /**
+ * Sulur floral tipis di tepi luar (`16-side-vine-l.webp` & `17-side-vine-r.webp`, rasio 1:3,
+ * 47% sisi dalam transparan) sehingga foliage hanya menjorok ±26–38px dari tepi luar tanpa menyentuh teks.
+ */
+function PalembangSideVines({
+  instant = false,
+  reducedMotion = false,
+  animateOnMount = false,
+  widthClass = 'w-[62px]',
+  topClass = 'top-5',
+  opacityClass = 'opacity-80',
+  zClass = 'z-0',
+  edgeOffsetClass = 'left',
+  scrollContainerRef,
+}: {
+  instant?: boolean
+  reducedMotion?: boolean
+  animateOnMount?: boolean
+  widthClass?: string
+  topClass?: string
+  opacityClass?: string
+  zClass?: string
+  edgeOffsetClass?: 'left' | 'hero'
+  scrollContainerRef?: RefObject<HTMLDivElement | null>
+}) {
+  const leftOffset = edgeOffsetClass === 'hero' ? '-left-1.5' : '-left-2'
+  const rightOffset = edgeOffsetClass === 'hero' ? '-right-1.5' : '-right-2'
+  const commonImg = `aspect-[1/3] h-auto w-full object-contain select-none ${opacityClass}`
+
+  if (instant) {
+    return (
+      <>
+        <div
+          aria-hidden
+          className={`pointer-events-none absolute ${leftOffset} ${topClass} ${zClass} ${widthClass}`}
+        >
+          <img src={ASSETS.sideVineL} alt="" loading="lazy" className={commonImg} />
+        </div>
+        <div
+          aria-hidden
+          className={`pointer-events-none absolute ${rightOffset} ${topClass} ${zClass} ${widthClass}`}
+        >
+          <img src={ASSETS.sideVineR} alt="" loading="lazy" className={commonImg} />
+        </div>
+      </>
+    )
+  }
+
+  const viewport = scrollContainerRef
+    ? { once: true, amount: 0.15 as const, root: scrollContainerRef }
+    : { once: true, amount: 0.15 as const }
+
+  const transition = reducedMotion
+    ? { duration: 0.3, ease: 'easeOut' as const }
+    : { duration: 1.1, ease: LUXURY_EASE, delay: animateOnMount ? 0.26 : 0.08 }
+
+  const leftInitial = reducedMotion ? { opacity: 0 } : { opacity: 0, x: -16 }
+  const rightInitial = reducedMotion ? { opacity: 0 } : { opacity: 0, x: 16 }
+  const targetState = { opacity: 1, x: 0 }
+
+  return (
+    <>
+      <motion.div
+        aria-hidden
+        initial={leftInitial}
+        animate={animateOnMount ? targetState : undefined}
+        whileInView={animateOnMount ? undefined : targetState}
+        viewport={animateOnMount ? undefined : viewport}
+        transition={transition}
+        className={`pointer-events-none absolute ${leftOffset} ${topClass} ${zClass} ${widthClass}`}
+      >
+        <img src={ASSETS.sideVineL} alt="" loading="lazy" className={commonImg} />
+      </motion.div>
+      <motion.div
+        aria-hidden
+        initial={rightInitial}
+        animate={animateOnMount ? targetState : undefined}
+        whileInView={animateOnMount ? undefined : targetState}
+        viewport={animateOnMount ? undefined : viewport}
+        transition={transition}
+        className={`pointer-events-none absolute ${rightOffset} ${topClass} ${zClass} ${widthClass}`}
+      >
+        <img src={ASSETS.sideVineR} alt="" loading="lazy" className={commonImg} />
+      </motion.div>
+    </>
+  )
+}
+
+/**
+ * Pita pemisah horizontal Songket Pucuk Rebung (`18-songket-band-divider.webp`, rasio 8:1 penuh tepi-ke-tepi).
+ */
+function PalembangSongketBandDivider({
+  className = '',
+  instant = false,
+  reducedMotion = false,
+  scrollContainerRef,
+}: {
+  className?: string
+  instant?: boolean
+  reducedMotion?: boolean
+  scrollContainerRef?: RefObject<HTMLDivElement | null>
+}) {
+  const img = (
+    <img
+      src={ASSETS.songketBandDivider}
+      alt=""
+      loading="lazy"
+      className="pointer-events-none aspect-[8/1] w-full select-none object-contain"
+    />
+  )
+
+  if (instant) {
+    return (
+      <div aria-hidden className={`w-full overflow-hidden ${className}`}>
+        {img}
+      </div>
+    )
+  }
+
+  const viewport = scrollContainerRef
+    ? { once: true, amount: 0.2 as const, root: scrollContainerRef }
+    : { once: true, amount: 0.2 as const }
+
+  return (
+    <motion.div
+      aria-hidden
+      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scaleX: 0.94 }}
+      whileInView={{ opacity: 1, scaleX: 1 }}
+      viewport={viewport}
+      transition={
+        reducedMotion
+          ? { duration: 0.3, ease: 'easeOut' }
+          : { duration: 1.0, ease: LUXURY_EASE }
+      }
+      style={{ transformOrigin: 'center' }}
+      className={`w-full overflow-hidden ${className}`}
+    >
+      {img}
+    </motion.div>
+  )
+}
+
+/**
+ * Medali segel lilin emas Palembang (`19-wax-seal-crest.webp`, rasio 1:1, inti marun polos 39% diameter)
+ * dengan ampersand / monogram emas antik tepat di pusatnya.
+ */
+function PalembangWaxSealMedallion({
+  symbol = '&',
+  goldColor,
+  sizeClass = 'h-[50px] w-[50px]',
+  symbolClass = 'text-[17px]',
+  instant = false,
+  reducedMotion = false,
+  scrollContainerRef,
+  className = '',
+}: {
+  symbol?: string
+  goldColor: string
+  sizeClass?: string
+  symbolClass?: string
+  instant?: boolean
+  reducedMotion?: boolean
+  scrollContainerRef?: RefObject<HTMLDivElement | null>
+  className?: string
+}) {
+  const body = (
+    <>
+      <img
+        src={ASSETS.waxSealCrest}
+        alt=""
+        loading="lazy"
+        className="pointer-events-none h-full w-full select-none object-contain drop-shadow-[0_6px_12px_rgb(56_18_21/0.28)]"
+      />
+      <span
+        className={`inv-serif-italic pointer-events-none absolute inset-0 flex select-none items-center justify-center pb-[1px] font-semibold leading-none ${symbolClass}`}
+        style={{ color: goldColor }}
+      >
+        {symbol}
+      </span>
+    </>
+  )
+
+  if (instant) {
+    return (
+      <div
+        aria-hidden
+        className={`relative flex items-center justify-center ${sizeClass} ${className}`}
+      >
+        {body}
+      </div>
+    )
+  }
+
+  const viewport = scrollContainerRef
+    ? { once: true, amount: 0.25 as const, root: scrollContainerRef }
+    : { once: true, amount: 0.25 as const }
+
+  return (
+    <motion.div
+      aria-hidden
+      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+      whileInView={{ opacity: 1, scale: 1 }}
+      viewport={viewport}
+      transition={
+        reducedMotion
+          ? { duration: 0.3, ease: 'easeOut' }
+          : { duration: 0.95, ease: LUXURY_EASE }
+      }
+      className={`relative flex items-center justify-center ${sizeClass} ${className}`}
+    >
+      {body}
+    </motion.div>
+  )
+}
+
+/**
  * Memisahkan `14-hanging-tassels.webp` tepat di 50% menjadi dua untai melati mandiri
  * dengan rasio 1:4 (`background-size: 200% 100%`) dan ayunan pendulum berbeda fase.
  */
@@ -403,9 +629,9 @@ function PalembangInteriorHero({
   // Paralaks multi-bidang halus: potret (0.85x), awan (0.6x + geser horizontal), Rumah Limas (0.45x)
   const photoY = useTransform(scrollYProgress, [0, 1], [0, 64])
   const photoScale = useTransform(scrollYProgress, [0, 1], [1, 1.05])
-  const cloudsY = useTransform(scrollYProgress, [0, 1], [0, 42])
-  const cloudsX = useTransform(scrollYProgress, [0, 1], [0, 16])
-  const limasY = useTransform(scrollYProgress, [0, 1], [0, 20])
+  const cloudsY = useTransform(scrollYProgress, [0, 1], [0, 32])
+  const cloudsX = useTransform(scrollYProgress, [0, 1], [0, 14])
+  const limasY = useTransform(scrollYProgress, [0, 1], [0, 16])
 
   const skipIntro = editMode || reducedMotion
 
@@ -421,41 +647,41 @@ function PalembangInteriorHero({
           onSelect?.()
         }
       }}
-      className={`relative overflow-x-clip pb-8 ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
+      className={`relative overflow-x-clip pb-6 ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
     >
-      {/* 1. PANGGUNG POTRET PENUH TANPA CELAH (langsung di balik mahkota 02-top-arch) */}
+      {/* 1. PANGGUNG POTRET TINGGI & LEGA (setara proporsi megah Sampul Pembuka) */}
       <div
         ref={heroStageRef}
         className={`relative w-full overflow-hidden ${
           previewInStudio
-            ? 'h-[436px]'
+            ? 'h-[548px]'
             : isDesktopStage
-              ? 'h-[528px]'
-              : 'h-[66svh] min-h-[472px] max-h-[584px]'
+              ? 'h-[82svh] min-h-[620px] max-h-[820px]'
+              : 'h-[82svh] min-h-[78svh] max-h-[820px]'
         }`}
       >
-        {/* Potret Full-Bleed memanjang penuh ke tepi atas dengan mist-feather halus ke awan & Limas */}
+        {/* Potret Full-Bleed tinggi dengan ruang bernapas luas di bawah mahkota 02-top-arch */}
         <motion.div
-          initial={skipIntro ? false : { opacity: 0, scale: 1.09 }}
+          initial={skipIntro ? false : { opacity: 0, scale: 1.08 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ duration: 1.45, delay: 0.08, ease: LUXURY_EASE }}
           style={disableParallax ? undefined : { y: photoY, scale: photoScale }}
-          className="inv-palembang-hero-mist absolute -bottom-8 -top-16 inset-x-0 z-[2] overflow-hidden"
+          className="inv-palembang-hero-mist absolute -bottom-4 -top-6 inset-x-0 z-[2] overflow-hidden"
         >
           <img
             src={heroPhotoUrl}
             alt={config.cover.title}
-            className={`h-full w-full object-cover object-[50%_28%] ${
+            className={`h-full w-full object-cover object-[50%_24%] ${
               reducedMotion ? '' : 'inv-palembang-ken-burns'
             }`}
           />
-          {/* Vignette marun-gelap atas agar mahkota emas & untai melati berpendar di atas foto apa pun */}
+          {/* Vignette marun-gelap atas agar mahkota emas & untai melati berpendar tanpa menggelapkan wajah */}
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0"
             style={{
               background:
-                'linear-gradient(180deg, rgb(42 12 15 / 0.56) 0%, rgb(42 12 15 / 0.16) 24%, transparent 50%, rgb(48 15 18 / 0.14) 84%, transparent 100%)',
+                'linear-gradient(180deg, rgb(42 12 15 / 0.5) 0%, rgb(42 12 15 / 0.12) 22%, transparent 46%, transparent 82%, rgb(48 15 18 / 0.14) 100%)',
             }}
           />
         </motion.div>
@@ -475,7 +701,7 @@ function PalembangInteriorHero({
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 1.15, delay: 0.24, ease: LUXURY_EASE }}
           className={`pointer-events-none absolute inset-x-0 z-[12] flex justify-between px-1.5 ${
-            previewInStudio ? 'top-[18px]' : 'top-[22px]'
+            previewInStudio ? 'top-[14px]' : 'top-[18px]'
           }`}
         >
           <SplitHangingTassel
@@ -490,6 +716,18 @@ function PalembangInteriorHero({
           />
         </motion.div>
 
+        {/* Bingkai sulur floral tipis 16/17-side-vine (ringan & puitis, menggantikan tirai berat sampul) */}
+        <PalembangSideVines
+          instant={editMode}
+          reducedMotion={reducedMotion}
+          animateOnMount
+          edgeOffsetClass="hero"
+          widthClass={previewInStudio ? 'w-[70px]' : 'w-[82px]'}
+          topClass="top-[22%]"
+          opacityClass="opacity-90"
+          zClass="z-[14]"
+        />
+
         {/* Mahkota Aesan Gede memahkotai potret secara langsung (nol celah krem) */}
         <motion.img
           src={ASSETS.topArch}
@@ -501,32 +739,34 @@ function PalembangInteriorHero({
           className="pointer-events-none absolute -left-[2%] -top-2 z-[18] w-[104%] max-w-none object-contain"
         />
 
-        {/* Lapisan Awan Larat Mengalir (paralaks 0.6x + aliran horizontal abadi) */}
+        {/* Lapisan Awan Larat lebih rendah & lembut agar menopang dasar potret tanpa menelan tubuh mempelai */}
         <motion.div
           aria-hidden
-          initial={skipIntro ? false : { opacity: 0, y: 20 }}
+          initial={skipIntro ? false : { opacity: 0, y: 18 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 1.25, delay: 0.28, ease: LUXURY_EASE }}
           style={disableParallax ? undefined : { y: cloudsY, x: cloudsX }}
-          className="pointer-events-none absolute inset-x-0 bottom-[26px] z-[20] overflow-hidden"
+          className="pointer-events-none absolute inset-x-0 bottom-[2px] z-[20] overflow-hidden"
         >
           <img
             src={ASSETS.cloudsAwan}
             alt=""
-            className={`-ml-[12%] w-[124%] max-w-none object-contain opacity-90 ${
+            className={`-ml-[8%] w-[116%] max-w-none object-contain opacity-65 ${
               reducedMotion ? '' : 'inv-palembang-cloud-drift'
             }`}
           />
         </motion.div>
 
-        {/* Siluet Atap Rumah Limas di Garis Peralihan Foto ke Parchment (paralaks 0.45x) */}
+        {/* Siluet Atap Rumah Limas direndahkan halus sehingga membingkai tepi bawah potret secara elegan */}
         <motion.div
           aria-hidden
-          initial={skipIntro ? false : { opacity: 0, y: 36 }}
+          initial={skipIntro ? false : { opacity: 0, y: 32 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 1.3, delay: 0.26, ease: LUXURY_EASE }}
           style={disableParallax ? undefined : { y: limasY }}
-          className="pointer-events-none absolute -bottom-1 -left-[2%] z-[24] w-[104%]"
+          className={`pointer-events-none absolute -left-[2%] z-[24] w-[104%] ${
+            previewInStudio ? '-bottom-[24px]' : '-bottom-[30px]'
+          }`}
         >
           <img
             src={ASSETS.bottomLimas}
@@ -538,16 +778,16 @@ function PalembangInteriorHero({
         {/* Peleburan Dasar Rumah Limas ke Parchment Hangat agar nol garis tepi kaku */}
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-[26] h-10"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-[26] h-8"
           style={{
             background:
-              'linear-gradient(180deg, transparent 0%, rgb(242 235 217 / 0.62) 56%, #F2EBD9 100%)',
+              'linear-gradient(180deg, transparent 0%, rgb(242 235 217 / 0.58) 54%, #F2EBD9 100%)',
           }}
         />
       </div>
 
       {/* 2. RUANG TIPOGRAFI EDITORIAL HANGAT DI BAWAH RUMAH LIMAS */}
-      <div className="relative z-20 px-7 pt-6 text-center">
+      <div className="relative z-20 px-7 pt-5 text-center">
         <motion.p
           initial={skipIntro ? false : { opacity: 0, y: 18 }}
           animate={{ opacity: 1, y: 0 }}
@@ -922,7 +1162,7 @@ function PalembangStoryCarousel({
   )
 }
 
-/* ------------- Kolase Editorial Art-Book (Galeri Foto + Paralaks 2-Kolom) ------------- */
+/* -------- Kolase Editorial Art-Book Tajam Tanpa Bingkai (Galeri Foto) -------- */
 
 interface CollagePhotoItem {
   id: string
@@ -955,8 +1195,8 @@ function PalembangEditorialCollage({
     offset: ['start end', 'end start'],
   })
 
-  const leftColY = useTransform(scrollYProgress, [0, 1], [-14, 14])
-  const rightColY = useTransform(scrollYProgress, [0, 1], [18, -18])
+  const leftColY = useTransform(scrollYProgress, [0, 1], [-8, 8])
+  const rightColY = useTransform(scrollYProgress, [0, 1], [12, -12])
 
   useEffect(() => {
     if (lightboxIdx === null || total === 0) return
@@ -972,24 +1212,36 @@ function PalembangEditorialCollage({
 
   if (total === 0) return null
 
-  const leadPhoto = items[0]
-  const restPhotos = items.slice(1)
+  const heroPhoto = items[0]
+  const row2Left = items[1] ?? null
+  const row2Right = items[2] ?? null
+  const tailPhotos = items.slice(3)
 
-  // Jika jumlah sisa ganjil >= 3 (termasuk bawaan 4 foto -> sisa 3), jadikan foto terakhir sebagai
-  // bingkai penutup lanskap asimetris sehingga dua kolom paralaks tetap seimbang dan berirama.
-  const hasClosingAnchor = restPhotos.length >= 3 && restPhotos.length % 2 === 1
-  const columnPhotos = hasClosingAnchor ? restPhotos.slice(0, -1) : restPhotos
-  const closingPhoto = hasClosingAnchor ? restPhotos[restPhotos.length - 1] : null
-  const closingIdx = hasClosingAnchor ? total - 1 : -1
+  // Kelompokkan sisa foto mulai indeks 3 menjadi pasangan diptych + bingkai penutup 3:2 jika ganjil
+  const tailRows: (
+    | { kind: 'single'; photo: CollagePhotoItem; realIdx: number }
+    | {
+        kind: 'pair'
+        left: { photo: CollagePhotoItem; realIdx: number }
+        right: { photo: CollagePhotoItem; realIdx: number }
+      }
+  )[] = []
+  for (let i = 0; i < tailPhotos.length; ) {
+    const remaining = tailPhotos.length - i
+    if (remaining === 1) {
+      tailRows.push({ kind: 'single', photo: tailPhotos[i], realIdx: i + 3 })
+      i += 1
+    } else {
+      tailRows.push({
+        kind: 'pair',
+        left: { photo: tailPhotos[i], realIdx: i + 3 },
+        right: { photo: tailPhotos[i + 1], realIdx: i + 4 },
+      })
+      i += 2
+    }
+  }
 
-  const leftEntries = columnPhotos
-    .map((photo, i) => ({ photo, realIdx: i + 1 }))
-    .filter((_, i) => i % 2 === 0)
-  const rightEntries = columnPhotos
-    .map((photo, i) => ({ photo, realIdx: i + 1 }))
-    .filter((_, i) => i % 2 === 1)
-
-  const renderFrameButton = (
+  const renderSharpTile = (
     photo: CollagePhotoItem,
     realIdx: number,
     aspectClass: string,
@@ -1001,7 +1253,7 @@ function PalembangEditorialCollage({
         if (!editMode) setLightboxIdx(realIdx)
       }}
       aria-label={photo.caption ? `Perbesar foto: ${photo.caption}` : `Perbesar foto ${realIdx + 1}`}
-      className={`inv-collage-card inv-press group relative block w-full overflow-hidden rounded-[14px] border-[3px] border-[#FAF5EA] bg-[#2C1013] text-left shadow-[0_18px_36px_-16px_rgb(56_18_21/0.38)] ${extraClass}`}
+      className={`inv-collage-card inv-press group relative block w-full overflow-hidden rounded-none bg-[#E6DAC2] text-left ${extraClass}`}
     >
       <div className={`relative w-full overflow-hidden ${aspectClass}`}>
         <img
@@ -1010,124 +1262,124 @@ function PalembangEditorialCollage({
           loading="lazy"
           className="inv-collage-img h-full w-full object-cover object-[50%_26%]"
         />
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background: photo.caption
-              ? 'linear-gradient(180deg, transparent 58%, rgb(40 11 14 / 0.72) 100%)'
-              : 'linear-gradient(180deg, transparent 74%, rgb(40 11 14 / 0.34) 100%)',
-          }}
-        />
-        <span
-          aria-hidden
-          className="pointer-events-none absolute inset-2 rounded-[9px] border"
-          style={{ borderColor: 'rgb(229 198 130 / 0.3)' }}
-        />
-        {photo.caption && (
-          <span
-            className="absolute inset-x-3 bottom-2.5 line-clamp-1 text-[10.5px] font-medium tracking-wide"
-            style={{ color: palette.ivoryInk }}
-          >
-            {photo.caption}
-          </span>
-        )}
       </div>
     </button>
   )
 
   return (
-    <div ref={collageRef} className="relative px-5">
-      {/* 1. Foto Hero Lanskap / 4:3 Asimetris di Puncak + Flora Halus di Sudut Luar */}
-      {leadPhoto && (
-        <div className="relative">
-          <img
-            src={ASSETS.cornerFloraR}
-            alt=""
-            aria-hidden
-            loading="lazy"
-            className="pointer-events-none absolute -right-4 -top-6 z-0 w-[108px] -scale-y-100 object-contain opacity-65"
-          />
+    <div ref={collageRef} className="relative px-4">
+      <div className="space-y-[7px]">
+        {/* Baris 1: Foto Hero Penuh 16:10 */}
+        {heroPhoto && (
           <CeremonialReveal
             instant={editMode}
             reducedMotion={reducedMotion}
-            y={26}
-            duration={1.05}
+            y={22}
+            scale={0.985}
+            duration={1.0}
             scrollContainerRef={scrollContainerRef}
-            className={`relative z-10 ${total > 1 ? 'ml-auto w-[91%]' : 'w-full'}`}
           >
-            {renderFrameButton(leadPhoto, 0, 'aspect-[4/3]')}
+            {renderSharpTile(heroPhoto, 0, 'aspect-[16/10]')}
           </CeremonialReveal>
-        </div>
-      )}
+        )}
 
-      {/* 2. Dua Kolom Art-Book Bertingkat dengan Paralaks Gulir Berlawanan */}
-      {columnPhotos.length > 0 && (
-        <div className="relative z-20 -mt-5 grid grid-cols-12 items-start gap-3">
-          {/* Kolom Kiri (sedikit menumpuk sudut kiri-bawah Hero, meluncur y: [-14, 14]) */}
-          <motion.div
-            style={disableParallax ? undefined : { y: leftColY }}
-            className="relative col-span-6 space-y-3"
+        {/* Baris 2: Split Asimetris 55% (3:4) + 45% Offset (4:5) dengan Paralaks Gulir Halus */}
+        {row2Left && !row2Right && (
+          <CeremonialReveal
+            instant={editMode}
+            reducedMotion={reducedMotion}
+            delay={0.08}
+            y={22}
+            scale={0.985}
+            duration={1.0}
+            scrollContainerRef={scrollContainerRef}
           >
-            <img
-              src={ASSETS.cornerFloraL}
-              alt=""
-              aria-hidden
-              loading="lazy"
-              className="pointer-events-none absolute -bottom-5 -left-6 z-0 w-[98px] object-contain opacity-65"
-            />
-            {leftEntries.map(({ photo, realIdx }, idx) => (
+            {renderSharpTile(row2Left, 1, 'aspect-[3/2]')}
+          </CeremonialReveal>
+        )}
+
+        {row2Left && row2Right && (
+          <div className="grid grid-cols-[minmax(0,55fr)_minmax(0,45fr)] items-start gap-[7px]">
+            <motion.div style={disableParallax ? undefined : { y: leftColY }}>
               <CeremonialReveal
-                key={photo.id}
                 instant={editMode}
                 reducedMotion={reducedMotion}
-                delay={0.1 + idx * 0.12}
-                y={28}
+                delay={0.08}
+                y={24}
+                scale={0.985}
+                duration={1.02}
+                scrollContainerRef={scrollContainerRef}
+              >
+                {renderSharpTile(row2Left, 1, 'aspect-[3/4]')}
+              </CeremonialReveal>
+            </motion.div>
+
+            <motion.div
+              style={disableParallax ? undefined : { y: rightColY }}
+              className="pt-5"
+            >
+              <CeremonialReveal
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                delay={0.16}
+                y={26}
+                scale={0.985}
                 duration={1.05}
                 scrollContainerRef={scrollContainerRef}
-                className="relative z-10"
               >
-                {renderFrameButton(photo, realIdx, idx === 0 ? 'aspect-[3/4]' : 'aspect-[4/5]')}
+                {renderSharpTile(row2Right, 2, 'aspect-[4/5]')}
               </CeremonialReveal>
-            ))}
-          </motion.div>
+            </motion.div>
+          </div>
+        )}
 
-          {/* Kolom Kanan (bergeser ke bawah untuk irama editorial, meluncur y: [18, -18]) */}
-          <motion.div
-            style={disableParallax ? undefined : { y: rightColY }}
-            className="col-span-6 space-y-3 pt-9"
-          >
-            {rightEntries.map(({ photo, realIdx }, idx) => (
+        {/* Baris 3+: Bingkai Editorial 3:2 Bersih atau Diptych Berpasangan */}
+        {tailRows.map((row, rowIdx) =>
+          row.kind === 'single' ? (
+            <CeremonialReveal
+              key={row.photo.id}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              delay={0.1}
+              y={22}
+              scale={0.985}
+              duration={1.0}
+              scrollContainerRef={scrollContainerRef}
+              className={rowIdx === 0 && row2Right ? 'pt-3' : undefined}
+            >
+              {renderSharpTile(row.photo, row.realIdx, 'aspect-[3/2]')}
+            </CeremonialReveal>
+          ) : (
+            <div
+              key={`${row.left.photo.id}-${row.right.photo.id}`}
+              className={`grid grid-cols-2 gap-[7px] ${rowIdx === 0 && row2Right ? 'pt-3' : ''}`}
+            >
               <CeremonialReveal
-                key={photo.id}
                 instant={editMode}
                 reducedMotion={reducedMotion}
-                delay={0.22 + idx * 0.12}
-                y={30}
-                duration={1.08}
+                delay={0.08}
+                y={22}
+                scale={0.985}
+                duration={1.0}
                 scrollContainerRef={scrollContainerRef}
               >
-                {renderFrameButton(photo, realIdx, idx === 0 ? 'aspect-[4/5]' : 'aspect-[3/4]')}
+                {renderSharpTile(row.left.photo, row.left.realIdx, 'aspect-[4/5]')}
               </CeremonialReveal>
-            ))}
-          </motion.div>
-        </div>
-      )}
-
-      {/* 3. Foto Penutup Asimetris Lebar (untuk komposisi 4 / 6 / 8 foto agar ritme majalah utuh) */}
-      {closingPhoto && closingIdx >= 0 && (
-        <CeremonialReveal
-          instant={editMode}
-          reducedMotion={reducedMotion}
-          delay={0.14}
-          y={26}
-          duration={1.05}
-          scrollContainerRef={scrollContainerRef}
-          className="relative z-20 mr-auto mt-6 w-[89%]"
-        >
-          {renderFrameButton(closingPhoto, closingIdx, 'aspect-[16/10]')}
-        </CeremonialReveal>
-      )}
+              <CeremonialReveal
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                delay={0.15}
+                y={22}
+                scale={0.985}
+                duration={1.0}
+                scrollContainerRef={scrollContainerRef}
+              >
+                {renderSharpTile(row.right.photo, row.right.realIdx, 'aspect-[4/5]')}
+              </CeremonialReveal>
+            </div>
+          ),
+        )}
+      </div>
 
       {/* Petunjuk Interaktif Ringan */}
       {!editMode && (
@@ -1559,27 +1811,24 @@ function PalembangUnifiedQrAlbumPass({
   )
 }
 
-/* --------------------- Rangkaian Acara Editorial (Tanpa Kartu Generik) --------------------- */
+/* --------------------- Rangkaian Acara Editorial (Tanpa Garis Kaku) --------------------- */
 
 function PalembangEditorialScheduleRow({
   item,
   label,
   palette,
   editMode,
+  showExternalButton = true,
 }: {
   item: InvitationStudioConfig['schedules']['akad']
   label: string
   palette: PalembangPalette
   editMode: boolean
+  showExternalButton?: boolean
 }) {
   const safeMaps = sanitizeExternalHttpUrl(item.mapsUrl)
   return (
-    <article
-      className="relative border-y py-7 text-center"
-      style={{
-        borderColor: `color-mix(in srgb, ${palette.borderGold} 55%, transparent)`,
-      }}
-    >
+    <article className="relative py-4 text-center">
       <p
         className="text-[10px] font-bold uppercase tracking-[0.24em]"
         style={{ color: palette.lightAccentText }}
@@ -1587,16 +1836,16 @@ function PalembangEditorialScheduleRow({
         {label}
       </p>
       <h3
-        className="inv-display mt-1.5 text-[1.85rem] font-semibold leading-tight"
+        className="inv-display mt-1.5 text-[1.8rem] font-semibold leading-tight"
         style={{ color: palette.maroonDeep }}
       >
         {item.title}
       </h3>
 
-      <div className="my-3.5 flex items-center justify-center gap-2.5" aria-hidden>
-        <span className="h-px w-10" style={{ backgroundColor: palette.borderGold, opacity: 0.55 }} />
+      <div className="my-3 flex items-center justify-center gap-2.5" aria-hidden>
+        <span className="h-px w-9" style={{ backgroundColor: palette.borderGold, opacity: 0.55 }} />
         <span className="h-1.5 w-1.5 rotate-45" style={{ backgroundColor: palette.borderGold }} />
-        <span className="h-px w-10" style={{ backgroundColor: palette.borderGold, opacity: 0.55 }} />
+        <span className="h-px w-9" style={{ backgroundColor: palette.borderGold, opacity: 0.55 }} />
       </div>
 
       <div className="space-y-1.5 text-sm">
@@ -1635,7 +1884,7 @@ function PalembangEditorialScheduleRow({
         )}
         {item.address && (
           <p
-            className="mx-auto max-w-[290px] text-xs leading-[1.7]"
+            className="mx-auto max-w-[276px] text-xs leading-[1.7]"
             style={{ color: palette.mutedOnLight }}
           >
             {item.address}
@@ -1643,7 +1892,7 @@ function PalembangEditorialScheduleRow({
         )}
       </div>
 
-      {safeMaps && (
+      {showExternalButton && safeMaps && (
         <a
           href={editMode ? undefined : safeMaps}
           target="_blank"
@@ -1659,7 +1908,7 @@ function PalembangEditorialScheduleRow({
           }}
         >
           <MapPin size={13} aria-hidden />
-          <span>Petunjuk Lokasi</span>
+          <span>Buka di Google Maps</span>
         </a>
       )}
     </article>
@@ -1751,7 +2000,13 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
   const fontClass = `inv-font-${config.style.fontPairing}`
   const heroPhotoUrl = sanitizeAssetUrl(config.cover.heroPhotoUrl) || SHOWCASE.hero
   const guestLabel = fullName(guest)
-  const couplePair = splitCouplePair(config.cover.title)
+  const couplePair: [string, string] | null = useMemo(() => {
+    const parsed = splitCouplePair(config.cover.title)
+    if (parsed) return parsed
+    const n1 = resolveSpouseNickName(config.couple.bride)
+    const n2 = resolveSpouseNickName(config.couple.groom)
+    return n1 && n2 ? [n1, n2] : null
+  }, [config.cover.title, config.couple.bride, config.couple.groom])
 
   const visibleSections = useMemo(
     () => config.sections.filter((s) => s.visible),
@@ -1821,95 +2076,111 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
   const renderSectionContent = (id: InvitationSectionId) => {
     switch (id) {
-      /* ---------------- QUOTE: Borderless Editorial Verse Directly on Parchment ---------------- */
+      /* ---------------- QUOTE: Borderless Editorial Verse Framed by Airy Side Vines ---------------- */
       case 'quote':
         return (
-          <section className="px-7 pb-12 pt-2 text-center">
-            <PalembangCrestDivider
-              widthClass="w-[208px]"
+          <section className="relative overflow-x-clip px-9 pb-12 pt-4 text-center">
+            <PalembangSideVines
               instant={editMode}
               reducedMotion={reducedMotion}
               scrollContainerRef={scrollContainerRef}
+              widthClass="w-[62px]"
+              topClass="top-4"
+              opacityClass="opacity-75"
+              zClass="z-0"
             />
-            <CeremonialReveal
-              instant={editMode}
-              reducedMotion={reducedMotion}
-              delay={0.14}
-              duration={1.1}
-              y={22}
-              scale={1}
-              scrollContainerRef={scrollContainerRef}
-              className="mt-6"
-            >
-              <blockquote
-                className="inv-heading text-[20.5px] font-semibold italic leading-[1.64]"
-                style={{ color: palette.maroonDeep }}
-              >
-                “{config.quote.text}”
-              </blockquote>
-            </CeremonialReveal>
-            {config.quote.source && (
+            <div className="relative z-10">
+              <PalembangCrestDivider
+                widthClass="w-[208px]"
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+              />
               <CeremonialReveal
                 instant={editMode}
                 reducedMotion={reducedMotion}
-                delay={0.28}
-                duration={0.95}
-                y={14}
+                delay={0.14}
+                duration={1.1}
+                y={22}
                 scale={1}
                 scrollContainerRef={scrollContainerRef}
-                className="mt-5"
+                className="mt-6"
               >
-                <div className="inline-flex items-center gap-3">
-                  <span
-                    aria-hidden
-                    className="h-px w-8"
-                    style={{ backgroundColor: palette.borderGold, opacity: 0.72 }}
-                  />
-                  <p
-                    className="text-[10.5px] font-bold uppercase tracking-[0.24em]"
-                    style={{ color: palette.lightAccentText }}
-                  >
-                    {config.quote.source}
-                  </p>
-                  <span
-                    aria-hidden
-                    className="h-px w-8"
-                    style={{ backgroundColor: palette.borderGold, opacity: 0.72 }}
-                  />
-                </div>
+                <blockquote
+                  className="inv-heading text-[20px] font-semibold italic leading-[1.64]"
+                  style={{ color: palette.maroonDeep }}
+                >
+                  “{config.quote.text}”
+                </blockquote>
               </CeremonialReveal>
-            )}
+              {config.quote.source && (
+                <CeremonialReveal
+                  instant={editMode}
+                  reducedMotion={reducedMotion}
+                  delay={0.28}
+                  duration={0.95}
+                  y={14}
+                  scale={1}
+                  scrollContainerRef={scrollContainerRef}
+                  className="mt-5"
+                >
+                  <div className="inline-flex items-center gap-3">
+                    <span
+                      aria-hidden
+                      className="h-px w-8"
+                      style={{ backgroundColor: palette.borderGold, opacity: 0.72 }}
+                    />
+                    <p
+                      className="text-[10.5px] font-bold uppercase tracking-[0.24em]"
+                      style={{ color: palette.lightAccentText }}
+                    >
+                      {config.quote.source}
+                    </p>
+                    <span
+                      aria-hidden
+                      className="h-px w-8"
+                      style={{ backgroundColor: palette.borderGold, opacity: 0.72 }}
+                    />
+                  </div>
+                </CeremonialReveal>
+              )}
+            </div>
           </section>
         )
 
-      /* ---------------- COUPLE: Creative Overlapping Editorial Diptych (Nol Tabrakan) ---------------- */
+      /* ---------------- COUPLE: Compact Diagonal Asymmetric Diptych + Wax Seal Seam ---------------- */
       case 'couple': {
         const firstPhoto = sanitizeAssetUrl(config.couple.bride.photoUrl) || SHOWCASE.bride
         const secondPhoto = sanitizeAssetUrl(config.couple.groom.photoUrl) || SHOWCASE.groom
-        const spouses = [
-          {
-            key: 'first',
-            person: config.couple.bride,
-            roleLabel: inferSpouseRoleLabel(config.couple.bride.parentNote, 'Mempelai Wanita'),
-            align: 'left' as const,
-          },
-          {
-            key: 'second',
-            person: config.couple.groom,
-            roleLabel: inferSpouseRoleLabel(config.couple.groom.parentNote, 'Mempelai Pria'),
-            align: 'right' as const,
-          },
-        ]
+        const firstFullName = resolveSpouseFullName(config.couple.bride)
+        const secondFullName = resolveSpouseFullName(config.couple.groom)
+        const firstRole = inferSpouseRoleLabel(config.couple.bride.parentNote, 'Mempelai Wanita')
+        const secondRole = inferSpouseRoleLabel(config.couple.groom.parentNote, 'Mempelai Pria')
+
+        const firstIgUrl = config.couple.bride.instagram
+          ? sanitizeExternalHttpUrl(
+              config.couple.bride.instagram.startsWith('http')
+                ? config.couple.bride.instagram
+                : `https://instagram.com/${formatIg(config.couple.bride.instagram)}`,
+            )
+          : null
+        const secondIgUrl = config.couple.groom.instagram
+          ? sanitizeExternalHttpUrl(
+              config.couple.groom.instagram.startsWith('http')
+                ? config.couple.groom.instagram
+                : `https://instagram.com/${formatIg(config.couple.groom.instagram)}`,
+            )
+          : null
 
         return (
-          <section className="px-6 py-12">
+          <section className="overflow-x-clip px-5 py-12">
             <CeremonialReveal
               instant={editMode}
               reducedMotion={reducedMotion}
               y={22}
               duration={1.05}
               scrollContainerRef={scrollContainerRef}
-              className="mb-10 text-center"
+              className="mb-9 px-2 text-center"
             >
               <p
                 className="text-[10px] font-bold uppercase tracking-[0.24em]"
@@ -1931,244 +2202,254 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               </p>
             </CeremonialReveal>
 
-            {/* Diptik Potret 2-Bagian Saling Bertaut + Ampersand Emas Mengambang di Ruang Negatif */}
-            <div className="relative mx-auto max-w-[348px] pb-3 pt-2">
-              {/* Potret 1 (Kiri-Atas) + Flora Sudut Luar Kiri di z-0 (tidak pernah menyentuh teks) */}
-              <div className="relative z-10 w-[61%]">
-                <CeremonialReveal
-                  instant={editMode}
-                  reducedMotion={reducedMotion}
-                  x={-20}
-                  y={10}
-                  rotate={-4}
-                  scale={0.96}
-                  delay={0.14}
-                  duration={1.15}
-                  scrollContainerRef={scrollContainerRef}
-                  className="pointer-events-none absolute -bottom-4 -left-7 z-0 w-[108px]"
-                >
-                  <img
-                    src={ASSETS.cornerFloraL}
-                    alt=""
-                    aria-hidden
-                    loading="lazy"
-                    className={`w-full object-contain opacity-85 ${
-                      reducedMotion ? '' : 'inv-palembang-flora-l'
-                    }`}
-                  />
-                </CeremonialReveal>
-
-                <CeremonialReveal
-                  instant={editMode}
-                  reducedMotion={reducedMotion}
-                  y={28}
-                  scale={0.96}
-                  duration={1.1}
-                  scrollContainerRef={scrollContainerRef}
-                  className="relative z-10"
-                >
-                  {/* Bingkai lengkung emas tipis bergeser halus */}
-                  <div
-                    aria-hidden
-                    className="pointer-events-none absolute inset-0 translate-x-2 -translate-y-2 rounded-b-[24px] rounded-t-[999px] border"
-                    style={{
-                      borderColor: `color-mix(in srgb, ${palette.borderGold} 65%, transparent)`,
-                    }}
-                  />
-                  <div
-                    className="relative aspect-[3/4] w-full overflow-hidden rounded-b-[24px] rounded-t-[999px] border-[3px] border-[#FAF5EA] shadow-[0_18px_36px_-16px_rgb(56_18_21/0.38)]"
-                    style={{ backgroundColor: palette.parchmentElevated }}
+            {/* Diptik Diagonal Ringkas 2-Baris Asimetris (56% / 44% lalu 44% / 56%) */}
+            <div className="relative mx-auto max-w-[376px] pt-1">
+              {/* BARIS ATAS: Kiri (56%) Potret Lengkung Mempelai 1 · Kanan (44%) Bio Editorial */}
+              <div className="relative z-10 grid grid-cols-[minmax(0,56fr)_minmax(0,44fr)] items-center gap-3">
+                {/* Potret 1 + Flora Sudut Luar Kiri ketat di z-0 */}
+                <div className="relative">
+                  <CeremonialReveal
+                    instant={editMode}
+                    reducedMotion={reducedMotion}
+                    x={-18}
+                    y={8}
+                    rotate={-3}
+                    scale={0.96}
+                    delay={0.14}
+                    duration={1.1}
+                    scrollContainerRef={scrollContainerRef}
+                    className="pointer-events-none absolute -bottom-4 -left-6 z-0 w-[86px]"
                   >
-                    <div className="inv-palembang-portrait-feather h-full w-full">
-                      <img
-                        src={firstPhoto}
-                        alt={config.couple.bride.fullName || config.couple.bride.shortName}
-                        loading="lazy"
-                        className="h-full w-full object-cover object-top"
-                      />
-                    </div>
-                  </div>
-                </CeremonialReveal>
-              </div>
+                    <img
+                      src={ASSETS.cornerFloraL}
+                      alt=""
+                      aria-hidden
+                      loading="lazy"
+                      className={`w-full object-contain opacity-85 ${
+                        reducedMotion ? '' : 'inv-palembang-flora-l'
+                      }`}
+                    />
+                  </CeremonialReveal>
 
-              {/* Ampersand Emas Miring Berukuran Besar Mengambang Bersih di Ruang Negatif Kanan-Atas */}
-              <CeremonialReveal
-                instant={editMode}
-                reducedMotion={reducedMotion}
-                delay={0.2}
-                y={18}
-                scale={0.94}
-                duration={1.05}
-                scrollContainerRef={scrollContainerRef}
-                className="pointer-events-none absolute right-1 top-6 z-10 flex w-[36%] flex-col items-center justify-center"
-              >
-                <span
-                  aria-hidden
-                  className="h-8 w-px"
-                  style={{ backgroundColor: palette.borderGold, opacity: 0.55 }}
-                />
-                <span
-                  aria-hidden
-                  className="inv-serif-italic mt-1 select-none text-[5.25rem] leading-[0.82]"
-                  style={{ color: palette.borderGold }}
-                >
-                  &amp;
-                </span>
-                <span
-                  aria-hidden
-                  className="mt-2 h-6 w-px"
-                  style={{ backgroundColor: palette.borderGold, opacity: 0.42 }}
-                />
-              </CeremonialReveal>
-
-              {/* Potret 2 (Kanan-Bawah, Bertaut Diagonal) + Flora Sudut Luar Kanan di z-0 */}
-              <div className="relative z-20 -mt-[84px] ml-auto w-[61%]">
-                <CeremonialReveal
-                  instant={editMode}
-                  reducedMotion={reducedMotion}
-                  x={20}
-                  y={10}
-                  rotate={4}
-                  scale={0.96}
-                  delay={0.34}
-                  duration={1.15}
-                  scrollContainerRef={scrollContainerRef}
-                  className="pointer-events-none absolute -bottom-4 -right-7 z-0 w-[108px]"
-                >
-                  <img
-                    src={ASSETS.cornerFloraR}
-                    alt=""
-                    aria-hidden
-                    loading="lazy"
-                    className={`w-full object-contain opacity-85 ${
-                      reducedMotion ? '' : 'inv-palembang-flora-r'
-                    }`}
-                  />
-                </CeremonialReveal>
-
-                <CeremonialReveal
-                  instant={editMode}
-                  reducedMotion={reducedMotion}
-                  delay={0.2}
-                  y={34}
-                  scale={0.96}
-                  duration={1.15}
-                  scrollContainerRef={scrollContainerRef}
-                  className="relative z-10"
-                >
-                  <div
-                    aria-hidden
-                    className="pointer-events-none absolute inset-0 -translate-x-2 -translate-y-2 rounded-b-[24px] rounded-t-[999px] border"
-                    style={{
-                      borderColor: `color-mix(in srgb, ${palette.borderGold} 58%, transparent)`,
-                    }}
-                  />
-                  <div
-                    className="relative aspect-[3/4] w-full overflow-hidden rounded-b-[24px] rounded-t-[999px] border-[4px] border-[#F2EBD9] shadow-[0_22px_40px_-14px_rgb(56_18_21/0.44)] ring-1"
-                    style={{
-                      backgroundColor: palette.parchmentElevated,
-                      ['--tw-ring-color' as string]: `color-mix(in srgb, ${palette.borderGold} 72%, transparent)`,
-                    }}
+                  <CeremonialReveal
+                    instant={editMode}
+                    reducedMotion={reducedMotion}
+                    y={24}
+                    scale={0.96}
+                    duration={1.08}
+                    scrollContainerRef={scrollContainerRef}
+                    className="relative z-10"
                   >
-                    <div className="inv-palembang-portrait-feather h-full w-full">
-                      <img
-                        src={secondPhoto}
-                        alt={config.couple.groom.fullName || config.couple.groom.shortName}
-                        loading="lazy"
-                        className="h-full w-full object-cover object-top"
-                      />
-                    </div>
-                  </div>
-                </CeremonialReveal>
-              </div>
-            </div>
-
-            {/* Blok Tipografi Profil Kedua Mempelai — Bersih, Lega, Nol Tabrakan Ornamen */}
-            <div className="mt-10 space-y-6 px-1">
-              {spouses.map(({ key, person, roleLabel, align }, idx) => {
-                const isRight = align === 'right'
-                const igUrl = person.instagram
-                  ? sanitizeExternalHttpUrl(
-                      person.instagram.startsWith('http')
-                        ? person.instagram
-                        : `https://instagram.com/${formatIg(person.instagram)}`,
-                    )
-                  : null
-
-                return (
-                  <div key={key}>
-                    <CeremonialReveal
-                      instant={editMode}
-                      reducedMotion={reducedMotion}
-                      delay={idx * 0.14}
-                      y={22}
-                      duration={1.0}
-                      scrollContainerRef={scrollContainerRef}
+                    <div
+                      aria-hidden
+                      className="pointer-events-none absolute inset-0 translate-x-1.5 -translate-y-1.5 rounded-b-[18px] rounded-t-[999px] border"
+                      style={{
+                        borderColor: `color-mix(in srgb, ${palette.borderGold} 65%, transparent)`,
+                      }}
+                    />
+                    <div
+                      className="relative aspect-[3/4] w-full overflow-hidden rounded-b-[18px] rounded-t-[999px] border-[3px] border-[#FAF5EA] shadow-[0_16px_32px_-14px_rgb(56_18_21/0.38)]"
+                      style={{ backgroundColor: palette.parchmentElevated }}
                     >
-                      <article className={isRight ? 'text-right' : 'text-left'}>
-                        <p
-                          className="text-[10px] font-bold uppercase tracking-[0.26em]"
-                          style={{ color: palette.lightAccentText }}
-                        >
-                          {roleLabel}
-                        </p>
-                        <h3
-                          className="inv-display mt-1.5 text-[1.95rem] font-semibold leading-[1.12]"
-                          style={{ color: palette.maroonDeep }}
-                        >
-                          {person.fullName || person.shortName}
-                        </h3>
-                        {person.parentNote && (
-                          <p
-                            className={`mt-2 max-w-[292px] text-xs leading-[1.72] ${
-                              isRight ? 'ml-auto' : ''
-                            }`}
-                            style={{ color: palette.mutedOnLight }}
-                          >
-                            {person.parentNote}
-                          </p>
-                        )}
-                        {igUrl && (
-                          <a
-                            href={editMode ? undefined : igUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => editMode && e.preventDefault()}
-                            className="inv-press mt-2.5 inline-flex items-center gap-1 text-[11px] font-bold underline-offset-4 hover:underline"
-                            style={{ color: palette.maroonDeep }}
-                          >
-                            <AtSign
-                              size={11}
-                              style={{ color: palette.lightAccentText }}
-                              aria-hidden
-                            />
-                            <span>{formatIg(person.instagram)}</span>
-                          </a>
-                        )}
-                      </article>
-                    </CeremonialReveal>
-
-                    {idx === 0 && (
-                      <div className="mt-6 flex items-center justify-center gap-4" aria-hidden>
-                        <span
-                          className="h-px flex-1"
-                          style={{ backgroundColor: palette.borderGold, opacity: 0.45 }}
-                        />
-                        <span
-                          className="inv-serif-italic text-2xl"
-                          style={{ color: palette.lightAccentText }}
-                        >
-                          &amp;
-                        </span>
-                        <span
-                          className="h-px flex-1"
-                          style={{ backgroundColor: palette.borderGold, opacity: 0.45 }}
+                      <div className="inv-palembang-portrait-feather h-full w-full">
+                        <img
+                          src={firstPhoto}
+                          alt={firstFullName}
+                          loading="lazy"
+                          className="h-full w-full object-cover object-top"
                         />
                       </div>
-                    )}
-                  </div>
-                )
-              })}
+                    </div>
+                  </CeremonialReveal>
+                </div>
+
+                {/* Bio Mempelai 1 (Kanan, vertikal tengah, ruang bersih di bawah untuk medali tengah) */}
+                <CeremonialReveal
+                  instant={editMode}
+                  reducedMotion={reducedMotion}
+                  delay={0.12}
+                  y={20}
+                  duration={1.0}
+                  scrollContainerRef={scrollContainerRef}
+                  className="relative z-10 pb-5 pl-0.5 text-left"
+                >
+                  <p
+                    className="text-[9px] font-bold uppercase tracking-[0.22em]"
+                    style={{ color: palette.lightAccentText }}
+                  >
+                    {firstRole}
+                  </p>
+                  <h3
+                    className="inv-display mt-1.5 text-[1.28rem] font-semibold leading-[1.18] [overflow-wrap:anywhere]"
+                    style={{ color: palette.maroonDeep }}
+                  >
+                    {firstFullName}
+                  </h3>
+                  <span
+                    aria-hidden
+                    className="my-2 block h-px w-8"
+                    style={{ backgroundColor: palette.borderGold, opacity: 0.7 }}
+                  />
+                  {config.couple.bride.parentNote && (
+                    <p
+                      className="text-[11px] leading-[1.62]"
+                      style={{ color: palette.mutedOnLight }}
+                    >
+                      {config.couple.bride.parentNote}
+                    </p>
+                  )}
+                  {firstIgUrl && (
+                    <a
+                      href={editMode ? undefined : firstIgUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => editMode && e.preventDefault()}
+                      className="inv-press mt-2 inline-flex max-w-full items-center gap-1 text-[10.5px] font-bold underline-offset-4 hover:underline"
+                      style={{ color: palette.maroonDeep }}
+                    >
+                      <AtSign
+                        size={10}
+                        className="shrink-0"
+                        style={{ color: palette.lightAccentText }}
+                        aria-hidden
+                      />
+                      <span className="truncate">{formatIg(config.couple.bride.instagram)}</span>
+                    </a>
+                  )}
+                </CeremonialReveal>
+              </div>
+
+              {/* BARIS BAWAH: Kiri (44%) Bio Mempelai 2 Rata Kanan · Kanan (56%) Potret Lengkung Mempelai 2 */}
+              <div className="relative z-20 -mt-5 grid grid-cols-[minmax(0,44fr)_minmax(0,56fr)] items-center gap-3">
+                {/* Medali Segel Lilin Emas (19-wax-seal-crest.webp) menjembatani pertemuan diagonal kedua potret */}
+                <div className="pointer-events-none absolute -top-[15px] left-1/2 z-30 -translate-x-1/2">
+                  <PalembangWaxSealMedallion
+                    symbol="&"
+                    goldColor={palette.darkGold}
+                    sizeClass="h-[50px] w-[50px]"
+                    symbolClass="text-[17px]"
+                    instant={editMode}
+                    reducedMotion={reducedMotion}
+                    scrollContainerRef={scrollContainerRef}
+                  />
+                </div>
+
+                {/* Bio Mempelai 2 (Kiri, rata kanan, vertikal tengah, ruang bersih di atas untuk medali tengah) */}
+                <CeremonialReveal
+                  instant={editMode}
+                  reducedMotion={reducedMotion}
+                  delay={0.22}
+                  y={20}
+                  duration={1.0}
+                  scrollContainerRef={scrollContainerRef}
+                  className="relative z-10 pr-0.5 pt-5 text-right"
+                >
+                  <p
+                    className="text-[9px] font-bold uppercase tracking-[0.22em]"
+                    style={{ color: palette.lightAccentText }}
+                  >
+                    {secondRole}
+                  </p>
+                  <h3
+                    className="inv-display mt-1.5 text-[1.28rem] font-semibold leading-[1.18] [overflow-wrap:anywhere]"
+                    style={{ color: palette.maroonDeep }}
+                  >
+                    {secondFullName}
+                  </h3>
+                  <span
+                    aria-hidden
+                    className="my-2 ml-auto block h-px w-8"
+                    style={{ backgroundColor: palette.borderGold, opacity: 0.7 }}
+                  />
+                  {config.couple.groom.parentNote && (
+                    <p
+                      className="text-[11px] leading-[1.62]"
+                      style={{ color: palette.mutedOnLight }}
+                    >
+                      {config.couple.groom.parentNote}
+                    </p>
+                  )}
+                  {secondIgUrl && (
+                    <a
+                      href={editMode ? undefined : secondIgUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => editMode && e.preventDefault()}
+                      className="inv-press mt-2 inline-flex max-w-full items-center justify-end gap-1 text-[10.5px] font-bold underline-offset-4 hover:underline"
+                      style={{ color: palette.maroonDeep }}
+                    >
+                      <AtSign
+                        size={10}
+                        className="shrink-0"
+                        style={{ color: palette.lightAccentText }}
+                        aria-hidden
+                      />
+                      <span className="truncate">{formatIg(config.couple.groom.instagram)}</span>
+                    </a>
+                  )}
+                </CeremonialReveal>
+
+                {/* Potret 2 + Flora Sudut Luar Kanan ketat di z-0 */}
+                <div className="relative">
+                  <CeremonialReveal
+                    instant={editMode}
+                    reducedMotion={reducedMotion}
+                    x={18}
+                    y={8}
+                    rotate={3}
+                    scale={0.96}
+                    delay={0.28}
+                    duration={1.1}
+                    scrollContainerRef={scrollContainerRef}
+                    className="pointer-events-none absolute -bottom-4 -right-6 z-0 w-[86px]"
+                  >
+                    <img
+                      src={ASSETS.cornerFloraR}
+                      alt=""
+                      aria-hidden
+                      loading="lazy"
+                      className={`w-full object-contain opacity-85 ${
+                        reducedMotion ? '' : 'inv-palembang-flora-r'
+                      }`}
+                    />
+                  </CeremonialReveal>
+
+                  <CeremonialReveal
+                    instant={editMode}
+                    reducedMotion={reducedMotion}
+                    delay={0.18}
+                    y={28}
+                    scale={0.96}
+                    duration={1.12}
+                    scrollContainerRef={scrollContainerRef}
+                    className="relative z-10"
+                  >
+                    <div
+                      aria-hidden
+                      className="pointer-events-none absolute inset-0 -translate-x-1.5 -translate-y-1.5 rounded-b-[18px] rounded-t-[999px] border"
+                      style={{
+                        borderColor: `color-mix(in srgb, ${palette.borderGold} 58%, transparent)`,
+                      }}
+                    />
+                    <div
+                      className="relative aspect-[3/4] w-full overflow-hidden rounded-b-[18px] rounded-t-[999px] border-[3.5px] border-[#F2EBD9] shadow-[0_20px_36px_-14px_rgb(56_18_21/0.42)] ring-1"
+                      style={{
+                        backgroundColor: palette.parchmentElevated,
+                        ['--tw-ring-color' as string]: `color-mix(in srgb, ${palette.borderGold} 72%, transparent)`,
+                      }}
+                    >
+                      <div className="inv-palembang-portrait-feather h-full w-full">
+                        <img
+                          src={secondPhoto}
+                          alt={secondFullName}
+                          loading="lazy"
+                          className="h-full w-full object-cover object-top"
+                        />
+                      </div>
+                    </div>
+                  </CeremonialReveal>
+                </div>
+              </div>
             </div>
           </section>
         )
@@ -2238,101 +2519,202 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
           </section>
         )
 
-      /* ---------------- SCHEDULES: Editorial Hairline Chapters ---------------- */
+      /* ---------------- SCHEDULES: Songket Pucuk Rebung Bands + Stylized Venue Map ---------------- */
       case 'schedules': {
         const hasAny = config.schedules.akad.enabled || config.schedules.resepsi.enabled
         if (!hasAny && !editMode) return null
+        const showStylizedMap = config.schedules.showMap !== false
+        const mapLocations = [
+          ...(config.schedules.resepsi.enabled
+            ? [
+                {
+                  id: 'resepsi',
+                  label: config.schedules.resepsi.title || 'Resepsi',
+                  mapsUrl: config.schedules.resepsi.mapsUrl,
+                  venueName: config.schedules.resepsi.venueName,
+                  address: config.schedules.resepsi.address,
+                },
+              ]
+            : []),
+          ...(config.schedules.akad.enabled
+            ? [
+                {
+                  id: 'akad',
+                  label: config.schedules.akad.title || 'Akad Nikah',
+                  mapsUrl: config.schedules.akad.mapsUrl,
+                  venueName: config.schedules.akad.venueName,
+                  address: config.schedules.akad.address,
+                },
+              ]
+            : []),
+        ]
+
         return (
-          <section className="px-6 py-12">
-            <CeremonialReveal
+          <section className="relative overflow-x-clip py-6">
+            {/* Pita Songket Pucuk Rebung Atas */}
+            <PalembangSongketBandDivider
               instant={editMode}
               reducedMotion={reducedMotion}
-              y={22}
-              duration={1.0}
               scrollContainerRef={scrollContainerRef}
-              className="mb-7 text-center"
-            >
-              <p
-                className="text-[10px] font-bold uppercase tracking-[0.24em]"
-                style={{ color: palette.lightAccentText }}
-              >
-                Jadwal &amp; Lokasi
-              </p>
-              <h2
-                className="inv-display mt-1.5 text-[2rem] font-semibold"
-                style={{ color: palette.maroonDeep }}
-              >
-                Rangkaian Acara
-              </h2>
-              <PalembangCrestDivider
-                widthClass="w-[200px]"
-                className="mt-2.5"
+            />
+
+            <div className="relative px-8 py-9">
+              {/* Sulur tipis di tepi luar kiri & kanan (tidak menyentuh teks jadwal) */}
+              <PalembangSideVines
                 instant={editMode}
                 reducedMotion={reducedMotion}
                 scrollContainerRef={scrollContainerRef}
+                widthClass="w-[62px]"
+                topClass="top-12"
+                opacityClass="opacity-75"
+                zClass="z-0"
               />
-            </CeremonialReveal>
 
-            <div className="space-y-6">
-              {config.schedules.akad.enabled && (
+              <div className="relative z-10">
                 <CeremonialReveal
                   instant={editMode}
                   reducedMotion={reducedMotion}
-                  y={26}
-                  duration={1.05}
+                  y={22}
+                  duration={1.0}
                   scrollContainerRef={scrollContainerRef}
+                  className="mb-6 text-center"
                 >
-                  <PalembangEditorialScheduleRow
-                    item={config.schedules.akad}
-                    label="Rangkaian Pertama"
-                    palette={palette}
-                    editMode={editMode}
+                  <p
+                    className="text-[10px] font-bold uppercase tracking-[0.24em]"
+                    style={{ color: palette.lightAccentText }}
+                  >
+                    Jadwal &amp; Lokasi
+                  </p>
+                  <h2
+                    className="inv-display mt-1.5 text-[2rem] font-semibold"
+                    style={{ color: palette.maroonDeep }}
+                  >
+                    Rangkaian Acara
+                  </h2>
+                  <PalembangCrestDivider
+                    widthClass="w-[192px]"
+                    className="mt-2.5"
+                    instant={editMode}
+                    reducedMotion={reducedMotion}
+                    scrollContainerRef={scrollContainerRef}
                   />
                 </CeremonialReveal>
-              )}
-              {config.schedules.resepsi.enabled && (
-                <CeremonialReveal
-                  instant={editMode}
-                  reducedMotion={reducedMotion}
-                  delay={0.14}
-                  y={26}
-                  duration={1.05}
-                  scrollContainerRef={scrollContainerRef}
-                >
-                  <PalembangEditorialScheduleRow
-                    item={config.schedules.resepsi}
-                    label="Rangkaian Utama"
-                    palette={palette}
-                    editMode={editMode}
-                  />
-                </CeremonialReveal>
-              )}
+
+                <div className="space-y-4">
+                  {config.schedules.akad.enabled && (
+                    <CeremonialReveal
+                      instant={editMode}
+                      reducedMotion={reducedMotion}
+                      y={24}
+                      duration={1.02}
+                      scrollContainerRef={scrollContainerRef}
+                    >
+                      <PalembangEditorialScheduleRow
+                        item={config.schedules.akad}
+                        label="Rangkaian Pertama"
+                        palette={palette}
+                        editMode={editMode}
+                        showExternalButton={!showStylizedMap}
+                      />
+                    </CeremonialReveal>
+                  )}
+
+                  {config.schedules.akad.enabled && config.schedules.resepsi.enabled && (
+                    <div className="flex items-center justify-center gap-3 py-1" aria-hidden>
+                      <span
+                        className="h-px w-12"
+                        style={{ backgroundColor: palette.borderGold, opacity: 0.45 }}
+                      />
+                      <span
+                        className="h-1.5 w-1.5 rotate-45"
+                        style={{ backgroundColor: palette.borderGold, opacity: 0.85 }}
+                      />
+                      <span
+                        className="h-px w-12"
+                        style={{ backgroundColor: palette.borderGold, opacity: 0.45 }}
+                      />
+                    </div>
+                  )}
+
+                  {config.schedules.resepsi.enabled && (
+                    <CeremonialReveal
+                      instant={editMode}
+                      reducedMotion={reducedMotion}
+                      delay={0.1}
+                      y={24}
+                      duration={1.02}
+                      scrollContainerRef={scrollContainerRef}
+                    >
+                      <PalembangEditorialScheduleRow
+                        item={config.schedules.resepsi}
+                        label="Rangkaian Utama"
+                        palette={palette}
+                        editMode={editMode}
+                        showExternalButton={!showStylizedMap}
+                      />
+                    </CeremonialReveal>
+                  )}
+                </div>
+
+                {/* Peta Lokasi Interaktif Bergaya Palembang bermahkota 20-arch-corner-crown.webp */}
+                {showStylizedMap && mapLocations.length > 0 && (
+                  <CeremonialReveal
+                    instant={editMode}
+                    reducedMotion={reducedMotion}
+                    delay={0.14}
+                    y={22}
+                    duration={1.05}
+                    scrollContainerRef={scrollContainerRef}
+                    className="-mx-2 mt-6"
+                  >
+                    <StylizedVenueMap
+                      locations={mapLocations}
+                      variant="palembang"
+                      tokens={parchmentTokens}
+                      crownAssetUrl={ASSETS.archCornerCrown}
+                      accentBorderColor={palette.borderGold}
+                      ctaBgColor={palette.primaryCtaBg}
+                      ctaBorderColor={palette.borderGold}
+                      ctaTextColor={palette.ivoryInk}
+                      editMode={editMode}
+                      reducedMotion={reducedMotion}
+                    />
+                  </CeremonialReveal>
+                )}
+
+                {config.schedules.dressCode && (
+                  <CeremonialReveal
+                    instant={editMode}
+                    reducedMotion={reducedMotion}
+                    delay={0.1}
+                    y={18}
+                    duration={0.95}
+                    scrollContainerRef={scrollContainerRef}
+                    className="mt-7 text-center"
+                  >
+                    <p
+                      className="text-[10px] font-bold uppercase tracking-[0.22em]"
+                      style={{ color: palette.lightAccentText }}
+                    >
+                      Busana / Dress Code
+                    </p>
+                    <p
+                      className="inv-heading mt-1.5 text-lg font-semibold italic"
+                      style={{ color: palette.maroonDeep }}
+                    >
+                      {config.schedules.dressCode}
+                    </p>
+                  </CeremonialReveal>
+                )}
+              </div>
             </div>
 
-            {config.schedules.dressCode && (
-              <CeremonialReveal
-                instant={editMode}
-                reducedMotion={reducedMotion}
-                delay={0.1}
-                y={18}
-                duration={0.95}
-                scrollContainerRef={scrollContainerRef}
-                className="mt-7 text-center"
-              >
-                <p
-                  className="text-[10px] font-bold uppercase tracking-[0.22em]"
-                  style={{ color: palette.lightAccentText }}
-                >
-                  Busana / Dress Code
-                </p>
-                <p
-                  className="inv-heading mt-1.5 text-lg font-semibold italic"
-                  style={{ color: palette.maroonDeep }}
-                >
-                  {config.schedules.dressCode}
-                </p>
-              </CeremonialReveal>
-            )}
+            {/* Pita Songket Pucuk Rebung Bawah */}
+            <PalembangSongketBandDivider
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+            />
           </section>
         )
       }
@@ -2672,16 +3054,26 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
           </section>
         )
 
-      /* ---------------- MODERATED UCAPAN & DOA ---------------- */
+      /* ---------------- MODERATED UCAPAN & DOA (Framed by Airy Side Vines) ---------------- */
       case 'wishes':
         return (
-          <section className="px-5 py-11">
+          <section className="relative overflow-x-clip px-5 py-11">
+            <PalembangSideVines
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+              widthClass="w-[60px]"
+              topClass="top-6"
+              opacityClass="opacity-65"
+              zClass="z-0"
+            />
             <CeremonialReveal
               instant={editMode}
               reducedMotion={reducedMotion}
               y={24}
               duration={1.05}
               scrollContainerRef={scrollContainerRef}
+              className="relative z-10"
             >
               <WishesBlock
                 config={config}
@@ -3277,13 +3669,17 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   scrollContainerRef={scrollContainerRef}
                   className="relative z-10"
                 >
-                  <PalembangCrestDivider
-                    widthClass="w-[186px]"
-                    className="mb-3.5"
-                    instant={editMode}
-                    reducedMotion={reducedMotion}
-                    scrollContainerRef={scrollContainerRef}
-                  />
+                  <div className="mb-4 flex justify-center">
+                    <PalembangWaxSealMedallion
+                      symbol="&"
+                      goldColor={palette.darkGold}
+                      sizeClass="h-[48px] w-[48px]"
+                      symbolClass="text-[16px]"
+                      instant={editMode}
+                      reducedMotion={reducedMotion}
+                      scrollContainerRef={scrollContainerRef}
+                    />
+                  </div>
                   <span className="inv-script text-4xl" style={{ color: palette.darkGold }}>
                     Terima Kasih
                   </span>

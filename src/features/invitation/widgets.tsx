@@ -60,6 +60,7 @@ import {
 } from '../../lib/moderation'
 import {
   downloadWeddingIcs,
+  parseGoogleMapsLocation,
   parseVideoEmbedUrl,
   sanitizeAssetUrl,
   sanitizeExternalHttpUrl,
@@ -1582,11 +1583,13 @@ export function ScheduleCard({
   tokens,
   editMode,
   indexLabel,
+  hideMapsButton = false,
 }: {
   item: InvitationStudioConfig['schedules']['akad']
   tokens: TemplateVisualTokens
   editMode?: boolean
   indexLabel?: string
+  hideMapsButton?: boolean
 }) {
   const safeMaps = sanitizeExternalHttpUrl(item.mapsUrl)
   return (
@@ -1646,7 +1649,7 @@ export function ScheduleCard({
         )}
       </div>
 
-      {safeMaps && (
+      {safeMaps && !hideMapsButton && (
         <a
           href={editMode ? undefined : safeMaps}
           target="_blank"
@@ -1665,6 +1668,259 @@ export function ScheduleCard({
           <span>Petunjuk Lokasi</span>
         </a>
       )}
+    </div>
+  )
+}
+
+/* --------------------- Stylized Interactive Venue Map --------------------- */
+
+export interface VenueMapLocationInput {
+  id?: string
+  label?: string
+  mapsUrl?: string
+  venueName?: string
+  address?: string
+}
+
+export interface StylizedVenueMapProps {
+  locations?: readonly VenueMapLocationInput[]
+  mapsUrl?: string
+  venueName?: string
+  address?: string
+  label?: string
+  variant: 'palembang' | 'ivory' | 'keraton'
+  tokens: TemplateVisualTokens
+  crownAssetUrl?: string
+  accentBorderColor?: string
+  ctaBgColor?: string
+  ctaTextColor?: string
+  ctaBorderColor?: string
+  editMode?: boolean
+  reducedMotion?: boolean
+}
+
+export function StylizedVenueMap({
+  locations,
+  mapsUrl,
+  venueName,
+  address,
+  label,
+  variant,
+  tokens,
+  crownAssetUrl,
+  accentBorderColor,
+  ctaBgColor,
+  ctaTextColor,
+  ctaBorderColor,
+  editMode = false,
+  reducedMotion = false,
+}: StylizedVenueMapProps) {
+  const [activeIdx, setActiveIdx] = useState(0)
+  const [clarified, setClarified] = useState(false)
+
+  const resolvedLocations = useMemo(() => {
+    const rawList: VenueMapLocationInput[] =
+      locations && locations.length > 0
+        ? [...locations]
+        : [{ id: 'primary', label, mapsUrl, venueName, address }]
+
+    const out: {
+      id: string
+      label: string
+      venueName: string
+      address: string
+      embedUrl: string
+      externalUrl: string
+      queryKey: string
+    }[] = []
+    const seen = new Set<string>()
+
+    rawList.forEach((loc, idx) => {
+      const parsed = parseGoogleMapsLocation({
+        mapsUrl: loc.mapsUrl,
+        venueName: loc.venueName,
+        address: loc.address,
+      })
+      if (!parsed) return
+      const key = parsed.query.toLowerCase()
+      if (seen.has(key)) return
+      seen.add(key)
+      out.push({
+        id: loc.id || `loc-${idx}`,
+        label: loc.label?.trim() || loc.venueName?.trim() || `Lokasi ${idx + 1}`,
+        venueName: loc.venueName?.trim() || '',
+        address: loc.address?.trim() || '',
+        embedUrl: parsed.embedUrl,
+        externalUrl: parsed.externalUrl,
+        queryKey: key,
+      })
+    })
+    return out
+  }, [locations, label, mapsUrl, venueName, address])
+
+  const safeIdx = resolvedLocations.length > 0 ? Math.min(activeIdx, resolvedLocations.length - 1) : 0
+  const current = resolvedLocations[safeIdx]
+
+  useEffect(() => {
+    setClarified(false)
+  }, [current?.embedUrl])
+
+  if (!current) {
+    if (!editMode) return null
+    return (
+      <div
+        className="border border-dashed px-4 py-5 text-center text-xs"
+        style={{
+          borderColor: accentBorderColor || tokens.borderColor,
+          color: tokens.mutedColor,
+          borderRadius: variant === 'palembang' ? '4px' : tokens.cardRadius,
+        }}
+      >
+        Tambahkan nama venue, alamat, atau tautan Google Maps di Inspektor untuk menampilkan peta bergaya.
+      </div>
+    )
+  }
+
+  const isPalembang = variant === 'palembang'
+  const isIvory = variant === 'ivory'
+  const isKeraton = variant === 'keraton'
+  const frameBorderColor = accentBorderColor || tokens.borderColor
+  const frameRadius = isPalembang ? '4px' : isIvory ? '2px' : '14px'
+  const frameBg = isPalembang ? '#E8DEC7' : isIvory ? '#ECE7DF' : '#101311'
+
+  const mapFilterClass = isPalembang
+    ? 'inv-venue-map--palembang'
+    : isIvory
+      ? 'inv-venue-map--ivory'
+      : 'inv-venue-map--keraton'
+
+  return (
+    <div className="relative">
+      {/* Pemilih venue ringkas hanya muncul bila Akad & Resepsi memiliki lokasi peta berbeda */}
+      {resolvedLocations.length > 1 && (
+        <div
+          role="tablist"
+          aria-label="Pilih peta lokasi acara"
+          className="mb-3 flex items-center justify-center gap-2"
+        >
+          {resolvedLocations.map((loc, idx) => {
+            const selected = idx === safeIdx
+            return (
+              <button
+                key={loc.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                disabled={editMode}
+                onClick={() => setActiveIdx(idx)}
+                className="inv-press min-h-[34px] rounded-full border px-3.5 text-[10.5px] font-bold uppercase tracking-[0.14em]"
+                style={{
+                  backgroundColor: selected
+                    ? ctaBgColor || tokens.accentColor
+                    : tokens.surfaceBg,
+                  borderColor: selected
+                    ? ctaBorderColor || accentBorderColor || tokens.accentColor
+                    : frameBorderColor,
+                  color: selected
+                    ? ctaTextColor || tokens.accentTextOnSolid
+                    : tokens.mutedColor,
+                }}
+              >
+                {loc.label}
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {/* Mahkota Mini Palembang di Puncak Tengah Bingkai Peta */}
+      {isPalembang && crownAssetUrl && (
+        <motion.div
+          aria-hidden
+          initial={editMode ? false : reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+          whileInView={editMode ? undefined : { opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.25 }}
+          transition={
+            reducedMotion
+              ? { duration: 0.28, ease: 'easeOut' }
+              : { duration: 0.9, ease: LUXURY_EASE }
+          }
+          className="pointer-events-none relative z-20 -mb-[14px] flex justify-center select-none"
+        >
+          <img
+            src={crownAssetUrl}
+            alt=""
+            loading="lazy"
+            className="aspect-[4/1] w-[212px] max-w-[72%] object-contain"
+          />
+        </motion.div>
+      )}
+
+      {/* Bingkai Peta Interaktif 16:10 Bergaya */}
+      <div
+        data-clarified={clarified ? 'true' : 'false'}
+        onPointerDown={() => {
+          if (!editMode) setClarified(true)
+        }}
+        onPointerLeave={() => {
+          if (clarified) setClarified(false)
+        }}
+        className={`inv-venue-map-frame ${mapFilterClass} relative aspect-[16/10] w-full overflow-hidden border shadow-soft`}
+        style={{
+          borderColor: frameBorderColor,
+          borderRadius: frameRadius,
+          backgroundColor: frameBg,
+        }}
+      >
+        <iframe
+          key={current.embedUrl}
+          src={current.embedUrl}
+          title={`Peta lokasi ${current.venueName || current.label}`}
+          loading="lazy"
+          referrerPolicy="no-referrer-when-downgrade"
+          className={`inv-venue-map-iframe h-full w-full border-0 ${
+            editMode ? 'pointer-events-none' : 'pointer-events-auto'
+          }`}
+        />
+
+        {/* Garis rambut emas halus di tepi dalam peta Palembang & Keraton */}
+        {(isPalembang || isKeraton) && (
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-1.5 border"
+            style={{
+              borderColor: isPalembang
+                ? 'rgb(201 162 91 / 0.45)'
+                : `color-mix(in srgb, ${tokens.accentColor} 38%, transparent)`,
+              borderRadius: isPalembang ? '2px' : '10px',
+            }}
+          />
+        )}
+      </div>
+
+      {/* Tombol Arah Google Maps */}
+      <div className="mt-4 text-center">
+        <a
+          href={editMode ? undefined : current.externalUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => {
+            if (editMode) e.preventDefault()
+          }}
+          className="inv-press inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full border px-6 text-[11px] font-bold uppercase tracking-[0.14em]"
+          style={{
+            backgroundColor:
+              ctaBgColor || (isIvory ? '#161513' : tokens.accentSoftBg),
+            borderColor:
+              ctaBorderColor || (isIvory ? '#161513' : accentBorderColor || tokens.accentColor),
+            color:
+              ctaTextColor || (isIvory ? '#F8F5F0' : tokens.accentColor),
+          }}
+        >
+          <MapPin size={13} aria-hidden />
+          <span>Buka di Google Maps</span>
+        </a>
+      </div>
     </div>
   )
 }

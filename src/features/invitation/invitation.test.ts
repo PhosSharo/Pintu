@@ -3,6 +3,7 @@ import { mapAlbumError } from '../album/albumApi'
 import {
   ALL_TEMPLATE_IDS,
   BASIC_TEMPLATE_IDS,
+  buildGoogleMapsEmbedUrl,
   buildWeddingIcsContent,
   DEFAULT_SECTION_ORDER,
   formatTableBadgeLabel,
@@ -12,8 +13,11 @@ import {
   INVITATION_TEMPLATES,
   isTemplateAllowed,
   isValidTemplateId,
+  parseGoogleMapsLocation,
   parseVideoEmbedUrl,
   resolveDesktopBackdropUrls,
+  resolveSpouseFullName,
+  resolveSpouseNickName,
   resolveTemplateId,
   sanitizeAssetUrl,
   sanitizeExternalHttpUrl,
@@ -100,6 +104,64 @@ describe('hydrateInvitationConfig & backward compatibility', () => {
     expect(hydrated.sections[2]).toEqual({ id: 'quote', visible: false })
     expect(hydrated.sections).toHaveLength(DEFAULT_SECTION_ORDER.length)
     expect(new Set(hydrated.sections.map((s) => s.id)).size).toBe(DEFAULT_SECTION_ORDER.length)
+  })
+
+  it('menghidrasi fullName vs name/nickName secara terpisah dengan fallback mundur yang aman', () => {
+    // 1. Default alami Indonesia saat JSON kosong & tanpa eventName
+    const defaults = hydrateInvitationConfig({})
+    expect(defaults.couple.bride.shortName).toBe('Adinda')
+    expect(defaults.couple.bride.fullName).toBe('Adinda Putri Maharani, S.E.')
+    expect(defaults.couple.groom.shortName).toBe('Raka')
+    expect(defaults.couple.groom.fullName).toBe('Raka Pratama Wijaya, S.T.')
+    expect(defaults.schedules.showMap).toBe(true)
+
+    // 2. Payload eksplisit memakai alias `nickName` / `name` sekaligus `fullName`
+    const custom = hydrateInvitationConfig({
+      version: 2,
+      couple: {
+        bride: { nickName: 'Suci', fullName: 'Suci Rahmadhani, S.Ked.' },
+        groom: { name: 'Adi', fullName: 'Adi Pratama, S.T.' },
+      },
+      schedules: {
+        showMap: false,
+      },
+    })
+    expect(custom.couple.bride.shortName).toBe('Suci')
+    expect(custom.couple.bride.fullName).toBe('Suci Rahmadhani, S.Ked.')
+    expect(custom.couple.groom.shortName).toBe('Adi')
+    expect(custom.couple.groom.fullName).toBe('Adi Pratama, S.T.')
+    expect(custom.schedules.showMap).toBe(false)
+
+    // 3. Fallback mundur ketika `fullName` kosong (hanya mengisi `name` / `nickName`)
+    const legacyCouple = hydrateInvitationConfig({
+      version: 2,
+      couple: {
+        bride: { name: 'Suci', fullName: '' },
+        groom: { nickName: 'Adi' },
+      },
+    })
+    expect(legacyCouple.couple.bride.shortName).toBe('Suci')
+    expect(legacyCouple.couple.bride.fullName).toBe('Suci')
+    expect(legacyCouple.couple.groom.shortName).toBe('Adi')
+    expect(legacyCouple.couple.groom.fullName).toBe('Adi')
+
+    // 4. Helper resolusi nama lengkap & nama panggilan langsung
+    expect(resolveSpouseFullName({ fullName: 'Adi Pratama, S.T.', name: 'Adi' })).toBe(
+      'Adi Pratama, S.T.',
+    )
+    expect(resolveSpouseFullName({ fullName: '  ', name: 'Adi' })).toBe('Adi')
+    expect(resolveSpouseFullName({ fullName: '', nickName: 'Suci' })).toBe('Suci')
+    expect(resolveSpouseNickName({ nickName: 'Suci', fullName: 'Suci Rahmadhani, S.Ked.' })).toBe(
+      'Suci',
+    )
+    expect(resolveSpouseNickName({ fullName: 'Adi Pratama, S.T.' })).toBe('Adi')
+
+    // 5. Serialisasi mempertahankan `showMap` & `fullName` / `shortName`
+    const serialized = serializeInvitationConfig(custom)
+    const rehydrated = hydrateInvitationConfig(serialized)
+    expect(rehydrated.schedules.showMap).toBe(false)
+    expect(rehydrated.couple.groom.fullName).toBe('Adi Pratama, S.T.')
+    expect(rehydrated.couple.groom.shortName).toBe('Adi')
   })
 })
 
@@ -479,5 +541,94 @@ describe('buildWeddingIcsContent & pemetaan kuota album penuh', () => {
     const mapped = mapAlbumError('kuota_album_acara_penuh')
     expect(mapped.code).toBe('QUOTA_FULL')
     expect(mapped.message).toMatch(/Album Acara.*penuh/i)
+  })
+})
+
+describe('Parser Peta Lokasi Google Maps (parseGoogleMapsLocation & buildGoogleMapsEmbedUrl)', () => {
+  it('mengurai tautan maps.google.com/?q=..., @lat,lng, koordinat mentah, dan /place/...', () => {
+    const fromQ = parseGoogleMapsLocation({
+      mapsUrl: 'https://maps.google.com/?q=Hotel+Aryaduta+Palembang',
+    })
+    expect(fromQ).toEqual({
+      query: 'Hotel Aryaduta Palembang',
+      embedUrl: 'https://maps.google.com/maps?q=Hotel%20Aryaduta%20Palembang&z=15&output=embed',
+      externalUrl: 'https://maps.google.com/?q=Hotel+Aryaduta+Palembang',
+      source: 'query',
+    })
+
+    const fromAtCoords = parseGoogleMapsLocation({
+      mapsUrl: 'https://www.google.com/maps/@-2.9760735,104.7429123,17z',
+    })
+    expect(fromAtCoords?.source).toBe('coords')
+    expect(fromAtCoords?.embedUrl).toBe(
+      'https://maps.google.com/maps?q=-2.9760735,104.7429123&z=15&output=embed',
+    )
+
+    const fromRawCoords = parseGoogleMapsLocation({
+      mapsUrl: '@-6.2088, 106.8456',
+    })
+    expect(fromRawCoords).toEqual({
+      query: '-6.2088,106.8456',
+      embedUrl: 'https://maps.google.com/maps?q=-6.2088,106.8456&z=15&output=embed',
+      externalUrl: 'https://www.google.com/maps/search/?api=1&query=-6.2088,106.8456',
+      source: 'coords',
+    })
+
+    const fromPlaceWithPin = parseGoogleMapsLocation({
+      mapsUrl:
+        'https://www.google.com/maps/place/Hotel+Aryaduta+Palembang/@-2.9761,104.7429,17z/data=!3m1!4b1!4m6!3m5!1s0x0!8m2!3d-2.9759!4d104.7431',
+    })
+    expect(fromPlaceWithPin?.embedUrl).toBe(
+      'https://maps.google.com/maps?q=-2.9759,104.7431&z=15&output=embed',
+    )
+
+    const fromPlaceOnly = parseGoogleMapsLocation({
+      mapsUrl: 'https://www.google.com/maps/place/Grand+Ballroom+Hotel+Mulia/',
+    })
+    expect(fromPlaceOnly?.source).toBe('place')
+    expect(fromPlaceOnly?.embedUrl).toBe(
+      'https://maps.google.com/maps?q=Grand%20Ballroom%20Hotel%20Mulia&z=15&output=embed',
+    )
+  })
+
+  it('jatuh ke venueName + address saat mapsUrl kosong atau shortlink goo.gl', () => {
+    const fallbackOnly = parseGoogleMapsLocation({
+      mapsUrl: '',
+      venueName: 'Grand Ballroom The Zuri',
+      address: 'Jl. Radial No. 1371, Palembang',
+    })
+    expect(fallbackOnly?.source).toBe('fallback')
+    expect(fallbackOnly?.embedUrl).toBe(
+      'https://maps.google.com/maps?q=Grand%20Ballroom%20The%20Zuri,%20Jl.%20Radial%20No.%201371,%20Palembang&z=15&output=embed',
+    )
+
+    const shortLink = parseGoogleMapsLocation({
+      mapsUrl: 'https://maps.app.goo.gl/abc123',
+      venueName: 'Hotel Kempinski Jakarta',
+      address: 'Jl. M.H. Thamrin No. 1',
+    })
+    expect(shortLink?.source).toBe('fallback')
+    expect(shortLink?.externalUrl).toBe('https://maps.app.goo.gl/abc123')
+    expect(shortLink?.embedUrl).toContain('Hotel%20Kempinski%20Jakarta')
+  })
+
+  it('menolak skema berbahaya (javascript:, data:, file:) dan tidak pernah membocorkan URL tidak aman', () => {
+    expect(buildGoogleMapsEmbedUrl({ mapsUrl: 'javascript:alert(1)' })).toBeNull()
+    expect(buildGoogleMapsEmbedUrl({ mapsUrl: 'data:text/html,<script>alert(1)</script>' })).toBeNull()
+    expect(buildGoogleMapsEmbedUrl({ mapsUrl: 'file:///etc/passwd' })).toBeNull()
+    expect(buildGoogleMapsEmbedUrl({ mapsUrl: 'vbscript:msgbox(1)' })).toBeNull()
+
+    const safeFallback = parseGoogleMapsLocation({
+      mapsUrl: 'javascript:alert(1)',
+      venueName: 'Balai Kartini',
+      address: 'Jakarta Selatan',
+    })
+    expect(safeFallback?.source).toBe('fallback')
+    expect(safeFallback?.embedUrl).toBe(
+      'https://maps.google.com/maps?q=Balai%20Kartini,%20Jakarta%20Selatan&z=15&output=embed',
+    )
+    expect(safeFallback?.externalUrl).toBe(
+      'https://www.google.com/maps/search/?api=1&query=Balai%20Kartini,%20Jakarta%20Selatan',
+    )
   })
 })
