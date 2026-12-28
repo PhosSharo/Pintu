@@ -111,3 +111,96 @@ export async function fetchPublicInvitation(token: string): Promise<PublicInvita
     return { ok: false, reason: 'network' }
   }
 }
+
+export type PublicRsvpDecision = Exclude<RsvpStatus, 'pending'>
+
+export interface SubmitPublicRsvpInput {
+  token: string
+  status: PublicRsvpDecision
+  pax?: number | null
+  note?: string | null
+}
+
+export type SubmitPublicRsvpResult =
+  | {
+      ok: true
+      data: {
+        rsvpStatus: PublicRsvpDecision
+        rsvpPax: number | null
+        rsvpNote: string | null
+        rsvpAt: string | null
+      }
+    }
+  | { ok: false; message: string }
+
+const RSVP_ERROR_MESSAGES: Record<string, string> = {
+  undangan_tidak_ditemukan: 'Undangan tidak ditemukan.',
+  acara_tidak_aktif: 'Acara sudah tidak aktif.',
+  undangan_nonaktif: 'Konfirmasi kehadiran untuk acara ini belum diaktifkan.',
+}
+
+export async function submitPublicRsvp(
+  input: SubmitPublicRsvpInput,
+): Promise<SubmitPublicRsvpResult> {
+  const cleanToken = input.token.trim()
+  if (!cleanToken) {
+    return { ok: false, message: 'Tautan undangan tidak valid.' }
+  }
+  const cleanNote = (input.note ?? '').trim().slice(0, 220) || null
+  const paxVal =
+    input.status === 'attending'
+      ? Math.max(1, Math.round(Number(input.pax ?? 1) || 1))
+      : null
+
+  try {
+    const { data, error } = await getSupabase().rpc('submit_public_rsvp', {
+      p_token: cleanToken,
+      p_status: input.status,
+      p_pax: paxVal,
+      p_note: cleanNote,
+    })
+    if (error) {
+      return {
+        ok: false,
+        message: 'Gagal mengirim konfirmasi. Periksa koneksi internet lalu coba lagi.',
+      }
+    }
+    const res = (data ?? null) as {
+      ok?: boolean
+      error?: string
+      rsvp_status?: string
+      rsvp_pax?: number | null
+      rsvp_note?: string | null
+      rsvp_at?: string | null
+    } | null
+    if (!res?.ok) {
+      const key = res?.error ?? ''
+      return {
+        ok: false,
+        message: RSVP_ERROR_MESSAGES[key] ?? 'Konfirmasi tidak dapat diproses saat ini.',
+      }
+    }
+    const status: PublicRsvpDecision =
+      res.rsvp_status === 'declined' ? 'declined' : 'attending'
+    return {
+      ok: true,
+      data: {
+        rsvpStatus: status,
+        rsvpPax:
+          status === 'attending' && res.rsvp_pax != null
+            ? Math.max(1, Number(res.rsvp_pax) || 1)
+            : null,
+        rsvpNote:
+          typeof res.rsvp_note === 'string' && res.rsvp_note.trim()
+            ? res.rsvp_note.trim()
+            : null,
+        rsvpAt: (res.rsvp_at as string | null) ?? null,
+      },
+    }
+  } catch {
+    return {
+      ok: false,
+      message: 'Koneksi bermasalah saat mengirim konfirmasi. Silakan coba lagi.',
+    }
+  }
+}

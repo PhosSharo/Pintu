@@ -43,3 +43,114 @@ export const AMBIENT_KEN_BURNS_DURATION = 28
 
 /** Durasi pudar singkat tanpa gerak spasial untuk `prefers-reduced-motion: reduce`. */
 export const REDUCED_MOTION_DURATION = 0.28
+
+/**
+ * Hitung jarak melingkar kartu pada dek karusel 3D Kisah Cinta terhadap indeks aktif.
+ * - `0`: kartu aktif di tengah.
+ * - `-1 / +1`: kartu samping kiri / kanan yang menyembul di belakang kartu utama.
+ * - `-2 / +2`: kartu kedalaman kedua (untuk dek dengan 4+ babak).
+ */
+export function computeStoryDeckOffset(index: number, activeIndex: number, total: number): number {
+  if (total <= 1) return 0
+  if (total === 2) return index === activeIndex ? 0 : 1
+  let diff = index - activeIndex
+  const half = total / 2
+  if (diff > half) diff -= total
+  if (diff < -half) diff += total
+  return diff
+}
+
+export interface Story3dCardPose {
+  x: string
+  y: number
+  scale: number
+  rotate: number
+  rotateY: number
+  opacity: number
+  zIndex: number
+  visible: boolean
+}
+
+/**
+ * Hitung pose transformasi 3D (efek dek kartu kipas 3D bergaya editorial)
+ * — 100% properti GPU-composited (`transform`, `opacity`).
+ */
+export function computeStory3dPose(offset: number, reducedMotion: boolean): Story3dCardPose {
+  if (offset === 0) {
+    return {
+      x: '0%',
+      y: 0,
+      scale: 1,
+      rotate: 0,
+      rotateY: 0,
+      opacity: 1,
+      zIndex: 30,
+      visible: true,
+    }
+  }
+
+  const sign = offset < 0 ? -1 : 1
+  const dist = Math.abs(offset)
+
+  if (reducedMotion) {
+    if (dist === 1) {
+      return {
+        x: `${sign * 34}%`,
+        y: 0,
+        scale: 0.92,
+        rotate: 0,
+        rotateY: 0,
+        opacity: 0.55,
+        zIndex: 20,
+        visible: true,
+      }
+    }
+    return {
+      x: `${sign * 52}%`,
+      y: 0,
+      scale: 0.88,
+      rotate: 0,
+      rotateY: 0,
+      opacity: 0,
+      zIndex: 1,
+      visible: false,
+    }
+  }
+
+  if (dist === 1) {
+    return {
+      x: `${sign * 42}%`,
+      y: 12,
+      scale: 0.87,
+      rotate: sign * 7.5,
+      rotateY: sign * -16,
+      opacity: 0.96,
+      zIndex: 20,
+      visible: true,
+    }
+  }
+
+  if (dist === 2) {
+    return {
+      x: `${sign * 72}%`,
+      y: 24,
+      scale: 0.76,
+      rotate: sign * 13.5,
+      rotateY: sign * -24,
+      opacity: 0.72,
+      zIndex: 10,
+      visible: true,
+    }
+  }
+
+  return {
+    x: `${sign * 88}%`,
+    y: 30,
+    scale: 0.68,
+    rotate: sign * 16,
+    rotateY: sign * -28,
+    opacity: 0,
+    zIndex: 1,
+    visible: false,
+  }
+}

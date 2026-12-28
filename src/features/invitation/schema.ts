@@ -629,6 +629,36 @@ export interface InvitationGiftAccount {
   accountHolder: string
 }
 
+/**
+ * Rekening contoh bawaan agar seksi Tanda Kasih langsung tampil utuh sejak awal
+ * (jelas terlihat sebagai data contoh sehingga pengantin mudah menggantinya).
+ */
+export const DEFAULT_DUMMY_GIFT_ACCOUNTS: readonly InvitationGiftAccount[] = [
+  {
+    id: 'demo-bank-1',
+    bankName: 'Bank BCA (Contoh)',
+    accountNumber: '1111111111',
+    accountHolder: 'Contoh Mempelai 1',
+  },
+  {
+    id: 'demo-bank-2',
+    bankName: 'Bank Mandiri (Contoh)',
+    accountNumber: '2222222222',
+    accountHolder: 'Contoh Mempelai 2',
+  },
+]
+
+export function isDummyGiftAccount(acc: Pick<InvitationGiftAccount, 'id' | 'accountNumber'>): boolean {
+  const digits = acc.accountNumber.replace(/\D+/g, '')
+  return (
+    acc.id.startsWith('demo-bank-') ||
+    digits === '1111111111' ||
+    digits === '2222222222' ||
+    digits === '11111' ||
+    digits === '22222'
+  )
+}
+
 export interface InvitationCustom25dAssets {
   bgTextureUrl: string
   topArchUrl: string
@@ -1625,7 +1655,8 @@ export function hydrateInvitationConfig(
         .filter((p) => Boolean(p.url))
     : []
 
-  // Gift accounts
+  // Gift accounts — bila belum pernah diisi, sediakan rekening contoh jelas (1111111111 / 2222222222)
+  // agar seksi Tanda Kasih langsung tampil utuh secara bawaan di semua template.
   const hasExplicitAccounts = Array.isArray(rawGift.accounts)
   const parsedAccounts: InvitationGiftAccount[] = hasExplicitAccounts
     ? (rawGift.accounts as unknown[])
@@ -1640,7 +1671,21 @@ export function hydrateInvitationConfig(
         .filter((a) => Boolean(a.bankName || a.accountNumber))
     : (() => {
         const parsedLegacy = legacyGiftBank ? parseLegacyBankLine(legacyGiftBank) : null
-        return parsedLegacy ? [parsedLegacy] : []
+        if (parsedLegacy) return [parsedLegacy]
+        return [
+          {
+            id: 'demo-bank-1',
+            bankName: 'Bank BCA (Contoh)',
+            accountNumber: '1111111111',
+            accountHolder: `${firstName} (Contoh)`,
+          },
+          {
+            id: 'demo-bank-2',
+            bankName: 'Bank Mandiri (Contoh)',
+            accountNumber: '2222222222',
+            accountHolder: `${secondName} (Contoh)`,
+          },
+        ]
       })()
 
   const isLegacyOnly = r.version !== 2 && !Array.isArray(r.sections)

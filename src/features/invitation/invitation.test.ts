@@ -15,6 +15,7 @@ import {
   getTemplateMeta,
   hydrateInvitationConfig,
   INVITATION_TEMPLATES,
+  isDummyGiftAccount,
   isTemplateAllowed,
   isValidTemplateId,
   parseGoogleMapsLocation,
@@ -39,6 +40,8 @@ import {
 import {
   AMBIENT_KEN_BURNS_DURATION,
   CEREMONIAL_EASE,
+  computeStory3dPose,
+  computeStoryDeckOffset,
   COVER_ENTRANCE_DURATION,
   COVER_STAGGER,
   CURTAIN_OPEN_DURATION,
@@ -1019,5 +1022,67 @@ describe('Parser Peta Lokasi Google Maps (parseGoogleMapsLocation & buildGoogleM
     expect(safeFallback?.externalUrl).toBe(
       'https://www.google.com/maps/search/?api=1&query=Balai%20Kartini,%20Jakarta%20Selatan',
     )
+  })
+})
+
+describe('Palembang 3D Fanned Card-Stack Carousel Math', () => {
+  it('menghitung offset melingkar simetris untuk 3 dan 5 kartu kisah', () => {
+    expect([0, 1, 2].map((i) => computeStoryDeckOffset(i, 0, 3))).toEqual([0, 1, -1])
+    expect([0, 1, 2].map((i) => computeStoryDeckOffset(i, 1, 3))).toEqual([-1, 0, 1])
+    expect([0, 1, 2, 3, 4].map((i) => computeStoryDeckOffset(i, 0, 5))).toEqual([0, 1, 2, -2, -1])
+    expect([0, 1].map((i) => computeStoryDeckOffset(i, 0, 2))).toEqual([0, 1])
+  })
+
+  it('menghasilkan pose kipas 3D berlapis (center tegak, ±1 dan ±2 miring menyembul) & aman reduced-motion', () => {
+    const center = computeStory3dPose(0, false)
+    expect(center).toEqual({
+      x: '0%',
+      y: 0,
+      scale: 1,
+      rotate: 0,
+      rotateY: 0,
+      opacity: 1,
+      zIndex: 30,
+      visible: true,
+    })
+
+    const left = computeStory3dPose(-1, false)
+    const right = computeStory3dPose(1, false)
+    expect(left.rotate).toBeLessThan(0)
+    expect(right.rotate).toBeGreaterThan(0)
+    expect(left.rotate).toBe(-right.rotate)
+    expect(left.rotateY).toBe(-right.rotateY)
+    expect(left.zIndex).toBe(20)
+    expect(right.zIndex).toBe(20)
+    expect(left.visible).toBe(true)
+
+    const outer = computeStory3dPose(2, false)
+    expect(outer.zIndex).toBe(10)
+    expect(outer.visible).toBe(true)
+    expect(outer.scale).toBeLessThan(right.scale)
+
+    const hidden = computeStory3dPose(3, false)
+    expect(hidden.visible).toBe(false)
+    expect(hidden.opacity).toBe(0)
+
+    const reducedNeighbor = computeStory3dPose(1, true)
+    expect(reducedNeighbor.rotate).toBe(0)
+    expect(reducedNeighbor.rotateY).toBe(0)
+    expect(reducedNeighbor.y).toBe(0)
+  })
+})
+
+describe('Default Tanda Kasih & Ucapan', () => {
+  it('menyediakan rekening contoh yang jelas (1111111111 & 2222222222) dan menampilkan seksi gift & wishes secara bawaan', () => {
+    const cfg = hydrateInvitationConfig({}, { eventName: 'Resepsi Adi & Suci' })
+    const giftSec = cfg.sections.find((s) => s.id === 'gift')
+    const wishesSec = cfg.sections.find((s) => s.id === 'wishes')
+    expect(giftSec?.visible).toBe(true)
+    expect(wishesSec?.visible).toBe(true)
+    expect(cfg.gift.accounts).toHaveLength(2)
+    expect(cfg.gift.accounts[0]?.accountNumber).toBe('1111111111')
+    expect(cfg.gift.accounts[1]?.accountNumber).toBe('2222222222')
+    expect(cfg.gift.accounts.every((a) => isDummyGiftAccount(a))).toBe(true)
+    expect(isDummyGiftAccount({ id: 'real-1', accountNumber: '8823456789' })).toBe(false)
   })
 })

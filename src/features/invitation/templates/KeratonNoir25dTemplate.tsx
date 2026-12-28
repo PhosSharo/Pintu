@@ -13,7 +13,7 @@
  *   * Tetap mendukung penuh lapisan drop-in 2.5D `public/templates/keraton-noir-25d/*.webp`
  *     & `motion-overlay.webm` (serta override URL dari Studio).
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { AnimatePresence, MotionConfig, motion, useScroll, useTransform } from 'framer-motion'
 import { ArrowDown, AtSign, Crown } from 'lucide-react'
 import { fullName } from '../../../lib/guests'
@@ -113,6 +113,201 @@ function inferKeratonSpouseRole(parentNote: string, fallback: string): string {
   return fallback
 }
 
+function KeratonInteriorHero({
+  config,
+  heroUrl,
+  gold,
+  couplePair,
+  isLongCoverTitle,
+  heroScrimGradient,
+  previewInStudio,
+  isDesktopStage,
+  editMode,
+  reducedMotion,
+  selected,
+  onSelect,
+  scrollContainerRef,
+}: {
+  config: InvitationTemplateProps['config']
+  heroUrl: string
+  gold: string
+  couplePair: [string, string] | null
+  isLongCoverTitle: boolean
+  heroScrimGradient: string
+  previewInStudio: boolean
+  isDesktopStage: boolean
+  editMode: boolean
+  reducedMotion: boolean
+  selected: boolean
+  onSelect?: () => void
+  scrollContainerRef?: RefObject<HTMLDivElement | null>
+}) {
+  const heroSectionRef = useRef<HTMLDivElement>(null)
+  const { scrollYProgress: heroScrollProgress } = useScroll({
+    target: heroSectionRef,
+    container: scrollContainerRef,
+    offset: ['start start', 'end start'],
+  })
+  const heroImageY = useTransform(heroScrollProgress, [0, 1], ['0%', '22%'])
+  const heroImageScale = useTransform(heroScrollProgress, [0, 1], [1.02, 1.12])
+  const heroTextOpacity = useTransform(heroScrollProgress, [0, 0.72], [1, 0.15])
+
+  return (
+    <div
+      ref={heroSectionRef}
+      data-selected={selected ? 'true' : 'false'}
+      role={editMode ? 'button' : undefined}
+      tabIndex={editMode ? 0 : undefined}
+      onClick={() => editMode && onSelect?.()}
+      onKeyDown={(e) => {
+        if (editMode && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault()
+          onSelect?.()
+        }
+      }}
+      className={`relative flex w-full flex-col justify-between overflow-hidden ${
+        previewInStudio
+          ? 'h-[560px]'
+          : isDesktopStage
+            ? 'h-[82svh] min-h-[580px] max-h-[820px]'
+            : 'h-[84svh] min-h-[580px] max-h-[820px]'
+      } ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
+    >
+      <motion.div
+        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.07 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={{
+          duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION,
+          ease: CEREMONIAL_EASE,
+        }}
+        style={reducedMotion ? undefined : { y: heroImageY, scale: heroImageScale }}
+        className="absolute inset-0"
+      >
+        <AmbientHeroMedia
+          mediaType={config.cover.heroMediaType}
+          videoUrl={config.cover.heroVideoUrl}
+          posterUrl={heroUrl}
+          alt={config.cover.title}
+          reducedMotion={reducedMotion}
+          eager={previewInStudio}
+          className={reducedMotion ? '' : 'inv-ken-burns'}
+        />
+      </motion.div>
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
+        style={{ background: heroScrimGradient }}
+      />
+      <GoldCornerFrame gold={gold} />
+
+      {/* Ambient Gold Dust inside Hero */}
+      {!reducedMotion && (
+        <div aria-hidden className="pointer-events-none absolute inset-0 z-10">
+          {GOLD_DUST_PARTICLES.slice(0, 6).map((p) => (
+            <span
+              key={`hero-${p.id}`}
+              className="inv-gold-dust absolute rounded-full"
+              style={
+                {
+                  left: p.left,
+                  top: p.top,
+                  width: p.size,
+                  height: p.size,
+                  backgroundColor: gold,
+                  '--dust-dur': p.dur,
+                  '--dust-delay': p.delay,
+                } as CSSProperties
+              }
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Kanopi Atas: Eyebrow + Nama Mempelai + Tanggal langsung terbaca tanpa menutup wajah */}
+      <motion.div
+        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 18 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
+          delay: reducedMotion ? 0 : 0.14,
+          ease: CEREMONIAL_EASE,
+        }}
+        style={reducedMotion ? undefined : { opacity: heroTextOpacity }}
+        className="relative z-20 px-8 pt-9 text-center"
+      >
+        <div style={{ textShadow: '0 2px 14px rgb(0 0 0 / 0.65)' }}>
+          <span
+            className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.28em]"
+            style={{ color: gold }}
+          >
+            <Crown size={12} aria-hidden />
+            <span>{config.cover.eyebrow}</span>
+          </span>
+          {couplePair ? (
+            <h1
+              className={`inv-display mt-2 font-normal leading-[1.04] text-[#F5EFE4] ${
+                isLongCoverTitle
+                  ? previewInStudio
+                    ? 'text-[1.9rem]'
+                    : 'text-[2.2rem]'
+                  : previewInStudio
+                    ? 'text-[2.35rem]'
+                    : 'text-[2.75rem]'
+              }`}
+            >
+              {couplePair[0]}{' '}
+              <span className="italic font-light" style={{ color: gold }}>
+                &amp;
+              </span>{' '}
+              {couplePair[1]}
+            </h1>
+          ) : (
+            <h1
+              className={`inv-display mt-2 font-normal leading-tight text-[#F5EFE4] ${
+                previewInStudio ? 'text-[1.95rem]' : 'text-[2.35rem]'
+              }`}
+            >
+              {config.cover.title}
+            </h1>
+          )}
+          <GoldHairlineRule gold={gold} />
+          <p
+            className="text-[10.5px] font-semibold uppercase tracking-[0.24em]"
+            style={{ color: gold }}
+          >
+            {config.cover.dateLabel}
+          </p>
+        </div>
+      </motion.div>
+
+      {/* Dasar Bawah: Hanya Pengantar Singkat & Petunjuk Gulir */}
+      <motion.div
+        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
+          delay: reducedMotion ? 0 : 0.34,
+          ease: CEREMONIAL_EASE,
+        }}
+        style={reducedMotion ? undefined : { opacity: heroTextOpacity }}
+        className="relative z-20 px-8 pb-14 text-center"
+      >
+        {config.cover.subtitle && (
+          <p className="mx-auto max-w-[290px] text-xs leading-relaxed text-[#E2DACB]">
+            {config.cover.subtitle}
+          </p>
+        )}
+        <span
+          aria-hidden
+          className="mt-3.5 inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-[0.24em] text-white/70"
+        >
+          Gulir ke bawah <ArrowDown size={11} />
+        </span>
+      </motion.div>
+    </div>
+  )
+}
+
 export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
   const {
     config,
@@ -123,6 +318,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
     wishes,
     wishesLoading,
     onSubmitWish,
+    onSubmitRsvp,
     editMode = false,
     previewInStudio = false,
     isDesktopStage = false,
@@ -139,13 +335,14 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
   const [opened, setOpened] = useState(Boolean(forceOpened || editMode))
   const isOpened = Boolean(forceOpened || editMode || opened)
   const containedInStage = Boolean(previewInStudio || isDesktopStage)
+  const [frozenCoverHeight, setFrozenCoverHeight] = useState<number | null>(null)
+  const coverStageRef = useRef<HTMLDivElement>(null)
 
   // Deteksi progresif aset drop-in 2.5D (load/error hanya 1× saat mount)
   const [loadedAssets, setLoadedAssets] = useState<Record<string, boolean>>({})
   const [failedAssets, setFailedAssets] = useState<Record<string, boolean>>({})
   const [reducedMotion, setReducedMotion] = useState(false)
 
-  const heroSectionRef = useRef<HTMLDivElement>(null)
   const audio = useInvitationAudio(config.music.audioUrl, config.music.enabled, audioController)
 
   useEffect(() => {
@@ -156,16 +353,6 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
     mq.addEventListener?.('change', onChange)
     return () => mq.removeEventListener?.('change', onChange)
   }, [])
-
-  // Framer Motion scroll-linked 2.5D depth parallax pada Hero
-  const { scrollYProgress: heroScrollProgress } = useScroll({
-    target: heroSectionRef,
-    container: scrollContainerRef,
-    offset: ['start start', 'end start'],
-  })
-  const heroImageY = useTransform(heroScrollProgress, [0, 1], ['0%', '22%'])
-  const heroImageScale = useTransform(heroScrollProgress, [0, 1], [1.02, 1.12])
-  const heroTextOpacity = useTransform(heroScrollProgress, [0, 0.72], [1, 0.15])
 
   // Resolusi URL lapisan 2.5D (override URL Studio atau berkas drop-in default)
   const assetUrls = useMemo(
@@ -246,10 +433,6 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
   const qrSectionVisible = visibleIds.includes('qr')
   const albumSectionVisible = visibleIds.includes('album')
   const mergeAlbumIntoQr = qrSectionVisible && albumSectionVisible
-  const hasAnyGift =
-    config.gift.accounts.length > 0 ||
-    Boolean(sanitizeAssetUrl(config.gift.qrisImageUrl)) ||
-    Boolean(config.gift.shippingAddress.trim())
 
   const coverScrimGradient =
     config.style.coverScrim === 'light'
@@ -279,6 +462,10 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
 
   const handleOpenCurtain = () => {
     if (editMode) return
+    if (containedInStage && coverStageRef.current) {
+      const h = coverStageRef.current.getBoundingClientRect().height
+      if (h > 0) setFrozenCoverHeight(Math.round(h))
+    }
     setOpened(true)
     onOpenedChange?.(true)
     if (config.music.enabled && config.music.autoplayOnOpen) {
@@ -298,7 +485,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
       case 'quote':
         return (
           <section className="relative z-20 -mt-10 px-5 pb-8">
-            <SpringReveal instant={editMode}>
+            <SpringReveal scrollContainerRef={scrollContainerRef}>
               <div
                 className="relative overflow-hidden rounded-[22px] border px-6 py-9 text-center shadow-soft"
                 style={{
@@ -307,7 +494,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                 }}
               >
                 <GoldHairlineRule gold={gold} />
-                <MaskedTextReveal instant={editMode} delay={0.08} className="mt-4">
+                <MaskedTextReveal scrollContainerRef={scrollContainerRef} delay={0.08} className="mt-4">
                   <blockquote
                     className="inv-heading text-[20px] font-light italic leading-[1.6]"
                     style={{ color: tokens.inkColor }}
@@ -382,7 +569,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
               <div className="relative mx-auto max-w-[376px]">
                 {/* BARIS ATAS: Kiri (56%) Potret Bersih Tanpa Teks · Kanan (44%) Bio Editorial */}
                 <div className="relative z-10 grid grid-cols-[minmax(0,56fr)_minmax(0,44fr)] items-center gap-3.5">
-                  <SpringReveal instant={editMode} className="relative">
+                  <SpringReveal scrollContainerRef={scrollContainerRef} className="relative">
                     <div
                       aria-hidden
                       className="pointer-events-none absolute inset-0 translate-x-1.5 -translate-y-1.5 border"
@@ -401,7 +588,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                     </div>
                   </SpringReveal>
 
-                  <SpringReveal instant={editMode} delay={0.12} className="pb-5 text-left">
+                  <SpringReveal scrollContainerRef={scrollContainerRef} delay={0.12} className="pb-5 text-left">
                     <p
                       className="text-[9.5px] font-bold uppercase tracking-[0.22em]"
                       style={{ color: gold }}
@@ -457,7 +644,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                     </span>
                   </div>
 
-                  <SpringReveal instant={editMode} delay={0.18} className="pt-5 text-right">
+                  <SpringReveal scrollContainerRef={scrollContainerRef} delay={0.18} className="pt-5 text-right">
                     <p
                       className="text-[9.5px] font-bold uppercase tracking-[0.22em]"
                       style={{ color: gold }}
@@ -498,7 +685,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                     )}
                   </SpringReveal>
 
-                  <SpringReveal instant={editMode} delay={0.14} className="relative">
+                  <SpringReveal scrollContainerRef={scrollContainerRef} delay={0.14} className="relative">
                     <div
                       aria-hidden
                       className="pointer-events-none absolute inset-0 -translate-x-1.5 -translate-y-1.5 border"
@@ -535,7 +722,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                         <span className="h-px w-10" style={{ backgroundColor: gold, opacity: 0.35 }} />
                       </div>
                     )}
-                    <SpringReveal instant={editMode} delay={entry.delay}>
+                    <SpringReveal scrollContainerRef={scrollContainerRef} delay={entry.delay}>
                       <div
                         className="rounded-2xl border px-5 py-6"
                         style={{
@@ -686,7 +873,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
 
             <div className="space-y-4">
               {config.schedules.akad.enabled && (
-                <SpringReveal instant={editMode}>
+                <SpringReveal scrollContainerRef={scrollContainerRef}>
                   <ScheduleCard
                     item={config.schedules.akad}
                     tokens={tokens}
@@ -697,7 +884,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                 </SpringReveal>
               )}
               {config.schedules.resepsi.enabled && (
-                <SpringReveal instant={editMode} delay={0.08}>
+                <SpringReveal scrollContainerRef={scrollContainerRef} delay={0.08}>
                   <ScheduleCard
                     item={config.schedules.resepsi}
                     tokens={tokens}
@@ -710,7 +897,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
             </div>
 
             {config.schedules.showMap && mapLocations.length > 0 && (
-              <SpringReveal instant={editMode} delay={0.12} className="mt-6">
+              <SpringReveal scrollContainerRef={scrollContainerRef} delay={0.12} className="mt-6">
                 <StylizedVenueMap
                   locations={mapLocations}
                   variant="keraton"
@@ -799,7 +986,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                   sanitizeAssetUrl(item.photoUrl) ||
                   SHOWCASE.storyPhotos[idx % SHOWCASE.storyPhotos.length]
                 return (
-                  <SpringReveal key={item.id} instant={editMode} delay={idx * 0.05}>
+                  <SpringReveal key={item.id} scrollContainerRef={scrollContainerRef} delay={idx * 0.05}>
                     <article
                       className="overflow-hidden rounded-[20px] border"
                       style={{
@@ -906,7 +1093,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
       case 'qr':
         return (
           <section className="px-5 py-10">
-            <SpringReveal instant={editMode}>
+            <SpringReveal scrollContainerRef={scrollContainerRef}>
               <QrAccessCardBlock
                 config={config}
                 guest={guest}
@@ -916,6 +1103,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                 albumHref={albumHref}
                 showAlbumStub={mergeAlbumIntoQr && (Boolean(albumHref) || editMode)}
                 onSelectAlbumInStudio={() => onSelectTarget?.('album')}
+                onSubmitRsvp={onSubmitRsvp}
               />
             </SpringReveal>
           </section>
@@ -938,27 +1126,6 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
 
       /* ---------------- COLLAPSIBLE E-GIFT DRAWER ---------------- */
       case 'gift':
-        if (!hasAnyGift && !editMode) return null
-        if (!hasAnyGift && editMode) {
-          return (
-            <section className="px-5 py-6">
-              <div
-                className="rounded-2xl border border-dashed px-4 py-5 text-center"
-                style={{ borderColor: tokens.borderColor, backgroundColor: tokens.surfaceBg }}
-              >
-                <p
-                  className="text-[10px] font-bold uppercase tracking-[0.22em]"
-                  style={{ color: gold }}
-                >
-                  {config.gift.heading || 'Tanda Kasih'}
-                </p>
-                <p className="mt-1.5 text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
-                  Belum ada rekening atau QRIS — klik untuk mengisi Tanda Kasih
-                </p>
-              </div>
-            </section>
-          )
-        }
         return (
           <section className="px-5 py-8">
             <div className="mb-4 text-center">
@@ -1089,6 +1256,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
           <AnimatePresence>
             {!isOpened && (
               <motion.div
+                ref={coverStageRef}
                 key="keraton-curtain-stage"
                 initial={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
@@ -1096,9 +1264,14 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                   duration: reducedMotion ? REDUCED_MOTION_DURATION : CURTAIN_OPEN_DURATION,
                   ease: CEREMONIAL_EASE,
                 }}
+                style={
+                  containedInStage && frozenCoverHeight
+                    ? { height: `${frozenCoverHeight}px` }
+                    : undefined
+                }
                 className={`${
                   containedInStage
-                    ? 'absolute inset-0 h-full w-full'
+                    ? 'absolute inset-x-0 top-0 h-full w-full'
                     : 'fixed inset-0 mx-auto h-[100svh] w-full max-w-[460px]'
                 } z-50 flex flex-col justify-between overflow-hidden bg-[#090B0A]`}
               >
@@ -1368,148 +1541,26 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
           </AnimatePresence>
 
           {/* ==================== OPENED 2.5D PARALLAX STAGE ==================== */}
-          <div className={`relative z-10 ${isOpened ? '' : 'hidden'}`}>
-            {/* Scroll-Linked 2.5D Parallax Hero — Judul di Kanopi Atas, Wajah 100% Lega */}
-            <div
-              ref={heroSectionRef}
-              data-selected={editMode && selectedTarget === 'cover' ? 'true' : 'false'}
-              role={editMode ? 'button' : undefined}
-              tabIndex={editMode ? 0 : undefined}
-              onClick={() => editMode && onSelectTarget?.('cover')}
-              onKeyDown={(e) => {
-                if (editMode && (e.key === 'Enter' || e.key === ' ')) {
-                  e.preventDefault()
-                  onSelectTarget?.('cover')
-                }
-              }}
-              className={`relative flex w-full flex-col justify-between overflow-hidden ${
-                previewInStudio
-                  ? 'h-[560px]'
-                  : isDesktopStage
-                    ? 'h-[82svh] min-h-[580px] max-h-[820px]'
-                    : 'h-[84svh] min-h-[580px] max-h-[820px]'
-              } ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
-            >
-              <motion.div
-                style={
-                  reducedMotion || editMode
-                    ? undefined
-                    : { y: heroImageY, scale: heroImageScale }
-                }
-                className="absolute inset-0"
-              >
-                <AmbientHeroMedia
-                  mediaType={config.cover.heroMediaType}
-                  videoUrl={config.cover.heroVideoUrl}
-                  posterUrl={heroUrl}
-                  alt={config.cover.title}
-                  reducedMotion={reducedMotion}
-                  eager={previewInStudio}
-                  className={reducedMotion ? '' : 'inv-ken-burns'}
-                />
-              </motion.div>
-              <div
-                aria-hidden
-                className="absolute inset-0"
-                style={{ background: heroScrimGradient }}
+          {isOpened && (
+            <div className="relative z-10">
+              <KeratonInteriorHero
+                config={config}
+                heroUrl={heroUrl}
+                gold={gold}
+                couplePair={couplePair}
+                isLongCoverTitle={isLongCoverTitle}
+                heroScrimGradient={heroScrimGradient}
+                previewInStudio={previewInStudio}
+                isDesktopStage={isDesktopStage}
+                editMode={editMode}
+                reducedMotion={reducedMotion}
+                selected={editMode && selectedTarget === 'cover'}
+                onSelect={() => onSelectTarget?.('cover')}
+                scrollContainerRef={scrollContainerRef}
               />
-              <GoldCornerFrame gold={gold} />
-
-              {/* Ambient Gold Dust inside Hero */}
-              {!reducedMotion && (
-                <div aria-hidden className="pointer-events-none absolute inset-0 z-10">
-                  {GOLD_DUST_PARTICLES.slice(0, 6).map((p) => (
-                    <span
-                      key={`hero-${p.id}`}
-                      className="inv-gold-dust absolute rounded-full"
-                      style={
-                        {
-                          left: p.left,
-                          top: p.top,
-                          width: p.size,
-                          height: p.size,
-                          backgroundColor: gold,
-                          '--dust-dur': p.dur,
-                          '--dust-delay': p.delay,
-                        } as React.CSSProperties
-                      }
-                    />
-                  ))}
-                </div>
-              )}
-
-              {/* Kanopi Atas: Eyebrow + Nama Mempelai + Tanggal langsung terbaca tanpa menutup wajah */}
-              <motion.div
-                style={reducedMotion || editMode ? undefined : { opacity: heroTextOpacity }}
-                className="relative z-20 px-8 pt-9 text-center"
-              >
-                <div style={{ textShadow: '0 2px 14px rgb(0 0 0 / 0.65)' }}>
-                  <span
-                    className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.28em]"
-                    style={{ color: gold }}
-                  >
-                    <Crown size={12} aria-hidden />
-                    <span>{config.cover.eyebrow}</span>
-                  </span>
-                  {couplePair ? (
-                    <h1
-                      className={`inv-display mt-2 font-normal leading-[1.04] text-[#F5EFE4] ${
-                        isLongCoverTitle
-                          ? previewInStudio
-                            ? 'text-[1.9rem]'
-                            : 'text-[2.2rem]'
-                          : previewInStudio
-                            ? 'text-[2.35rem]'
-                            : 'text-[2.75rem]'
-                      }`}
-                    >
-                      {couplePair[0]}{' '}
-                      <span className="italic font-light" style={{ color: gold }}>
-                        &amp;
-                      </span>{' '}
-                      {couplePair[1]}
-                    </h1>
-                  ) : (
-                    <h1
-                      className={`inv-display mt-2 font-normal leading-tight text-[#F5EFE4] ${
-                        previewInStudio ? 'text-[1.95rem]' : 'text-[2.35rem]'
-                      }`}
-                    >
-                      {config.cover.title}
-                    </h1>
-                  )}
-                  <GoldHairlineRule gold={gold} />
-                  <p
-                    className="text-[10.5px] font-semibold uppercase tracking-[0.24em]"
-                    style={{ color: gold }}
-                  >
-                    {config.cover.dateLabel}
-                  </p>
-                </div>
-              </motion.div>
-
-              {/* Dasar Bawah: Hanya Pengantar Singkat & Petunjuk Gulir (nol blok teks besar di tengah foto) */}
-              <motion.div
-                style={reducedMotion || editMode ? undefined : { opacity: heroTextOpacity }}
-                className="relative z-20 px-8 pb-14 text-center"
-              >
-                {config.cover.subtitle && (
-                  <p className="mx-auto max-w-[290px] text-xs leading-relaxed text-[#E2DACB]">
-                    {config.cover.subtitle}
-                  </p>
-                )}
-                <span
-                  aria-hidden
-                  className="mt-3.5 inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-[0.24em] text-white/70"
-                >
-                  Gulir ke bawah <ArrowDown size={11} />
-                </span>
-              </motion.div>
-            </div>
 
             {visibleSections.map((sec, idx) => {
               if (sec.id === 'album' && mergeAlbumIntoQr) return null
-              if (sec.id === 'gift' && !editMode && !hasAnyGift) return null
               return (
                 <EditableSectionFrame
                   key={sec.id}
@@ -1562,7 +1613,8 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                 }`}
               />
             )}
-          </div>
+            </div>
+          )}
 
           {!isDesktopStage && (
             <FloatingMusicPill

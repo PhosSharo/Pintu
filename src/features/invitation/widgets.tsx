@@ -49,8 +49,13 @@ import {
   X,
 } from 'lucide-react'
 import type { EventWish, InvitationVideoMode } from '../../data/types'
-import type { PublicInvitationGuest } from '../../data/public-invitation'
-import { downloadQrPassCard, drawQrToCanvas } from '../../lib/qrPassCard'
+import type { PublicInvitationGuest, PublicRsvpDecision } from '../../data/public-invitation'
+import {
+  downloadQrPassCard,
+  drawQrToCanvas,
+  drawStylizedQrToCanvas,
+  DUMMY_QRIS_PAYLOAD,
+} from '../../lib/qrPassCard'
 import { fullName } from '../../lib/guests'
 import { formatDate, formatTableBadgeLabel, relativeTime } from '../../lib/format'
 import {
@@ -59,7 +64,9 @@ import {
   WISH_MESSAGE_MAX_LENGTH,
 } from '../../lib/moderation'
 import {
+  DEFAULT_DUMMY_GIFT_ACCOUNTS,
   downloadWeddingIcs,
+  isDummyGiftAccount,
   parseGoogleMapsLocation,
   parseVideoEmbedUrl,
   sanitizeAssetUrl,
@@ -73,6 +80,7 @@ import {
 } from './schema'
 import {
   CEREMONIAL_EASE,
+  REDUCED_MOTION_DURATION,
   SECTION_REVEAL_DURATION,
   SECTION_REVEAL_OFFSET_Y,
   SECTION_VIEWPORT,
@@ -122,6 +130,12 @@ export interface TemplateVisualTokens {
   ctaTheme?: TemplateCtaTheme
 }
 
+export type InvitationRsvpSubmitHandler = (input: {
+  status: PublicRsvpDecision
+  pax?: number | null
+  note?: string | null
+}) => Promise<{ ok: true } | { ok: false; message: string }>
+
 export interface InvitationTemplateProps {
   config: InvitationStudioConfig
   guest: PublicInvitationGuest
@@ -134,6 +148,8 @@ export interface InvitationTemplateProps {
     authorName: string
     message: string
   }) => Promise<{ ok: true } | { ok: false; message: string }>
+  /** Kirim konfirmasi kehadiran (Hadir / Berhalangan + alasan opsional) dari seksi Akses QR. */
+  onSubmitRsvp?: InvitationRsvpSubmitHandler
   /** Mode kanvas edit Studio: klik seksi untuk memilih + toolbar Naik/Turun/Sembunyikan. */
   editMode?: boolean
   /** True ketika dirender di dalam frame pratinjau Studio (bukan halaman publik penuh). */
@@ -196,6 +212,7 @@ export function SpringReveal({
   delay = 0,
   y = SECTION_REVEAL_OFFSET_Y,
   mode = 'editorial',
+  scrollContainerRef,
 }: {
   children: ReactNode
   className?: string
@@ -203,20 +220,27 @@ export function SpringReveal({
   delay?: number
   y?: number
   mode?: 'editorial' | 'spring'
+  scrollContainerRef?: RefObject<HTMLDivElement | null>
 }) {
+  const reducedMotion = usePrefersReducedMotion()
   if (instant) {
     return <div className={className}>{children}</div>
   }
+  const viewport = scrollContainerRef
+    ? { once: true, amount: 'some' as const, root: scrollContainerRef }
+    : SECTION_VIEWPORT
   return (
     <motion.div
       className={className}
-      initial={{ opacity: 0, y }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={SECTION_VIEWPORT}
+      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y }}
+      whileInView={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+      viewport={viewport}
       transition={
-        mode === 'spring'
-          ? { type: 'spring', stiffness: 92, damping: 22, mass: 1.05, delay }
-          : { duration: SECTION_REVEAL_DURATION, ease: CEREMONIAL_EASE, delay }
+        reducedMotion
+          ? { duration: REDUCED_MOTION_DURATION, ease: 'easeOut' }
+          : mode === 'spring'
+            ? { type: 'spring', stiffness: 92, damping: 22, mass: 1.05, delay }
+            : { duration: SECTION_REVEAL_DURATION, ease: CEREMONIAL_EASE, delay }
       }
     >
       {children}
@@ -229,20 +253,30 @@ export function MaskedTextReveal({
   className = '',
   instant = false,
   delay = 0,
+  scrollContainerRef,
 }: {
   children: ReactNode
   className?: string
   instant?: boolean
   delay?: number
+  scrollContainerRef?: RefObject<HTMLDivElement | null>
 }) {
+  const reducedMotion = usePrefersReducedMotion()
   if (instant) return <div className={className}>{children}</div>
+  const viewport = scrollContainerRef
+    ? { once: true, amount: 'some' as const, root: scrollContainerRef }
+    : SECTION_VIEWPORT
   return (
     <div className={`overflow-hidden ${className}`}>
       <motion.div
-        initial={{ y: SECTION_REVEAL_OFFSET_Y, opacity: 0 }}
-        whileInView={{ y: 0, opacity: 1 }}
-        viewport={SECTION_VIEWPORT}
-        transition={{ duration: SECTION_REVEAL_DURATION, ease: CEREMONIAL_EASE, delay }}
+        initial={reducedMotion ? { opacity: 0 } : { y: SECTION_REVEAL_OFFSET_Y, opacity: 0 }}
+        whileInView={reducedMotion ? { opacity: 1 } : { y: 0, opacity: 1 }}
+        viewport={viewport}
+        transition={
+          reducedMotion
+            ? { duration: REDUCED_MOTION_DURATION, ease: 'easeOut' }
+            : { duration: SECTION_REVEAL_DURATION, ease: CEREMONIAL_EASE, delay }
+        }
       >
         {children}
       </motion.div>
@@ -673,6 +707,467 @@ export function VideoBlock({
   )
 }
 
+/* ------------------------------ QrRsvpStrip ------------------------------ */
+
+export type QrRsvpStyleVariant = 'ivory' | 'keraton' | 'palembang'
+
+/**
+ * Konfirmasi kehadiran ringkas (Hadir / Berhalangan + alasan opsional) yang menyatu
+ * langsung di dalam kartu Akses QR seluruh 3 template tanpa menambah kartu bertumpuk.
+ */
+export function QrRsvpStrip({
+  guest,
+  variant,
+  accentColor,
+  editMode = false,
+  onSubmitRsvp,
+}: {
+  guest: PublicInvitationGuest
+  variant: QrRsvpStyleVariant
+  accentColor: string
+  editMode?: boolean
+  onSubmitRsvp?: InvitationRsvpSubmitHandler
+}) {
+  const maxPax = Math.max(1, guest.peopleInvited)
+  const [editing, setEditing] = useState<boolean>(guest.rsvpStatus === 'pending')
+  const [choice, setChoice] = useState<PublicRsvpDecision | null>(null)
+  const [pax, setPax] = useState<number>(() =>
+    Math.min(maxPax, Math.max(1, guest.rsvpPax ?? maxPax)),
+  )
+  const [note, setNote] = useState<string>(guest.rsvpNote ?? '')
+  const [submitting, setSubmitting] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  useEffect(() => {
+    setEditing(guest.rsvpStatus === 'pending')
+    setChoice(null)
+    setPax(Math.min(maxPax, Math.max(1, guest.rsvpPax ?? maxPax)))
+    setNote(guest.rsvpNote ?? '')
+    setErrorMsg(null)
+  }, [guest.inviteToken, guest.rsvpStatus, guest.rsvpPax, guest.rsvpNote, maxPax])
+
+  const isIvory = variant === 'ivory'
+  const isPalembang = variant === 'palembang'
+  const isKeraton = variant === 'keraton'
+
+  const theme = isPalembang
+    ? {
+        hairline: 'rgb(229 198 130 / 0.28)',
+        eyebrow: '#DFC079',
+        ink: '#FAF4E8',
+        muted: '#E5CFAF',
+        pillIdleBg: 'rgb(44 12 15 / 0.62)',
+        pillIdleBorder: 'rgb(229 198 130 / 0.42)',
+        pillIdleText: '#FAF4E8',
+        attendBg: '#DFC079',
+        attendBorder: '#DFC079',
+        attendText: '#3A1114',
+        declineBg: 'rgb(104 34 39 / 0.9)',
+        declineBorder: '#DFC079',
+        declineText: '#FAF4E8',
+        inputBg: 'rgb(34 10 12 / 0.72)',
+        inputBorder: 'rgb(229 198 130 / 0.4)',
+        inputText: '#FAF4E8',
+        ctaBg: '#DFC079',
+        ctaText: '#3A1114',
+        receiptBg: 'rgb(44 12 15 / 0.56)',
+        receiptBorder: 'rgb(229 198 130 / 0.36)',
+      }
+    : isKeraton
+      ? {
+          hairline: 'rgb(216 183 121 / 0.24)',
+          eyebrow: accentColor,
+          ink: '#F6F1E7',
+          muted: '#AEA69A',
+          pillIdleBg: '#111513',
+          pillIdleBorder: 'rgb(216 183 121 / 0.32)',
+          pillIdleText: '#EFEAE0',
+          attendBg: accentColor,
+          attendBorder: accentColor,
+          attendText: '#090B0A',
+          declineBg: '#231C18',
+          declineBorder: 'rgb(216 183 121 / 0.55)',
+          declineText: '#F2E5CE',
+          inputBg: '#0B0E0D',
+          inputBorder: 'rgb(216 183 121 / 0.32)',
+          inputText: '#F6F1E7',
+          ctaBg: accentColor,
+          ctaText: '#090B0A',
+          receiptBg: 'rgb(216 183 121 / 0.08)',
+          receiptBorder: 'rgb(216 183 121 / 0.28)',
+        }
+      : {
+          hairline: 'rgb(22 21 19 / 0.14)',
+          eyebrow: '#7A7168',
+          ink: '#161513',
+          muted: '#6D655D',
+          pillIdleBg: '#FAF7F4',
+          pillIdleBorder: '#D8D1C5',
+          pillIdleText: '#161513',
+          attendBg: '#161513',
+          attendBorder: '#161513',
+          attendText: '#F8F5F0',
+          declineBg: '#6B483B',
+          declineBorder: '#6B483B',
+          declineText: '#FAF7F4',
+          inputBg: '#FFFFFF',
+          inputBorder: '#D4CCC0',
+          inputText: '#161513',
+          ctaBg: '#161513',
+          ctaText: '#F8F5F0',
+          receiptBg: '#F4EFE8',
+          receiptBorder: '#DCD4C8',
+        }
+
+  const submitDecision = async (
+    nextStatus: PublicRsvpDecision,
+    nextPax: number | null,
+    nextNote: string | null,
+  ) => {
+    if (submitting) return
+    if (!onSubmitRsvp) {
+      setEditing(false)
+      setChoice(null)
+      return
+    }
+    setSubmitting(true)
+    setErrorMsg(null)
+    const res = await onSubmitRsvp({
+      status: nextStatus,
+      pax: nextStatus === 'attending' ? nextPax : null,
+      note: nextStatus === 'declined' ? (nextNote?.trim() || null) : null,
+    })
+    setSubmitting(false)
+    if (!res.ok) {
+      setErrorMsg(res.message)
+      return
+    }
+    setEditing(false)
+    setChoice(null)
+  }
+
+  const handleSelectAttend = () => {
+    setErrorMsg(null)
+    if (maxPax <= 1) {
+      void submitDecision('attending', 1, null)
+      return
+    }
+    setChoice('attending')
+  }
+
+  const handleSelectDecline = () => {
+    setErrorMsg(null)
+    setChoice('declined')
+  }
+
+  const handleSubmitForm = (e: FormEvent) => {
+    e.preventDefault()
+    if (choice === 'attending') {
+      void submitDecision('attending', pax, null)
+    } else if (choice === 'declined') {
+      void submitDecision('declined', null, note)
+    }
+  }
+
+  const effectivePax =
+    guest.rsvpStatus === 'attending' && guest.rsvpPax ? guest.rsvpPax : maxPax
+
+  return (
+    <div
+      className="mt-5 border-t pt-4 text-left"
+      style={{ borderColor: theme.hairline }}
+      onClick={(e) => {
+        if (editMode) e.stopPropagation()
+      }}
+    >
+      {/* Ringkasan ringkas saat tamu sudah mengonfirmasi (bukan sedang menyunting) */}
+      {!editing && guest.rsvpStatus === 'attending' && (
+        <div
+          className="flex items-center justify-between gap-2 rounded-full border px-3.5 py-2"
+          style={{
+            backgroundColor: theme.receiptBg,
+            borderColor: theme.receiptBorder,
+          }}
+        >
+          <span
+            className="inline-flex min-w-0 items-center gap-1.5 text-[11.5px] font-semibold"
+            style={{ color: theme.ink }}
+          >
+            <Check size={13} className="shrink-0" style={{ color: isIvory ? '#161513' : theme.eyebrow }} aria-hidden />
+            <span className="truncate">
+              Hadir · {effectivePax} orang
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setEditing(true)
+              setChoice(null)
+            }}
+            className="inv-press shrink-0 text-[11px] font-bold underline underline-offset-4"
+            style={{ color: theme.eyebrow }}
+          >
+            Ubah
+          </button>
+        </div>
+      )}
+
+      {!editing && guest.rsvpStatus === 'declined' && (
+        <div
+          className="rounded-2xl border px-3.5 py-3"
+          style={{
+            backgroundColor: theme.receiptBg,
+            borderColor: theme.receiptBorder,
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em]"
+              style={{ color: theme.eyebrow }}
+            >
+              <Check size={12} aria-hidden />
+              <span>Berhalangan Hadir</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(true)
+                setChoice('declined')
+              }}
+              className="inv-press shrink-0 text-[11px] font-bold underline underline-offset-4"
+              style={{ color: theme.eyebrow }}
+            >
+              Ubah
+            </button>
+          </div>
+          {guest.rsvpNote && (
+            <p
+              className="mt-1.5 text-xs italic leading-relaxed"
+              style={{ color: theme.ink }}
+            >
+              “{guest.rsvpNote}”
+            </p>
+          )}
+          <p className="mt-1 text-[11px] leading-relaxed" style={{ color: theme.muted }}>
+            Pemberitahuan Anda telah disampaikan kepada mempelai. Terima kasih atas doa restunya.
+          </p>
+        </div>
+      )}
+
+      {/* Pilihan RSVP 2-opsi sederhana & anti-ramai */}
+      {editing && (
+        <div>
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <p
+              className="text-[10px] font-bold uppercase tracking-[0.2em]"
+              style={{ color: theme.eyebrow }}
+            >
+              Konfirmasi Kehadiran
+            </p>
+            {guest.rsvpStatus !== 'pending' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditing(false)
+                  setChoice(null)
+                  setErrorMsg(null)
+                }}
+                className="text-[11px] font-semibold"
+                style={{ color: theme.muted }}
+              >
+                Batal
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2" role="group" aria-label="Pilih kehadiran">
+            <button
+              type="button"
+              disabled={submitting}
+              aria-pressed={choice === 'attending'}
+              onClick={handleSelectAttend}
+              className="inv-press inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-full border px-3 text-[11.5px] font-bold transition-[background-color,color,border-color] duration-150 disabled:opacity-60"
+              style={
+                choice === 'attending'
+                  ? {
+                      backgroundColor: theme.attendBg,
+                      borderColor: theme.attendBorder,
+                      color: theme.attendText,
+                    }
+                  : {
+                      backgroundColor: theme.pillIdleBg,
+                      borderColor: theme.pillIdleBorder,
+                      color: theme.pillIdleText,
+                    }
+              }
+            >
+              {submitting && choice === null ? (
+                <Loader2 size={13} className="animate-spin" aria-hidden />
+              ) : (
+                <Check size={13} aria-hidden />
+              )}
+              <span>Hadir</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={submitting}
+              aria-pressed={choice === 'declined'}
+              onClick={handleSelectDecline}
+              className="inv-press inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-full border px-3 text-[11.5px] font-bold transition-[background-color,color,border-color] duration-150 disabled:opacity-60"
+              style={
+                choice === 'declined'
+                  ? {
+                      backgroundColor: theme.declineBg,
+                      borderColor: theme.declineBorder,
+                      color: theme.declineText,
+                    }
+                  : {
+                      backgroundColor: theme.pillIdleBg,
+                      borderColor: theme.pillIdleBorder,
+                      color: theme.pillIdleText,
+                    }
+              }
+            >
+              <X size={13} aria-hidden />
+              <span>Berhalangan</span>
+            </button>
+          </div>
+
+          <AnimatePresence initial={false} mode="wait">
+            {choice === 'attending' && maxPax > 1 && (
+              <motion.form
+                key="rsvp-attend-pax"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.22, ease: CEREMONIAL_EASE }}
+                onSubmit={handleSubmitForm}
+                className="mt-2.5 flex items-center justify-between gap-2 rounded-2xl border px-3 py-2"
+                style={{
+                  backgroundColor: theme.receiptBg,
+                  borderColor: theme.receiptBorder,
+                }}
+              >
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-semibold" style={{ color: theme.muted }}>
+                    Jumlah
+                  </span>
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={pax <= 1 || submitting}
+                      onClick={() => setPax((p) => Math.max(1, p - 1))}
+                      aria-label="Kurangi jumlah tamu"
+                      className="inv-press flex h-7 w-7 items-center justify-center rounded-full border text-sm font-bold disabled:opacity-35"
+                      style={{
+                        borderColor: theme.pillIdleBorder,
+                        color: theme.ink,
+                      }}
+                    >
+                      −
+                    </button>
+                    <span
+                      className="w-5 text-center text-xs font-bold tabular-nums"
+                      style={{ color: theme.ink }}
+                    >
+                      {pax}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={pax >= maxPax || submitting}
+                      onClick={() => setPax((p) => Math.min(maxPax, p + 1))}
+                      aria-label="Tambah jumlah tamu"
+                      className="inv-press flex h-7 w-7 items-center justify-center rounded-full border text-sm font-bold disabled:opacity-35"
+                      style={{
+                        borderColor: theme.pillIdleBorder,
+                        color: theme.ink,
+                      }}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="inv-press inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-full px-3.5 text-[11px] font-bold uppercase tracking-[0.12em] disabled:opacity-60"
+                  style={{
+                    backgroundColor: theme.ctaBg,
+                    color: theme.ctaText,
+                  }}
+                >
+                  {submitting ? (
+                    <Loader2 size={12} className="animate-spin" aria-hidden />
+                  ) : (
+                    <Check size={12} aria-hidden />
+                  )}
+                  <span>Simpan</span>
+                </button>
+              </motion.form>
+            )}
+
+            {choice === 'declined' && (
+              <motion.form
+                key="rsvp-decline-note"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.22, ease: CEREMONIAL_EASE }}
+                onSubmit={handleSubmitForm}
+                className="mt-2.5 space-y-2"
+              >
+                <label className="sr-only" htmlFor={`rsvp-reason-${guest.inviteToken}`}>
+                  Alasan berhalangan hadir (opsional)
+                </label>
+                <textarea
+                  id={`rsvp-reason-${guest.inviteToken}`}
+                  rows={2}
+                  maxLength={220}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Tulis alasan atau pesan singkat (opsional)…"
+                  className="w-full resize-none rounded-xl border px-3 py-2 text-xs leading-relaxed outline-none focus-visible:ring-2"
+                  style={{
+                    backgroundColor: theme.inputBg,
+                    borderColor: theme.inputBorder,
+                    color: theme.inputText,
+                  }}
+                />
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="inv-press inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-full px-4 text-[11px] font-bold uppercase tracking-[0.14em] disabled:opacity-60"
+                  style={{
+                    backgroundColor: theme.ctaBg,
+                    color: theme.ctaText,
+                  }}
+                >
+                  {submitting ? (
+                    <Loader2 size={13} className="animate-spin" aria-hidden />
+                  ) : (
+                    <Send size={13} aria-hidden />
+                  )}
+                  <span>
+                    {submitting ? 'Mengirim…' : 'Kirim Pemberitahuan'}
+                  </span>
+                </button>
+              </motion.form>
+            )}
+          </AnimatePresence>
+
+          {errorMsg && (
+            <p className="mt-2 text-[11px] font-semibold" style={{ color: isPalembang ? '#F9C9BE' : isKeraton ? '#F2B8A2' : '#9B3B2B' }}>
+              {errorMsg}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /* ----------------------------- QrAccessCardBlock ----------------------------- */
 
 export function QrAccessCardBlock({
@@ -684,6 +1179,7 @@ export function QrAccessCardBlock({
   albumHref = null,
   showAlbumStub = false,
   onSelectAlbumInStudio,
+  onSubmitRsvp,
 }: {
   config: InvitationStudioConfig
   guest: PublicInvitationGuest
@@ -693,9 +1189,11 @@ export function QrAccessCardBlock({
   albumHref?: string | null
   showAlbumStub?: boolean
   onSelectAlbumInStudio?: () => void
+  onSubmitRsvp?: InvitationRsvpSubmitHandler
 }) {
   const qrCanvasRef = useRef<HTMLCanvasElement>(null)
   const [downloaded, setDownloaded] = useState(false)
+  const [expandDeclinedQr, setExpandDeclinedQr] = useState(false)
   const timerRef = useRef<number | null>(null)
 
   const displayPax = useMemo(() => {
@@ -703,7 +1201,11 @@ export function QrAccessCardBlock({
     return Math.max(1, guest.peopleInvited)
   }, [guest])
 
+  const isDeclined = guest.rsvpStatus === 'declined' && !editMode
+  const showQrBody = !isDeclined || expandDeclinedQr
+
   useEffect(() => {
+    if (!showQrBody) return
     const canvas = qrCanvasRef.current
     if (!canvas) return
     drawQrToCanvas(canvas, `pintu:${guest.inviteToken}`, {
@@ -712,7 +1214,7 @@ export function QrAccessCardBlock({
       dark: '#141414',
       light: '#FFFFFF',
     })
-  }, [guest.inviteToken])
+  }, [guest.inviteToken, showQrBody])
 
   useEffect(() => {
     return () => {
@@ -849,6 +1351,15 @@ export function QrAccessCardBlock({
           )}
         </div>
 
+        {/* Konfirmasi Kehadiran ringkas menyatu di dalam kartu Akses QR */}
+        <QrRsvpStrip
+          guest={guest}
+          variant={isVipCard ? 'keraton' : 'ivory'}
+          accentColor={tokens.accentColor}
+          editMode={editMode}
+          onSubmitRsvp={onSubmitRsvp}
+        />
+
         {/* Perforated ticket divider with edge notches */}
         <div className="my-5 flex items-center" aria-hidden>
           <span
@@ -873,41 +1384,58 @@ export function QrAccessCardBlock({
           />
         </div>
 
-        {/* Pure White High-Contrast QR Inset (100% scanner reliable in dark ballrooms) */}
-        <div className="mx-auto inline-block rounded-2xl border-2 border-white bg-white p-3.5 shadow-soft">
-          <canvas
-            ref={qrCanvasRef}
-            className="mx-auto block max-w-full rounded-sm"
-            style={{ imageRendering: 'pixelated' }}
-            aria-label="Kode QR kehadiran tamu"
-          />
-        </div>
+        {isDeclined && !expandDeclinedQr ? (
+          <button
+            type="button"
+            onClick={() => setExpandDeclinedQr(true)}
+            className="inv-press inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border px-4 text-[11px] font-bold uppercase tracking-[0.14em]"
+            style={{
+              borderColor: isVipCard ? 'rgb(216 183 121 / 0.36)' : tokens.borderColor,
+              color: isVipCard ? tokens.accentColor : tokens.mutedColor,
+            }}
+          >
+            <span>Tampilkan Kode QR</span>
+            <ChevronDown size={13} aria-hidden />
+          </button>
+        ) : (
+          <>
+            {/* Pure White High-Contrast QR Inset (100% scanner reliable in dark ballrooms) */}
+            <div className="mx-auto inline-block rounded-2xl border-2 border-white bg-white p-3.5 shadow-soft">
+              <canvas
+                ref={qrCanvasRef}
+                className="mx-auto block max-w-full rounded-sm"
+                style={{ imageRendering: 'pixelated' }}
+                aria-label="Kode QR kehadiran tamu"
+              />
+            </div>
 
-        <p
-          className="mt-3 font-mono text-xs font-bold tracking-[0.18em]"
-          style={{ color: isVipCard ? tokens.accentColor : tokens.inkColor }}
-        >
-          {guest.inviteToken}
-        </p>
-        <p
-          className="mx-auto mt-1 max-w-[270px] text-xs leading-relaxed"
-          style={{ color: tokens.mutedColor }}
-        >
-          {config.qr.note}
-        </p>
+            <p
+              className="mt-3 font-mono text-xs font-bold tracking-[0.18em]"
+              style={{ color: isVipCard ? tokens.accentColor : tokens.inkColor }}
+            >
+              {guest.inviteToken}
+            </p>
+            <p
+              className="mx-auto mt-1 max-w-[270px] text-xs leading-relaxed"
+              style={{ color: tokens.mutedColor }}
+            >
+              {config.qr.note}
+            </p>
 
-        <button
-          type="button"
-          onClick={handleDownload}
-          className="inv-press mt-5 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full px-4 text-[11px] font-bold uppercase tracking-[0.14em]"
-          style={{
-            backgroundColor: isEditorial ? '#161513' : tokens.accentColor,
-            color: isEditorial ? '#F8F5F0' : tokens.accentTextOnSolid,
-          }}
-        >
-          {downloaded ? <Check size={15} aria-hidden /> : <Download size={15} aria-hidden />}
-          <span>{downloaded ? 'Kartu QR Tersimpan (PNG)' : 'Unduh / Simpan QR'}</span>
-        </button>
+            <button
+              type="button"
+              onClick={handleDownload}
+              className="inv-press mt-5 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full px-4 text-[11px] font-bold uppercase tracking-[0.14em]"
+              style={{
+                backgroundColor: isEditorial ? '#161513' : tokens.accentColor,
+                color: isEditorial ? '#F8F5F0' : tokens.accentTextOnSolid,
+              }}
+            >
+              {downloaded ? <Check size={15} aria-hidden /> : <Download size={15} aria-hidden />}
+              <span>{downloaded ? 'Kartu QR Tersimpan (PNG)' : 'Unduh / Simpan QR'}</span>
+            </button>
+          </>
+        )}
 
         {/* Potongan Bawah Terpadu: Album Acara (tersambung mulus seperti VIP Pass) */}
         {showAlbumStub && (
@@ -1135,6 +1663,90 @@ export function AlbumAcaraBlock({
 
 /* -------------------------------- GiftBlock -------------------------------- */
 
+function StylizedDummyQris({
+  tokens,
+  label,
+}: {
+  tokens: TemplateVisualTokens
+  label: string
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+
+  const qrColors = useMemo(() => {
+    if (tokens.isDark) {
+      return {
+        bgColor: '#0E1110',
+        moduleColor: tokens.accentColor,
+        eyeColor: tokens.inkColor,
+      }
+    }
+    return {
+      bgColor: tokens.surfaceBg,
+      moduleColor: tokens.inkColor,
+      eyeColor: tokens.accentColor,
+    }
+  }, [tokens.isDark, tokens.surfaceBg, tokens.inkColor, tokens.accentColor])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    drawStylizedQrToCanvas(canvas, DUMMY_QRIS_PAYLOAD, {
+      sizePx: 184,
+      bgColor: qrColors.bgColor,
+      moduleColor: qrColors.moduleColor,
+      eyeColor: qrColors.eyeColor,
+    })
+  }, [qrColors])
+
+  return (
+    <div
+      className="border p-4 text-center"
+      style={{
+        backgroundColor: tokens.surfaceBg,
+        borderColor: tokens.borderColor,
+        borderRadius: tokens.cardRadius,
+      }}
+    >
+      <div className="flex items-center justify-center gap-2">
+        <p
+          className="text-[10px] font-bold uppercase tracking-[0.18em]"
+          style={{ color: tokens.accentColor }}
+        >
+          {label || 'Pindai QRIS'}
+        </p>
+        <span
+          className="rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.14em]"
+          style={{
+            borderColor: tokens.borderColor,
+            backgroundColor: tokens.accentSoftBg,
+            color: tokens.mutedColor,
+          }}
+        >
+          Contoh
+        </span>
+      </div>
+
+      <div
+        className="mx-auto mt-3 inline-flex items-center justify-center rounded-2xl border p-3 shadow-soft"
+        style={{
+          backgroundColor: qrColors.bgColor,
+          borderColor: tokens.borderColor,
+        }}
+      >
+        <canvas
+          ref={canvasRef}
+          className="block rounded-lg"
+          aria-label="Kode QRIS contoh"
+        />
+      </div>
+
+      <p className="mt-2.5 text-[11px] leading-relaxed" style={{ color: tokens.mutedColor }}>
+        QR contoh bawaan — unggah gambar QRIS asli Anda di Studio Undangan.
+      </p>
+    </div>
+  )
+}
+
 export function GiftBlock({
   config,
   tokens,
@@ -1146,18 +1758,24 @@ export function GiftBlock({
   editMode?: boolean
   collapsible?: boolean
 }) {
-  const [drawerOpen, setDrawerOpen] = useState(!collapsible || Boolean(editMode))
+  const [drawerOpen, setDrawerOpen] = useState(true)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [qrisZoomOpen, setQrisZoomOpen] = useState(false)
   const safeQris = sanitizeAssetUrl(config.gift.qrisImageUrl)
 
-  const hasAnyGift =
-    config.gift.accounts.length > 0 ||
-    Boolean(safeQris) ||
-    Boolean(config.gift.shippingAddress.trim())
+  const hasCustomShipping = Boolean(config.gift.shippingAddress.trim())
+  const displayAccounts =
+    config.gift.accounts.length > 0
+      ? config.gift.accounts
+      : !safeQris && !hasCustomShipping
+        ? DEFAULT_DUMMY_GIFT_ACCOUNTS
+        : []
 
-  if (!hasAnyGift && !editMode) return null
+  const isUsingOnlyDummyAccounts =
+    displayAccounts.length > 0 && displayAccounts.every((acc) => isDummyGiftAccount(acc))
+  const showStylizedDummyQris = !safeQris && (displayAccounts.length === 0 || isUsingOnlyDummyAccounts)
 
+  const hasAnyGift = displayAccounts.length > 0 || Boolean(safeQris) || showStylizedDummyQris || hasCustomShipping
   const isExpanded = Boolean(editMode) || drawerOpen
 
   const handleCopy = async (id: string, value: string) => {
@@ -1245,7 +1863,7 @@ export function GiftBlock({
               </div>
             )}
 
-            {config.gift.accounts.map((acc) => {
+            {displayAccounts.map((acc) => {
               const isCopied = copiedId === acc.id
               return (
                 <div
@@ -1317,7 +1935,7 @@ export function GiftBlock({
               )
             })}
 
-            {safeQris && (
+            {safeQris ? (
               <div
                 className="border p-4 text-center"
                 style={{
@@ -1348,6 +1966,13 @@ export function GiftBlock({
                   Ketuk gambar untuk memperbesar QRIS
                 </p>
               </div>
+            ) : (
+              showStylizedDummyQris && (
+                <StylizedDummyQris
+                  tokens={tokens}
+                  label={config.gift.qrisLabel || 'Pindai QRIS'}
+                />
+              )
             )}
 
             {config.gift.shippingAddress.trim() && (

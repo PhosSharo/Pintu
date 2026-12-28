@@ -4,7 +4,7 @@
  * aksen sampanye `#9E8356`, fotografi editorial penuh layar (`potrait-2`, `lanscape-1`, `lanscape-2`),
  * tata letak asimetris majalah, pita hitung mundur kontras tinggi, dan tiket pameran QR.
  */
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import { ArrowDown, AtSign } from 'lucide-react'
 import { fullName } from '../../../lib/guests'
@@ -61,11 +61,13 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
     wishes,
     wishesLoading,
     onSubmitWish,
+    onSubmitRsvp,
     editMode = false,
     previewInStudio = false,
     isDesktopStage = false,
     audioController,
     onOpenedChange,
+    scrollContainerRef,
     forceOpened = false,
     selectedTarget,
     onSelectTarget,
@@ -77,6 +79,8 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
   const isOpened = Boolean(forceOpened || editMode || opened)
   const containedInStage = Boolean(previewInStudio || isDesktopStage)
   const reducedMotion = usePrefersReducedMotion()
+  const [frozenCoverHeight, setFrozenCoverHeight] = useState<number | null>(null)
+  const coverRef = useRef<HTMLDivElement>(null)
 
   const audio = useInvitationAudio(config.music.audioUrl, config.music.enabled, audioController)
 
@@ -125,10 +129,6 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
   const qrSectionVisible = visibleIds.includes('qr')
   const albumSectionVisible = visibleIds.includes('album')
   const mergeAlbumIntoQr = qrSectionVisible && albumSectionVisible
-  const hasAnyGift =
-    config.gift.accounts.length > 0 ||
-    Boolean(sanitizeAssetUrl(config.gift.qrisImageUrl)) ||
-    Boolean(config.gift.shippingAddress.trim())
 
   const galleryPhotos: GalleryDisplayPhoto[] = useMemo(() => {
     if (config.gallery.photos.length > 0) {
@@ -144,6 +144,10 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
 
   const handleOpen = () => {
     if (editMode) return
+    if (containedInStage && coverRef.current) {
+      const h = coverRef.current.getBoundingClientRect().height
+      if (h > 0) setFrozenCoverHeight(Math.round(h))
+    }
     setOpened(true)
     onOpenedChange?.(true)
     if (config.music.enabled && config.music.autoplayOnOpen) {
@@ -164,7 +168,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
       case 'quote':
         return (
           <section className="px-7 py-14 text-center">
-            <MaskedTextReveal instant={editMode}>
+            <MaskedTextReveal scrollContainerRef={scrollContainerRef}>
               <p
                 className="text-[10px] font-bold uppercase tracking-[0.26em]"
                 style={{ color: tokens.accentColor }}
@@ -172,7 +176,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                 Prolog
               </p>
             </MaskedTextReveal>
-            <MaskedTextReveal instant={editMode} delay={0.08} className="mt-4">
+            <MaskedTextReveal scrollContainerRef={scrollContainerRef} delay={0.08} className="mt-4">
               <blockquote
                 className="inv-heading text-[21px] font-light italic leading-[1.55]"
                 style={{ color: tokens.inkColor }}
@@ -181,7 +185,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
               </blockquote>
             </MaskedTextReveal>
             {config.quote.source && (
-              <MaskedTextReveal instant={editMode} delay={0.16} className="mt-5">
+              <MaskedTextReveal scrollContainerRef={scrollContainerRef} delay={0.16} className="mt-5">
                 <div className="inline-flex items-center gap-3">
                   <span className="h-px w-8" style={{ backgroundColor: tokens.accentColor }} />
                   <span
@@ -269,7 +273,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
             </p>
 
             {/* First spouse: left-anchored editorial spread (or centered typography-only when photos hidden) */}
-            <SpringReveal instant={editMode} className="relative">
+            <SpringReveal scrollContainerRef={scrollContainerRef} className="relative">
               <span
                 aria-hidden
                 className={`inv-display pointer-events-none absolute -top-6 select-none text-[6.5rem] font-light leading-none ${
@@ -341,7 +345,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
             </div>
 
             {/* Second spouse: right-anchored editorial spread (or centered typography-only when photos hidden) */}
-            <SpringReveal instant={editMode} delay={0.14} className="relative">
+            <SpringReveal scrollContainerRef={scrollContainerRef} delay={0.14} className="relative">
               <span
                 aria-hidden
                 className={`inv-display pointer-events-none absolute -top-6 select-none text-[6.5rem] font-light leading-none ${
@@ -589,7 +593,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                   sanitizeAssetUrl(item.photoUrl) ||
                   SHOWCASE.storyPhotos[idx % SHOWCASE.storyPhotos.length]
                 return (
-                  <SpringReveal key={item.id} instant={editMode} delay={idx * 0.05}>
+                  <SpringReveal key={item.id} scrollContainerRef={scrollContainerRef} delay={idx * 0.05}>
                     <article className="space-y-3">
                       <div
                         className="aspect-[16/10] w-full overflow-hidden border"
@@ -665,16 +669,19 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
       case 'qr':
         return (
           <section className="px-6 py-10">
-            <QrAccessCardBlock
-              config={config}
-              guest={guest}
-              eventName={eventName}
-              tokens={tokens}
-              editMode={editMode}
-              albumHref={albumHref}
-              showAlbumStub={mergeAlbumIntoQr && (Boolean(albumHref) || editMode)}
-              onSelectAlbumInStudio={() => onSelectTarget?.('album')}
-            />
+            <SpringReveal scrollContainerRef={scrollContainerRef}>
+              <QrAccessCardBlock
+                config={config}
+                guest={guest}
+                eventName={eventName}
+                tokens={tokens}
+                editMode={editMode}
+                albumHref={albumHref}
+                showAlbumStub={mergeAlbumIntoQr && (Boolean(albumHref) || editMode)}
+                onSelectAlbumInStudio={() => onSelectTarget?.('album')}
+                onSubmitRsvp={onSubmitRsvp}
+              />
+            </SpringReveal>
           </section>
         )
 
@@ -695,31 +702,6 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
 
       /* ---------------- E-GIFT ---------------- */
       case 'gift':
-        if (!hasAnyGift && !editMode) return null
-        if (!hasAnyGift && editMode) {
-          return (
-            <section className="px-6 py-6">
-              <div
-                className="border border-dashed px-4 py-5 text-center"
-                style={{
-                  borderColor: tokens.borderColor,
-                  backgroundColor: tokens.surfaceBg,
-                  borderRadius: tokens.cardRadius,
-                }}
-              >
-                <p
-                  className="text-[10px] font-bold uppercase tracking-[0.22em]"
-                  style={{ color: tokens.accentColor }}
-                >
-                  {config.gift.heading || 'Tanda Kasih'}
-                </p>
-                <p className="mt-1.5 text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
-                  Belum ada rekening atau QRIS — klik untuk mengisi Tanda Kasih
-                </p>
-              </div>
-            </section>
-          )
-        }
         return (
           <section className="px-6 py-8">
             <div className="mb-5 text-center">
@@ -776,7 +758,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
               ? 'h-full max-w-none'
               : containedInStage
                 ? 'min-h-full max-w-none'
-                : 'min-h-[100dvh] max-w-[460px] border-x shadow-soft'
+                : 'min-h-[100dvh] max-w-[460px] sm:border-x sm:shadow-soft'
           }`}
           style={{ backgroundColor: tokens.canvasBg, borderColor: tokens.borderColor }}
         >
@@ -784,6 +766,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
           <AnimatePresence>
             {!isOpened && (
               <motion.div
+                ref={coverRef}
                 key="ivory-cover"
                 initial={{ opacity: 1, y: 0 }}
                 exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: '-100%' }}
@@ -791,10 +774,15 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                   duration: reducedMotion ? REDUCED_MOTION_DURATION : CURTAIN_OPEN_DURATION,
                   ease: CEREMONIAL_EASE,
                 }}
+                style={
+                  containedInStage && frozenCoverHeight
+                    ? { height: `${frozenCoverHeight}px` }
+                    : undefined
+                }
                 className={`${
                   containedInStage
-                    ? 'absolute inset-0 h-full w-full'
-                    : 'fixed inset-0 mx-auto h-[100svh] w-full max-w-[460px]'
+                    ? 'absolute inset-x-0 top-0 h-full w-full'
+                    : 'fixed inset-0 mx-auto h-[100dvh] min-h-[100svh] w-full max-w-[460px]'
                 } z-50 flex flex-col justify-between overflow-hidden bg-[#161513] text-[#F8F5F0]`}
               >
                 {/* Edge-to-edge editorial photograph with unhurried 28s breathing drift (atau Video Latar sinematik) */}
@@ -935,7 +923,15 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
           </AnimatePresence>
 
           {/* ==================== OPENED MAGAZINE INTERIOR ==================== */}
-          <div className={isOpened ? '' : 'hidden'}>
+          {isOpened && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{
+                duration: reducedMotion ? REDUCED_MOTION_DURATION : 0.7,
+                ease: CEREMONIAL_EASE,
+              }}
+            >
             {/* Full-Bleed Editorial Hero */}
             <div
               data-selected={editMode && selectedTarget === 'cover' ? 'true' : 'false'}
@@ -950,10 +946,12 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
               }}
               className={`relative flex w-full flex-col justify-between overflow-hidden bg-[#161513] text-[#F8F5F0] ${
                 previewInStudio
-                  ? 'h-[540px]'
+                  ? isDesktopStage
+                    ? 'h-[688px]'
+                    : 'h-[650px]'
                   : isDesktopStage
                     ? 'h-[calc(100dvh-36px)] min-h-[540px]'
-                    : 'h-[82svh] min-h-[540px]'
+                    : 'h-[100dvh] min-h-[100svh]'
               } ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
             >
               <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -973,7 +971,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                 style={{ background: coverGradient }}
               />
 
-              <div className="relative z-10 px-6 pt-6">
+              <div className="relative z-10 px-6 pt-[max(1.5rem,env(safe-area-inset-top))]">
                 <div className="flex items-center justify-between gap-3 border-b border-white/25 pb-2.5 text-[9.5px] font-bold uppercase tracking-[0.2em] text-white/85">
                   <span className="shrink-0">The Wedding Issue</span>
                   <span className="truncate text-right tracking-[0.16em]">
@@ -982,7 +980,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                 </div>
               </div>
 
-              <div className="relative z-10 px-6 pb-8">
+              <div className="relative z-10 px-6 pb-[max(2rem,env(safe-area-inset-bottom))]">
                 <p
                   className="text-[10px] font-bold uppercase tracking-[0.28em]"
                   style={{ color: '#E6D6B8' }}
@@ -1016,7 +1014,6 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
 
             {visibleSections.map((sec, idx) => {
               if (sec.id === 'album' && mergeAlbumIntoQr) return null
-              if (sec.id === 'gift' && !editMode && !hasAnyGift) return null
               return (
                 <EditableSectionFrame
                   key={sec.id}
@@ -1058,7 +1055,8 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                 NERO EDITORIAL EDITION
               </p>
             </footer>
-          </div>
+            </motion.div>
+          )}
 
           {!isDesktopStage && (
             <FloatingMusicPill

@@ -134,11 +134,14 @@ export {
   updateGuestGift,
 } from './mutations'
 
-export { fetchPublicInvitation } from './public-invitation'
+export { fetchPublicInvitation, submitPublicRsvp } from './public-invitation'
 export type {
   PublicInvitationData,
   PublicInvitationGuest,
   PublicInvitationResult,
+  PublicRsvpDecision,
+  SubmitPublicRsvpInput,
+  SubmitPublicRsvpResult,
 } from './public-invitation'
 
 export type { ActionResult, SeatEntry, GeometryPatch, GuestCheckInResult } from './mutations'

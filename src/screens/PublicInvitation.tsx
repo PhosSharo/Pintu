@@ -10,7 +10,12 @@
  */
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Download, QrCode, RefreshCw, Users } from 'lucide-react'
-import { fetchPublicInvitation, type PublicInvitationData } from '../data/repository'
+import {
+  fetchPublicInvitation,
+  submitPublicRsvp,
+  type PublicInvitationData,
+  type PublicRsvpDecision,
+} from '../data/repository'
 import type { EventWish } from '../data/types'
 import { fetchPublicWishes, submitEventWish } from '../data/wishes'
 import { buildInvitationAlbumUrl } from '../features/album/inviteMeta'
@@ -138,6 +143,37 @@ export default function PublicInvitation({ token }: { token: string }) {
       })
       if (!res.ok) return { ok: false as const, message: res.message }
       // Ucapan baru berstatus 'pending' — tidak langsung tampil sampai disetujui admin.
+      return { ok: true as const }
+    },
+    [guest, token],
+  )
+
+  const handleSubmitRsvp = useCallback(
+    async (input: { status: PublicRsvpDecision; pax?: number | null; note?: string | null }) => {
+      if (!guest) {
+        return { ok: false as const, message: 'Undangan tidak valid.' }
+      }
+      const res = await submitPublicRsvp({
+        token: guest.inviteToken || token,
+        status: input.status,
+        pax: input.pax,
+        note: input.note,
+      })
+      if (!res.ok) return { ok: false as const, message: res.message }
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              guest: {
+                ...prev.guest,
+                rsvpStatus: res.data.rsvpStatus,
+                rsvpPax: res.data.rsvpPax,
+                rsvpNote: res.data.rsvpNote,
+                rsvpAt: res.data.rsvpAt,
+              },
+            }
+          : prev,
+      )
       return { ok: true as const }
     },
     [guest, token],
@@ -342,6 +378,7 @@ export default function PublicInvitation({ token }: { token: string }) {
         wishes={wishes}
         wishesLoading={wishesLoading}
         onSubmitWish={handleSubmitWish}
+        onSubmitRsvp={handleSubmitRsvp}
       />
     </Suspense>
   )

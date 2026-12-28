@@ -45,6 +45,7 @@ import {
   Calendar,
   Camera,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -68,6 +69,8 @@ import {
 } from '../schema'
 import {
   CEREMONIAL_EASE,
+  computeStory3dPose,
+  computeStoryDeckOffset,
   COVER_ENTRANCE_DURATION,
   COVER_ITEM_DURATION,
   COVER_STAGGER,
@@ -83,6 +86,7 @@ import {
   EditableSectionFrame,
   FloatingMusicPill,
   GiftBlock,
+  QrRsvpStrip,
   splitCouplePair,
   StylizedVenueMap,
   useInvitationAudio,
@@ -303,7 +307,7 @@ function CeremonialReveal({
   }
 
   const viewport = scrollContainerRef
-    ? { once: true, amount: 0.15 as const, root: scrollContainerRef }
+    ? { once: true, amount: 'some' as const, root: scrollContainerRef }
     : { once: true, amount: 0.15 as const }
 
   if (reducedMotion) {
@@ -366,7 +370,7 @@ function PalembangCrestDivider({
   }
 
   const viewport = scrollContainerRef
-    ? { once: true, amount: 0.15 as const, root: scrollContainerRef }
+    ? { once: true, amount: 'some' as const, root: scrollContainerRef }
     : { once: true, amount: 0.15 as const }
 
   return (
@@ -437,7 +441,7 @@ function PalembangSideVines({
   }
 
   const viewport = scrollContainerRef
-    ? { once: true, amount: 0.15 as const, root: scrollContainerRef }
+    ? { once: true, amount: 'some' as const, root: scrollContainerRef }
     : { once: true, amount: 0.15 as const }
 
   const transition = reducedMotion
@@ -508,7 +512,7 @@ function PalembangSongketBandDivider({
   }
 
   const viewport = scrollContainerRef
-    ? { once: true, amount: 0.2 as const, root: scrollContainerRef }
+    ? { once: true, amount: 'some' as const, root: scrollContainerRef }
     : { once: true, amount: 0.2 as const }
 
   return (
@@ -582,7 +586,7 @@ function PalembangWaxSealMedallion({
   }
 
   const viewport = scrollContainerRef
-    ? { once: true, amount: 0.25 as const, root: scrollContainerRef }
+    ? { once: true, amount: 'some' as const, root: scrollContainerRef }
     : { once: true, amount: 0.25 as const }
 
   return (
@@ -708,7 +712,7 @@ function PalembangInteriorHero({
   scrollContainerRef?: RefObject<HTMLDivElement | null>
 }) {
   const heroStageRef = useRef<HTMLDivElement>(null)
-  const disableParallax = reducedMotion || editMode
+  const disableParallax = reducedMotion
 
   const { scrollYProgress } = useScroll({
     target: heroStageRef,
@@ -723,7 +727,7 @@ function PalembangInteriorHero({
   const cloudsX = useTransform(scrollYProgress, [0, 1], [0, 14])
   const limasY = useTransform(scrollYProgress, [0, 1], [0, 16])
 
-  const skipIntro = editMode || reducedMotion
+  const skipIntro = reducedMotion
   const isLongTitle = config.cover.title.trim().length > 15
 
   return (
@@ -810,7 +814,7 @@ function PalembangInteriorHero({
 
         {/* Bingkai sulur floral tipis 16/17-side-vine (ringan & puitis, menggantikan tirai berat sampul) */}
         <PalembangSideVines
-          instant={editMode}
+          instant={false}
           reducedMotion={reducedMotion}
           animateOnMount
           edgeOffsetClass="hero"
@@ -1002,16 +1006,6 @@ interface StoryDeckItem {
   description?: string
 }
 
-function computeDeckOffset(index: number, activeIndex: number, total: number): number {
-  if (total <= 1) return 0
-  if (total === 2) return index === activeIndex ? 0 : 1
-  let diff = index - activeIndex
-  const half = total / 2
-  if (diff > half) diff -= total
-  if (diff < -half) diff += total
-  return diff
-}
-
 function PalembangStoryCarousel({
   items,
   palette,
@@ -1046,9 +1040,9 @@ function PalembangStoryCarousel({
   }
 
   const handleDragEnd = (_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
-    if (info.offset.x < -42 || info.velocity.x < -260) {
+    if (info.offset.x < -36 || info.velocity.x < -220) {
       goNext()
-    } else if (info.offset.x > 42 || info.velocity.x > 260) {
+    } else if (info.offset.x > 36 || info.velocity.x > 220) {
       goPrev()
     }
     window.requestAnimationFrame(() => {
@@ -1057,101 +1051,102 @@ function PalembangStoryCarousel({
   }
 
   return (
-    <div className="relative" aria-roledescription="carousel" aria-label="Karusel Kisah Cinta">
+    <div className="relative" aria-roledescription="carousel" aria-label="Karusel 3D Kisah Cinta">
       <motion.div
-        drag={canSlide && !editMode ? 'x' : false}
+        drag={canSlide ? 'x' : false}
         dragConstraints={{ left: 0, right: 0 }}
-        dragElastic={0.2}
+        dragElastic={0.18}
         onDragStart={() => {
           didDragRef.current = true
         }}
         onDragEnd={handleDragEnd}
-        className={`relative mx-auto w-full select-none overflow-hidden py-2 ${
-          canSlide && !editMode ? 'cursor-grab active:cursor-grabbing' : ''
+        className={`relative mx-auto w-full select-none overflow-hidden pb-7 pt-4 ${
+          canSlide ? 'cursor-grab active:cursor-grabbing' : ''
         }`}
         style={{
-          perspective: '1000px',
+          perspective: '1100px',
           touchAction: 'pan-y',
         }}
       >
-        <div className="relative mx-auto aspect-[4/5] w-[79%] max-w-[296px]">
+        {/* Panggung Dek Kartu Kipas 3D: Kartu Utama Tegak di Tengah + Kartu Tetangga Miring di Kiri/Kanan */}
+        <div className="relative mx-auto aspect-[3/4] w-[66%] max-w-[254px]">
           {items.map((item, idx) => {
-            const offset = computeDeckOffset(idx, safeActiveIdx, total)
+            const offset = computeStoryDeckOffset(idx, safeActiveIdx, total)
+            const pose = computeStory3dPose(offset, reducedMotion)
             const isCenter = offset === 0
-            const isNeighbor = Math.abs(offset) === 1
-            const isVisible = isCenter || isNeighbor
-
-            const targetX = isCenter ? '0%' : offset < 0 ? '-60%' : '60%'
-            const targetScale = isCenter ? 1 : isNeighbor ? 0.85 : 0.74
-            const targetRotateY = reducedMotion
-              ? 0
-              : isCenter
-                ? 0
-                : offset < 0
-                  ? 14
-                  : -14
-            const targetOpacity = isCenter ? 1 : isNeighbor ? 0.68 : 0
+            const absOffset = Math.abs(offset)
 
             return (
               <motion.div
                 key={item.id}
                 initial={false}
                 animate={{
-                  x: targetX,
-                  scale: targetScale,
-                  rotateY: targetRotateY,
-                  opacity: targetOpacity,
+                  x: pose.x,
+                  y: pose.y,
+                  scale: pose.scale,
+                  rotate: pose.rotate,
+                  rotateY: pose.rotateY,
+                  opacity: pose.opacity,
                 }}
                 transition={
                   reducedMotion
-                    ? { duration: 0.2, ease: 'easeOut' }
-                    : { type: 'spring', stiffness: 220, damping: 28, mass: 0.95 }
+                    ? { duration: 0.22, ease: 'easeOut' }
+                    : { type: 'spring', stiffness: 240, damping: 26, mass: 0.92 }
                 }
-                onClick={() => {
-                  if (editMode || didDragRef.current) return
-                  if (!isCenter) setActiveIdx(idx)
+                onClick={(e) => {
+                  if (didDragRef.current) return
+                  if (!isCenter) {
+                    if (editMode) e.stopPropagation()
+                    setActiveIdx(idx)
+                  }
                 }}
                 style={{
-                  zIndex: isCenter ? 20 : isNeighbor ? 10 : 1,
-                  pointerEvents: isVisible ? 'auto' : 'none',
+                  zIndex: pose.zIndex,
+                  pointerEvents: pose.visible ? 'auto' : 'none',
+                  transformOrigin: 'center 78%',
                   transformStyle: 'preserve-3d',
                   borderColor: isCenter
-                    ? `color-mix(in srgb, ${palette.borderGold} 85%, transparent)`
-                    : `color-mix(in srgb, ${palette.borderGold} 38%, transparent)`,
+                    ? `color-mix(in srgb, ${palette.borderGold} 88%, transparent)`
+                    : `color-mix(in srgb, ${palette.borderGold} 46%, transparent)`,
                 }}
-                className="absolute inset-0 overflow-hidden rounded-[22px] border bg-[#2C1013] shadow-[0_20px_40px_-14px_rgb(56_18_21/0.44)]"
+                className={`absolute inset-0 overflow-hidden rounded-[22px] border bg-[#2C1013] ${
+                  isCenter
+                    ? 'shadow-[0_24px_46px_-14px_rgb(44_12_15/0.52)]'
+                    : 'cursor-pointer shadow-[0_14px_30px_-14px_rgb(44_12_15/0.38)]'
+                }`}
               >
                 <img
                   src={item.imageUrl}
                   alt={item.alt}
                   loading="lazy"
                   draggable={false}
-                  className="h-full w-full object-cover object-[50%_26%]"
+                  className="h-full w-full object-cover object-[50%_24%]"
                 />
 
-                {/* Scrim lembut bawah hanya menguat pada slide tengah aktif; slide tetangga murni fotografi */}
+                {/* Scrim lembut bawah hanya menguat di kartu tengah; kartu tetangga tetap terang alami dengan kedalaman */}
                 <motion.div
                   aria-hidden
                   initial={false}
-                  animate={{ opacity: isCenter ? 1 : 0.35 }}
-                  transition={{ duration: 0.45, ease: CEREMONIAL_EASE }}
+                  animate={{ opacity: isCenter ? 1 : absOffset === 1 ? 0.28 : 0.42 }}
+                  transition={{ duration: 0.4, ease: CEREMONIAL_EASE }}
                   className="pointer-events-none absolute inset-0"
                   style={{
-                    background:
-                      'linear-gradient(180deg, rgb(42 12 15 / 0.08) 0%, transparent 40%, rgb(40 11 14 / 0.84) 76%, rgb(32 9 12 / 0.96) 100%)',
+                    background: isCenter
+                      ? 'linear-gradient(180deg, rgb(42 12 15 / 0.06) 0%, transparent 44%, rgb(40 11 14 / 0.82) 76%, rgb(30 8 11 / 0.95) 100%)'
+                      : 'linear-gradient(180deg, rgb(32 9 12 / 0.16) 0%, rgb(32 9 12 / 0.36) 100%)',
                   }}
                 />
 
-                {/* Bingkai garis tipis emas halus di sisi dalam slide aktif */}
+                {/* Bingkai garis tipis emas halus pada kartu aktif */}
                 {isCenter && (
                   <div
                     aria-hidden
                     className="pointer-events-none absolute inset-2.5 rounded-[15px] border"
-                    style={{ borderColor: 'rgb(229 198 130 / 0.32)' }}
+                    style={{ borderColor: 'rgb(229 198 130 / 0.34)' }}
                   />
                 )}
 
-                {/* Teks Editorial Minimalis — HANYA muncul pada slide tengah aktif (nol teks tetangga terpotong) */}
+                {/* Teks Editorial Ringkas — HANYA tampil pada kartu aktif tengah */}
                 {(item.year || item.title || item.description) && (
                   <motion.div
                     initial={false}
@@ -1160,19 +1155,19 @@ function PalembangStoryCarousel({
                       y: isCenter ? 0 : 10,
                     }}
                     transition={{
-                      duration: reducedMotion ? 0.16 : 0.45,
+                      duration: reducedMotion ? 0.16 : 0.42,
                       ease: CEREMONIAL_EASE,
                     }}
                     aria-hidden={!isCenter}
-                    className="pointer-events-none absolute inset-x-5 bottom-5 text-left"
+                    className="pointer-events-none absolute inset-x-4 bottom-4 text-left"
                   >
                     <p
-                      className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.22em]"
+                      className="flex items-center gap-1.5 text-[9.5px] font-bold uppercase tracking-[0.2em]"
                       style={{ color: palette.darkGold }}
                     >
                       {item.year && (
                         <>
-                          <span className="inv-serif-italic text-[13px] tracking-[0.08em]">
+                          <span className="inv-serif-italic text-[12.5px] tracking-[0.06em]">
                             {item.year}
                           </span>
                           <span aria-hidden className="opacity-60">
@@ -1185,7 +1180,7 @@ function PalembangStoryCarousel({
 
                     {item.title && (
                       <h3
-                        className="inv-display mt-1 text-[1.35rem] font-semibold leading-snug"
+                        className="inv-display mt-1 text-[1.22rem] font-semibold leading-snug"
                         style={{ color: palette.ivoryInk }}
                       >
                         {item.title}
@@ -1194,7 +1189,7 @@ function PalembangStoryCarousel({
 
                     {item.description && (
                       <p
-                        className="mt-1.5 line-clamp-3 text-xs leading-[1.65]"
+                        className="mt-1 line-clamp-3 text-[11.5px] leading-[1.6]"
                         style={{ color: palette.champagneMuted }}
                       >
                         {item.description}
@@ -1210,13 +1205,17 @@ function PalembangStoryCarousel({
 
       {/* Kontrol Minimalis: Panah Kiri/Kanan + Titik Emas */}
       {canSlide && (
-        <div className="mt-4 flex items-center justify-center gap-4">
+        <div
+          className="mt-1 flex items-center justify-center gap-4"
+          onClick={(e) => {
+            if (editMode) e.stopPropagation()
+          }}
+        >
           <button
             type="button"
-            disabled={editMode}
             onClick={goPrev}
             aria-label="Kisah sebelumnya"
-            className="inv-press flex h-9 w-9 items-center justify-center rounded-full border disabled:opacity-45"
+            className="inv-press flex h-9 w-9 items-center justify-center rounded-full border"
             style={{
               backgroundColor: palette.parchmentCard,
               borderColor: `color-mix(in srgb, ${palette.borderGold} 65%, transparent)`,
@@ -1236,7 +1235,6 @@ function PalembangStoryCarousel({
                   role="tab"
                   aria-selected={active}
                   aria-label={`Kisah ${idx + 1} dari ${total}`}
-                  disabled={editMode}
                   onClick={() => setActiveIdx(idx)}
                   className="inv-press flex h-6 items-center justify-center px-0.5"
                 >
@@ -1256,10 +1254,9 @@ function PalembangStoryCarousel({
 
           <button
             type="button"
-            disabled={editMode}
             onClick={goNext}
             aria-label="Kisah berikutnya"
-            className="inv-press flex h-9 w-9 items-center justify-center rounded-full border disabled:opacity-45"
+            className="inv-press flex h-9 w-9 items-center justify-center rounded-full border"
             style={{
               backgroundColor: palette.parchmentCard,
               borderColor: `color-mix(in srgb, ${palette.borderGold} 65%, transparent)`,
@@ -1302,7 +1299,7 @@ function PalembangEditorialCollage({
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
   const total = items.length
 
-  const disableParallax = reducedMotion || editMode
+  const disableParallax = reducedMotion
   const { scrollYProgress } = useScroll({
     target: collageRef,
     container: scrollContainerRef,
@@ -1387,7 +1384,7 @@ function PalembangEditorialCollage({
         {/* Baris 1: Foto Hero Penuh 16:10 */}
         {heroPhoto && (
             <CeremonialReveal
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               y={SECTION_REVEAL_OFFSET_Y}
               scale={0.985}
@@ -1401,7 +1398,7 @@ function PalembangEditorialCollage({
         {/* Baris 2 (2 foto total): Penuh 16:10 */}
         {total === 2 && items[1] && (
             <CeremonialReveal
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               delay={0.12}
               y={SECTION_REVEAL_OFFSET_Y}
@@ -1416,7 +1413,7 @@ function PalembangEditorialCollage({
         {/* Baris 2 (3 foto total): Split Lebar Asimetris 58/42 dengan Tinggi Identik 100% Rata */}
         {total === 3 && items[1] && items[2] && (
             <CeremonialReveal
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               delay={0.12}
               y={SECTION_REVEAL_OFFSET_Y}
@@ -1438,7 +1435,7 @@ function PalembangEditorialCollage({
         {/* Baris 2 (4+ foto): Bento 2-Baris Rata Presisi (Kiri row-span-2 + 2 Kotak Kanan Sama Tinggi) */}
         {useFlushBento && items[1] && items[2] && items[3] && (
             <CeremonialReveal
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               delay={0.12}
               y={SECTION_REVEAL_OFFSET_Y}
@@ -1469,7 +1466,7 @@ function PalembangEditorialCollage({
           row.kind === 'single' ? (
             <CeremonialReveal
               key={row.photo.id}
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               delay={0.08}
               y={20}
@@ -1482,7 +1479,7 @@ function PalembangEditorialCollage({
           ) : (
             <CeremonialReveal
               key={`${row.left.photo.id}-${row.right.photo.id}`}
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               delay={0.08}
               y={20}
@@ -1607,6 +1604,7 @@ function PalembangUnifiedQrAlbumPass({
   reducedMotion,
   scrollContainerRef,
   onSelectAlbumInStudio,
+  onSubmitRsvp,
 }: {
   config: InvitationStudioConfig
   guest: InvitationTemplateProps['guest']
@@ -1618,9 +1616,11 @@ function PalembangUnifiedQrAlbumPass({
   reducedMotion: boolean
   scrollContainerRef?: RefObject<HTMLDivElement | null>
   onSelectAlbumInStudio?: () => void
+  onSubmitRsvp?: InvitationTemplateProps['onSubmitRsvp']
 }) {
   const qrCanvasRef = useRef<HTMLCanvasElement>(null)
   const [downloaded, setDownloaded] = useState(false)
+  const [expandDeclinedQr, setExpandDeclinedQr] = useState(false)
   const timerRef = useRef<number | null>(null)
 
   const displayPax = useMemo(() => {
@@ -1628,7 +1628,11 @@ function PalembangUnifiedQrAlbumPass({
     return Math.max(1, guest.peopleInvited)
   }, [guest])
 
+  const isDeclined = guest.rsvpStatus === 'declined' && !editMode
+  const showQrBody = !isDeclined || expandDeclinedQr
+
   useEffect(() => {
+    if (!showQrBody) return
     const canvas = qrCanvasRef.current
     if (!canvas) return
     drawQrToCanvas(canvas, `pintu:${guest.inviteToken}`, {
@@ -1637,7 +1641,7 @@ function PalembangUnifiedQrAlbumPass({
       dark: '#141414',
       light: '#FFFFFF',
     })
-  }, [guest.inviteToken])
+  }, [guest.inviteToken, showQrBody])
 
   useEffect(() => {
     return () => {
@@ -1740,7 +1744,7 @@ function PalembangUnifiedQrAlbumPass({
         <PalembangCrestDivider
           widthClass="w-[186px]"
           className="mb-3"
-          instant={editMode}
+          instant={false}
           reducedMotion={reducedMotion}
           scrollContainerRef={scrollContainerRef}
         />
@@ -1784,6 +1788,15 @@ function PalembangUnifiedQrAlbumPass({
           )}
         </div>
 
+        {/* Konfirmasi Kehadiran ringkas menyatu di dalam kartu Songket VIP */}
+        <QrRsvpStrip
+          guest={guest}
+          variant="palembang"
+          accentColor={palette.darkGold}
+          editMode={editMode}
+          onSubmitRsvp={onSubmitRsvp}
+        />
+
         {/* Garis Perforasi Tiket Emas */}
         <div className="my-5 flex items-center" aria-hidden>
           <span
@@ -1806,40 +1819,58 @@ function PalembangUnifiedQrAlbumPass({
           />
         </div>
 
-        {/* Inset QR Putih Murni Berkontras Maksimal */}
-        <div
-          className="mx-auto inline-block rounded-2xl border-2 bg-white p-3.5 shadow-soft"
-          style={{ borderColor: palette.darkGold }}
-        >
-          <canvas
-            ref={qrCanvasRef}
-            className="mx-auto block max-w-full rounded-sm"
-            style={{ imageRendering: 'pixelated' }}
-            aria-label="Kode QR kehadiran tamu"
-          />
-        </div>
+        {isDeclined && !expandDeclinedQr ? (
+          <button
+            type="button"
+            onClick={() => setExpandDeclinedQr(true)}
+            className="inv-press inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border px-4 text-[11px] font-bold uppercase tracking-[0.14em]"
+            style={{
+              borderColor: 'rgb(229 198 130 / 0.44)',
+              backgroundColor: 'rgb(44 12 15 / 0.56)',
+              color: palette.darkGold,
+            }}
+          >
+            <span>Tampilkan Kode QR</span>
+            <ChevronDown size={13} aria-hidden />
+          </button>
+        ) : (
+          <>
+            {/* Inset QR Putih Murni Berkontras Maksimal */}
+            <div
+              className="mx-auto inline-block rounded-2xl border-2 bg-white p-3.5 shadow-soft"
+              style={{ borderColor: palette.darkGold }}
+            >
+              <canvas
+                ref={qrCanvasRef}
+                className="mx-auto block max-w-full rounded-sm"
+                style={{ imageRendering: 'pixelated' }}
+                aria-label="Kode QR kehadiran tamu"
+              />
+            </div>
 
-        <p
-          className="mt-3 font-mono text-xs font-bold tracking-[0.2em]"
-          style={{ color: palette.darkGold }}
-        >
-          {guest.inviteToken}
-        </p>
-        <p
-          className="mx-auto mt-1.5 max-w-[268px] text-xs leading-relaxed"
-          style={{ color: palette.champagneMuted }}
-        >
-          {config.qr.note}
-        </p>
+            <p
+              className="mt-3 font-mono text-xs font-bold tracking-[0.2em]"
+              style={{ color: palette.darkGold }}
+            >
+              {guest.inviteToken}
+            </p>
+            <p
+              className="mx-auto mt-1.5 max-w-[268px] text-xs leading-relaxed"
+              style={{ color: palette.champagneMuted }}
+            >
+              {config.qr.note}
+            </p>
 
-        <button
-          type="button"
-          onClick={handleDownload}
-          className="inv-palembang-btn-primary mt-5 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full px-5 text-[11px] font-semibold uppercase tracking-[0.16em] shadow-soft"
-        >
-          {downloaded ? <Check size={15} aria-hidden /> : <Download size={15} aria-hidden />}
-          <span>{downloaded ? 'Kartu QR Tersimpan (PNG)' : 'Unduh / Simpan QR'}</span>
-        </button>
+            <button
+              type="button"
+              onClick={handleDownload}
+              className="inv-palembang-btn-primary mt-5 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full px-5 text-[11px] font-semibold uppercase tracking-[0.16em] shadow-soft"
+            >
+              {downloaded ? <Check size={15} aria-hidden /> : <Download size={15} aria-hidden />}
+              <span>{downloaded ? 'Kartu QR Tersimpan (PNG)' : 'Unduh / Simpan QR'}</span>
+            </button>
+          </>
+        )}
 
         {/* Potongan Bawah Terpadu: Album Acara */}
         {showAlbumStub && (
@@ -2034,6 +2065,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
     wishes,
     wishesLoading,
     onSubmitWish,
+    onSubmitRsvp,
     editMode = false,
     previewInStudio = false,
     isDesktopStage = false,
@@ -2158,10 +2190,6 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
   const qrSectionVisible = visibleIds.includes('qr')
   const albumSectionVisible = visibleIds.includes('album')
   const mergeAlbumIntoQr = qrSectionVisible && albumSectionVisible
-  const hasAnyGift =
-    config.gift.accounts.length > 0 ||
-    Boolean(sanitizeAssetUrl(config.gift.qrisImageUrl)) ||
-    Boolean(config.gift.shippingAddress.trim())
 
   const storyDeckItems: StoryDeckItem[] = useMemo(
     () =>
@@ -2227,7 +2255,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
         return (
           <section className="relative overflow-x-clip px-9 pb-10 pt-5 text-center">
             <PalembangSideVines
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               scrollContainerRef={scrollContainerRef}
               widthClass="w-[62px]"
@@ -2237,7 +2265,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
             />
             <div className="relative z-10">
               <CeremonialReveal
-                instant={editMode}
+                instant={false}
                 reducedMotion={reducedMotion}
                 delay={0.08}
                 duration={SECTION_REVEAL_DURATION}
@@ -2254,7 +2282,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               </CeremonialReveal>
               {config.quote.source && (
                 <CeremonialReveal
-                  instant={editMode}
+                  instant={false}
                   reducedMotion={reducedMotion}
                   delay={0.22}
                   duration={SECTION_REVEAL_DURATION}
@@ -2286,7 +2314,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               <PalembangCrestDivider
                 widthClass="w-[204px]"
                 className="mt-7"
-                instant={editMode}
+                instant={false}
                 reducedMotion={reducedMotion}
                 delay={0.14}
                 scrollContainerRef={scrollContainerRef}
@@ -2333,7 +2361,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
         return (
           <section className="overflow-x-clip px-5 py-12">
             <CeremonialReveal
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               y={SECTION_REVEAL_OFFSET_Y}
               duration={SECTION_REVEAL_DURATION}
@@ -2368,7 +2396,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   {/* Potret 1 + Flora Sudut Luar Kiri ketat di z-0 */}
                   <div className="relative">
                     <CeremonialReveal
-                      instant={editMode}
+                      instant={false}
                       reducedMotion={reducedMotion}
                       x={-18}
                       y={8}
@@ -2391,7 +2419,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                     </CeremonialReveal>
 
                     <CeremonialReveal
-                      instant={editMode}
+                      instant={false}
                       reducedMotion={reducedMotion}
                       y={SECTION_REVEAL_OFFSET_Y}
                       scale={0.96}
@@ -2424,7 +2452,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
                   {/* Bio Mempelai 1 */}
                   <CeremonialReveal
-                    instant={editMode}
+                    instant={false}
                     reducedMotion={reducedMotion}
                     delay={0.14}
                     y={SECTION_REVEAL_OFFSET_Y}
@@ -2498,7 +2526,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                         whileInView={{ opacity: 1, scale: 1 }}
                         viewport={
                           scrollContainerRef
-                            ? { once: true, amount: 0.15, root: scrollContainerRef }
+                            ? { once: true, amount: 'some', root: scrollContainerRef }
                             : { once: true, amount: 0.15 }
                         }
                         transition={
@@ -2516,7 +2544,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
                   {/* Bio Mempelai 2 */}
                   <CeremonialReveal
-                    instant={editMode}
+                    instant={false}
                     reducedMotion={reducedMotion}
                     delay={0.22}
                     y={SECTION_REVEAL_OFFSET_Y}
@@ -2572,7 +2600,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   {/* Potret 2 + Flora Sudut Luar Kanan ketat di z-0 */}
                   <div className="relative">
                     <CeremonialReveal
-                      instant={editMode}
+                      instant={false}
                       reducedMotion={reducedMotion}
                       x={18}
                       y={8}
@@ -2595,7 +2623,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                     </CeremonialReveal>
 
                     <CeremonialReveal
-                      instant={editMode}
+                      instant={false}
                       reducedMotion={reducedMotion}
                       delay={0.18}
                       y={SECTION_REVEAL_OFFSET_Y}
@@ -2658,7 +2686,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                       </div>
                     )}
                     <CeremonialReveal
-                      instant={editMode}
+                      instant={false}
                       reducedMotion={reducedMotion}
                       delay={entry.delay}
                       y={SECTION_REVEAL_OFFSET_Y}
@@ -2753,7 +2781,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
             <div className="relative z-10 px-6 py-12 text-center">
               <CeremonialReveal
-                instant={editMode}
+                instant={false}
                 reducedMotion={reducedMotion}
                 y={SECTION_REVEAL_OFFSET_Y}
                 duration={SECTION_REVEAL_DURATION}
@@ -2821,7 +2849,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
           <section className="relative overflow-x-clip py-6">
             {/* Pita Songket Pucuk Rebung Atas */}
             <PalembangSongketBandDivider
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               scrollContainerRef={scrollContainerRef}
             />
@@ -2829,7 +2857,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
             <div className="relative px-8 py-9">
               {/* Sulur tipis di tepi luar kiri & kanan (tidak menyentuh teks jadwal) */}
               <PalembangSideVines
-                instant={editMode}
+                instant={false}
                 reducedMotion={reducedMotion}
                 scrollContainerRef={scrollContainerRef}
                 widthClass="w-[62px]"
@@ -2840,7 +2868,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
               <div className="relative z-10">
                 <CeremonialReveal
-                  instant={editMode}
+                  instant={false}
                   reducedMotion={reducedMotion}
                   y={SECTION_REVEAL_OFFSET_Y}
                   duration={SECTION_REVEAL_DURATION}
@@ -2868,7 +2896,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                 <div className="space-y-4">
                   {config.schedules.akad.enabled && (
                     <CeremonialReveal
-                      instant={editMode}
+                      instant={false}
                       reducedMotion={reducedMotion}
                       y={SECTION_REVEAL_OFFSET_Y}
                       duration={SECTION_REVEAL_DURATION}
@@ -2903,7 +2931,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
                   {config.schedules.resepsi.enabled && (
                     <CeremonialReveal
-                      instant={editMode}
+                      instant={false}
                       reducedMotion={reducedMotion}
                       delay={0.14}
                       y={SECTION_REVEAL_OFFSET_Y}
@@ -2924,7 +2952,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                 {/* Peta Lokasi Interaktif Bergaya Palembang bermahkota 20-arch-corner-crown.webp */}
                 {showStylizedMap && mapLocations.length > 0 && (
                     <CeremonialReveal
-                      instant={editMode}
+                      instant={false}
                       reducedMotion={reducedMotion}
                       delay={0.14}
                       y={SECTION_REVEAL_OFFSET_Y}
@@ -2949,7 +2977,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
                 {config.schedules.dressCode && (
                   <CeremonialReveal
-                    instant={editMode}
+                    instant={false}
                     reducedMotion={reducedMotion}
                     delay={0.1}
                     y={18}
@@ -2976,7 +3004,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
             {/* Pita Songket Pucuk Rebung Bawah */}
             <PalembangSongketBandDivider
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               scrollContainerRef={scrollContainerRef}
             />
@@ -3011,7 +3039,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
             />
 
             <CeremonialReveal
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               y={SECTION_REVEAL_OFFSET_Y}
               duration={SECTION_REVEAL_DURATION}
@@ -3066,7 +3094,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
         return (
           <section className="py-12">
             <CeremonialReveal
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               y={SECTION_REVEAL_OFFSET_Y}
               duration={SECTION_REVEAL_DURATION}
@@ -3088,14 +3116,14 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               <PalembangCrestDivider
                 widthClass="w-[196px]"
                 className="mt-2.5"
-                instant={editMode}
+                instant={false}
                 reducedMotion={reducedMotion}
                 scrollContainerRef={scrollContainerRef}
               />
             </CeremonialReveal>
 
             <CeremonialReveal
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               delay={0.14}
               y={SECTION_REVEAL_OFFSET_Y}
@@ -3118,7 +3146,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
         return (
           <section className="py-12">
             <CeremonialReveal
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               y={SECTION_REVEAL_OFFSET_Y}
               duration={SECTION_REVEAL_DURATION}
@@ -3164,7 +3192,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
         return (
           <section className="px-5 py-11">
             <CeremonialReveal
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               y={SECTION_REVEAL_OFFSET_Y}
               scale={0.96}
@@ -3182,6 +3210,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                 reducedMotion={reducedMotion}
                 scrollContainerRef={scrollContainerRef}
                 onSelectAlbumInStudio={() => onSelectTarget?.('album')}
+                onSubmitRsvp={onSubmitRsvp}
               />
             </CeremonialReveal>
           </section>
@@ -3196,7 +3225,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
         return (
           <section className="px-5 py-7">
             <CeremonialReveal
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               y={SECTION_REVEAL_OFFSET_Y}
               duration={SECTION_REVEAL_DURATION}
@@ -3269,34 +3298,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
       /* ---------------- AMPLOP DIGITAL (Segel Lilin Amplop 19-wax-seal-crest + Rekening/QRIS) ---------------- */
       case 'gift':
-        if (!hasAnyGift && !editMode) return null
-        if (!hasAnyGift && editMode) {
-          return (
-            <section className="px-5 py-6">
-              <div
-                className="rounded-2xl border border-dashed px-4 py-5 text-center"
-                style={{
-                  borderColor: `color-mix(in srgb, ${palette.borderGold} 65%, transparent)`,
-                  backgroundColor: `color-mix(in srgb, ${palette.parchmentCard} 75%, transparent)`,
-                }}
-              >
-                <p
-                  className="text-[10px] font-bold uppercase tracking-[0.22em]"
-                  style={{ color: palette.lightAccentText }}
-                >
-                  {config.gift.heading || 'Tanda Kasih'}
-                </p>
-                <p className="mt-1.5 text-xs leading-relaxed" style={{ color: palette.mutedOnLight }}>
-                  Belum ada rekening atau QRIS — klik untuk mengisi Tanda Kasih
-                </p>
-              </div>
-            </section>
-          )
-        }
         return (
           <section className="px-5 py-8">
             <CeremonialReveal
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               y={SECTION_REVEAL_OFFSET_Y}
               duration={SECTION_REVEAL_DURATION}
@@ -3309,7 +3314,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   goldColor={palette.darkGold}
                   sizeClass="h-[68px] w-[68px]"
                   symbolClass="text-[11px] tracking-[0.06em]"
-                  instant={editMode}
+                  instant={false}
                   reducedMotion={reducedMotion}
                   scrollContainerRef={scrollContainerRef}
                 />
@@ -3332,7 +3337,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               />
             </CeremonialReveal>
             <CeremonialReveal
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               delay={0.14}
               y={SECTION_REVEAL_OFFSET_Y}
@@ -3349,7 +3354,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
         return (
           <section className="relative overflow-x-clip px-5 pb-10 pt-7">
             <PalembangSideVines
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               scrollContainerRef={scrollContainerRef}
               widthClass="w-[60px]"
@@ -3358,7 +3363,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               zClass="z-0"
             />
             <CeremonialReveal
-              instant={editMode}
+              instant={false}
               reducedMotion={reducedMotion}
               y={SECTION_REVEAL_OFFSET_Y}
               duration={SECTION_REVEAL_DURATION}
@@ -3922,7 +3927,6 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               <div className="flex-1">
                 {visibleSections.map((sec, idx) => {
                   if (sec.id === 'album' && mergeAlbumIntoQr) return null
-                  if (sec.id === 'gift' && !editMode && !hasAnyGift) return null
                   return (
                     <EditableSectionFrame
                       key={sec.id}
@@ -3966,7 +3970,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                 />
 
                 <CeremonialReveal
-                  instant={editMode}
+                  instant={false}
                   reducedMotion={reducedMotion}
                   y={SECTION_REVEAL_OFFSET_Y}
                   duration={SECTION_REVEAL_DURATION}
@@ -3979,7 +3983,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                       goldColor={palette.darkGold}
                       sizeClass="h-[74px] w-[74px]"
                       symbolClass="text-[11.5px] tracking-[0.06em]"
-                      instant={editMode}
+                      instant={false}
                       reducedMotion={reducedMotion}
                       scrollContainerRef={scrollContainerRef}
                     />

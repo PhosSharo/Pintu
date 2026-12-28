@@ -3,6 +3,8 @@ import { qrPassPayload } from './inviteToken'
 import { fullName } from './guests'
 import { formatTableBadgeLabel } from './format'
 
+export const DUMMY_QRIS_PAYLOAD = 'https://nero.id/404-qris-contoh'
+
 export function drawQrToCanvas(
   canvas: HTMLCanvasElement,
   payload: string,
@@ -29,6 +31,111 @@ export function drawQrToCanvas(
       }
     }
   }
+}
+
+/**
+ * Menggambar kode QR bergaya editorial (sudut mata melengkung, modul squircle/titik halus,
+ * & lambang berlian tengah) dalam warna palet template — untuk contoh QRIS default.
+ */
+export function drawStylizedQrToCanvas(
+  canvas: HTMLCanvasElement,
+  payload: string,
+  opts: {
+    sizePx?: number
+    moduleColor: string
+    eyeColor: string
+    bgColor: string
+  },
+): void {
+  const code = generate(payload, { minCorrectionLevel: correction.H })
+  const count = code.size
+  const pad = 2
+  const totalModules = count + pad * 2
+  const cssSize = opts.sizePx ?? 188
+  const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 2
+  const pxSize = Math.round(cssSize * dpr)
+  canvas.width = pxSize
+  canvas.height = pxSize
+  canvas.style.width = `${cssSize}px`
+  canvas.style.height = `${cssSize}px`
+
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  ctx.clearRect(0, 0, pxSize, pxSize)
+  ctx.fillStyle = opts.bgColor
+  ctx.fillRect(0, 0, pxSize, pxSize)
+
+  const cell = pxSize / totalModules
+
+  const isInFinder = (x: number, y: number) =>
+    (x < 7 && y < 7) || (x >= count - 7 && y < 7) || (x < 7 && y >= count - 7)
+
+  const centerStart = Math.floor(count / 2) - 2
+  const centerEnd = centerStart + 4
+  const isInCenterBadge = (x: number, y: number) =>
+    x >= centerStart && x <= centerEnd && y >= centerStart && y <= centerEnd
+
+  // 1. Modul data bergaya squircle lembut (warna utama template)
+  ctx.fillStyle = opts.moduleColor
+  const inset = cell * 0.1
+  const modSize = cell - inset * 2
+  const modRadius = modSize * 0.38
+  for (let y = 0; y < count; y++) {
+    for (let x = 0; x < count; x++) {
+      if (isInFinder(x, y) || isInCenterBadge(x, y)) continue
+      if (!code.get(x, y)) continue
+      drawRoundedRect(
+        ctx,
+        (x + pad) * cell + inset,
+        (y + pad) * cell + inset,
+        modSize,
+        modSize,
+        modRadius,
+      )
+      ctx.fill()
+    }
+  }
+
+  // 2. Tiga mata finder bergaya melengkung presisi (warna aksen template)
+  const finderOrigins: [number, number][] = [
+    [0, 0],
+    [count - 7, 0],
+    [0, count - 7],
+  ]
+  for (const [fx, fy] of finderOrigins) {
+    const ox = (fx + pad) * cell
+    const oy = (fy + pad) * cell
+    const outer = 7 * cell
+    drawRoundedRect(ctx, ox, oy, outer, outer, cell * 1.45)
+    ctx.fillStyle = opts.eyeColor
+    ctx.fill()
+
+    drawRoundedRect(ctx, ox + cell, oy + cell, 5 * cell, 5 * cell, cell * 0.95)
+    ctx.fillStyle = opts.bgColor
+    ctx.fill()
+
+    drawRoundedRect(ctx, ox + 2 * cell, oy + 2 * cell, 3 * cell, 3 * cell, cell * 0.65)
+    ctx.fillStyle = opts.moduleColor
+    ctx.fill()
+  }
+
+  // 3. Lambang berlian kecil di pusat (aman karena koreksi galat level H)
+  const cx = pxSize / 2
+  const cy = pxSize / 2
+  const badgeR = cell * 2.15
+  drawRoundedRect(ctx, cx - badgeR, cy - badgeR, badgeR * 2, badgeR * 2, cell * 0.75)
+  ctx.fillStyle = opts.bgColor
+  ctx.fill()
+
+  const d = cell * 1.1
+  ctx.beginPath()
+  ctx.moveTo(cx, cy - d)
+  ctx.lineTo(cx + d, cy)
+  ctx.lineTo(cx, cy + d)
+  ctx.lineTo(cx - d, cy)
+  ctx.closePath()
+  ctx.fillStyle = opts.eyeColor
+  ctx.fill()
 }
 
 function triggerDownload(href: string, filename: string, revokeAfterMs?: number): void {

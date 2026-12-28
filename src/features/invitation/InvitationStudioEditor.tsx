@@ -46,7 +46,8 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import type { EventRecord, EventWish } from '../../data/types'
+import type { EventRecord, EventWish, RsvpStatus } from '../../data/types'
+import type { PublicRsvpDecision } from '../../data/public-invitation'
 import {
   fetchEventInvitationEntitlements,
   fetchEventTemplateRequests,
@@ -461,13 +462,20 @@ export default function InvitationStudioEditor({
   const [contentSubTab, setContentSubTab] = useState<StudioEditableTarget | 'album-qr'>('couple')
   const [mobilePane, setMobilePane] = useState<MobilePane>('edit')
 
-  // Preview & Interactive Stage State
-  const [canvasMode, setCanvasMode] = useState<'edit' | 'guest'>('edit')
+  // Preview & Interactive Stage State — mulai di mode 'guest' (Pratinjau) agar animasi pembuka langsung hidup
+  const [canvasMode, setCanvasMode] = useState<'edit' | 'guest'>('guest')
   const [previewViewport, setPreviewViewport] = useState<PreviewViewportMode>('mobile')
   const [fullPreviewViewport, setFullPreviewViewport] = useState<'auto' | 'mobile' | 'desktop'>(
     'auto',
   )
   const [guestPreviewKey, setGuestPreviewKey] = useState(0)
+  const [fullPreviewKey, setFullPreviewKey] = useState(0)
+  const [previewOpened, setPreviewOpened] = useState(false)
+  const [previewRsvp, setPreviewRsvp] = useState<{
+    status: RsvpStatus
+    pax: number | null
+    note: string | null
+  }>({ status: 'pending', pax: null, note: null })
   const [selectedTarget, setSelectedTarget] = useState<StudioEditableTarget | null>(null)
   const [fullPreviewOpen, setFullPreviewOpen] = useState(false)
   const [copiedUrl, setCopiedUrl] = useState(false)
@@ -658,24 +666,77 @@ export default function InvitationStudioEditor({
   const isCurrentTemplateLocked = !activeAccess.unlocked
 
   const previewGuest = useMemo(() => {
-    if (!sampleGuest) return STUDIO_SAMPLE_GUEST
+    const base = sampleGuest
+      ? {
+          id: sampleGuest.id,
+          title: sampleGuest.title,
+          name: sampleGuest.name,
+          peopleInvited: sampleGuest.peopleInvited,
+          inviteToken: sampleGuest.inviteToken,
+          tableName: sampleGuest.tableName ?? null,
+        }
+      : {
+          id: STUDIO_SAMPLE_GUEST.id,
+          title: STUDIO_SAMPLE_GUEST.title,
+          name: STUDIO_SAMPLE_GUEST.name,
+          peopleInvited: STUDIO_SAMPLE_GUEST.peopleInvited,
+          inviteToken: STUDIO_SAMPLE_GUEST.inviteToken,
+          tableName: STUDIO_SAMPLE_GUEST.tableName,
+        }
     return {
-      id: sampleGuest.id,
-      title: sampleGuest.title,
-      name: sampleGuest.name,
-      peopleInvited: sampleGuest.peopleInvited,
-      inviteToken: sampleGuest.inviteToken,
-      rsvpStatus: 'attending' as const,
-      rsvpPax: sampleGuest.peopleInvited,
-      rsvpNote: null,
+      ...base,
+      rsvpStatus: previewRsvp.status,
+      rsvpPax: previewRsvp.pax,
+      rsvpNote: previewRsvp.note,
       rsvpAt: null,
-      tableName: sampleGuest.tableName ?? null,
     }
-  }, [sampleGuest])
+  }, [sampleGuest, previewRsvp])
 
+  const handlePreviewRsvp = useCallback(
+    async (input: { status: PublicRsvpDecision; pax?: number | null; note?: string | null }) => {
+      setPreviewRsvp({
+        status: input.status,
+        pax: input.status === 'attending' ? Math.max(1, input.pax ?? 1) : null,
+        note: input.status === 'declined' ? (input.note?.trim() || null) : null,
+      })
+      toast(
+        input.status === 'declined'
+          ? 'Simulasi pemberitahuan berhalangan ditampilkan di pratinjau'
+          : 'Simulasi konfirmasi hadir ditampilkan di pratinjau',
+      )
+      return { ok: true as const }
+    },
+    [toast],
+  )
+
+  const [previewExtraWishes, setPreviewExtraWishes] = useState<EventWish[]>([])
   const previewWishes = useMemo(
-    () => (approvedWishes && approvedWishes.length > 0 ? approvedWishes : STUDIO_SAMPLE_WISHES),
-    [approvedWishes],
+    () => [
+      ...previewExtraWishes,
+      ...(approvedWishes && approvedWishes.length > 0 ? approvedWishes : STUDIO_SAMPLE_WISHES),
+    ],
+    [approvedWishes, previewExtraWishes],
+  )
+
+  const handlePreviewWish = useCallback(
+    async (input: { authorName: string; message: string }) => {
+      const nextWish: EventWish = {
+        id: `preview-wish-${Date.now()}`,
+        eventId: event.id,
+        guestId: null,
+        authorName: input.authorName,
+        message: input.message,
+        moderationStatus: 'approved',
+        moderatedAt: null,
+        coupleReply: null,
+        coupleRepliedAt: null,
+        createdAt: new Date().toISOString(),
+      }
+      setPreviewExtraWishes((prev) => [nextWish, ...prev])
+      toast('Simulasi ucapan ditampilkan di pratinjau')
+      return { ok: true as const }
+    },
+    [event.id, toast],
   )
 
   const albumHref = albumSlug ? `/a/${encodeURIComponent(albumSlug)}` : '/a/album-acara'
@@ -698,6 +759,15 @@ export default function InvitationStudioEditor({
     setConfig(updater)
   }
 
+  const replayPreviewAnimation = useCallback(() => {
+    setCanvasMode('guest')
+    setPreviewOpened(false)
+    setGuestPreviewKey((k) => k + 1)
+    if (phoneViewportRef.current) {
+      phoneViewportRef.current.scrollTop = 0
+    }
+  }, [])
+
   const handleSelectTemplate = (nextId: InvitationTemplateId) => {
     const nextMeta = getTemplateMeta(nextId)
     setTemplateId(nextId)
@@ -714,6 +784,8 @@ export default function InvitationStudioEditor({
         style: { ...prev.style, accentColor: nextMeta.defaultAccent },
       }))
     }
+    // Selalu putar ulang pratinjau animasi pembuka ketika tema diklik
+    replayPreviewAnimation()
   }
 
   const handleMoveSection = (id: InvitationSectionId, dir: -1 | 1) => {
@@ -983,7 +1055,10 @@ export default function InvitationStudioEditor({
               type="button"
               role="tab"
               aria-selected={mobilePane === 'preview'}
-              onClick={() => setMobilePane('preview')}
+              onClick={() => {
+                setMobilePane('preview')
+                if (canvasMode === 'guest') replayPreviewAnimation()
+              }}
               className={`min-h-[34px] rounded-[9px] px-3 text-xs font-bold transition-[background-color,color] duration-150 ${
                 mobilePane === 'preview' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute'
               }`}
@@ -1597,6 +1672,10 @@ export default function InvitationStudioEditor({
                             setContentGroup(group.id)
                             setContentSubTab(group.defaultTarget)
                             setSelectedTarget(group.defaultTarget)
+                            if (canvasMode === 'guest' && !previewOpened) {
+                              setCanvasMode('edit')
+                              setPreviewOpened(true)
+                            }
                           }}
                           className="group flex min-h-[64px] w-full items-center gap-3.5 rounded-2xl border border-line bg-canvas px-3.5 py-3 text-left transition-[border-color,background-color,transform] duration-150 hover:border-[var(--border-hover)] hover:bg-subtle/60 active:scale-[0.99]"
                         >
@@ -1930,6 +2009,7 @@ export default function InvitationStudioEditor({
                   type="button"
                   onClick={() => {
                     setFullPreviewViewport(previewViewport === 'landscape' ? 'desktop' : 'mobile')
+                    setFullPreviewKey((k) => k + 1)
                     setFullPreviewOpen(true)
                   }}
                   className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-primary-bg px-3 text-[11px] font-bold text-primary-text transition-[filter,transform] duration-150 hover:brightness-95 active:scale-[0.97]"
@@ -1948,7 +2028,10 @@ export default function InvitationStudioEditor({
                 <button
                   type="button"
                   aria-pressed={previewViewport === 'mobile'}
-                  onClick={() => setPreviewViewport('mobile')}
+                  onClick={() => {
+                    setPreviewViewport('mobile')
+                    if (canvasMode === 'guest') replayPreviewAnimation()
+                  }}
                   title="Tampilan Ponsel"
                   className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
                     previewViewport === 'mobile'
@@ -1962,7 +2045,10 @@ export default function InvitationStudioEditor({
                 <button
                   type="button"
                   aria-pressed={previewViewport === 'landscape'}
-                  onClick={() => setPreviewViewport('landscape')}
+                  onClick={() => {
+                    setPreviewViewport('landscape')
+                    if (canvasMode === 'guest') replayPreviewAnimation()
+                  }}
                   title="Tampilan Lanskap"
                   className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
                     previewViewport === 'landscape'
@@ -1981,7 +2067,10 @@ export default function InvitationStudioEditor({
                 <button
                   type="button"
                   aria-pressed={canvasMode === 'edit'}
-                  onClick={() => setCanvasMode('edit')}
+                  onClick={() => {
+                    setCanvasMode('edit')
+                    setPreviewOpened(true)
+                  }}
                   className={`h-8 rounded-lg px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
                     canvasMode === 'edit'
                       ? 'bg-subtle text-ink'
@@ -1993,10 +2082,7 @@ export default function InvitationStudioEditor({
                 <button
                   type="button"
                   aria-pressed={canvasMode === 'guest'}
-                  onClick={() => {
-                    setCanvasMode('guest')
-                    setGuestPreviewKey((k) => k + 1)
-                  }}
+                  onClick={replayPreviewAnimation}
                   className={`h-8 rounded-lg px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
                     canvasMode === 'guest'
                       ? 'bg-subtle text-ink'
@@ -2004,6 +2090,15 @@ export default function InvitationStudioEditor({
                   }`}
                 >
                   Pratinjau
+                </button>
+                <button
+                  type="button"
+                  onClick={replayPreviewAnimation}
+                  aria-label="Putar ulang animasi pembuka"
+                  title="Putar ulang animasi pembuka"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.95]"
+                >
+                  <RotateCcw size={13} aria-hidden />
                 </button>
               </div>
 
@@ -2013,6 +2108,7 @@ export default function InvitationStudioEditor({
                 type="button"
                 onClick={() => {
                   setFullPreviewViewport(previewViewport === 'landscape' ? 'desktop' : 'mobile')
+                  setFullPreviewKey((k) => k + 1)
                   setFullPreviewOpen(true)
                 }}
                 aria-label="Layar Penuh"
@@ -2095,7 +2191,11 @@ export default function InvitationStudioEditor({
 
                     <div
                       ref={phoneViewportRef}
-                      className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden [overscroll-behavior:contain]"
+                      className={`relative min-h-0 flex-1 overflow-x-hidden [overscroll-behavior:contain] ${
+                        canvasMode === 'edit' || previewOpened
+                          ? 'overflow-y-auto'
+                          : 'overflow-y-hidden'
+                      }`}
                     >
                       <InvitationRenderer
                         key={`mob-${templateId}-${canvasMode}-${guestPreviewKey}`}
@@ -2107,10 +2207,13 @@ export default function InvitationStudioEditor({
                         albumHref={albumHref}
                         videoMode={entitlements.videoMode}
                         wishes={previewWishes}
+                        onSubmitWish={handlePreviewWish}
+                        onSubmitRsvp={handlePreviewRsvp}
                         editMode={canvasMode === 'edit'}
                         previewInStudio
                         scrollContainerRef={phoneViewportRef}
                         forceOpened={canvasMode === 'edit'}
+                        onOpenedChange={setPreviewOpened}
                         selectedTarget={selectedTarget}
                         onSelectTarget={handleCanvasSelectTarget}
                         onMoveSection={handleMoveSection}
@@ -2164,9 +2267,12 @@ export default function InvitationStudioEditor({
                       albumHref={albumHref}
                       videoMode={entitlements.videoMode}
                       wishes={previewWishes}
+                      onSubmitWish={handlePreviewWish}
+                      onSubmitRsvp={handlePreviewRsvp}
                       editMode={canvasMode === 'edit'}
                       previewInStudio
                       forceOpened={canvasMode === 'edit'}
+                      onOpenedChange={setPreviewOpened}
                       selectedTarget={selectedTarget}
                       onSelectTarget={handleCanvasSelectTarget}
                       onMoveSection={handleMoveSection}
@@ -2230,6 +2336,16 @@ export default function InvitationStudioEditor({
               </div>
               <button
                 type="button"
+                onClick={() => setFullPreviewKey((k) => k + 1)}
+                aria-label="Putar ulang animasi pratinjau penuh"
+                title="Putar ulang animasi"
+                className="btn-soft !min-h-[38px] !px-3 text-xs font-bold"
+              >
+                <RotateCcw size={14} aria-hidden />
+                <span className="hidden sm:inline">Putar Ulang</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setFullPreviewOpen(false)}
                 className="btn-soft !min-h-[38px] !px-3.5 text-xs font-bold"
               >
@@ -2244,7 +2360,7 @@ export default function InvitationStudioEditor({
             }`}
           >
             <InvitationRenderer
-              key={`full-${templateId}-${fullPreviewViewport}`}
+              key={`full-${templateId}-${fullPreviewViewport}-${fullPreviewKey}`}
               templateId={templateId}
               viewportMode={fullPreviewViewport}
               fillContainer
@@ -2254,6 +2370,8 @@ export default function InvitationStudioEditor({
               albumHref={albumHref}
               videoMode={entitlements.videoMode}
               wishes={previewWishes}
+              onSubmitWish={handlePreviewWish}
+              onSubmitRsvp={handlePreviewRsvp}
               editMode={false}
               previewInStudio={false}
               scrollContainerRef={fullPreviewScrollRef}
