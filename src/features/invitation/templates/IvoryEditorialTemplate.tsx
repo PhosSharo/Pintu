@@ -153,10 +153,10 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
 
   const coverGradient =
     config.style.coverScrim === 'dramatic'
-      ? 'linear-gradient(180deg, rgb(18 16 14 / 0.45) 0%, rgb(18 16 14 / 0.14) 38%, rgb(14 13 12 / 0.92) 100%)'
+      ? 'linear-gradient(180deg, rgb(18 16 14 / 0.38) 0%, rgb(18 16 14 / 0.08) 36%, rgb(18 16 14 / 0.14) 54%, rgb(14 13 12 / 0.86) 100%)'
       : config.style.coverScrim === 'light'
-        ? 'linear-gradient(180deg, rgb(22 21 19 / 0.28) 0%, rgb(22 21 19 / 0.08) 42%, rgb(18 16 14 / 0.78) 100%)'
-        : 'linear-gradient(180deg, rgb(20 18 16 / 0.36) 0%, rgb(20 18 16 / 0.1) 40%, rgb(15 14 12 / 0.88) 100%)'
+        ? 'linear-gradient(180deg, rgb(22 21 19 / 0.22) 0%, rgb(22 21 19 / 0.03) 34%, rgb(22 21 19 / 0.08) 56%, rgb(18 16 14 / 0.68) 100%)'
+        : 'linear-gradient(180deg, rgb(20 18 16 / 0.3) 0%, rgb(20 18 16 / 0.05) 35%, rgb(20 18 16 / 0.1) 55%, rgb(15 14 12 / 0.78) 100%)'
 
   const renderSectionContent = (id: InvitationSectionId) => {
     switch (id) {
@@ -825,9 +825,11 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
 
                 {/* Top Magazine Masthead */}
                 <div className="relative z-10 px-6 pt-[max(1.5rem,env(safe-area-inset-top))]">
-                  <div className="flex items-center justify-between border-b border-white/25 pb-2.5 text-[9.5px] font-bold uppercase tracking-[0.26em] text-white/90">
-                    <span>The Wedding Issue</span>
-                    <span>Vol. 01 · {issueYear}</span>
+                  <div className="flex items-center justify-between gap-3 border-b border-white/25 pb-2.5 text-[9.5px] font-bold uppercase tracking-[0.2em] text-white/90">
+                    <span className="shrink-0">The Wedding Issue</span>
+                    <span className="truncate text-right tracking-[0.16em]">
+                      {config.cover.dateLabel}
+                    </span>
                   </div>
                   <div className="mt-3 flex justify-end">
                     <CoverMusicBadge
@@ -954,25 +956,29 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                     : 'h-[82svh] min-h-[540px]'
               } ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
             >
-              <AmbientHeroMedia
-                mediaType={config.cover.heroMediaType}
-                videoUrl={config.cover.heroVideoUrl}
-                posterUrl={heroUrl}
-                alt={config.cover.title}
-                reducedMotion={reducedMotion}
-                eager={previewInStudio}
-                className={`absolute inset-0 ${reducedMotion ? '' : 'inv-ken-burns'}`}
-              />
+              <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                <AmbientHeroMedia
+                  mediaType={config.cover.heroMediaType}
+                  videoUrl={config.cover.heroVideoUrl}
+                  posterUrl={heroUrl}
+                  alt={config.cover.title}
+                  reducedMotion={reducedMotion}
+                  eager={previewInStudio}
+                  className={reducedMotion ? '' : 'inv-ken-burns'}
+                />
+              </div>
               <div
                 aria-hidden
-                className="absolute inset-0"
+                className="pointer-events-none absolute inset-0"
                 style={{ background: coverGradient }}
               />
 
               <div className="relative z-10 px-6 pt-6">
-                <div className="flex items-center justify-between border-b border-white/25 pb-2.5 text-[9.5px] font-bold uppercase tracking-[0.26em] text-white/85">
-                  <span>The Wedding Issue</span>
-                  <span>Vol. 01 · {issueYear}</span>
+                <div className="flex items-center justify-between gap-3 border-b border-white/25 pb-2.5 text-[9.5px] font-bold uppercase tracking-[0.2em] text-white/85">
+                  <span className="shrink-0">The Wedding Issue</span>
+                  <span className="truncate text-right tracking-[0.16em]">
+                    {config.cover.dateLabel}
+                  </span>
                 </div>
               </div>
 

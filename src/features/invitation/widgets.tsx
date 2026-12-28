@@ -2694,10 +2694,11 @@ export function AmbientHeroMedia({
   }, [safeVideo])
 
   const playVideo = mediaType === 'video' && Boolean(safeVideo) && !reducedMotion && !videoFailed
+  const positionClass = /\b(?:absolute|fixed|sticky)\b/.test(className) ? '' : 'relative'
 
   return (
     <div
-      className={`relative h-full w-full overflow-hidden ${className}`}
+      className={`${positionClass} h-full w-full overflow-hidden ${className}`.trim()}
       {...(decorative ? { 'aria-hidden': true } : (alt ? { role: 'img', 'aria-label': alt } : {}))}
     >
       {/* Poster selalu ada di bawah video: tampil instan saat `poster` dimuat & jadi fallback diam. */}
