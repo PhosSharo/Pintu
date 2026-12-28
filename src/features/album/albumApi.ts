@@ -6,6 +6,7 @@
  * Seluruh pesan galat yang menghadap pengguna ditulis dalam Bahasa Indonesia.
  */
 import { albumStorage, type AlbumStorageAdapter } from '../../data/albumStorage'
+import type { ModerationStatus } from '../../data/types'
 import { getSupabase } from '../../lib/supabase'
 import { normalizeAlbumSlug } from './helpers'
 import type {
@@ -34,6 +35,9 @@ const mapRevealMode = (v: unknown): AlbumRevealMode =>
 
 const mapFilterId = (v: unknown): AlbumFilterId =>
   v === 'warm' || v === 'mono' || v === 'night' ? v : 'original'
+
+const mapModerationStatus = (v: unknown): ModerationStatus =>
+  v === 'pending' || v === 'rejected' ? v : 'approved'
 
 function mapConfigRow(raw: Raw): AlbumConfig {
   return {
@@ -83,6 +87,9 @@ function mapPhotoRow(raw: Raw): AlbumPhoto {
     height: Math.max(1, Math.round(num(raw.height, 1))),
     sizeBytes: Math.max(0, Math.round(num(raw.size_bytes, 0))),
     isHidden: Boolean(raw.is_hidden),
+    moderationStatus: mapModerationStatus(raw.moderation_status),
+    moderatedAt:
+      typeof raw.moderated_at === 'string' && raw.moderated_at.trim() ? raw.moderated_at : null,
     isMine: typeof raw.is_mine === 'boolean' ? raw.is_mine : undefined,
     createdAt: str(raw.created_at),
   }
@@ -729,5 +736,96 @@ export async function revealAlbumNow(eventId: string): Promise<AlbumResult<Album
     return { ok: true, data: mapConfigRow(data as Raw) }
   } catch (err) {
     return fail(err)
+  }
+}
+
+export async function moderateAlbumPhoto(
+  photoId: string,
+  status: ModerationStatus,
+): Promise<AlbumResult<{ id: string; moderationStatus: ModerationStatus; moderatedAt: string | null }>> {
+  try {
+    const { data, error } = await getSupabase().rpc('moderate_album_photo', {
+      p_photo_id: photoId,
+      p_status: status,
+    })
+
+    if (error) return fail(error)
+    if (!data || typeof data !== 'object') return fail('foto_tidak_ditemukan')
+
+    const root = data as Raw
+    if (!root.ok) return fail(str(root.error, 'UNKNOWN'))
+
+    return {
+      ok: true,
+      data: {
+        id: str(root.id, photoId),
+        moderationStatus: mapModerationStatus(root.moderation_status),
+        moderatedAt:
+          typeof root.moderated_at === 'string' && root.moderated_at.trim()
+            ? root.moderated_at
+            : null,
+      },
+    }
+  } catch (err) {
+    return fail(err)
+  }
+}
+
+export async function bulkApproveAlbumPhotos(
+  eventId: string,
+): Promise<AlbumResult<{ approvedCount: number }>> {
+  try {
+    const { data, error } = await getSupabase().rpc('bulk_approve_album_photos', {
+      p_event_id: eventId,
+    })
+
+    if (error) return fail(error)
+    if (!data || typeof data !== 'object') return fail('UNKNOWN')
+
+    const root = data as Raw
+    if (!root.ok) return fail(str(root.error, 'UNKNOWN'))
+
+    return {
+      ok: true,
+      data: {
+        approvedCount: Math.max(0, Math.floor(num(root.approved_count, 0))),
+      },
+    }
+  } catch (err) {
+    return fail(err)
+  }
+}
+
+export async function listModerationAlbumPhotos(
+  eventId: string,
+  limit = 200,
+): Promise<AlbumResult<AlbumPhoto[]>> {
+  try {
+    const { data, error } = await getSupabase()
+      .from('album_photos')
+      .select('*, album_participants(display_name)')
+      .eq('event_id', eventId)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(Math.max(1, Math.min(300, limit)))
+
+    if (error) return fail(error)
+    return { ok: true, data: ((data ?? []) as Raw[]).map(mapPhotoRow) }
+  } catch (err) {
+    return fail(err)
+  }
+}
+
+export async function countPendingAlbumPhotos(eventId: string): Promise<number> {
+  try {
+    const { count, error } = await getSupabase()
+      .from('album_photos')
+      .select('id', { count: 'exact', head: true })
+      .eq('event_id', eventId)
+      .eq('moderation_status', 'pending')
+    if (error) return 0
+    return Math.max(0, count ?? 0)
+  } catch {
+    return 0
   }
 }

@@ -37,9 +37,20 @@ export interface UploadCoverInput {
   contentType: string
 }
 
+export interface UploadWelcomeBackdropInput {
+  eventId: string
+  backdropId: string
+  blob: Blob
+  ext: AlbumImageExt
+  contentType: string
+}
+
 export interface AlbumStorageAdapter {
   uploadPhotoPair(input: UploadPhotoPairInput): Promise<AlbumPhotoPaths>
   uploadCover(input: UploadCoverInput): Promise<{ coverPath: string }>
+  uploadWelcomeBackdrop(
+    input: UploadWelcomeBackdropInput,
+  ): Promise<{ path: string; publicUrl: string }>
   getPublicUrl(relativePath: string): string
   deletePaths(relativePaths: string[]): Promise<void>
 }
@@ -98,6 +109,54 @@ export function buildAlbumCoverPath(eventId: string, ext: AlbumImageExt): string
 }
 
 /**
+ * Membangun path relatif untuk foto latar Layar Sapa TV (`<event_id>/welcome/<id>.<ext>`).
+ */
+export function buildWelcomeBackdropPath(
+  eventId: string,
+  backdropId: string,
+  ext: AlbumImageExt,
+): string {
+  const cleanEventId = assertSegment(eventId, 'ID acara')
+  const cleanId = assertSegment(backdropId, 'ID latar')
+  const cleanExt = normalizeExt(ext)
+  return `${cleanEventId}/welcome/${cleanId}.${cleanExt}`
+}
+
+/**
+ * Mengekstrak path relatif bucket `album-photos` dari URL publik Supabase Storage
+ * atau mengembalikan nilai relatif apa adanya agar penghapusan blob tetap aman.
+ */
+export function extractAlbumStoragePath(urlOrPath: string): string | null {
+  const clean = urlOrPath.trim()
+  if (!clean) return null
+  if (!/^https?:\/\//i.test(clean)) {
+    return clean.startsWith('/') || clean.includes('..') ? null : clean
+  }
+  const marker = `/object/public/${ALBUM_STORAGE_BUCKET}/`
+  const idx = clean.indexOf(marker)
+  if (idx === -1) return null
+  const tail = clean.slice(idx + marker.length).split(/[?#]/)[0]
+  try {
+    const decoded = decodeURIComponent(tail)
+    return decoded && !decoded.startsWith('/') && !decoded.includes('..') ? decoded : null
+  } catch {
+    return tail && !tail.startsWith('/') && !tail.includes('..') ? tail : null
+  }
+}
+
+/** Mengubah entri latar Layar Sapa (URL penuh atau path relatif) menjadi URL siap pakai. */
+export function resolveWelcomeBackdropUrl(urlOrPath: string): string {
+  const clean = urlOrPath.trim()
+  if (!clean) return ''
+  if (/^https?:\/\//i.test(clean)) return clean
+  try {
+    return albumStorage.getPublicUrl(clean)
+  } catch {
+    return ''
+  }
+}
+
+/**
  * Implementasi bawaan berbasis Supabase Storage (`album-photos`).
  *
  * Titik tukar S3 / SumoPod:
@@ -148,6 +207,23 @@ export function createSupabaseAlbumStorage(): AlbumStorageAdapter {
         throw new Error('Gagal mengunggah foto sampul album. Silakan coba lagi.')
       }
       return { coverPath }
+    },
+
+    async uploadWelcomeBackdrop(
+      input: UploadWelcomeBackdropInput,
+    ): Promise<{ path: string; publicUrl: string }> {
+      const path = buildWelcomeBackdropPath(input.eventId, input.backdropId, input.ext)
+      const bucket = getSupabase().storage.from(ALBUM_STORAGE_BUCKET)
+      const { error } = await bucket.upload(path, input.blob, {
+        contentType: input.contentType,
+        cacheControl: '31536000',
+        upsert: false,
+      })
+      if (error) {
+        throw new Error('Gagal mengunggah foto latar Layar Sapa TV. Silakan coba lagi.')
+      }
+      const { data } = bucket.getPublicUrl(path)
+      return { path, publicUrl: data.publicUrl }
     },
 
     getPublicUrl(relativePath: string): string {

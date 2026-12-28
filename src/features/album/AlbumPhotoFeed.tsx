@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Camera,
   Check,
+  Clock,
   Download,
   Loader2,
   RefreshCw,
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react'
 import { albumStorage } from '../../data/albumStorage'
 import { initials } from '../../lib/format'
+import { isPhotoPendingApproval } from '../../lib/moderation'
 import {
   buildSinglePhotoDownloadName,
   clampMasonryAspectRatio,
@@ -427,6 +429,7 @@ export default function AlbumPhotoFeed({
                 const isSelected = selectedIds.has(photo.id)
                 const isDownloading = downloadingId === photo.id
                 const isDownloaded = downloadedId === photo.id
+                const isPendingApproval = isPhotoPendingApproval(photo)
                 const whisperName = getContributorShortName(photo.participantName)
 
                 return (
@@ -472,6 +475,13 @@ export default function AlbumPhotoFeed({
                         </span>
                       )}
                     </button>
+
+                    {isPendingApproval && (
+                      <span className="pointer-events-none absolute left-2 top-2 inline-flex max-w-[calc(100%-1rem)] items-center gap-1 rounded-full bg-warn-bg px-2.5 py-1 text-[10.5px] font-bold leading-none text-warn-text shadow-soft">
+                        <Clock size={11} className="shrink-0" aria-hidden />
+                        <span className="truncate">Menunggu Persetujuan</span>
+                      </span>
+                    )}
 
                     {/* Bisikan nama kontributor italic halus di kiri bawah (ala SatuAlbum, tanpa bar gelap tebal) */}
                     <div
@@ -594,6 +604,12 @@ export default function AlbumPhotoFeed({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2">
+                  {isPhotoPendingApproval(photo) && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-warn-bg px-2.5 py-0.5 text-[10.5px] font-bold text-warn-text">
+                      <Clock size={11} aria-hidden />
+                      <span>Menunggu Persetujuan</span>
+                    </span>
+                  )}
                   <span className="inline-flex items-center rounded-full border border-line/80 bg-canvas px-2.5 py-0.5 text-[10.5px] font-medium text-mute">
                     {preset.label}
                   </span>

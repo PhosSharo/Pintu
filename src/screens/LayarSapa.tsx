@@ -1,21 +1,46 @@
+/**
+ * Layar Sapa TV Siap Siar 16:9 (`/sapa/:eventId` atau `/sapa`).
+ *
+ * - Latar foto mempelai penuh layar (`welcome_backdrop_urls`) dengan cross-fade
+ *   halus (`opacity`-only GPU), fallback elegan ke foto sampul Album atau latar
+ *   editorial hijau-gelap NERO + scrim gradien kontras tinggi agar teks tajam
+ *   dari seberang ballroom.
+ * - Antrean sambutan real-time (`useWelcomeQueue`):
+ *   * Idle -> tamu check-in: langsung sambut "Selamat Datang" + [Nama Tamu].
+ *   * Tahan 15 detik (`15_000 ms`) bila tidak ada tamu berikutnya, lalu pudar
+ *     kembali ke latar mempelai yang tenang.
+ *   * Jika tamu berikutnya check-in saat sapaan aktif: langsung berpindah ke
+ *     tamu berikutnya (dengan batas minimum 1,5 detik saat scan bersamaan) dan
+ *     reset timer 15 detik.
+ * - Mendengar `guests` Realtime UPDATE (`checked_in_at` null -> non-null),
+ *   `arrivals` INSERT, dan siaran cepat `sapa-live:${eventId}` (terdeduplikasi).
+ * - Kontrol senyap (auto-hide HUD sudut kanan atas): toggle Bubble Wishes &
+ *   Layar Penuh. Tanpa `backdrop-filter: blur()`, tanpa `transition: all`.
+ */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Crown, RefreshCw } from 'lucide-react'
+import { Crown, Maximize2, MessageSquareHeart, Minimize2, RefreshCw } from 'lucide-react'
 import { getSupabase } from '../lib/supabase'
-import { mapInvitationConfig } from '../data/queries'
+import {
+  mapInvitationConfig,
+  mapWelcomeBackdropUrls,
+  mapWelcomeSlideshowSeconds,
+} from '../data/queries'
+import { resolveWelcomeBackdropUrl } from '../data/albumStorage'
+import {
+  useLiveApprovedWishes,
+  type GuestCheckInBroadcastPayload,
+} from '../data/wishes'
 import type { InvitationConfig } from '../data/types'
 import { fullName } from '../lib/guests'
 import { formatDate } from '../lib/format'
+import { useWelcomeQueue, type WelcomeGreetingItem } from '../lib/welcomeQueue'
 import { storage } from '../services/storage'
+import BubbleWishesOverlay from '../components/BubbleWishesOverlay'
 
 const PAIRING_KEY = 'pintu:pairedDevice:v1'
-const GREET_MS = 6000
-
-type Greeting = {
-  id: string
-  line: string
-  tableName: string | null
-  isVip: boolean
-}
+const WISHES_TOGGLE_KEY = 'nero:sapa:wishes_enabled'
+const HUD_IDLE_MS = 3_000
+const DEDUPE_WINDOW_MS = 6_000
 
 type LoadState = 'loading' | 'ready' | 'unavailable'
 
@@ -24,6 +49,27 @@ function fallbackUid(): string {
     return crypto.randomUUID()
   }
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function readSavedWishesToggle(): boolean {
+  if (typeof window === 'undefined') return true
+  try {
+    const raw = window.localStorage.getItem(WISHES_TOGGLE_KEY)
+    if (raw === '0' || raw === 'false') return false
+    if (raw === '1' || raw === 'true') return true
+  } catch {
+    /* abaikan */
+  }
+  return true
+}
+
+function writeSavedWishesToggle(enabled: boolean): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(WISHES_TOGGLE_KEY, enabled ? '1' : '0')
+  } catch {
+    /* abaikan */
+  }
 }
 
 async function resolveEventId(initial: string | null): Promise<string | null> {
@@ -44,69 +90,73 @@ export default function LayarSapa({ eventId: eventIdProp }: { eventId: string | 
   const [resolved, setResolved] = useState<boolean>(Boolean(eventIdProp))
   const [loadState, setLoadState] = useState<LoadState>('loading')
   const [reloadSeq, setReloadSeq] = useState(0)
+
   const [couple, setCouple] = useState('')
   const [eventDate, setEventDate] = useState('')
   const [venueName, setVenueName] = useState('')
-  const [active, setActive] = useState<Greeting | null>(null)
-  const [leaving, setLeaving] = useState(false)
+  const [backdropUrls, setBackdropUrls] = useState<string[]>([])
+  const [fallbackCoverPath, setFallbackCoverPath] = useState<string | null>(null)
+  const [slideshowSeconds, setSlideshowSeconds] = useState(8)
+  const [slideIndex, setSlideIndex] = useState(0)
 
-  const queueRef = useRef<Greeting[]>([])
-  const displayTimerRef = useRef<number | null>(null)
-  const exitTimerRef = useRef<number | null>(null)
-  const playingRef = useRef(false)
-  const mountedRef = useRef(true)
+  const [showWishes, setShowWishes] = useState<boolean>(() => readSavedWishesToggle())
+  const [isFullscreen, setIsFullscreen] = useState(false)
+  const [hudVisible, setHudVisible] = useState(true)
 
-  const clearTimers = useCallback(() => {
-    if (displayTimerRef.current !== null) {
-      window.clearTimeout(displayTimerRef.current)
-      displayTimerRef.current = null
-    }
-    if (exitTimerRef.current !== null) {
-      window.clearTimeout(exitTimerRef.current)
-      exitTimerRef.current = null
-    }
-  }, [])
+  const { current: active, leaving, enqueue, reset: resetQueue } =
+    useWelcomeQueue<WelcomeGreetingItem>()
+  const { wishes } = useLiveApprovedWishes(eventId, loadState === 'ready' && showWishes)
 
-  const playNext = useCallback(() => {
-    if (!mountedRef.current || playingRef.current) return
-    const next = queueRef.current.shift()
-    if (!next) {
-      setActive(null)
-      return
-    }
-    playingRef.current = true
-    setLeaving(false)
-    setActive(next)
-    clearTimers()
-    displayTimerRef.current = window.setTimeout(() => {
-      if (!mountedRef.current) return
-      setLeaving(true)
-      exitTimerRef.current = window.setTimeout(() => {
-        if (!mountedRef.current) return
-        playingRef.current = false
-        setActive(null)
-        setLeaving(false)
-        playNext()
-      }, 400)
-    }, GREET_MS)
-  }, [clearTimers])
+  const recentGuestsRef = useRef<Map<string, number>>(new Map())
+  const hudTimerRef = useRef<number | null>(null)
+  const hudHoverRef = useRef(false)
 
-  const enqueue = useCallback(
-    (g: Greeting) => {
-      if (!mountedRef.current) return
-      queueRef.current.push(g)
-      if (!playingRef.current) playNext()
+  // Deduplikasi kedatangan agar satu check-in (broadcast + guests UPDATE + arrivals INSERT)
+  // hanya masuk antrean tepat 1 kali.
+  const enqueueUniqueGuest = useCallback(
+    (item: WelcomeGreetingItem) => {
+      const key = item.guestId?.trim() || item.id
+      const now = Date.now()
+      const last = recentGuestsRef.current.get(key)
+      if (last !== undefined && now - last < DEDUPE_WINDOW_MS) {
+        return
+      }
+      recentGuestsRef.current.set(key, now)
+      // Bersihkan entri lama secara berkala
+      if (recentGuestsRef.current.size > 80) {
+        for (const [k, ts] of recentGuestsRef.current) {
+          if (now - ts > DEDUPE_WINDOW_MS * 2) recentGuestsRef.current.delete(k)
+        }
+      }
+      enqueue(item)
     },
-    [playNext],
+    [enqueue],
   )
 
+  // Sinkronkan status Fullscreen browser
   useEffect(() => {
-    mountedRef.current = true
+    if (typeof document === 'undefined') return
+    const syncFs = () => setIsFullscreen(Boolean(document.fullscreenElement))
+    syncFs()
+    document.addEventListener('fullscreenchange', syncFs)
+    return () => document.removeEventListener('fullscreenchange', syncFs)
+  }, [])
+
+  // HUD senyap sudut kanan atas memudar otomatis setelah 3 detik tanpa gerak penunjuk
+  const pokeHud = useCallback(() => {
+    setHudVisible(true)
+    if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current)
+    hudTimerRef.current = window.setTimeout(() => {
+      if (!hudHoverRef.current) setHudVisible(false)
+    }, HUD_IDLE_MS)
+  }, [])
+
+  useEffect(() => {
+    pokeHud()
     return () => {
-      mountedRef.current = false
-      clearTimers()
+      if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current)
     }
-  }, [clearTimers])
+  }, [pokeHud])
 
   useEffect(() => {
     let cancelled = false
@@ -121,41 +171,164 @@ export default function LayarSapa({ eventId: eventIdProp }: { eventId: string | 
     }
   }, [eventIdProp])
 
+  // Daftar foto latar efektif: galeri mempelai (1..8) -> fallback sampul album -> latar editorial NERO
+  const effectiveSlides = useMemo(() => {
+    const resolvedBackdrops = backdropUrls
+      .map((u) => resolveWelcomeBackdropUrl(u))
+      .filter(Boolean)
+    if (resolvedBackdrops.length > 0) return resolvedBackdrops
+    if (fallbackCoverPath) {
+      const coverUrl = resolveWelcomeBackdropUrl(fallbackCoverPath)
+      if (coverUrl) return [coverUrl]
+    }
+    return []
+  }, [backdropUrls, fallbackCoverPath])
+
+  useEffect(() => {
+    setSlideIndex(0)
+  }, [effectiveSlides.length])
+
+  // Slideshow cross-fade halus antar foto mempelai
+  useEffect(() => {
+    if (effectiveSlides.length <= 1) return
+    const ms = Math.max(3, Math.min(60, slideshowSeconds)) * 1000
+    const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+      setSlideIndex((prev) => (prev + 1) % effectiveSlides.length)
+    }, ms)
+    return () => window.clearInterval(id)
+  }, [effectiveSlides.length, slideshowSeconds])
+
+  // Muat konfigurasi acara & pasang saluran Realtime (check-in + pembaruan latar)
   useEffect(() => {
     if (!eventId) return
     let cancelled = false
     setLoadState('loading')
-    queueRef.current = []
-    playingRef.current = false
-    setActive(null)
-    setLeaving(false)
-    clearTimers()
+    resetQueue()
+    recentGuestsRef.current.clear()
 
     const supabase = getSupabase()
+
+    const applyEventData = (raw: Record<string, unknown>) => {
+      const cfg = mapInvitationConfig(raw.invitation_config) as InvitationConfig
+      setCouple(cfg.coupleNames?.trim() || String(raw.name ?? '').trim())
+      setEventDate(cfg.eventDate?.trim() || (raw.date ? formatDate(String(raw.date)) : ''))
+      setVenueName(cfg.venueName?.trim() || '')
+      setBackdropUrls(mapWelcomeBackdropUrls(raw.welcome_backdrop_urls))
+      setSlideshowSeconds(mapWelcomeSlideshowSeconds(raw.welcome_slideshow_seconds))
+      if (typeof raw.album_cover_path === 'string' && raw.album_cover_path.trim()) {
+        setFallbackCoverPath(raw.album_cover_path.trim())
+      } else if (raw.album_cover_path === null) {
+        setFallbackCoverPath(null)
+      }
+    }
+
+    const fetchGuestAndEnqueue = async (guestId: string, arrivalId?: string) => {
+      try {
+        const { data: guest } = await supabase
+          .from('guests')
+          .select('id, title, name, table_id, tier_id')
+          .eq('id', guestId)
+          .maybeSingle()
+        if (cancelled || !guest) return
+        let isVip = false
+        if (guest.tier_id) {
+          const { data: tier } = await supabase
+            .from('guest_tiers')
+            .select('is_priority')
+            .eq('id', guest.tier_id)
+            .maybeSingle()
+          isVip = Boolean(tier?.is_priority)
+        }
+        let tableName: string | null = null
+        if (guest.table_id) {
+          const { data: table } = await supabase
+            .from('seat_tables')
+            .select('name')
+            .eq('id', guest.table_id)
+            .maybeSingle()
+          tableName = table?.name ? String(table.name) : null
+        }
+        if (cancelled) return
+        enqueueUniqueGuest({
+          id: arrivalId || fallbackUid(),
+          guestId: String(guest.id),
+          name: fullName({
+            title: (guest.title as string | null) ?? null,
+            name: String(guest.name ?? ''),
+          }),
+          tableName,
+          isVip,
+        })
+      } catch {
+        /* abaikan kegagalan sementara pada satu kedatangan */
+      }
+    }
+
     void (async () => {
       try {
+        // Coba RPC khusus Layar Sapa (termasuk fallback foto sampul album)
+        const rpcRes = await supabase.rpc('fetch_layar_sapa_config', { p_event_id: eventId })
+        if (cancelled) return
+        if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === 'object') {
+          applyEventData(rpcRes.data as Record<string, unknown>)
+          setLoadState('ready')
+          return
+        }
+
+        // Fallback kompatibel mundur bila RPC migrasi belum terpasang
         const { data, error } = await supabase
           .from('events')
-          .select('name, date, invitation_config')
+          .select('name, date, invitation_config, welcome_backdrop_urls, welcome_slideshow_seconds')
           .eq('id', eventId)
           .maybeSingle()
         if (cancelled) return
         if (error || !data) {
-          setLoadState('unavailable')
+          // Coba select minimal bila kolom baru belum ada
+          const basic = await supabase
+            .from('events')
+            .select('name, date, invitation_config')
+            .eq('id', eventId)
+            .maybeSingle()
+          if (cancelled) return
+          if (basic.error || !basic.data) {
+            setLoadState('unavailable')
+            return
+          }
+          applyEventData(basic.data as Record<string, unknown>)
+          setLoadState('ready')
           return
         }
-        const cfg = mapInvitationConfig(data.invitation_config) as InvitationConfig
-        setCouple(cfg.coupleNames?.trim() || String(data.name ?? '').trim())
-        setEventDate(cfg.eventDate?.trim() || (data.date ? formatDate(String(data.date)) : ''))
-        setVenueName(cfg.venueName?.trim() || '')
+        applyEventData(data as Record<string, unknown>)
         setLoadState('ready')
       } catch {
         if (!cancelled) setLoadState('unavailable')
       }
     })()
 
-    const channel = supabase
-      .channel(`sapa-arrivals-${eventId}`)
+    // 1. Postgres Realtime: transisi `guests.checked_in_at` (null -> non-null),
+    //    `arrivals` INSERT, dan pembaruan latar pada `events`.
+    const dbChannel = supabase
+      .channel(`sapa-db-${eventId}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'guests', filter: `event_id=eq.${eventId}` },
+        (payload) => {
+          const nextRow = payload.new as Record<string, unknown> | undefined
+          const prevRow = payload.old as Record<string, unknown> | undefined
+          const guestId = nextRow?.id ? String(nextRow.id) : ''
+          if (!guestId) return
+
+          const checkedInTransition =
+            !prevRow?.checked_in_at && Boolean(nextRow?.checked_in_at)
+          const statusTransition =
+            prevRow?.attendance_status !== 'hadir' && nextRow?.attendance_status === 'hadir'
+
+          if (checkedInTransition || statusTransition) {
+            void fetchGuestAndEnqueue(guestId)
+          }
+        },
+      )
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'arrivals', filter: `event_id=eq.${eventId}` },
@@ -164,75 +337,82 @@ export default function LayarSapa({ eventId: eventIdProp }: { eventId: string | 
           const guestId = row.guest_id ? String(row.guest_id) : ''
           const arrivalId = row.id ? String(row.id) : fallbackUid()
           if (!guestId) return
-          void (async () => {
-            try {
-              const { data: guest } = await supabase
-                .from('guests')
-                .select('title, name, table_id, tier_id')
-                .eq('id', guestId)
-                .maybeSingle()
-              if (cancelled || !guest) return
-              let isVip = false
-              if (guest.tier_id) {
-                const { data: tier } = await supabase
-                  .from('guest_tiers')
-                  .select('is_priority')
-                  .eq('id', guest.tier_id)
-                  .maybeSingle()
-                isVip = Boolean(tier?.is_priority)
-              }
-              let tableName: string | null = null
-              if (guest.table_id) {
-                const { data: table } = await supabase
-                  .from('seat_tables')
-                  .select('name')
-                  .eq('id', guest.table_id)
-                  .maybeSingle()
-                tableName = table?.name ? String(table.name) : null
-              }
-              if (cancelled) return
-              enqueue({
-                id: arrivalId,
-                line: fullName({
-                  title: (guest.title as string | null) ?? null,
-                  name: String(guest.name ?? ''),
-                }),
-                tableName,
-                isVip,
-              })
-            } catch {
-              /* abaikan kegagalan sementara pada satu kedatangan */
-            }
-          })()
+          void fetchGuestAndEnqueue(guestId, arrivalId)
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'events', filter: `id=eq.${eventId}` },
+        (payload) => {
+          const nextRow = payload.new as Record<string, unknown> | undefined
+          if (!nextRow) return
+          applyEventData(nextRow)
         },
       )
       .subscribe()
 
+    // 2. Siaran cepat sub-detik dari meja registrasi (terdeduplikasi dengan dbChannel)
+    const broadcastChannel = supabase
+      .channel(`sapa-live:${eventId}`)
+      .on('broadcast', { event: 'guest_checkin' }, (msg) => {
+        if (cancelled) return
+        const payload = msg.payload as GuestCheckInBroadcastPayload | undefined
+        if (!payload?.name) return
+        enqueueUniqueGuest({
+          id: payload.id || fallbackUid(),
+          guestId: payload.guestId,
+          name: payload.name,
+          tableName: payload.tableName ?? null,
+          isVip: Boolean(payload.isVip),
+        })
+      })
+      .subscribe()
+
     return () => {
       cancelled = true
-      void supabase.removeChannel(channel)
-      clearTimers()
+      void supabase.removeChannel(dbChannel)
+      void supabase.removeChannel(broadcastChannel)
     }
-  }, [eventId, reloadSeq, clearTimers, enqueue])
+  }, [eventId, reloadSeq, enqueueUniqueGuest, resetQueue])
+
+  const handleToggleFullscreen = async () => {
+    if (typeof document === 'undefined') return
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen()
+      } else if (document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen()
+      }
+    } catch {
+      /* abaikan bila browser membatasi fullscreen */
+    }
+  }
+
+  const handleToggleWishes = () => {
+    setShowWishes((prev) => {
+      const next = !prev
+      writeSavedWishesToggle(next)
+      return next
+    })
+  }
 
   const idleTitle = useMemo(() => couple || 'Selamat Datang', [couple])
 
   if (!resolved || (eventId && loadState === 'loading')) {
     return (
-      <main className="flex h-dvh flex-col items-center justify-center bg-canvas px-8 text-center">
-        <p className="text-base font-medium text-mute">Menyiapkan Layar Sapa…</p>
+      <main className="flex h-dvh w-screen flex-col items-center justify-center bg-[#0E1713] px-8 text-center text-[#FAF7F4]">
+        <p className="font-display text-lg italic text-[#B5C4BC]">Menyiapkan Layar Sapa TV…</p>
       </main>
     )
   }
 
   if (!eventId) {
     return (
-      <main className="flex h-dvh flex-col items-center justify-center bg-canvas px-8 text-center">
-        <div className="card max-w-md space-y-3 p-8">
-          <h1 className="font-display text-2xl font-semibold text-ink">Layar Sapa</h1>
-          <p className="text-sm leading-relaxed text-mute">
-            Buka Layar Sapa melalui tombol <strong className="text-ink">Buka Layar Sapa</strong> pada menu Pengaturan
-            acara Anda.
+      <main className="flex h-dvh w-screen flex-col items-center justify-center bg-[#0E1713] px-8 text-center text-[#FAF7F4]">
+        <div className="max-w-md space-y-3 rounded-3xl border border-[#FAF7F4]/15 bg-[#16201B] p-8">
+          <h1 className="font-display text-2xl font-semibold">Layar Sapa TV</h1>
+          <p className="text-sm leading-relaxed text-[#B5C4BC]">
+            Buka Layar Sapa TV melalui menu <strong className="text-[#FAF7F4]">Panel Admin → Album &amp; Layar TV</strong>.
           </p>
         </div>
       </main>
@@ -241,12 +421,11 @@ export default function LayarSapa({ eventId: eventIdProp }: { eventId: string | 
 
   if (loadState === 'unavailable') {
     return (
-      <main className="flex h-dvh flex-col items-center justify-center bg-canvas px-8 text-center">
-        <div className="card max-w-md space-y-4 p-8">
-          <h1 className="font-display text-2xl font-semibold text-ink">Layar Sapa belum tersedia</h1>
-          <p className="text-sm leading-relaxed text-mute">
-            Pastikan <strong className="text-ink">Undangan Digital &amp; Layar Sapa</strong> sudah diaktifkan pada menu
-            Pengaturan acara ini.
+      <main className="flex h-dvh w-screen flex-col items-center justify-center bg-[#0E1713] px-8 text-center text-[#FAF7F4]">
+        <div className="max-w-md space-y-4 rounded-3xl border border-[#FAF7F4]/15 bg-[#16201B] p-8">
+          <h1 className="font-display text-2xl font-semibold">Layar Sapa TV belum tersedia</h1>
+          <p className="text-sm leading-relaxed text-[#B5C4BC]">
+            Pastikan modul <strong className="text-[#FAF7F4]">Undangan Digital &amp; Kartu QR</strong> sudah aktif pada Panel Admin acara ini.
           </p>
           <button
             type="button"
@@ -260,20 +439,70 @@ export default function LayarSapa({ eventId: eventIdProp }: { eventId: string | 
     )
   }
 
+  const isGreetingVisible = Boolean(active)
+
   return (
-    <main className="relative flex h-dvh flex-col items-center justify-center overflow-hidden bg-canvas px-8 text-center">
+    <main
+      onPointerMove={pokeHud}
+      onPointerDown={pokeHud}
+      className="relative flex h-dvh w-screen flex-col items-center justify-center overflow-hidden bg-[#0E1713] text-[#FAF7F4] select-none"
+    >
+      {/* 1. Lapisan Foto Mempelai / Slideshow Cross-Fade (opacity-only GPU) */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
+        {effectiveSlides.length > 0 ? (
+          effectiveSlides.map((src, idx) => (
+            <img
+              key={`${src}-${idx}`}
+              src={src}
+              alt=""
+              decoding="async"
+              draggable={false}
+              className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-1000 ease-in-out ${
+                idx === slideIndex ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+          ))
+        ) : (
+          /* Latar editorial NERO hijau-zamrud gelap saat belum ada foto mempelai */
+          <div
+            className="h-full w-full"
+            style={{
+              background:
+                'radial-gradient(ellipse 75% 65% at 50% 42%, rgba(78, 138, 110, 0.28) 0%, rgba(18, 30, 24, 0.94) 62%, #0B120F 100%)',
+            }}
+          />
+        )}
+
+        {/* Scrim gradien gelap kontras tinggi agar tipografi terbaca tajam dari seberang ballroom */}
+        <div
+          className="absolute inset-0 transition-opacity duration-500"
+          style={{
+            background: isGreetingVisible
+              ? 'linear-gradient(180deg, rgba(10,16,13,0.68) 0%, rgba(10,16,13,0.78) 52%, rgba(10,16,13,0.86) 100%)'
+              : 'linear-gradient(180deg, rgba(10,16,13,0.42) 0%, rgba(10,16,13,0.52) 55%, rgba(10,16,13,0.76) 100%)',
+          }}
+        />
+      </div>
+
+      {/* 2. Keadaan Idle: Judul Pasangan / Acara yang Tenang & Bersih */}
       <div
-        className={`transition-opacity duration-500 ${active && !leaving ? 'opacity-0' : 'opacity-100'}`}
-        aria-hidden={Boolean(active)}
+        className={`relative z-10 flex max-w-5xl flex-col items-center px-8 text-center transition-[opacity,transform] duration-500 ${
+          isGreetingVisible && !leaving
+            ? 'pointer-events-none scale-[0.98] opacity-0'
+            : 'scale-100 opacity-100'
+        }`}
+        aria-hidden={isGreetingVisible}
       >
         {couple && (
-          <p className="text-sm font-medium uppercase tracking-[0.35em] text-mute">Selamat Datang</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.34em] text-[#A8D5BE] sm:text-sm">
+            Selamat Datang
+          </p>
         )}
-        <h1 className="mt-6 font-display text-[clamp(2rem,6vw,4.5rem)] font-semibold leading-tight text-ink">
+        <h1 className="mt-4 font-display text-[clamp(2.4rem,6.6vw,5.25rem)] font-semibold leading-[1.08] tracking-[-0.02em] text-[#FAF7F4] drop-shadow-[0_4px_20px_rgba(0,0,0,0.45)]">
           {idleTitle}
         </h1>
         {(eventDate || venueName) && (
-          <p className="mt-4 text-xl text-mute">
+          <p className="mt-4 text-[clamp(1rem,2vw,1.45rem)] font-medium text-[#D6DFDA]">
             {eventDate}
             {eventDate && venueName ? ' · ' : ''}
             {venueName}
@@ -281,30 +510,106 @@ export default function LayarSapa({ eventId: eventIdProp }: { eventId: string | 
         )}
       </div>
 
+      {/* 3. Lapisan Sapaan Tamu Check-In (15 detik tahan / langsung pindah saat tamu berikutnya tiba) */}
       {active && (
         <div
-          className={`absolute inset-0 flex flex-col items-center justify-center px-8 transition-[transform,opacity] duration-500 ${
-            leaving ? 'translate-y-4 opacity-0' : 'translate-y-0 opacity-100'
-          }`}
+          key={active.id}
           role="status"
           aria-live="polite"
+          className={`absolute inset-0 z-20 flex flex-col items-center justify-center px-8 text-center sm:px-14 ${
+            leaving ? 'sapa-greet-out' : 'sapa-greet-in'
+          }`}
         >
-          <p className="text-lg font-medium uppercase tracking-[0.25em] text-primary-text">Selamat Datang</p>
-          <h2 className="mt-4 flex max-w-5xl flex-wrap items-center justify-center gap-3 font-display text-[clamp(2.2rem,7vw,5rem)] font-bold leading-tight text-ink">
-            {active.line}
+          <p className="text-sm font-semibold uppercase tracking-[0.32em] text-[#98D8B8] sm:text-lg">
+            Selamat Datang
+          </p>
+
+          <h2 className="mt-4 flex max-w-6xl flex-wrap items-center justify-center gap-4 font-display text-[clamp(2.6rem,7.2vw,5.75rem)] font-bold leading-[1.08] tracking-[-0.02em] text-[#FAF7F4] drop-shadow-[0_6px_28px_rgba(0,0,0,0.55)]">
+            <span>{active.name}</span>
             {active.isVip && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-warn-bg px-3 py-1 text-sm font-bold text-warn-text">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F2BA68]/45 bg-[#352716] px-4 py-1.5 font-sans text-sm font-bold tracking-normal text-[#F7CA7D] sm:text-base">
                 <Crown size={18} aria-hidden /> VIP
               </span>
             )}
           </h2>
+
           {active.tableName && (
-            <p className="mt-6 text-2xl font-semibold text-mute">
-              Meja <span className="text-ink">{active.tableName}</span>
+            <div className="mt-6 inline-flex items-center gap-2 rounded-full border border-[#FAF7F4]/20 bg-[#15201B] px-5 py-2 text-lg font-semibold text-[#D6DFDA] sm:text-2xl">
+              <span className="text-[#93A199]">Meja</span>
+              <span className="font-bold text-[#FAF7F4]">{active.tableName}</span>
+            </div>
+          )}
+
+          {couple && (
+            <p className="mt-10 text-xs font-medium tracking-[0.2em] uppercase text-[#B7C4BD]/85 sm:text-sm">
+              {couple}
             </p>
           )}
         </div>
       )}
+
+      {/* 4. Bubble Wishes Opsional (tersembunyi halus saat nama tamu sedang tampil agar fokus 100%) */}
+      {showWishes && (
+        <BubbleWishesOverlay
+          wishes={wishes}
+          theme="dark"
+          position="bottom-left"
+          hidden={isGreetingVisible && !leaving}
+        />
+      )}
+
+      {/* 5. Kontrol Senyap Sudut Kanan Atas (auto-hide 3 detik) */}
+      <div
+        onMouseEnter={() => {
+          hudHoverRef.current = true
+          setHudVisible(true)
+          if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current)
+        }}
+        onMouseLeave={() => {
+          hudHoverRef.current = false
+          pokeHud()
+        }}
+        className={`fixed right-4 top-4 z-40 flex items-center gap-1.5 rounded-full border border-[#FAF7F4]/16 bg-[#16201B] p-1 shadow-[0_10px_28px_-8px_rgba(0,0,0,0.55)] transition-[opacity,transform] duration-200 ${
+          hudVisible
+            ? 'pointer-events-auto translate-y-0 opacity-100'
+            : 'pointer-events-none -translate-y-1.5 opacity-0 focus-within:pointer-events-auto focus-within:translate-y-0 focus-within:opacity-100'
+        }`}
+      >
+        <button
+          type="button"
+          aria-pressed={showWishes}
+          onClick={handleToggleWishes}
+          title={showWishes ? 'Sembunyikan Bubble Wishes di TV' : 'Tampilkan Bubble Wishes di TV'}
+          className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-[transform,background-color,color] duration-150 active:scale-[0.97] ${
+            showWishes
+              ? 'bg-[#4E8A6E] text-white'
+              : 'text-[#C9D2CC] hover:bg-[#222E28] hover:text-[#FAF7F4]'
+          }`}
+        >
+          <MessageSquareHeart size={13} aria-hidden />
+          <span>Ucapan</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void handleToggleFullscreen()}
+          aria-label={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}
+          title={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}
+          className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-[#C9D2CC] transition-[transform,background-color,color] duration-150 hover:bg-[#222E28] hover:text-[#FAF7F4] active:scale-[0.97]"
+        >
+          {isFullscreen ? (
+            <>
+              <Minimize2 size={13} aria-hidden />
+              <span className="hidden sm:inline">Keluar</span>
+            </>
+          ) : (
+            <>
+              <Maximize2 size={13} aria-hidden />
+              <span className="hidden sm:inline">Layar Penuh</span>
+            </>
+          )}
+        </button>
+      </div>
     </main>
   )
 }

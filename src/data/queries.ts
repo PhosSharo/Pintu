@@ -66,6 +66,20 @@ export const mapWaInviteStatus = (status: unknown, waSentAt: unknown): WaInviteS
   return waSentAt ? 'sent_manual' : 'unsent'
 }
 
+export const mapWelcomeBackdropUrls = (raw: unknown): string[] => {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map((item) => item.trim())
+    .slice(0, 8)
+}
+
+export const mapWelcomeSlideshowSeconds = (raw: unknown): number => {
+  const parsed = num(raw, 8)
+  if (!Number.isFinite(parsed)) return 8
+  return Math.max(3, Math.min(60, Math.round(parsed)))
+}
+
 export const mapEvent = (r: Raw): EventRecord => ({
   id: String(r.id),
   tenantId: String(r.tenant_id),
@@ -87,6 +101,8 @@ export const mapEvent = (r: Raw): EventRecord => ({
       : null,
   waBlastQuota: Math.max(0, num(r.wa_blast_quota, 0)),
   waBlastUsed: Math.max(0, num(r.wa_blast_used, 0)),
+  welcomeBackdropUrls: mapWelcomeBackdropUrls(r.welcome_backdrop_urls),
+  welcomeSlideshowSeconds: mapWelcomeSlideshowSeconds(r.welcome_slideshow_seconds),
   seatedTrackingEnabled: Boolean(r.seated_tracking_enabled),
   createdAt: String(r.created_at),
   updatedAt: String(r.updated_at),

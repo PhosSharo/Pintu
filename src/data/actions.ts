@@ -45,6 +45,8 @@ import {
 import { requestResync } from './refresh'
 import { DEFAULT_CHAIR_SIZE, getChairFreeSlotCount, getChairSlots, sofaDimensionsForSeats } from './geometry'
 import { autoLayoutTableChairs } from './floorplan'
+import { broadcastGuestCheckIn } from './wishes'
+import { fullName } from '../lib/guests'
 import type { ActiveSession } from './types'
 
 export interface EventContext {
@@ -544,6 +546,21 @@ export async function checkIn(
     }
   }
   if (res.data.arrivalId) optimistic.confirmId(res.data.arrivalId)
+  // Siaran cepat ke Layar Sapa TV agar sapaan tampil sub-detik (terdeduplikasi bersama postgres_changes).
+  if (guest?.eventId) {
+    const snap = readSnapshot()
+    const tableName =
+      guest.tableId && snap
+        ? (snap.tables.find((t) => t.id === guest.tableId)?.name ?? null)
+        : null
+    void broadcastGuestCheckIn(guest.eventId, {
+      id: res.data.arrivalId ?? `${guest.id}:${Date.now()}`,
+      guestId: guest.id,
+      name: fullName({ title: guest.title, name: guest.name }),
+      tableName,
+      isVip: guest.isVip,
+    })
+  }
   return {
     ok: true,
     message: `${guest?.name ?? res.data.guestName} hadir (${res.data.people} orang)`,

@@ -1,0 +1,84 @@
+/**
+ * Hook bersama untuk jumlah antrean moderasi tertunda (`album_photos` + `event_wishes`)
+ * yang selalu hidup via Supabase Realtime sehingga lencana `Moderasi` di sidebar
+ * Panel Admin langsung memperbarui angka tanpa menyegarkan halaman.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { getSupabase } from '../../lib/supabase'
+import { countPendingAlbumPhotos } from '../album/albumApi'
+import { countPendingEventWishes } from '../../data/wishes'
+import type { PendingModerationSummary } from '../../lib/moderation'
+
+const EMPTY_COUNTS: PendingModerationSummary = {
+  pendingPhotos: 0,
+  pendingWishes: 0,
+  pendingTotal: 0,
+}
+
+export function useModerationPendingCounts(eventId: string | null | undefined) {
+  const [counts, setCounts] = useState<PendingModerationSummary>(EMPTY_COUNTS)
+  const mountedRef = useRef(true)
+  const seqRef = useRef(0)
+
+  const refresh = useCallback(async () => {
+    if (!eventId) {
+      setCounts(EMPTY_COUNTS)
+      return
+    }
+    const seq = ++seqRef.current
+    const [pendingPhotos, pendingWishes] = await Promise.all([
+      countPendingAlbumPhotos(eventId),
+      countPendingEventWishes(eventId),
+    ])
+    if (!mountedRef.current || seqRef.current !== seq) return
+    setCounts({
+      pendingPhotos,
+      pendingWishes,
+      pendingTotal: pendingPhotos + pendingWishes,
+    })
+  }, [eventId])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!eventId) {
+      setCounts(EMPTY_COUNTS)
+      return
+    }
+    void refresh()
+
+    const supabase = getSupabase()
+    const channel = supabase
+      .channel(`admin-moderation-badge:${eventId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'album_photos', filter: `event_id=eq.${eventId}` },
+        () => {
+          void refresh()
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'event_wishes', filter: `event_id=eq.${eventId}` },
+        () => {
+          void refresh()
+        },
+      )
+      .subscribe()
+
+    return () => {
+      void supabase.removeChannel(channel)
+    }
+  }, [eventId, refresh])
+
+  return {
+    ...counts,
+    setCounts,
+    refresh,
+  }
+}

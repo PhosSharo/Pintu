@@ -1,4 +1,5 @@
 import type { AlbumImageExt } from '../../data/albumStorage'
+import type { ModerationStatus } from '../../data/types'
 
 export type AlbumRevealMode = 'live' | 'scheduled'
 
@@ -60,6 +61,8 @@ export interface AlbumPhoto {
   height: number
   sizeBytes: number
   isHidden: boolean
+  moderationStatus: ModerationStatus
+  moderatedAt?: string | null
   isMine?: boolean
   createdAt: string
 }

@@ -596,25 +596,34 @@ export default function PublicAlbumScreen({
 
   const handlePhotoUploaded = useCallback((photo: AlbumPhoto, nextPhotoCount: number) => {
     if (!mountedRef.current || activeEventIdRef.current !== photo.eventId) return
+    const isApproved = photo.moderationStatus === 'approved'
     setMyPhotos((prev) => {
       if (prev.some((existing) => existing.id === photo.id)) return prev
       return [photo, ...prev]
     })
-    setSharedPhotos((prev) => {
-      if (prev.some((existing) => existing.id === photo.id)) return prev
-      return [photo, ...prev]
-    })
+    if (isApproved) {
+      setSharedPhotos((prev) => {
+        if (prev.some((existing) => existing.id === photo.id)) return prev
+        return [photo, ...prev]
+      })
+    }
     setAlbum((prev) => {
       if (!prev || prev.config.eventId !== photo.eventId) return prev
       return {
         ...prev,
-        totalPhotos: prev.totalPhotos + 1,
+        totalPhotos: isApproved ? prev.totalPhotos + 1 : prev.totalPhotos,
         participant: prev.participant
           ? { ...prev.participant, photoCount: nextPhotoCount }
           : prev.participant,
       }
     })
-  }, [])
+    if (!isApproved) {
+      pushBanner(
+        'Foto tersimpan di Foto Saya — menunggu persetujuan admin sebelum tampil di galeri bersama.',
+        'success',
+      )
+    }
+  }, [pushBanner])
 
   const uploadQueue = useAlbumUploadQueue({
     slug: album?.config.slug ?? null,
@@ -1534,6 +1543,11 @@ export default function PublicAlbumScreen({
     ? safePublicAssetUrl(myPhotos[0].thumbPath)
     : uploadQueue.items[0]?.previewUrl ?? null
 
+  const pendingMyPhotosCount = myPhotos.reduce(
+    (acc, item) => acc + (item.moderationStatus === 'pending' ? 1 : 0),
+    0,
+  )
+
   const handleInfoSheetZipClick = () => {
     const isNarrowMobile =
       typeof window !== 'undefined' &&
@@ -2100,6 +2114,16 @@ export default function PublicAlbumScreen({
 
           {/* Kanan: Kontrol multi-pilih desktop atau chip filter kontributor/retry */}
           <div className="flex flex-wrap items-center gap-2 pb-2">
+            {!selectMode && !isViewingMineOnly && pendingMyPhotosCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setActiveFilter({ kind: 'mine' })}
+                className="album-press inline-flex h-7 items-center gap-1.5 rounded-full bg-warn-bg px-2.5 text-[11px] font-semibold text-warn-text transition-[transform,opacity] duration-150 hover:opacity-90"
+              >
+                <Clock size={12} aria-hidden />
+                <span className="tabular-nums">{pendingMyPhotosCount} menunggu persetujuan · Foto Saya</span>
+              </button>
+            )}
             {selectMode ? (
               <>
                 <span className="text-xs font-semibold tabular-nums text-ink">

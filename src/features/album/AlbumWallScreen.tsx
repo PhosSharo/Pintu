@@ -30,6 +30,7 @@ import {
   Loader2,
   Lock,
   Maximize2,
+  MessageSquareHeart,
   Minimize2,
   Moon,
   RefreshCw,
@@ -40,6 +41,8 @@ import {
 } from 'lucide-react'
 import '@fontsource-variable/fraunces/wght-italic.css'
 import { albumStorage } from '../../data/albumStorage'
+import { useLiveApprovedWishes } from '../../data/wishes'
+import BubbleWishesOverlay from '../../components/BubbleWishesOverlay'
 import { formatDateShort, formatTime, relativeTime } from '../../lib/format'
 import { drawQrToCanvas } from '../../lib/qrPassCard'
 import { fetchPublicAlbum, fetchPublicAlbumPhotos } from './albumApi'
@@ -179,10 +182,19 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
   // Modal Spotlight Zoom + kontrol Kiosk HUD
   const [spotlight, setSpotlight] = useState<SpotlightState | null>(null)
   const [autoSpotlight, setAutoSpotlight] = useState(false)
+  const [showWishes, setShowWishes] = useState(true)
   const [theme, setTheme] = useState<WallTheme>(() => readSavedWallTheme())
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [hudVisible, setHudVisible] = useState(true)
   const [nowMs, setNowMs] = useState(() => Date.now())
+
+  // Langganan langsung ucapan yang disetujui admin (Realtime + Broadcast)
+  const { wishes: approvedWishes, refresh: refreshWishes } = useLiveApprovedWishes(
+    album?.config.eventId,
+    Boolean(album?.config.eventId),
+  )
+  const refreshWishesRef = useRef(refreshWishes)
+  refreshWishesRef.current = refreshWishes
 
   // Ref penjaga siklus & urutan permintaan agar respons lambat tidak pernah menimpa state terbaru
   const mountedRef = useRef(true)
@@ -446,6 +458,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
       if (document.visibilityState !== 'visible') return
       const activeCursor = pageIndexRef.current === 0 ? null : cursorHistory[pageIndexRef.current] ?? null
       void fetchWallSnapshot({ cursor: activeCursor })
+      void refreshWishesRef.current()
     }
 
     const startPolling = () => {
@@ -962,6 +975,16 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
           </div>
         )}
 
+        {/* Bubble Wishes langsung dari ucapan yang disetujui admin */}
+        {showWishes && (
+          <BubbleWishesOverlay
+            wishes={approvedWishes}
+            theme={theme}
+            position="bottom-right"
+            hidden={Boolean(spotlight)}
+          />
+        )}
+
         {/* ==================== HUD KIOSK SUDUT KANAN ATAS (AUTO-HIDE 3 DETIK) ==================== */}
         <div
           data-visible={hudVisible ? 'true' : 'false'}
@@ -1025,6 +1048,22 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
             >
               <Sparkles size={13} aria-hidden />
               <span>Auto-Sorot</span>
+            </button>
+
+            {/* 1b. Bubble Wishes */}
+            <button
+              type="button"
+              aria-pressed={showWishes}
+              onClick={() => setShowWishes((v) => !v)}
+              title={showWishes ? 'Sembunyikan Bubble Wishes' : 'Tampilkan Bubble Wishes'}
+              className={`album-wall-press inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold ${
+                showWishes
+                  ? 'bg-[color:var(--wall-accent)] text-[color:var(--wall-accent-ink)]'
+                  : 'text-[color:var(--wall-ink-soft)] hover:bg-[color:var(--wall-surface-elevated)] hover:text-[color:var(--wall-ink)]'
+              }`}
+            >
+              <MessageSquareHeart size={13} aria-hidden />
+              <span>Ucapan</span>
             </button>
 
             {/* 2. Tema (Mode Gelap Ballroom ↔ Mode Terang Siang) */}

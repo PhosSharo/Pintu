@@ -141,6 +141,8 @@ export async function updateEvent(
     moduleFlags: ModuleFlags
     invitationConfig: InvitationConfig
     waInviteTemplate: string | null
+    welcomeBackdropUrls: string[]
+    welcomeSlideshowSeconds: number
   }>,
 ): Promise<ActionResult> {
   const body: Record<string, unknown> = {}
@@ -158,6 +160,21 @@ export async function updateEvent(
         ? patch.waInviteTemplate
         : null
   if (normalizedWaTemplate !== undefined) body.wa_invite_template = normalizedWaTemplate
+  const normalizedBackdrops =
+    patch.welcomeBackdropUrls === undefined
+      ? undefined
+      : patch.welcomeBackdropUrls
+          .map((u) => u.trim())
+          .filter(Boolean)
+          .slice(0, 8)
+  if (normalizedBackdrops !== undefined) body.welcome_backdrop_urls = normalizedBackdrops
+  const normalizedSlideshowSeconds =
+    patch.welcomeSlideshowSeconds === undefined
+      ? undefined
+      : Math.max(3, Math.min(60, Math.round(patch.welcomeSlideshowSeconds)))
+  if (normalizedSlideshowSeconds !== undefined) {
+    body.welcome_slideshow_seconds = normalizedSlideshowSeconds
+  }
   if (Object.keys(body).length === 0) return { ok: true, data: undefined }
   const { error } = await getSupabase().from('events').update(body).eq('id', eventId)
   if (error) return fail(error)
@@ -175,6 +192,10 @@ export async function updateEvent(
       ...(patch.moduleFlags !== undefined ? { moduleFlags: patch.moduleFlags } : {}),
       ...(patch.invitationConfig !== undefined ? { invitationConfig: patch.invitationConfig } : {}),
       ...(normalizedWaTemplate !== undefined ? { waInviteTemplate: normalizedWaTemplate } : {}),
+      ...(normalizedBackdrops !== undefined ? { welcomeBackdropUrls: normalizedBackdrops } : {}),
+      ...(normalizedSlideshowSeconds !== undefined
+        ? { welcomeSlideshowSeconds: normalizedSlideshowSeconds }
+        : {}),
     },
   }))
   return done(undefined)

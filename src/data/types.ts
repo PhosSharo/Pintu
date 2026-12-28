@@ -53,6 +53,18 @@ export interface InvitationConfig {
 
 export type RsvpStatus = 'pending' | 'attending' | 'declined'
 export type WaInviteStatus = 'unsent' | 'sent_manual' | 'queued' | 'sent_blast' | 'failed'
+export type ModerationStatus = 'pending' | 'approved' | 'rejected'
+
+export interface EventWish {
+  id: string
+  eventId: string
+  guestId: string | null
+  authorName: string
+  message: string
+  moderationStatus: ModerationStatus
+  createdAt: string
+  moderatedAt: string | null
+}
 
 export interface EventRecord {
   id: string
@@ -68,6 +80,8 @@ export interface EventRecord {
   waInviteTemplate: string | null
   waBlastQuota: number
   waBlastUsed: number
+  welcomeBackdropUrls: string[]
+  welcomeSlideshowSeconds: number
   seatedTrackingEnabled: boolean
   createdAt: string
   updatedAt: string

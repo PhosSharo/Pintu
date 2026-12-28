@@ -597,6 +597,7 @@ function makeHostPhoto(overrides: Partial<AlbumPhoto> & { id: string }): AlbumPh
     height: 1600,
     sizeBytes: 240_000,
     isHidden: false,
+    moderationStatus: 'approved',
     createdAt: '2026-12-23T12:00:00Z',
     ...overrides,
   }

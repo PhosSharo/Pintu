@@ -535,11 +535,55 @@
   }
 }
 
+/* Sapaan Layar Sapa TV (broadcast 16:9): hanya transform + opacity (GPU-composited) */
+@keyframes sapa-greet-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+.sapa-greet-in {
+  animation: sapa-greet-in 360ms var(--ease-out) both;
+}
+
+@keyframes sapa-greet-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.98);
+  }
+}
+.sapa-greet-out {
+  animation: sapa-greet-out 260ms var(--ease-out) forwards;
+}
+
+/* Kartu Bubble Wish (Proyektor & Layar Sapa TV): hanya transform + opacity, tanpa blur */
+@keyframes wish-bubble-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+.wish-bubble-in {
+  animation: wish-bubble-in 320ms var(--ease-out) both;
+}
+
 /* Gerak dikurangi: tetap ada kejelasan lewat pudar, tanpa pergeseran atau skala */
 @media (prefers-reduced-motion: reduce) {
-  .animate-pop, .dock-in, .drawer-panel, .sheet-panel, .portrait-detail-in, .portrait-notice-in, .floor-pop-up, .floor-pop-down { animation-name: fade-in; }
+  .animate-pop, .dock-in, .drawer-panel, .sheet-panel, .portrait-detail-in, .portrait-notice-in, .floor-pop-up, .floor-pop-down, .sapa-greet-in, .wish-bubble-in { animation-name: fade-in; }
   .greet-panel { animation-name: fade-in; }
-  .greet-panel--leaving, .portrait-notice-out { animation-name: fade-out; }
+  .greet-panel--leaving, .portrait-notice-out, .sapa-greet-out { animation-name: fade-out; }
   .screen-in { animation-name: fade-in; }
   .skeleton { animation: none; }
   .toast { transform: none; }

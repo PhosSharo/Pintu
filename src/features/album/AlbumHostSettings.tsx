@@ -55,6 +55,7 @@ const FILTER_PALETTE_DOTS: Record<AlbumFilterId, readonly [string, string, strin
 export interface AlbumHostSettingsProps {
   event: EventRecord
   canManageEvent: boolean
+  onSlugChange?: (slug: string | null) => void
 }
 
 function clampQuota(raw: number): number {
@@ -199,7 +200,11 @@ function FilmSwatchArtwork({ presetId, cssFilter }: { presetId: AlbumFilterId; c
   )
 }
 
-export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSettingsProps) {
+export default function AlbumHostSettings({
+  event,
+  canManageEvent,
+  onSlugChange,
+}: AlbumHostSettingsProps) {
   const toast = useToast()
 
   const [loading, setLoading] = useState(true)
@@ -359,6 +364,10 @@ export default function AlbumHostSettings({ event, canManageEvent }: AlbumHostSe
   }, [event.id, canManageEvent, reloadNonce, replaceLocalCoverUrl])
 
   const normalizedSlug = useMemo(() => normalizeAlbumSlug(slugInput), [slugInput])
+
+  useEffect(() => {
+    onSlugChange?.(savedConfig?.slug ?? null)
+  }, [onSlugChange, savedConfig?.slug])
 
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const albumPath = normalizedSlug ? `/a/${normalizedSlug}` : '/a/nama-acara'
