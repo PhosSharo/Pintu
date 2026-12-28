@@ -1,0 +1,637 @@
+/**
+ * Lapisan API Portal Pengantin (`couple`), manajemen akun pengantin oleh Admin,
+ * dan antrean Pengajuan Merge Tamu (`guest_merge_requests`).
+ */
+import { getSupabase } from '../lib/supabase'
+import { parseEdgeFunctionError } from '../lib/edgeError'
+import { parseAdminIdentifier } from '../lib/adminIdentity'
+import { normalizePortalSlug } from '../lib/coupleRouting'
+import type { MergeResolutionItem } from '../lib/guestDuplicate'
+import { buildGuests, mapCategory, mapEvent, mapTier } from './queries'
+import { mapWishRow } from './wishes'
+import type {
+  CoupleAccountSummary,
+  EventRecord,
+  EventWish,
+  Guest,
+  GuestCategory,
+  GuestMergeRequest,
+  GuestMergeRequestRowPayload,
+  GuestMergeRequestStatus,
+  GuestMergeSummary,
+  GuestTier,
+} from './types'
+import type { AlbumConfig, AlbumPhoto } from '../features/album/types'
+
+type Raw = Record<string, unknown>
+
+const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback)
+const num = (v: unknown, fallback = 0): number =>
+  typeof v === 'number' && Number.isFinite(v) ? v : Number(v ?? fallback) || fallback
+
+const REQUEST_TIMEOUT_MS = 12_000
+
+async function invokeWithTimeout<T>(promise: Promise<T>, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error('timeout')), timeoutMs)
+  })
+  try {
+    return await Promise.race([promise, timeout])
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId)
+  }
+}
+
+export type PortalApiResult<T> = { ok: true; data: T } | { ok: false; message: string }
+
+// =============================================================================
+//  INFO PUBLIK & LOGIN PORTAL PENGANTIN
+// =============================================================================
+
+export interface CouplePortalPublicInfo {
+  eventId: string
+  eventName: string
+  coupleNames: string | null
+  eventDate: string | null
+  portalSlug: string
+  eventStatus: 'aktif' | 'arsip'
+  hasCoupleAccount: boolean
+  coupleActive: boolean
+}
+
+export async function fetchCouplePortalPublicInfo(
+  rawSlug: string,
+): Promise<PortalApiResult<CouplePortalPublicInfo>> {
+  const slug = normalizePortalSlug(rawSlug)
+  if (!slug) {
+    return { ok: false, message: 'Portal pengantin tidak ditemukan.' }
+  }
+  try {
+    const { data, error } = await getSupabase().rpc('fetch_couple_portal_public_info', {
+      p_slug: slug,
+    })
+    if (error) {
+      return { ok: false, message: 'Gagal memuat informasi portal pengantin.' }
+    }
+    const root = (data ?? {}) as Raw
+    if (!root.ok) {
+      return { ok: false, message: 'Portal pengantin tidak ditemukan.' }
+    }
+    return {
+      ok: true,
+      data: {
+        eventId: str(root.event_id),
+        eventName: str(root.event_name),
+        coupleNames:
+          typeof root.couple_names === 'string' && root.couple_names.trim()
+            ? root.couple_names.trim()
+            : null,
+        eventDate:
+          typeof root.event_date === 'string' && root.event_date.trim()
+            ? root.event_date.trim()
+            : null,
+        portalSlug: str(root.portal_slug, slug),
+        eventStatus: root.event_status === 'arsip' ? 'arsip' : 'aktif',
+        hasCoupleAccount: Boolean(root.has_couple_account),
+        coupleActive: Boolean(root.couple_active),
+      },
+    }
+  } catch {
+    return { ok: false, message: 'Koneksi terganggu. Periksa jaringan lalu coba lagi.' }
+  }
+}
+
+export async function signInCouple(params: {
+  slug: string
+  identifier: string
+  password: string
+}): Promise<{ ok: boolean; message?: string }> {
+  const slug = normalizePortalSlug(params.slug)
+  const parsed = parseAdminIdentifier(params.identifier)
+  if (!slug) return { ok: false, message: 'Alamat portal pengantin tidak valid.' }
+  if (parsed.kind === 'invalid') {
+    return { ok: false, message: 'Masukkan email atau nomor HP Indonesia yang valid.' }
+  }
+  if (!params.password) {
+    return { ok: false, message: 'Kata sandi wajib diisi.' }
+  }
+
+  const supabase = getSupabase()
+  let data: unknown
+  let error: unknown
+  try {
+    const res = await invokeWithTimeout(
+      supabase.functions.invoke('couple-login', {
+        body: {
+          slug,
+          identifier: parsed.kind === 'email' ? parsed.email : parsed.phone,
+          password: params.password,
+        },
+      }),
+    )
+    data = res.data
+    error = res.error
+  } catch (err) {
+    const isTimeout = err instanceof Error && err.message === 'timeout'
+    return {
+      ok: false,
+      message: isTimeout
+        ? 'Server tidak merespons tepat waktu. Periksa koneksi internet lalu coba lagi.'
+        : 'Gagal menghubungi server. Periksa koneksi internet lalu coba lagi.',
+    }
+  }
+
+  if (error) {
+    const parsedErr = await parseEdgeFunctionError(error)
+    if (parsedErr.isNetworkError) {
+      return { ok: false, message: 'Gagal menghubungi server. Periksa sambungan internet lalu coba lagi.' }
+    }
+    return {
+      ok: false,
+      message: parsedErr.message ?? 'Email/Nomor HP atau kata sandi salah.',
+    }
+  }
+
+  const payload = (data ?? {}) as { access_token?: string; refresh_token?: string }
+  if (!payload.access_token || !payload.refresh_token) {
+    return { ok: false, message: 'Respons server tidak lengkap. Silakan coba lagi.' }
+  }
+
+  const { error: sessionErr } = await supabase.auth.setSession({
+    access_token: payload.access_token,
+    refresh_token: payload.refresh_token,
+  })
+  if (sessionErr) {
+    return { ok: false, message: sessionErr.message }
+  }
+
+  return { ok: true }
+}
+
+/** Membaca slug portal milik acara pengantin yang sedang login (untuk tombol kembali). */
+export async function resolveOwnCouplePortalSlug(eventId: string): Promise<string | null> {
+  if (!eventId) return null
+  try {
+    const { data, error } = await getSupabase()
+      .from('events')
+      .select('portal_slug')
+      .eq('id', eventId)
+      .maybeSingle()
+    if (error || !data) return null
+    const slug = typeof data.portal_slug === 'string' ? data.portal_slug.trim() : ''
+    return slug || null
+  } catch {
+    return null
+  }
+}
+
+// =============================================================================
+//  PEMETAAN MERGE REQUEST & AKUN PENGANTIN
+// =============================================================================
+
+function mapMergeRow(raw: Raw, idx: number): GuestMergeRequestRowPayload {
+  return {
+    clientRowId: str(raw.clientRowId, `row-${idx + 1}`),
+    targetGuestId:
+      typeof raw.targetGuestId === 'string' && raw.targetGuestId.trim()
+        ? raw.targetGuestId.trim()
+        : null,
+    action: raw.action === 'update' ? 'update' : 'add',
+    name: str(raw.name),
+    title: str(raw.title),
+    pax: Math.max(1, Math.min(999, Math.round(num(raw.pax, 1)))),
+    category: str(raw.category),
+    tier: str(raw.tier),
+    phoneWa: str(raw.phoneWa),
+  }
+}
+
+function mapMergeStatus(v: unknown): GuestMergeRequestStatus {
+  if (v === 'merged' || v === 'rejected') return v
+  return 'pending'
+}
+
+export function mapMergeRequest(raw: Raw): GuestMergeRequest {
+  const rawRows = Array.isArray(raw.rows) ? (raw.rows as Raw[]) : []
+  const rawSummary =
+    raw.merge_summary && typeof raw.merge_summary === 'object'
+      ? (raw.merge_summary as Raw)
+      : null
+  const mergeSummary: GuestMergeSummary | null = rawSummary
+    ? {
+        inserted: rawSummary.inserted !== undefined ? num(rawSummary.inserted) : undefined,
+        updated: rawSummary.updated !== undefined ? num(rawSummary.updated) : undefined,
+        skipped: rawSummary.skipped !== undefined ? num(rawSummary.skipped) : undefined,
+        reason: typeof rawSummary.reason === 'string' ? rawSummary.reason : null,
+      }
+    : null
+
+  return {
+    id: str(raw.id),
+    eventId: str(raw.event_id),
+    submittedBy: str(raw.submitted_by),
+    status: mapMergeStatus(raw.status),
+    note: typeof raw.note === 'string' && raw.note.trim() ? raw.note.trim() : null,
+    rows: rawRows.map((r, i) => mapMergeRow(r, i)),
+    mergeSummary,
+    createdAt: str(raw.created_at),
+    reviewedAt:
+      typeof raw.reviewed_at === 'string' && raw.reviewed_at.trim() ? raw.reviewed_at : null,
+    reviewedBy:
+      typeof raw.reviewed_by === 'string' && raw.reviewed_by.trim() ? raw.reviewed_by : null,
+  }
+}
+
+function mapCoupleAccount(raw: Raw): CoupleAccountSummary {
+  return {
+    id: str(raw.id),
+    eventId: str(raw.event_id),
+    contactEmail:
+      typeof raw.contact_email === 'string' && raw.contact_email.trim()
+        ? raw.contact_email.trim()
+        : null,
+    phone: typeof raw.phone === 'string' && raw.phone.trim() ? raw.phone.trim() : null,
+    displayName: str(raw.display_name),
+    active: raw.active !== false,
+    updatedAt: str(raw.updated_at),
+  }
+}
+
+function mapCoupleAlbumPhoto(raw: Raw): AlbumPhoto {
+  const joined =
+    raw.album_participants && typeof raw.album_participants === 'object'
+      ? (raw.album_participants as Raw)
+      : null
+  return {
+    id: str(raw.id),
+    eventId: str(raw.event_id),
+    participantId: str(raw.participant_id),
+    participantName:
+      (joined ? str(joined.display_name) : '') || str(raw.participant_name) || 'Tamu',
+    storagePath: str(raw.storage_path),
+    thumbPath: str(raw.thumb_path),
+    filterUsed:
+      raw.filter_used === 'warm' || raw.filter_used === 'mono' || raw.filter_used === 'night'
+        ? raw.filter_used
+        : 'original',
+    width: Math.max(1, Math.round(num(raw.width, 1))),
+    height: Math.max(1, Math.round(num(raw.height, 1))),
+    sizeBytes: Math.max(0, Math.round(num(raw.size_bytes, 0))),
+    isHidden: Boolean(raw.is_hidden),
+    moderationStatus: 'approved',
+    moderatedAt:
+      typeof raw.moderated_at === 'string' && raw.moderated_at.trim() ? raw.moderated_at : null,
+    createdAt: str(raw.created_at),
+  }
+}
+
+function mapCoupleAlbumConfig(raw: Raw): AlbumConfig {
+  return {
+    eventId: str(raw.event_id),
+    slug: str(raw.slug),
+    coverPath:
+      typeof raw.cover_path === 'string' && raw.cover_path.trim() ? raw.cover_path.trim() : null,
+    revealMode: raw.reveal_mode === 'live' ? 'live' : 'scheduled',
+    revealAt: typeof raw.reveal_at === 'string' && raw.reveal_at.trim() ? raw.reveal_at : null,
+    maxPhotosPerGuest: Math.max(1, Math.min(200, Math.round(num(raw.max_photos_per_guest, 20)))),
+    defaultFilter:
+      raw.default_filter === 'warm' || raw.default_filter === 'mono' || raw.default_filter === 'night'
+        ? raw.default_filter
+        : 'original',
+    guestCanViewAll: raw.guest_can_view_all !== false,
+    createdAt: str(raw.created_at),
+    updatedAt: str(raw.updated_at),
+  }
+}
+
+// =============================================================================
+//  WORKSPACE DATA UNTUK COUPLE PORTAL
+// =============================================================================
+
+export interface CoupleWorkspaceData {
+  event: EventRecord
+  categories: GuestCategory[]
+  tiers: GuestTier[]
+  guests: Guest[]
+  wishes: EventWish[]
+  albumConfig: AlbumConfig | null
+  albumPhotos: AlbumPhoto[]
+  mergeRequests: GuestMergeRequest[]
+}
+
+export async function fetchCoupleEventWorkspace(
+  eventId: string,
+): Promise<PortalApiResult<CoupleWorkspaceData>> {
+  try {
+    const supabase = getSupabase()
+    const [
+      eventRes,
+      categoriesRes,
+      tiersRes,
+      guestsRes,
+      wishesRes,
+      albumCfgRes,
+      albumPhotosRes,
+      mergeRes,
+    ] = await Promise.all([
+      supabase.from('events').select('*').eq('id', eventId).single(),
+      supabase.from('guest_categories').select('*').eq('event_id', eventId).order('sort_order'),
+      supabase.from('guest_tiers').select('*').eq('event_id', eventId).order('sort_order'),
+      supabase.from('guests').select('*').eq('event_id', eventId).order('name'),
+      supabase
+        .from('event_wishes')
+        .select('*')
+        .eq('event_id', eventId)
+        .eq('moderation_status', 'approved')
+        .order('created_at', { ascending: false })
+        .limit(120),
+      supabase.from('album_configs').select('*').eq('event_id', eventId).maybeSingle(),
+      supabase
+        .from('album_photos')
+        .select('*, album_participants(display_name)')
+        .eq('event_id', eventId)
+        .eq('moderation_status', 'approved')
+        .eq('is_hidden', false)
+        .order('created_at', { ascending: false })
+        .limit(180),
+      supabase
+        .from('guest_merge_requests')
+        .select('*')
+        .eq('event_id', eventId)
+        .order('created_at', { ascending: false })
+        .limit(30),
+    ])
+
+    if (eventRes.error || !eventRes.data) {
+      return { ok: false, message: 'Gagal memuat data acara Anda.' }
+    }
+
+    const categories = (categoriesRes.data ?? []).map((r) => mapCategory(r as Raw))
+    const tiers = (tiersRes.data ?? []).map((r) => mapTier(r as Raw))
+    const categoryById = new Map(categories.map((c) => [c.id, c]))
+    const tierById = new Map(tiers.map((t) => [t.id, t]))
+
+    const guests = buildGuests(
+      (guestsRes.data ?? []) as Raw[],
+      [],
+      new Map(),
+      categoryById,
+      tierById,
+    )
+
+    return {
+      ok: true,
+      data: {
+        event: mapEvent(eventRes.data as Raw),
+        categories,
+        tiers,
+        guests,
+        wishes: (wishesRes.data ?? []).map((w) => mapWishRow(w as Raw)),
+        albumConfig: albumCfgRes.data ? mapCoupleAlbumConfig(albumCfgRes.data as Raw) : null,
+        albumPhotos: (albumPhotosRes.data ?? []).map((p) => mapCoupleAlbumPhoto(p as Raw)),
+        mergeRequests: (mergeRes.data ?? []).map((m) => mapMergeRequest(m as Raw)),
+      },
+    }
+  } catch {
+    return { ok: false, message: 'Koneksi terganggu saat memuat Portal Pengantin.' }
+  }
+}
+
+export async function submitGuestMergeRequest(params: {
+  eventId: string
+  note?: string
+  rows: GuestMergeRequestRowPayload[]
+}): Promise<PortalApiResult<GuestMergeRequest>> {
+  const cleanRows = params.rows
+    .map((r) => ({
+      ...r,
+      name: r.name.trim(),
+      title: r.title.trim(),
+      pax: Math.max(1, Math.min(999, Math.round(r.pax) || 1)),
+      category: r.category.trim(),
+      tier: r.tier.trim(),
+      phoneWa: r.phoneWa.trim(),
+    }))
+    .filter((r) => r.name.length > 0)
+
+  if (cleanRows.length === 0) {
+    return { ok: false, message: 'Belum ada perubahan tamu yang siap diajukan.' }
+  }
+
+  try {
+    const { data, error } = await getSupabase()
+      .from('guest_merge_requests')
+      .insert({
+        event_id: params.eventId,
+        note: params.note?.trim() ? params.note.trim().slice(0, 300) : null,
+        rows: cleanRows,
+      })
+      .select('*')
+      .single()
+
+    if (error || !data) {
+      return { ok: false, message: error?.message || 'Gagal mengirim pengajuan ke WO.' }
+    }
+    return { ok: true, data: mapMergeRequest(data as Raw) }
+  } catch {
+    return { ok: false, message: 'Koneksi terganggu. Coba kirim ulang pengajuan Anda.' }
+  }
+}
+
+export async function updateCoupleEventPhotos(params: {
+  eventId: string
+  backdropUrls?: string[]
+  slideshowSeconds?: number
+  albumCoverPath?: string | null
+  clearCover?: boolean
+}): Promise<PortalApiResult<{ welcomeBackdropUrls: string[]; welcomeSlideshowSeconds: number }>> {
+  try {
+    const { data, error } = await getSupabase().rpc('update_couple_event_photos', {
+      p_event_id: params.eventId,
+      p_backdrop_urls: params.backdropUrls ?? null,
+      p_slideshow_seconds: params.slideshowSeconds ?? null,
+      p_album_cover_path: params.albumCoverPath ?? null,
+      p_clear_cover: Boolean(params.clearCover),
+    })
+
+    if (error) {
+      return { ok: false, message: error.message || 'Gagal menyimpan foto mempelai.' }
+    }
+    const root = (data ?? {}) as Raw
+    if (!root.ok) {
+      return { ok: false, message: 'Anda tidak memiliki izin mengubah foto acara ini.' }
+    }
+    const urls = Array.isArray(root.welcome_backdrop_urls)
+      ? root.welcome_backdrop_urls.filter((u): u is string => typeof u === 'string')
+      : params.backdropUrls ?? []
+    const sec = num(root.welcome_slideshow_seconds, params.slideshowSeconds ?? 8)
+    return {
+      ok: true,
+      data: {
+        welcomeBackdropUrls: urls,
+        welcomeSlideshowSeconds: sec,
+      },
+    }
+  } catch {
+    return { ok: false, message: 'Koneksi terganggu saat menyimpan foto.' }
+  }
+}
+
+// =============================================================================
+//  ADMIN: ANTREAN MERGE REQUEST & KELOLA AKUN PENGANTIN
+// =============================================================================
+
+export async function listGuestMergeRequests(
+  eventId: string,
+): Promise<PortalApiResult<GuestMergeRequest[]>> {
+  try {
+    const { data, error } = await getSupabase()
+      .from('guest_merge_requests')
+      .select('*')
+      .eq('event_id', eventId)
+      .order('created_at', { ascending: false })
+      .limit(60)
+    if (error) return { ok: false, message: error.message || 'Gagal memuat pengajuan tamu.' }
+    return { ok: true, data: (data ?? []).map((r) => mapMergeRequest(r as Raw)) }
+  } catch {
+    return { ok: false, message: 'Gagal memuat antrean pengajuan tamu.' }
+  }
+}
+
+export async function countPendingGuestMergeRequests(eventId: string): Promise<number> {
+  try {
+    const { count, error } = await getSupabase()
+      .from('guest_merge_requests')
+      .select('id', { count: 'exact', head: true })
+      .eq('event_id', eventId)
+      .eq('status', 'pending')
+    if (error) return 0
+    return Math.max(0, count ?? 0)
+  } catch {
+    return 0
+  }
+}
+
+export async function applyGuestMergeRequest(
+  requestId: string,
+  resolutions: MergeResolutionItem[],
+): Promise<PortalApiResult<{ inserted: number; updated: number; skipped: number }>> {
+  try {
+    const { data, error } = await getSupabase().rpc('apply_guest_merge_request', {
+      p_request_id: requestId,
+      p_resolutions: resolutions,
+    })
+    if (error) return { ok: false, message: error.message || 'Gagal menggabungkan daftar tamu.' }
+    const root = (data ?? {}) as Raw
+    if (!root.ok) {
+      const code = str(root.error)
+      if (code === 'pengajuan_sudah_diproses') {
+        return { ok: false, message: 'Pengajuan ini sudah diproses sebelumnya.' }
+      }
+      if (code === 'forbidden') {
+        return { ok: false, message: 'Hanya Admin yang dapat menggabungkan pengajuan tamu.' }
+      }
+      return { ok: false, message: 'Pengajuan tamu tidak ditemukan atau gagal diproses.' }
+    }
+    return {
+      ok: true,
+      data: {
+        inserted: num(root.inserted, 0),
+        updated: num(root.updated, 0),
+        skipped: num(root.skipped, 0),
+      },
+    }
+  } catch {
+    return { ok: false, message: 'Koneksi terganggu saat menggabungkan daftar tamu.' }
+  }
+}
+
+export async function rejectGuestMergeRequest(
+  requestId: string,
+  reason?: string,
+): Promise<PortalApiResult<{ id: string }>> {
+  try {
+    const { data, error } = await getSupabase().rpc('reject_guest_merge_request', {
+      p_request_id: requestId,
+      p_reason: reason?.trim() || null,
+    })
+    if (error) return { ok: false, message: error.message || 'Gagal menolak pengajuan.' }
+    const root = (data ?? {}) as Raw
+    if (!root.ok) {
+      return { ok: false, message: 'Pengajuan tidak ditemukan atau sudah diproses.' }
+    }
+    return { ok: true, data: { id: str(root.id, requestId) } }
+  } catch {
+    return { ok: false, message: 'Koneksi terganggu saat menolak pengajuan.' }
+  }
+}
+
+export async function fetchEventCoupleAccount(
+  eventId: string,
+): Promise<PortalApiResult<CoupleAccountSummary | null>> {
+  try {
+    const { data, error } = await getSupabase()
+      .from('event_couple_accounts')
+      .select('id, event_id, contact_email, phone, display_name, active, updated_at')
+      .eq('event_id', eventId)
+      .maybeSingle()
+    if (error) return { ok: false, message: error.message || 'Gagal membaca akun pengantin.' }
+    return { ok: true, data: data ? mapCoupleAccount(data as Raw) : null }
+  } catch {
+    return { ok: false, message: 'Gagal membaca konfigurasi akun pengantin.' }
+  }
+}
+
+export async function manageCoupleAccount(params: {
+  action: 'upsert' | 'reset_password' | 'set_active'
+  eventId: string
+  identifier?: string
+  password?: string
+  displayName?: string
+  active?: boolean
+}): Promise<PortalApiResult<CoupleAccountSummary>> {
+  try {
+    const { data, error } = await invokeWithTimeout(
+      getSupabase().functions.invoke('manage-couple-account', {
+        body: {
+          action: params.action,
+          event_id: params.eventId,
+          ...(params.identifier !== undefined ? { identifier: params.identifier } : {}),
+          ...(params.password !== undefined ? { password: params.password } : {}),
+          ...(params.displayName !== undefined ? { display_name: params.displayName } : {}),
+          ...(params.active !== undefined ? { active: params.active } : {}),
+        },
+      }),
+    )
+
+    if (error) {
+      const parsedErr = await parseEdgeFunctionError(error)
+      if (parsedErr.isNetworkError) {
+        return { ok: false, message: 'Gagal menghubungi server. Periksa sambungan internet.' }
+      }
+      if (parsedErr.status === 404 && !parsedErr.code) {
+        return {
+          ok: false,
+          message: 'Fungsi server manage-couple-account belum di-deploy. Deploy Edge Function terlebih dahulu.',
+        }
+      }
+      return { ok: false, message: parsedErr.message ?? 'Gagal memperbarui akun pengantin.' }
+    }
+
+    const root = (data ?? {}) as Raw
+    const rawAcc = root.account as Raw | undefined
+    if (!rawAcc) {
+      return { ok: false, message: 'Respons server tidak lengkap.' }
+    }
+    return { ok: true, data: mapCoupleAccount(rawAcc) }
+  } catch (err) {
+    const isTimeout = err instanceof Error && err.message === 'timeout'
+    return {
+      ok: false,
+      message: isTimeout
+        ? 'Server tidak merespons tepat waktu. Coba lagi.'
+        : 'Gagal menghubungi server akun pengantin.',
+    }
+  }
+}

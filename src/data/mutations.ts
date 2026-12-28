@@ -15,6 +15,7 @@ import { reseat } from './realtime-patch'
 import { planTableSeating, slotsOfGuest } from './seating'
 import { mapEvent, type EventSnapshot } from './queries'
 import { buildZeroConfigEventDefaults, normalizeEventCode } from '../lib/eventPass'
+import { normalizePortalSlug } from '../lib/coupleRouting'
 import type {
   AttendanceStatus,
   Chair,
@@ -135,6 +136,7 @@ export async function updateEvent(
   patch: Partial<{
     name: string
     date: string | null
+    portalSlug: string | null
     type: EventType
     status: EventStatus
     seatedTrackingEnabled: boolean
@@ -148,6 +150,13 @@ export async function updateEvent(
   const body: Record<string, unknown> = {}
   if (patch.name !== undefined) body.name = patch.name.trim()
   if (patch.date !== undefined) body.date = patch.date || null
+  const normalizedPortalSlug =
+    patch.portalSlug === undefined
+      ? undefined
+      : patch.portalSlug && normalizePortalSlug(patch.portalSlug)
+        ? normalizePortalSlug(patch.portalSlug)
+        : null
+  if (normalizedPortalSlug !== undefined) body.portal_slug = normalizedPortalSlug
   if (patch.type !== undefined) body.type = patch.type
   if (patch.status !== undefined) body.status = patch.status
   if (patch.seatedTrackingEnabled !== undefined) body.seated_tracking_enabled = patch.seatedTrackingEnabled
@@ -184,6 +193,7 @@ export async function updateEvent(
       ...snapshot.event,
       ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
       ...(patch.date !== undefined ? { date: patch.date || null } : {}),
+      ...(normalizedPortalSlug !== undefined ? { portalSlug: normalizedPortalSlug } : {}),
       ...(patch.type !== undefined ? { type: patch.type } : {}),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       ...(patch.seatedTrackingEnabled !== undefined

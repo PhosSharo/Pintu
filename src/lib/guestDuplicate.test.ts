@@ -1,0 +1,230 @@
+import { describe, expect, it } from 'vitest'
+import {
+  analyzeMergeBatchDuplicates,
+  applySkipAllDuplicates,
+  buildInitialResolutions,
+  buildMergeResolutionPayload,
+  normalizeGuestNameForDuplicate,
+  normalizeGuestPhoneForDuplicate,
+  summarizeMergeResolutions,
+  type ExistingGuestMatchRef,
+  type GuestMergeDraftRow,
+} from './guestDuplicate'
+import { buildGuestCsvString, buildGuestXlsxBytes, parsePastedGuestRows } from './guestExport'
+import { parseGuestCsv } from './csvImport'
+
+const EXISTING_GUESTS: ExistingGuestMatchRef[] = [
+  {
+    id: 'g-1',
+    name: 'Bambang Wijaya',
+    title: 'Bapak',
+    peopleInvited: 2,
+    category: 'Pihak Pria',
+    tier: 'VIP',
+    phoneWa: '0812-3456-7890',
+  },
+  {
+    id: 'g-2',
+    name: 'Hj. Siti Rahmawati',
+    title: 'Ibu',
+    peopleInvited: 4,
+    category: 'Pihak Wanita',
+    tier: 'Reguler',
+    phoneWa: '+62 819 8765 4321',
+  },
+]
+
+function row(overrides: Partial<GuestMergeDraftRow> & { clientRowId: string; name: string }): GuestMergeDraftRow {
+  return {
+    action: 'add',
+    targetGuestId: null,
+    title: '',
+    pax: 2,
+    category: 'Pihak Pria',
+    tier: 'Reguler',
+    phoneWa: '',
+    ...overrides,
+  }
+}
+
+describe('normalisasi nama & nomor HP untuk deteksi duplikat', () => {
+  it('menormalkan format nomor HP Indonesia yang berbeda menjadi 62...', () => {
+    expect(normalizeGuestPhoneForDuplicate('0812-3456-7890')).toBe('6281234567890')
+    expect(normalizeGuestPhoneForDuplicate('+62 812 3456 7890')).toBe('6281234567890')
+    expect(normalizeGuestPhoneForDuplicate('6281234567890')).toBe('6281234567890')
+    expect(normalizeGuestPhoneForDuplicate('')).toBeNull()
+  })
+
+  it('menormalkan nama tanpa peka gelar, tanda baca, huruf besar, maupun spasi ganda', () => {
+    expect(normalizeGuestNameForDuplicate('Bpk. Bambang   Wijaya')).toBe('bambang wijaya')
+    expect(normalizeGuestNameForDuplicate('Bapak Bambang Wijaya')).toBe('bambang wijaya')
+    expect(normalizeGuestNameForDuplicate('Dr. Hj. Siti Rahmawati!')).toBe('siti rahmawati')
+    expect(normalizeGuestNameForDuplicate('siti rahmawati')).toBe('siti rahmawati')
+  })
+})
+
+describe('analyzeMergeBatchDuplicates & resolusi merge', () => {
+  it('mendeteksi duplikat nomor HP, duplikat nama, duplikat internal batch, dan perubahan target', () => {
+    const batch: GuestMergeDraftRow[] = [
+      // 1. Duplikat No HP terhadap g-1 (0812... vs +62 812...)
+      row({
+        clientRowId: 'r-phone-dup',
+        name: 'Pak Bambang W.',
+        phoneWa: '+62 812 3456 7890',
+        pax: 3,
+      }),
+      // 2. Duplikat Nama terhadap g-2 (mengabaikan gelar Hj. & huruf kapital)
+      row({
+        clientRowId: 'r-name-dup',
+        name: 'Ibu SITI   Rahmawati',
+        phoneWa: '',
+        pax: 2,
+      }),
+      // 3. Tamu baru bersih
+      row({
+        clientRowId: 'r-fresh',
+        name: 'Andi Pratama',
+        phoneWa: '085611223344',
+        pax: 2,
+      }),
+      // 4. Duplikat internal batch (nama sama dengan r-fresh)
+      row({
+        clientRowId: 'r-batch-dup-name',
+        name: 'Bapak Andi Pratama',
+        phoneWa: '',
+        pax: 1,
+      }),
+      // 5. Duplikat internal batch (no HP sama dengan r-fresh)
+      row({
+        clientRowId: 'r-batch-dup-phone',
+        name: 'Andi P.',
+        phoneWa: '+62 856 1122 3344',
+        pax: 1,
+      }),
+      // 6. Perubahan langsung tamu live g-2
+      row({
+        clientRowId: 'r-target-edit',
+        action: 'update',
+        targetGuestId: 'g-2',
+        name: 'Siti Rahmawati',
+        pax: 5,
+        phoneWa: '081987654321',
+      }),
+    ]
+
+    const analyzed = analyzeMergeBatchDuplicates(batch, EXISTING_GUESTS)
+    const byId = new Map(analyzed.map((a) => [a.row.clientRowId, a]))
+
+    expect(byId.get('r-phone-dup')?.conflictKind).toBe('duplicate_phone')
+    expect(byId.get('r-phone-dup')?.matchedGuest?.id).toBe('g-1')
+    expect(byId.get('r-phone-dup')?.isDuplicate).toBe(true)
+
+    expect(byId.get('r-name-dup')?.conflictKind).toBe('duplicate_name')
+    expect(byId.get('r-name-dup')?.matchedGuest?.id).toBe('g-2')
+    expect(byId.get('r-name-dup')?.isDuplicate).toBe(true)
+
+    expect(byId.get('r-fresh')?.conflictKind).toBe('new')
+    expect(byId.get('r-fresh')?.isDuplicate).toBe(false)
+
+    expect(byId.get('r-batch-dup-name')?.conflictKind).toBe('duplicate_name')
+    expect(byId.get('r-batch-dup-name')?.duplicateSource).toBe('batch')
+    expect(byId.get('r-batch-dup-name')?.defaultDecision).toBe('skip')
+
+    expect(byId.get('r-batch-dup-phone')?.conflictKind).toBe('duplicate_phone')
+    expect(byId.get('r-batch-dup-phone')?.duplicateSource).toBe('batch')
+    expect(byId.get('r-batch-dup-phone')?.defaultDecision).toBe('skip')
+
+    expect(byId.get('r-target-edit')?.conflictKind).toBe('update_target')
+    expect(byId.get('r-target-edit')?.isDuplicate).toBe(false)
+    expect(byId.get('r-target-edit')?.defaultDecision).toBe('update')
+
+    // Cek ringkasan awal & setelah "Lewati Semua Duplikat"
+    const initialDecisions = buildInitialResolutions(analyzed)
+    expect(summarizeMergeResolutions(analyzed, initialDecisions)).toEqual({
+      total: 6,
+      insertCount: 1,
+      updateCount: 3, // r-phone-dup, r-name-dup, r-target-edit
+      skipCount: 2, // 2 duplikat batch
+      duplicateCount: 4,
+    })
+
+    const skippedDuplicates = applySkipAllDuplicates(analyzed, initialDecisions)
+    expect(summarizeMergeResolutions(analyzed, skippedDuplicates)).toEqual({
+      total: 6,
+      insertCount: 1,
+      updateCount: 1, // hanya r-target-edit yang bukan duplikat
+      skipCount: 4,
+      duplicateCount: 4,
+    })
+
+    const payload = buildMergeResolutionPayload(analyzed, skippedDuplicates)
+    expect(payload.find((p) => p.clientRowId === 'r-target-edit')).toMatchObject({
+      decision: 'update',
+      targetGuestId: 'g-2',
+      pax: 5,
+    })
+    expect(payload.find((p) => p.clientRowId === 'r-fresh')).toMatchObject({
+      decision: 'insert',
+      targetGuestId: null,
+      name: 'Andi Pratama',
+    })
+  })
+})
+
+describe('ekspor CSV/XLSX & tempel TSV 6 kolom resmi', () => {
+  it('menghasilkan CSV yang dapat diimpor ulang dengan tepat oleh parseGuestCsv', () => {
+    const csv = buildGuestCsvString([
+      { name: 'Bambang Wijaya', title: 'Bapak', pax: 2, category: 'Pihak Pria', tier: 'VIP', phoneWa: '081234567890' },
+      { name: 'Andi Pratama', title: '', pax: 1, category: 'Pihak Wanita', tier: 'Reguler', phoneWa: '' },
+    ])
+    const parsed = parseGuestCsv(csv)
+    expect(parsed.rows).toHaveLength(2)
+    expect(parsed.rows[0]).toMatchObject({
+      name: 'Bambang Wijaya',
+      title: 'Bapak',
+      peopleInvited: 2,
+      category: 'Pihak Pria',
+      tier: 'VIP',
+      phoneWa: '081234567890',
+    })
+  })
+
+  it('menghasilkan arsip OOXML .xlsx valid dengan tanda tangan PKZIP', () => {
+    const bytes = buildGuestXlsxBytes([
+      { name: 'Bambang Wijaya', title: 'Bapak', pax: 2, category: 'Pihak Pria', tier: 'VIP', phoneWa: '081234567890' },
+    ])
+    expect(bytes.byteLength).toBeGreaterThan(500)
+    // PK\x03\x04 local file header signature
+    expect(bytes[0]).toBe(0x50)
+    expect(bytes[1]).toBe(0x4b)
+    expect(bytes[2]).toBe(0x03)
+    expect(bytes[3]).toBe(0x04)
+  })
+
+  it('mengurai tempelan multi-baris TSV dari Excel/Google Sheets dan melewati header otomatis', () => {
+    const pasted = [
+      'Nama\tGelar\tJumlah Orang\tKategori\tTipe\tNo HP',
+      'Bambang Wijaya\tBapak\t2\tPihak Pria\tVIP\t081234567890',
+      'Siti Rahmawati\tIbu\t4 org\tPihak Wanita\t\t081987654321',
+    ].join('\n')
+
+    expect(parsePastedGuestRows(pasted, 'Reguler')).toEqual([
+      {
+        name: 'Bambang Wijaya',
+        title: 'Bapak',
+        pax: 2,
+        category: 'Pihak Pria',
+        tier: 'VIP',
+        phoneWa: '081234567890',
+      },
+      {
+        name: 'Siti Rahmawati',
+        title: 'Ibu',
+        pax: 4,
+        category: 'Pihak Wanita',
+        tier: 'Reguler',
+        phoneWa: '081987654321',
+      },
+    ])
+  })
+})

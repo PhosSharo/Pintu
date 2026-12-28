@@ -8,8 +8,8 @@ export interface Geometry {
   rotation: number
 }
 
-/** Tangga peran yang ditegakkan di database: registration < usher < customer_admin. */
-export type Role = 'registration' | 'usher' | 'customer_admin'
+/** Tangga peran yang ditegakkan di database: registration < usher < customer_admin; `couple` terisolasi ke Portal Pengantin. */
+export type Role = 'registration' | 'usher' | 'customer_admin' | 'couple'
 
 export type AttendanceStatus = 'hadir' | 'belum_hadir' | 'tidak_hadir'
 export type TableShape = 'round' | 'rect' | 'long'
@@ -64,6 +64,52 @@ export interface EventWish {
   moderationStatus: ModerationStatus
   createdAt: string
   moderatedAt: string | null
+  coupleReply?: string | null
+  coupleRepliedAt?: string | null
+}
+
+export type GuestMergeRequestStatus = 'pending' | 'merged' | 'rejected'
+
+export interface GuestMergeRequestRowPayload {
+  clientRowId: string
+  targetGuestId?: string | null
+  action: 'add' | 'update'
+  name: string
+  title: string
+  pax: number
+  category: string
+  tier: string
+  phoneWa: string
+}
+
+export interface GuestMergeSummary {
+  inserted?: number
+  updated?: number
+  skipped?: number
+  reason?: string | null
+}
+
+export interface GuestMergeRequest {
+  id: string
+  eventId: string
+  submittedBy: string
+  status: GuestMergeRequestStatus
+  note: string | null
+  rows: GuestMergeRequestRowPayload[]
+  mergeSummary: GuestMergeSummary | null
+  createdAt: string
+  reviewedAt: string | null
+  reviewedBy: string | null
+}
+
+export interface CoupleAccountSummary {
+  id: string
+  eventId: string
+  contactEmail: string | null
+  phone: string | null
+  displayName: string
+  active: boolean
+  updatedAt: string
 }
 
 export interface EventRecord {
@@ -72,6 +118,7 @@ export interface EventRecord {
   name: string
   date: string | null
   slug: string | null
+  portalSlug: string | null
   eventCode: string | null
   type: EventType
   status: EventStatus

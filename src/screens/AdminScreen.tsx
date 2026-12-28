@@ -48,9 +48,9 @@ const ADMIN_SECTIONS: {
   hint: string
   Icon: React.ComponentType<{ size?: number }>
 }[] = [
-  { id: 'acara', label: 'Acara & Kru', hint: 'Acara, kode kru, PIN & staf', Icon: Building2 },
-  { id: 'moderasi', label: 'Moderasi', hint: 'Foto album & ucapan tamu', Icon: Sparkles },
-  { id: 'undangan', label: 'Undangan & WA', hint: 'Template WA, kuota & kartu QR', Icon: MessageSquareText },
+  { id: 'acara', label: 'Acara & Kru', hint: 'Acara, kru, portal pengantin & staf', Icon: Building2 },
+  { id: 'moderasi', label: 'Moderasi', hint: 'Foto, ucapan & pengajuan tamu', Icon: Sparkles },
+  { id: 'undangan', label: 'Undangan & WA', hint: 'Template WA, QR & tabel tamu', Icon: MessageSquareText },
   { id: 'layar', label: 'Album & Layar TV', hint: 'Album, latar TV & proyektor', Icon: Monitor },
   { id: 'akun', label: 'Akun & Tampilan', hint: 'Login nomor HP & tema', Icon: UserCircle2 },
 ]

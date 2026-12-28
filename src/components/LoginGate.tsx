@@ -15,7 +15,8 @@ import {
 import { useQueryClient } from '@tanstack/react-query'
 import { useEventSnapshot, useStaff, useStaffCounts } from '../data/hooks'
 import { usePairedDevice } from '../data/device'
-import { useSession, useAuth, roleLabel } from '../lib/session'
+import { useSession, useAuth, roleLabel, signOut } from '../lib/session'
+import { resolveOwnCouplePortalSlug } from '../data/couplePortal'
 import { loginStaffWithPin } from '../lib/staffAuth'
 import { isAdminPinSet } from '../lib/adminPin'
 import { takePairNotice } from '../lib/pairing'
@@ -361,6 +362,10 @@ export default function LoginGate({ children }: { children: ReactNode }) {
     setAdminRoute(true)
     setFrontDoorView('admin')
     location.hash = '/admin'
+  }
+
+  if (ready && claims.role === 'couple' && claims.eventId) {
+    return <CoupleIsolationNotice eventId={claims.eventId} />
   }
 
   if (route === 'console') {
@@ -1418,6 +1423,63 @@ function StaffPinEntry({
           </button>
         }
       />
+    </main>
+  )
+}
+
+/** Isolasi ketat: akun Pengantin (`couple`) diarahkan kembali ke Portal Pengantinnya. */
+function CoupleIsolationNotice({ eventId }: { eventId: string }) {
+  const [slug, setSlug] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let cancelled = false
+    void resolveOwnCouplePortalSlug(eventId).then((resolved) => {
+      if (cancelled) return
+      setSlug(resolved)
+      setLoading(false)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [eventId])
+
+  return (
+    <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-4 py-6 [overscroll-behavior:contain]">
+      <div className="flex w-full shrink-0 justify-end">
+        <ThemeToggleButton variant="icon" />
+      </div>
+      <div className="card animate-pop mx-auto my-auto w-full max-w-md space-y-5 p-7 text-center">
+        <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
+          <RingsIcon size={28} />
+        </span>
+        <div className="space-y-1.5">
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary-text">
+            NERO · Akun Pengantin
+          </p>
+          <h1 className="font-display text-2xl font-semibold text-ink">
+            Halaman Ini Khusus Kru &amp; Admin WO
+          </h1>
+          <p className="text-sm leading-relaxed text-mute">
+            Anda sedang masuk menggunakan Akun Pengantin. Buka Portal Pengantin untuk mengelola daftar tamu, ucapan, galeri, dan foto mempelai.
+          </p>
+        </div>
+        <div className="flex flex-col gap-2.5">
+          {!loading && slug && (
+            <a href={`/bride/${slug}`} className="btn-primary w-full">
+              <span>Buka Portal Pengantin</span>
+              <ArrowRight size={17} aria-hidden />
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="btn-soft w-full"
+          >
+            <span>Keluar dari Akun Pengantin</span>
+          </button>
+        </div>
+      </div>
     </main>
   )
 }

@@ -72,6 +72,7 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<AppAction>> = {
     'manage_staff',
     'manage_event',
   ]),
+  couple: new Set<AppAction>([]),
 }
 
 export function canDo(role: Role | null, action: AppAction): boolean {

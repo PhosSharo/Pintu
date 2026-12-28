@@ -1,10 +1,16 @@
 import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react'
 import { parsePublicRoute, type PublicRouteMatch } from '../lib/publicRoutes'
+import { resolveCouplePortalRoute } from '../lib/coupleRouting'
 
 const PublicInvitation = lazy(() => import('../screens/PublicInvitation'))
 const LayarSapa = lazy(() => import('../screens/LayarSapa'))
 const PublicAlbumScreen = lazy(() => import('../features/album/PublicAlbumScreen'))
 const AlbumWallScreen = lazy(() => import('../features/album/AlbumWallScreen'))
+const CouplePortalGate = lazy(() => import('../features/couple/CouplePortalGate'))
+
+type ShellRoute =
+  | PublicRouteMatch
+  | { kind: 'couple-portal'; slug: string; source: 'subdomain' | 'path' }
 
 function PublicFallback() {
   return (
@@ -68,7 +74,7 @@ function AlbumWallFallback() {
   )
 }
 
-function samePublicRoute(a: PublicRouteMatch | null, b: PublicRouteMatch | null): boolean {
+function sameShellRoute(a: ShellRoute | null, b: ShellRoute | null): boolean {
   if (a === b) return true
   if (!a || !b || a.kind !== b.kind) return false
   if (a.kind === 'album' && b.kind === 'album') {
@@ -83,15 +89,35 @@ function samePublicRoute(a: PublicRouteMatch | null, b: PublicRouteMatch | null)
   if (a.kind === 'sapa' && b.kind === 'sapa') {
     return a.eventId === b.eventId
   }
+  if (a.kind === 'couple-portal' && b.kind === 'couple-portal') {
+    return a.slug === b.slug && a.source === b.source
+  }
   return false
 }
 
-function readCurrentPublicRoute(): PublicRouteMatch | null {
+function readCurrentShellRoute(): ShellRoute | null {
   if (typeof window === 'undefined') return null
-  return parsePublicRoute(window.location.pathname, window.location.search)
+  const publicMatch = parsePublicRoute(window.location.pathname, window.location.search)
+  if (publicMatch) return publicMatch
+
+  const coupleMatch = resolveCouplePortalRoute({
+    hostname: window.location.hostname,
+    pathname: window.location.pathname,
+  })
+  if (coupleMatch.isCouplePortal) {
+    return { kind: 'couple-portal', slug: coupleMatch.slug, source: coupleMatch.source }
+  }
+  return null
 }
 
-function renderPublic(route: PublicRouteMatch) {
+function renderShellRoute(route: ShellRoute) {
+  if (route.kind === 'couple-portal') {
+    return (
+      <Suspense fallback={<PublicFallback />}>
+        <CouplePortalGate key={route.slug} slug={route.slug} source={route.source} />
+      </Suspense>
+    )
+  }
   if (route.kind === 'invitation') {
     return (
       <Suspense fallback={<main className="min-h-dvh bg-canvas" aria-busy="true" />}>
@@ -124,14 +150,14 @@ function renderPublic(route: PublicRouteMatch) {
   )
 }
 
-/** Rute publik `/i/:token`, `/a/:slug`, `/a/:slug/layar`, dan `/sapa` di luar LoginGate & MobileBlocker. */
+/** Rute publik `/i/:token`, `/a/:slug`, `/a/:slug/layar`, `/sapa`, dan Couple Portal (`/bride/:slug` & `<slug>.nero.com`) di luar LoginGate & MobileBlocker. */
 export default function PublicShell({ children }: { children: ReactNode }) {
-  const [route, setRoute] = useState<PublicRouteMatch | null>(() => readCurrentPublicRoute())
+  const [route, setRoute] = useState<ShellRoute | null>(() => readCurrentShellRoute())
 
   useEffect(() => {
     const sync = () => {
-      const next = readCurrentPublicRoute()
-      setRoute((prev) => (samePublicRoute(prev, next) ? prev : next))
+      const next = readCurrentShellRoute()
+      setRoute((prev) => (sameShellRoute(prev, next) ? prev : next))
     }
     sync()
     window.addEventListener('popstate', sync)
@@ -144,6 +170,6 @@ export default function PublicShell({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  if (route) return renderPublic(route)
+  if (route) return renderShellRoute(route)
   return children
 }

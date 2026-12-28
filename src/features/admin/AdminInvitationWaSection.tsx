@@ -46,6 +46,7 @@ import {
   type QrPrintPreset,
 } from '../../lib/qrPrint'
 import { SelectDropdown, useToast } from '../../components/ui'
+import AdminGuestTableSection from './AdminGuestTableSection'
 
 const INVITATION_ALL_KEYS: readonly (keyof InvitationConfig)[] = [
   'coupleNames',
@@ -757,6 +758,8 @@ export default function AdminInvitationWaSection() {
           )}
         </form>
       </section>
+      {/* 3. Tabel Tamu Bergaya Spreadsheet Notion & Ekspor Excel/CSV */}
+      <AdminGuestTableSection />
     </div>
   )
 }

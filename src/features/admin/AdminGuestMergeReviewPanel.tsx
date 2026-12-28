@@ -1,0 +1,512 @@
+/**
+ * Panel Tinjauan Pengajuan Merge Tamu + Deteksi Duplikat untuk Admin WO
+ * (Sub-tab ke-3 di `AdminModerationSection.tsx`).
+ *
+ * - Mendeteksi duplikat terhadap daftar tamu live & antar-baris batch secara live
+ *   menggunakan `analyzeMergeBatchDuplicates`.
+ * - Admin dapat mengedit sel mana saja inline di `NotionGuestTable`, memilih resolusi
+ *   per baris (`Lewati`, `Perbarui Data Lama`, `Tetap Tambah Baru`), menekan
+ *   `Lewati Semua Duplikat`, lalu menyetujui & menggabungkan secara atomik atau menolak.
+ */
+import { useEffect, useMemo, useState } from 'react'
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Clock,
+  GitMerge,
+  Loader2,
+  SkipForward,
+  Users,
+  X,
+  XCircle,
+} from 'lucide-react'
+import { useCategories, useGuests, useTiers } from '../../data/repository'
+import {
+  applyGuestMergeRequest,
+  rejectGuestMergeRequest,
+} from '../../data/couplePortal'
+import { requestResync } from '../../data/refresh'
+import type {
+  GuestMergeRequest,
+  GuestMergeRequestStatus,
+  ModerationStatus,
+} from '../../data/types'
+import {
+  analyzeMergeBatchDuplicates,
+  applySkipAllDuplicates,
+  buildInitialResolutions,
+  buildMergeResolutionPayload,
+  summarizeMergeResolutions,
+  type AnalyzedMergeRow,
+  type ExistingGuestMatchRef,
+  type GuestMergeDraftRow,
+  type MergeResolutionDecision,
+} from '../../lib/guestDuplicate'
+import { formatDateShort, formatTime, relativeTime } from '../../lib/format'
+import NotionGuestTable, {
+  type NotionGuestAppendInput,
+  type NotionGuestBadgeTone,
+  type NotionGuestRow,
+} from '../../components/NotionGuestTable'
+import { useToast } from '../../components/ui'
+
+function mapModerationToMergeStatus(status: ModerationStatus): GuestMergeRequestStatus {
+  if (status === 'approved') return 'merged'
+  if (status === 'rejected') return 'rejected'
+  return 'pending'
+}
+
+function formatMergeTime(iso: string): string {
+  const rel = relativeTime(iso)
+  const time = formatTime(iso)
+  const parsed = Date.parse(iso)
+  if (!Number.isNaN(parsed) && Date.now() - parsed < 24 * 60 * 60 * 1000) {
+    return rel || time
+  }
+  const dateShort = formatDateShort(iso)
+  if (dateShort && time) return `${dateShort} · ${time}`
+  return rel || dateShort || time
+}
+
+function conflictBadge(item: AnalyzedMergeRow): { label: string; tone: NotionGuestBadgeTone; hint: string | null } {
+  if (item.conflictKind === 'update_target') {
+    return {
+      label: 'Perubahan Data',
+      tone: 'edited',
+      hint: item.matchedGuest ? `Mengubah: ${item.matchedGuest.name} (${item.matchedGuest.peopleInvited} org)` : null,
+    }
+  }
+  if (item.conflictKind === 'duplicate_phone') {
+    return {
+      label: 'Duplikat No HP',
+      tone: 'warn',
+      hint: item.matchedGuest
+        ? `No HP sama dengan tamu live: ${item.matchedGuest.name}`
+        : 'No HP kembar dengan baris lain dalam batch ini',
+    }
+  }
+  if (item.conflictKind === 'duplicate_name') {
+    return {
+      label: 'Duplikat Nama',
+      tone: 'warn',
+      hint: item.matchedGuest
+        ? `Nama sama dengan tamu live: ${item.matchedGuest.name} (${item.matchedGuest.peopleInvited} org)`
+        : 'Nama kembar dengan baris lain dalam batch ini',
+    }
+  }
+  return { label: 'Baru', tone: 'new', hint: null }
+}
+
+interface PendingMergeBatchCardProps {
+  request: GuestMergeRequest
+  existingRefs: readonly ExistingGuestMatchRef[]
+  categoryNames: readonly string[]
+  tierNames: readonly string[]
+  defaultTierName: string
+  eventName?: string
+  onResolved: (requestId: string, nextStatus: 'merged' | 'rejected', summary?: { inserted?: number; updated?: number; skipped?: number; reason?: string | null }) => void
+}
+
+function PendingMergeBatchCard({
+  request,
+  existingRefs,
+  categoryNames,
+  tierNames,
+  defaultTierName,
+  eventName,
+  onResolved,
+}: PendingMergeBatchCardProps) {
+  const toast = useToast()
+
+  const [rows, setRows] = useState<GuestMergeDraftRow[]>(() => request.rows)
+  const [decisions, setDecisions] = useState<Record<string, MergeResolutionDecision>>(() =>
+    buildInitialResolutions(analyzeMergeBatchDuplicates(request.rows, existingRefs)),
+  )
+  const [merging, setMerging] = useState(false)
+  const [rejecting, setRejecting] = useState(false)
+  const [rejectOpen, setRejectOpen] = useState(false)
+  const [rejectReason, setRejectReason] = useState('')
+
+  useEffect(() => {
+    setRows(request.rows)
+    setDecisions(buildInitialResolutions(analyzeMergeBatchDuplicates(request.rows, existingRefs)))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request.id])
+
+  const analyzed = useMemo(
+    () => analyzeMergeBatchDuplicates(rows, existingRefs),
+    [rows, existingRefs],
+  )
+
+  const analyzedById = useMemo(
+    () => new Map(analyzed.map((a) => [a.row.clientRowId, a])),
+    [analyzed],
+  )
+
+  const summary = useMemo(
+    () => summarizeMergeResolutions(analyzed, decisions),
+    [analyzed, decisions],
+  )
+
+  const tableRows: NotionGuestRow[] = useMemo(
+    () =>
+      analyzed.map((item) => {
+        const badge = conflictBadge(item)
+        const currentDecision = decisions[item.row.clientRowId] ?? item.defaultDecision
+        return {
+          id: item.row.clientRowId,
+          name: item.row.name,
+          title: item.row.title,
+          pax: item.row.pax,
+          category: item.row.category,
+          tier: item.row.tier,
+          phoneWa: item.row.phoneWa,
+          badgeLabel: badge.label,
+          badgeTone: badge.tone,
+          subHint: badge.hint,
+          dimmed: currentDecision === 'skip',
+        }
+      }),
+    [analyzed, decisions],
+  )
+
+  const handleUpdateRow = (rowId: string, patch: Partial<NotionGuestAppendInput>) => {
+    setRows((prev) =>
+      prev.map((row) => (row.clientRowId === rowId ? { ...row, ...patch } : row)),
+    )
+  }
+
+  const handleSkipAllDuplicates = () => {
+    setDecisions((prev) => applySkipAllDuplicates(analyzed, prev))
+    toast('Seluruh baris duplikat diatur ke Lewati')
+  }
+
+  const handleApproveMerge = async () => {
+    if (merging || rejecting) return
+    setMerging(true)
+    const payload = buildMergeResolutionPayload(analyzed, decisions)
+    const res = await applyGuestMergeRequest(request.id, payload)
+    setMerging(false)
+
+    if (!res.ok) {
+      toast(res.message)
+      return
+    }
+
+    requestResync()
+    onResolved(request.id, 'merged', res.data)
+    toast(
+      `Berhasil digabung: +${res.data.inserted} baru, ${res.data.updated} diperbarui, ${res.data.skipped} dilewati`,
+    )
+  }
+
+  const handleReject = async () => {
+    if (merging || rejecting) return
+    setRejecting(true)
+    const res = await rejectGuestMergeRequest(request.id, rejectReason)
+    setRejecting(false)
+
+    if (!res.ok) {
+      toast(res.message)
+      return
+    }
+
+    onResolved(request.id, 'rejected', { reason: rejectReason.trim() || null })
+    toast('Pengajuan tamu ditolak')
+  }
+
+  return (
+    <article className="card space-y-4 p-4 sm:p-5">
+      {/* Header Pengajuan */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-display text-lg font-semibold text-ink">
+              Pengajuan Pengantin ({rows.length} baris)
+            </h3>
+            <span className="inline-flex items-center gap-1 rounded-full bg-warn-bg px-2.5 py-0.5 text-[11px] font-bold text-warn-text">
+              <Clock size={12} aria-hidden /> Menunggu Konfirmasi
+            </span>
+            {summary.duplicateCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-warn-bg px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-warn-text">
+                <AlertTriangle size={12} aria-hidden /> {summary.duplicateCount} duplikat terdeteksi
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-xs text-mute">
+            Dikirim {formatMergeTime(request.createdAt)}
+            {request.note ? ` · Catatan pengantin: "${request.note}"` : ''}
+          </p>
+        </div>
+
+        {summary.duplicateCount > 0 && (
+          <button
+            type="button"
+            onClick={handleSkipAllDuplicates}
+            className="btn-soft !min-h-[38px] !px-3.5 text-xs font-bold"
+          >
+            <SkipForward size={14} aria-hidden />
+            <span>Lewati Semua Duplikat ({summary.duplicateCount})</span>
+          </button>
+        )}
+      </div>
+
+      {/* Tabel Notion Editable dengan Resolusi Per Baris */}
+      <NotionGuestTable
+        rows={tableRows}
+        categories={categoryNames}
+        tiers={tierNames}
+        defaultTier={defaultTierName}
+        eventName={eventName}
+        allowAddRow={false}
+        allowImport={false}
+        allowTemplateDownload={false}
+        allowExport
+        statusColumnLabel="Deteksi & Keputusan"
+        onUpdateRow={handleUpdateRow}
+        renderRowAction={(row) => {
+          const info = analyzedById.get(row.id)
+          if (!info) return null
+          const canUpdateTarget = Boolean(info.matchedGuest || info.row.targetGuestId)
+          const value = decisions[row.id] ?? info.defaultDecision
+          return (
+            <select
+              aria-label={`Keputusan untuk ${row.name || 'baris ini'}`}
+              value={value}
+              onChange={(e) => {
+                const next = e.target.value as MergeResolutionDecision
+                setDecisions((prev) => ({ ...prev, [row.id]: next }))
+              }}
+              className={`focus-inset min-h-[34px] rounded-xl border pl-2.5 text-xs font-bold ${
+                value === 'skip'
+                  ? 'border-line bg-subtle text-mute'
+                  : value === 'update'
+                    ? 'border-vip-text/30 bg-vip-bg text-vip-text'
+                    : 'border-primary-solid/35 bg-primary-bg text-primary-text'
+              }`}
+            >
+              <option value="insert">Tetap Tambah Baru</option>
+              {canUpdateTarget && <option value="update">Perbarui Data Lama</option>}
+              <option value="skip">Lewati</option>
+            </select>
+          )
+        }}
+      />
+
+      {/* Ringkasan & Tombol Aksi Akhir */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-line bg-canvas p-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-semibold tabular-nums">
+          <span className="rounded-full bg-primary-bg px-2.5 py-1 text-primary-text">
+            +{summary.insertCount} Baru
+          </span>
+          <span className="rounded-full bg-vip-bg px-2.5 py-1 text-vip-text">
+            {summary.updateCount} Perbarui Lama
+          </span>
+          <span className="rounded-full bg-subtle px-2.5 py-1 text-mute">
+            {summary.skipCount} Lewati
+          </span>
+          <span className="text-[11px] font-normal text-mute">
+            · Status check-in, kursi, meja, &amp; token QR tamu lama tetap terjaga.
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {!rejectOpen ? (
+            <button
+              type="button"
+              disabled={merging || rejecting}
+              onClick={() => setRejectOpen(true)}
+              className="btn-absent !min-h-[42px] !px-4 text-xs font-bold"
+            >
+              <X size={15} aria-hidden />
+              <span>Tolak Pengajuan</span>
+            </button>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                type="text"
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder="Alasan singkat (opsional)"
+                maxLength={200}
+                className="field !min-h-[40px] !w-48 text-xs"
+              />
+              <button
+                type="button"
+                disabled={rejecting}
+                onClick={() => void handleReject()}
+                className="btn-absent !min-h-[40px] !px-3 text-xs font-bold"
+              >
+                {rejecting ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <X size={14} aria-hidden />}
+                <span>Ya, Tolak</span>
+              </button>
+              <button
+                type="button"
+                disabled={rejecting}
+                onClick={() => setRejectOpen(false)}
+                className="btn-soft !min-h-[40px] !px-3 text-xs"
+              >
+                Batal
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={merging || rejecting}
+            onClick={() => void handleApproveMerge()}
+            className="btn-primary !min-h-[42px] !px-4 text-xs font-bold"
+          >
+            {merging ? (
+              <Loader2 size={15} className="animate-spin" aria-hidden />
+            ) : (
+              <GitMerge size={15} aria-hidden />
+            )}
+            <span>
+              {merging ? 'Menggabungkan…' : 'Setujui & Gabungkan ke Daftar Tamu'}
+            </span>
+          </button>
+        </div>
+      </div>
+    </article>
+  )
+}
+
+export interface AdminGuestMergeReviewPanelProps {
+  requests: readonly GuestMergeRequest[]
+  statusFilter: ModerationStatus
+  eventName?: string
+  onResolved: (
+    requestId: string,
+    nextStatus: 'merged' | 'rejected',
+    summary?: { inserted?: number; updated?: number; skipped?: number; reason?: string | null },
+  ) => void
+}
+
+export default function AdminGuestMergeReviewPanel({
+  requests,
+  statusFilter,
+  eventName,
+  onResolved,
+}: AdminGuestMergeReviewPanelProps) {
+  const guests = useGuests()
+  const categories = useCategories()
+  const tiers = useTiers()
+
+  const targetStatus = mapModerationToMergeStatus(statusFilter)
+  const visible = useMemo(
+    () => requests.filter((r) => r.status === targetStatus),
+    [requests, targetStatus],
+  )
+
+  const existingRefs: ExistingGuestMatchRef[] = useMemo(
+    () =>
+      guests.map((g) => ({
+        id: g.id,
+        name: g.name,
+        title: g.title,
+        peopleInvited: g.peopleInvited,
+        category: g.category,
+        tier: g.tier,
+        phoneWa: g.phoneWa,
+      })),
+    [guests],
+  )
+
+  const categoryNames = useMemo(() => categories.map((c) => c.name), [categories])
+  const tierNames = useMemo(() => tiers.map((t) => t.name), [tiers])
+  const defaultTierName = useMemo(
+    () => tiers.find((t) => t.isDefault)?.name ?? tiers[0]?.name ?? 'Reguler',
+    [tiers],
+  )
+
+  if (visible.length === 0) {
+    return (
+      <div className="card px-6 py-12 text-center">
+        <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-subtle text-mute">
+          <Users size={22} aria-hidden />
+        </span>
+        <p className="mt-3 font-display text-xl font-semibold text-ink">
+          {targetStatus === 'pending'
+            ? 'Tidak ada pengajuan tamu yang menunggu konfirmasi'
+            : targetStatus === 'merged'
+              ? 'Belum ada pengajuan tamu yang digabungkan'
+              : 'Tidak ada pengajuan tamu yang ditolak'}
+        </p>
+        <p className="mx-auto mt-1 max-w-md text-sm text-mute">
+          Saat pengantin mengirim daftar tamu dari Portal Pengantin, batch baru akan muncul otomatis di tab Menunggu lengkap dengan deteksi duplikat.
+        </p>
+      </div>
+    )
+  }
+
+  if (targetStatus === 'pending') {
+    return (
+      <div className="space-y-4">
+        {visible.map((req) => (
+          <PendingMergeBatchCard
+            key={req.id}
+            request={req}
+            existingRefs={existingRefs}
+            categoryNames={categoryNames}
+            tierNames={tierNames}
+            defaultTierName={defaultTierName}
+            eventName={eventName}
+            onResolved={onResolved}
+          />
+        ))}
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-3">
+      {visible.map((req) => (
+        <article key={req.id} className="card flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-base font-bold text-ink tabular-nums">
+                {req.rows.length} baris tamu dari pengantin
+              </p>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                  req.status === 'merged'
+                    ? 'bg-primary-bg text-primary-text'
+                    : 'bg-absent-bg text-absent-text'
+                }`}
+              >
+                {req.status === 'merged' ? (
+                  <CheckCircle2 size={12} aria-hidden />
+                ) : (
+                  <XCircle size={12} aria-hidden />
+                )}
+                <span>{req.status === 'merged' ? 'Sudah Digabung' : 'Ditolak'}</span>
+              </span>
+            </div>
+            {req.note && <p className="text-xs text-mute">Catatan: {req.note}</p>}
+            {req.status === 'merged' && req.mergeSummary && (
+              <p className="text-xs font-semibold text-primary-text tabular-nums">
+                +{req.mergeSummary.inserted ?? 0} tamu baru · {req.mergeSummary.updated ?? 0} diperbarui · {req.mergeSummary.skipped ?? 0} dilewati
+              </p>
+            )}
+            {req.status === 'rejected' && req.mergeSummary?.reason && (
+              <p className="text-xs font-medium text-absent-text">
+                Alasan penolakan: {req.mergeSummary.reason}
+              </p>
+            )}
+          </div>
+          <div className="text-right text-xs tabular-nums text-mute">
+            <p>Diajukan {formatMergeTime(req.createdAt)}</p>
+            {req.reviewedAt && (
+              <p className="mt-0.5 inline-flex items-center gap-1 text-ink">
+                <Check size={12} className="text-primary-text" aria-hidden />
+                Diproses {formatMergeTime(req.reviewedAt)}
+              </p>
+            )}
+          </div>
+        </article>
+      ))}
+    </div>
+  )
+}

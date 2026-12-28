@@ -54,6 +54,7 @@ import PinPad from '../../components/PinPad'
 import { AdminPinModal } from '../../components/AdminPinModal'
 import { ConfirmDialog, Modal, SelectDropdown, useToast } from '../../components/ui'
 import { AuditLogCard, CategoryManager, ReportTiles, TierManager } from './AdminAdvancedExtras'
+import AdminCoupleAccessCard from './AdminCoupleAccessCard'
 
 const MONTH_OPTIONS = [
   { value: '01', label: 'Januari' },
@@ -966,6 +967,9 @@ export default function AdminEventCrewSection() {
     <div className="mx-auto max-w-5xl space-y-4 pb-6">
       {/* 1. Akses Kru Hari-H */}
       {event && <CrewAccessCard eventName={event.name} eventCode={event.eventCode} />}
+
+      {/* 1b. Akses Portal Pengantin */}
+      {event && <AdminCoupleAccessCard />}
 
       {/* 2. Kelola Daftar Acara (switcher, buat acara baru, pairing tablet) */}
       <section className="card min-w-0 overflow-hidden">

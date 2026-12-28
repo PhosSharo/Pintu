@@ -482,6 +482,12 @@
     },
     "admin-login": {
       "verify_jwt": false
+    },
+    "couple-login": {
+      "verify_jwt": false
+    },
+    "manage-couple-account": {
+      "verify_jwt": false
     }
   },
 

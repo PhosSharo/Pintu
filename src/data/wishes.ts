@@ -24,6 +24,12 @@ export function mapWishRow(raw: Raw): EventWish {
     createdAt: str(raw.created_at),
     moderatedAt:
       typeof raw.moderated_at === 'string' && raw.moderated_at.trim() ? raw.moderated_at : null,
+    coupleReply:
+      typeof raw.couple_reply === 'string' && raw.couple_reply.trim() ? raw.couple_reply.trim() : null,
+    coupleRepliedAt:
+      typeof raw.couple_replied_at === 'string' && raw.couple_replied_at.trim()
+        ? raw.couple_replied_at
+        : null,
   }
 }
 
@@ -36,7 +42,8 @@ const WISH_ERROR_MESSAGES: Record<string, string> = {
   ucapan_tidak_valid: 'Ucapan wajib diisi (maksimal 280 karakter).',
   ucapan_tidak_ditemukan: 'Ucapan tidak ditemukan atau sudah dihapus.',
   status_tidak_valid: 'Status moderasi tidak valid.',
-  forbidden: 'Hanya Admin yang dapat memoderasi ucapan tamu.',
+  balasan_terlalu_panjang: 'Balasan pengantin maksimal 280 karakter.',
+  forbidden: 'Anda tidak memiliki izin untuk tindakan ini.',
 }
 
 function mapWishError(err: unknown): string {
@@ -200,6 +207,33 @@ export async function deleteEventWish(
       })
     }
     return { ok: true, data: { id: str(root.id, wishId) } }
+  } catch (err) {
+    return { ok: false, message: mapWishError(err) }
+  }
+}
+
+export async function replyToEventWish(
+  wishId: string,
+  reply: string,
+): Promise<WishResult<EventWish>> {
+  try {
+    const { data, error } = await getSupabase().rpc('reply_to_event_wish', {
+      p_wish_id: wishId,
+      p_reply: reply.trim(),
+    })
+
+    if (error) return { ok: false, message: mapWishError(error) }
+    if (!data || typeof data !== 'object') {
+      return { ok: false, message: 'Gagal menyimpan balasan pengantin.' }
+    }
+
+    const root = data as Raw
+    if (!root.ok) return { ok: false, message: mapWishError(str(root.error)) }
+
+    const rawWish = root.wish as Raw | undefined
+    if (!rawWish) return { ok: false, message: 'Ucapan tidak ditemukan.' }
+
+    return { ok: true, data: mapWishRow(rawWish) }
   } catch (err) {
     return { ok: false, message: mapWishError(err) }
   }

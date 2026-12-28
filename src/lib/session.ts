@@ -35,6 +35,7 @@ const ROLE_LABEL: Record<Role, string> = {
   registration: 'Meja Registrasi',
   usher: 'Usher',
   customer_admin: 'Admin',
+  couple: 'Pengantin',
 }
 
 export function roleLabel(role: Role): string {
@@ -51,12 +52,17 @@ export function readClaims(session: Session | null): SessionClaims {
     tenantId: typeof meta.tenant_id === 'string' ? meta.tenant_id : null,
     eventId: typeof meta.event_id === 'string' ? meta.event_id : null,
     staffId: typeof meta.staff_id === 'string' ? meta.staff_id : null,
-    role: role === 'registration' || role === 'usher' || role === 'customer_admin' ? role : null,
+    role:
+      role === 'registration' || role === 'usher' || role === 'customer_admin' || role === 'couple'
+        ? role
+        : null,
   }
 }
 
 function buildActiveSession(session: Session | null, claims: SessionClaims): ActiveSession | null {
-  if (!session || !claims.role) return null
+  // Akun pengantin (`couple`) terisolasi penuh ke Couple Portal dan tidak pernah
+  // membentuk sesi operasional tablet / Panel Admin.
+  if (!session || !claims.role || claims.role === 'couple') return null
   const meta = (session.user.app_metadata ?? {}) as Record<string, unknown>
   const staffName = typeof meta.staff_name === 'string' ? meta.staff_name : ''
   return {

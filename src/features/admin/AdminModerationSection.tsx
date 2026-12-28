@@ -13,6 +13,7 @@ import {
   Check,
   CheckCheck,
   Clock,
+  GitMerge,
   Loader2,
   MessageSquareHeart,
   RefreshCw,
@@ -20,13 +21,14 @@ import {
   X,
 } from 'lucide-react'
 import { albumStorage } from '../../data/albumStorage'
-import { useEventId } from '../../data/repository'
-import type { EventWish, ModerationStatus } from '../../data/types'
+import { useEvent, useEventId } from '../../data/repository'
+import type { EventWish, GuestMergeRequest, ModerationStatus } from '../../data/types'
 import {
   deleteEventWish,
   listEventWishesForAdmin,
   moderateEventWish,
 } from '../../data/wishes'
+import { listGuestMergeRequests } from '../../data/couplePortal'
 import {
   bulkApproveAlbumPhotos,
   deleteHostAlbumPhoto,
@@ -38,12 +40,13 @@ import { getSupabase } from '../../lib/supabase'
 import {
   countPendingModeration,
   filterByModerationStatus,
-  type PendingModerationSummary,
 } from '../../lib/moderation'
 import { formatDateShort, formatTime, relativeTime } from '../../lib/format'
 import { ConfirmDialog, Modal, useToast } from '../../components/ui'
+import AdminGuestMergeReviewPanel from './AdminGuestMergeReviewPanel'
+import type { AdminModerationBadgeCounts } from './useModerationBadge'
 
-type ModerationTab = 'photos' | 'wishes'
+type ModerationTab = 'photos' | 'wishes' | 'merges'
 
 const STATUS_TABS: { id: ModerationStatus; label: string }[] = [
   { id: 'pending', label: 'Menunggu' },
@@ -73,12 +76,13 @@ function formatModerationTime(iso: string): string {
 }
 
 export interface AdminModerationSectionProps {
-  onPendingCountsChange?: (summary: PendingModerationSummary) => void
+  onPendingCountsChange?: (summary: AdminModerationBadgeCounts) => void
 }
 
 export default function AdminModerationSection({
   onPendingCountsChange,
 }: AdminModerationSectionProps) {
+  const event = useEvent()
   const eventId = useEventId()
   const toast = useToast()
 
@@ -87,6 +91,7 @@ export default function AdminModerationSection({
 
   const [photos, setPhotos] = useState<AlbumPhoto[]>([])
   const [wishes, setWishes] = useState<EventWish[]>([])
+  const [mergeRequests, setMergeRequests] = useState<GuestMergeRequest[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [bulkApproving, setBulkApproving] = useState(false)
@@ -114,6 +119,7 @@ export default function AdminModerationSection({
       if (!eventId) {
         setPhotos([])
         setWishes([])
+        setMergeRequests([])
         setLoading(false)
         return
       }
@@ -121,9 +127,10 @@ export default function AdminModerationSection({
       if (silent) setRefreshing(true)
       else setLoading(true)
 
-      const [photosRes, wishesRes] = await Promise.all([
+      const [photosRes, wishesRes, mergesRes] = await Promise.all([
         listModerationAlbumPhotos(eventId, 240),
         listEventWishesForAdmin(eventId),
+        listGuestMergeRequests(eventId),
       ])
 
       if (!mountedRef.current || loadSeqRef.current !== seq) return
@@ -132,6 +139,7 @@ export default function AdminModerationSection({
 
       if (photosRes.ok) setPhotos(photosRes.data)
       if (wishesRes.ok) setWishes(wishesRes.data)
+      if (mergesRes.ok) setMergeRequests(mergesRes.data)
     },
     [eventId],
   )
@@ -161,6 +169,13 @@ export default function AdminModerationSection({
           void loadAll(true)
         },
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'guest_merge_requests', filter: `event_id=eq.${eventId}` },
+        () => {
+          void loadAll(true)
+        },
+      )
       .subscribe()
 
     return () => {
@@ -168,14 +183,29 @@ export default function AdminModerationSection({
     }
   }, [eventId, loadAll])
 
-  const pendingSummary = useMemo(
-    () => countPendingModeration(photos, wishes),
-    [photos, wishes],
-  )
+  const pendingSummary = useMemo<AdminModerationBadgeCounts>(() => {
+    const base = countPendingModeration(photos, wishes)
+    const pendingMerges = mergeRequests.filter((r) => r.status === 'pending').length
+    return {
+      pendingPhotos: base.pendingPhotos,
+      pendingWishes: base.pendingWishes,
+      pendingMerges,
+      pendingTotal: base.pendingTotal + pendingMerges,
+    }
+  }, [photos, wishes, mergeRequests])
 
   useEffect(() => {
     onPendingRef.current?.(pendingSummary)
   }, [pendingSummary])
+
+  const mergeStatusCounts = useMemo(
+    () => ({
+      pending: mergeRequests.filter((r) => r.status === 'pending').length,
+      approved: mergeRequests.filter((r) => r.status === 'merged').length,
+      rejected: mergeRequests.filter((r) => r.status === 'rejected').length,
+    }),
+    [mergeRequests],
+  )
 
   const photoStatusCounts = useMemo(
     () => ({
@@ -357,7 +387,32 @@ export default function AdminModerationSection({
     )
   }
 
-  const activeCounts = subTab === 'photos' ? photoStatusCounts : wishStatusCounts
+  const activeCounts =
+    subTab === 'photos'
+      ? photoStatusCounts
+      : subTab === 'wishes'
+        ? wishStatusCounts
+        : mergeStatusCounts
+
+  const handleMergeResolved = (
+    requestId: string,
+    nextStatus: 'merged' | 'rejected',
+    summary?: { inserted?: number; updated?: number; skipped?: number; reason?: string | null },
+  ) => {
+    const nowIso = new Date().toISOString()
+    setMergeRequests((prev) =>
+      prev.map((r) =>
+        r.id === requestId
+          ? {
+              ...r,
+              status: nextStatus,
+              mergeSummary: summary ?? r.mergeSummary,
+              reviewedAt: nowIso,
+            }
+          : r,
+      ),
+    )
+  }
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 pb-6">
@@ -421,6 +476,34 @@ export default function AdminModerationSection({
                 {pendingSummary.pendingWishes}
               </span>
             </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'merges'}
+              onClick={() => setSubTab('merges')}
+              className={`inline-flex min-h-[42px] items-center gap-2 rounded-lg px-3.5 text-sm font-bold transition-[transform,background-color,color] duration-150 active:scale-[0.97] ${
+                subTab === 'merges'
+                  ? 'bg-surface text-ink shadow-soft'
+                  : 'text-mute hover:text-ink'
+              }`}
+            >
+              <GitMerge
+                size={16}
+                className={subTab === 'merges' ? 'text-primary-text' : ''}
+                aria-hidden
+              />
+              <span>Pengajuan Tamu</span>
+              <span
+                className={`inline-flex min-w-[22px] items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums leading-none ${
+                  pendingSummary.pendingMerges > 0
+                    ? 'bg-warn-bg text-warn-text'
+                    : 'bg-subtle text-mute'
+                }`}
+              >
+                {pendingSummary.pendingMerges}
+              </span>
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -477,7 +560,9 @@ export default function AdminModerationSection({
             })}
           </div>
           <p className="text-xs text-mute">
-            Hanya konten <strong className="text-ink">Disetujui</strong> yang tampil di galeri publik, proyektor, dan Layar Sapa TV.
+            {subTab === 'merges'
+              ? 'Tinjau duplikat nama & nomor HP sebelum menggabungkan draf tamu dari pengantin ke daftar resmi Hari-H.'
+              : 'Hanya konten Disetujui yang tampil di galeri publik, proyektor, dan Layar Sapa TV.'}
           </p>
         </div>
       </section>
@@ -493,6 +578,13 @@ export default function AdminModerationSection({
             </div>
           ))}
         </div>
+      ) : subTab === 'merges' ? (
+        <AdminGuestMergeReviewPanel
+          requests={mergeRequests}
+          statusFilter={statusFilter}
+          eventName={event?.name}
+          onResolved={handleMergeResolved}
+        />
       ) : subTab === 'photos' ? (
         visiblePhotos.length === 0 ? (
           <div className="card px-6 py-12 text-center">

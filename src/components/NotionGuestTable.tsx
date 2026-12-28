@@ -1,0 +1,805 @@
+/**
+ * Tabel daftar tamu bergaya Notion / spreadsheet (dipakai bersama oleh
+ * Portal Pengantin, Tinjauan Merge Admin, dan Panel Admin).
+ *
+ * 6 kolom inti persis sesuai template resmi NERO:
+ *   Nama | Gelar | Jumlah Orang | Kategori | Tipe | No HP (+ Status & Aksi)
+ *
+ * Ergonomi papan ketik:
+ * - Klik sel mana saja untuk langsung mengedit tanpa modal.
+ * - `Tab` / `Shift+Tab` berpindah kolom secara horizontal (tombol +/- stepper dilewati).
+ * - `Enter` pindah ke baris berikutnya pada kolom sama; di baris terakhir otomatis menambah baris baru.
+ * - Tempel (Ctrl+V / Cmd+V) multi-baris TSV dari Excel / Google Sheets langsung mengisi banyak baris.
+ */
+import {
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
+import {
+  ChevronDown,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  FileUp,
+  Minus,
+  Plus,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react'
+import { parseGuestCsv, parseGuestSheet } from '../lib/csvImport'
+import { normalizeIndonesianPhone } from '../lib/waInvite'
+import {
+  downloadGuestCsv,
+  downloadGuestTemplate,
+  downloadGuestXlsx,
+  parsePastedGuestRows,
+} from '../lib/guestExport'
+import { SearchBar, useToast } from './ui'
+
+export type NotionGuestBadgeTone = 'live' | 'new' | 'edited' | 'warn' | 'danger' | 'neutral'
+
+export interface NotionGuestRow {
+  id: string
+  name: string
+  title: string
+  pax: number
+  category: string
+  tier: string
+  phoneWa: string
+  badgeLabel?: string
+  badgeTone?: NotionGuestBadgeTone
+  /** Penanda sub-baris opsional (mis. keterangan kecocokan duplikat di Tinjauan Admin). */
+  subHint?: string | null
+  canDelete?: boolean
+  canRevert?: boolean
+  dimmed?: boolean
+}
+
+export interface NotionGuestAppendInput {
+  name: string
+  title: string
+  pax: number
+  category: string
+  tier: string
+  phoneWa: string
+}
+
+export interface NotionGuestTableProps {
+  rows: readonly NotionGuestRow[]
+  categories: readonly string[]
+  tiers: readonly string[]
+  defaultTier?: string
+  eventName?: string
+  readOnly?: boolean
+  allowAddRow?: boolean
+  allowImport?: boolean
+  allowTemplateDownload?: boolean
+  allowExport?: boolean
+  /** Lebar minimum kolom aksi/status di kanan (mis. untuk pemilih resolusi duplikat Admin). */
+  statusColumnLabel?: string
+  emptyTitle?: string
+  emptyHint?: string
+  toolbarExtra?: ReactNode
+  onUpdateRow?: (rowId: string, patch: Partial<NotionGuestAppendInput>) => void
+  onAddBlankRow?: () => string | void
+  onAppendRows?: (rows: NotionGuestAppendInput[]) => void
+  onDeleteRow?: (rowId: string) => void
+  onRevertRow?: (rowId: string) => void
+  renderRowAction?: (row: NotionGuestRow) => ReactNode
+}
+
+type EditableCol = 'name' | 'title' | 'pax' | 'category' | 'tier' | 'phoneWa'
+
+const ALL = '__all__'
+
+function badgeClasses(tone: NotionGuestBadgeTone | undefined): string {
+  switch (tone) {
+    case 'live':
+      return 'bg-primary-bg text-primary-text'
+    case 'new':
+      return 'bg-primary-solid text-white'
+    case 'edited':
+      return 'bg-vip-bg text-vip-text'
+    case 'warn':
+      return 'bg-warn-bg text-warn-text'
+    case 'danger':
+      return 'bg-absent-bg text-absent-text'
+    default:
+      return 'bg-subtle text-mute'
+  }
+}
+
+/** Normalisasi ramah lokal pada blur: `62812...` / `+62 812...` -> `0812...`. */
+function normalizePhoneOnBlur(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  const canonical = normalizeIndonesianPhone(trimmed)
+  if (!canonical) return trimmed
+  return `0${canonical.slice(2)}`
+}
+
+export default function NotionGuestTable({
+  rows,
+  categories,
+  tiers,
+  defaultTier,
+  eventName,
+  readOnly = false,
+  allowAddRow = true,
+  allowImport = true,
+  allowTemplateDownload = true,
+  allowExport = true,
+  statusColumnLabel = 'Status',
+  emptyTitle = 'Belum ada daftar tamu',
+  emptyHint = 'Klik "+ Tambah Baris", tempel langsung dari Excel/Google Sheets, atau impor berkas .xlsx/.csv.',
+  toolbarExtra,
+  onUpdateRow,
+  onAddBlankRow,
+  onAppendRows,
+  onDeleteRow,
+  onRevertRow,
+  renderRowAction,
+}: NotionGuestTableProps) {
+  const toast = useToast()
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const exportMenuRef = useRef<HTMLDivElement>(null)
+  const tableContainerRef = useRef<HTMLDivElement>(null)
+
+  const [query, setQuery] = useState('')
+  const deferredQuery = useDeferredValue(query)
+  const [categoryFilter, setCategoryFilter] = useState<string>(ALL)
+  const [tierFilter, setTierFilter] = useState<string>(ALL)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [importingFile, setImportingFile] = useState(false)
+  const [pendingFocus, setPendingFocus] = useState<{ rowId?: string; col: EditableCol; focusLast?: boolean } | null>(null)
+
+  const resolvedDefaultTier = defaultTier || tiers[0] || ''
+
+  // Gabungkan daftar kategori & tipe acara dengan nilai kustom yang sudah ada di baris.
+  const categoryChoices = useMemo(() => {
+    const set = new Set<string>()
+    for (const c of categories) if (c.trim()) set.add(c.trim())
+    for (const r of rows) if (r.category.trim()) set.add(r.category.trim())
+    return Array.from(set)
+  }, [categories, rows])
+
+  const tierChoices = useMemo(() => {
+    const set = new Set<string>()
+    for (const t of tiers) if (t.trim()) set.add(t.trim())
+    for (const r of rows) if (r.tier.trim()) set.add(r.tier.trim())
+    return Array.from(set)
+  }, [tiers, rows])
+
+  const visibleRows = useMemo(() => {
+    const q = deferredQuery.trim().toLowerCase()
+    return rows.filter((row) => {
+      if (categoryFilter !== ALL) {
+        if (categoryFilter === '__empty__') {
+          if (row.category.trim()) return false
+        } else if (row.category.trim().toLowerCase() !== categoryFilter.toLowerCase()) {
+          return false
+        }
+      }
+      if (tierFilter !== ALL && row.tier.trim().toLowerCase() !== tierFilter.toLowerCase()) {
+        return false
+      }
+      if (!q) return true
+      const hay = `${row.title} ${row.name} ${row.category} ${row.tier} ${row.phoneWa} ${row.badgeLabel ?? ''}`.toLowerCase()
+      return hay.includes(q)
+    })
+  }, [rows, deferredQuery, categoryFilter, tierFilter])
+
+  const isFiltered = Boolean(deferredQuery.trim()) || categoryFilter !== ALL || tierFilter !== ALL
+
+  // Tutup popover ekspor saat klik di luar atau tekan Escape.
+  useEffect(() => {
+    if (!exportOpen) return
+    const onDown = (e: PointerEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportOpen(false)
+      }
+    }
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setExportOpen(false)
+    }
+    window.addEventListener('pointerdown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [exportOpen])
+
+  // Fokus otomatis ke sel tujuan setelah baris baru ditambahkan (tanpa animasi agar terasa instan).
+  useEffect(() => {
+    if (!pendingFocus) return
+    const container = tableContainerRef.current
+    if (!container) {
+      setPendingFocus(null)
+      return
+    }
+    let targetRowId = pendingFocus.rowId
+    if (!targetRowId && pendingFocus.focusLast && visibleRows.length > 0) {
+      targetRowId = visibleRows[visibleRows.length - 1].id
+    }
+    if (targetRowId) {
+      const selector = `[data-cell-row="${CSS.escape(targetRowId)}"][data-cell-col="${pendingFocus.col}"]`
+      const el = container.querySelector<HTMLElement>(selector)
+      if (el) {
+        el.focus()
+        if (el instanceof HTMLInputElement && el.type === 'text') {
+          el.select()
+        }
+      }
+    }
+    setPendingFocus(null)
+  }, [pendingFocus, visibleRows])
+
+  const focusCellAt = (rowIndex: number, col: EditableCol) => {
+    const targetRow = visibleRows[rowIndex]
+    const container = tableContainerRef.current
+    if (!targetRow || !container) return
+    const el = container.querySelector<HTMLElement>(
+      `[data-cell-row="${CSS.escape(targetRow.id)}"][data-cell-col="${col}"]`,
+    )
+    el?.focus()
+  }
+
+  const handleCellKeyDown = (
+    e: KeyboardEvent<HTMLInputElement | HTMLSelectElement>,
+    rowIndex: number,
+    col: EditableCol,
+  ) => {
+    if (e.key !== 'Enter') return
+    e.preventDefault()
+    if (rowIndex < visibleRows.length - 1) {
+      focusCellAt(rowIndex + 1, col)
+      return
+    }
+    if (!readOnly && allowAddRow && onAddBlankRow) {
+      const createdId = onAddBlankRow()
+      setPendingFocus({
+        rowId: typeof createdId === 'string' ? createdId : undefined,
+        col: 'name',
+        focusLast: typeof createdId !== 'string',
+      })
+    }
+  }
+
+  const handleCellPaste = (e: ClipboardEvent<HTMLInputElement>) => {
+    if (readOnly || !onAppendRows) return
+    const text = e.clipboardData?.getData('text/plain') ?? ''
+    if (!text.includes('\t') && !text.includes('\n')) return
+
+    const parsed = parsePastedGuestRows(text, resolvedDefaultTier)
+    if (parsed.length === 0) return
+
+    e.preventDefault()
+    onAppendRows(parsed)
+    toast(`${parsed.length} baris ditempel dari papan klip`)
+  }
+
+  const handleFileImport = async (file?: File) => {
+    if (!file || !onAppendRows || readOnly) return
+    setImportingFile(true)
+    try {
+      let parsedRows: NotionGuestAppendInput[] = []
+      if (/\.xlsx$/i.test(file.name)) {
+        const { readSheet } = await import('read-excel-file/browser')
+        const sheet = await readSheet(file)
+        const parsed = parseGuestSheet(sheet)
+        parsedRows = parsed.rows.map((r) => ({
+          name: r.name,
+          title: r.title ?? '',
+          pax: r.peopleInvited,
+          category: r.category ?? '',
+          tier: r.tier ?? resolvedDefaultTier,
+          phoneWa: r.phoneWa ? normalizePhoneOnBlur(r.phoneWa) : '',
+        }))
+      } else {
+        const text = await file.text()
+        const parsed = parseGuestCsv(text)
+        parsedRows = parsed.rows.map((r) => ({
+          name: r.name,
+          title: r.title ?? '',
+          pax: r.peopleInvited,
+          category: r.category ?? '',
+          tier: r.tier ?? resolvedDefaultTier,
+          phoneWa: r.phoneWa ? normalizePhoneOnBlur(r.phoneWa) : '',
+        }))
+      }
+
+      if (parsedRows.length === 0) {
+        toast('Tidak ada baris tamu yang terbaca. Pastikan berkas memiliki kolom "Nama".')
+        return
+      }
+      onAppendRows(parsedRows)
+      toast(`${parsedRows.length} tamu dimuat dari ${file.name}`)
+    } catch {
+      toast('Berkas tidak dapat dibaca. Gunakan format .xlsx atau .csv yang valid.')
+    } finally {
+      setImportingFile(false)
+    }
+  }
+
+  const exportRows = useMemo(() => {
+    const source = isFiltered ? visibleRows : rows
+    return source
+      .filter((r) => r.name.trim().length > 0)
+      .map((r) => ({
+        name: r.name,
+        title: r.title,
+        pax: r.pax,
+        category: r.category,
+        tier: r.tier,
+        phoneWa: r.phoneWa,
+      }))
+  }, [isFiltered, rows, visibleRows])
+
+  const handleExport = (format: 'xlsx' | 'csv') => {
+    setExportOpen(false)
+    if (exportRows.length === 0) {
+      toast('Belum ada baris tamu yang dapat diekspor.')
+      return
+    }
+    if (format === 'xlsx') {
+      downloadGuestXlsx(exportRows, eventName)
+      toast(`${exportRows.length} tamu diekspor ke Excel (.xlsx)`)
+    } else {
+      downloadGuestCsv(exportRows, eventName)
+      toast(`${exportRows.length} tamu diekspor ke CSV (.csv)`)
+    }
+  }
+
+  const handleDownloadTemplate = async () => {
+    await downloadGuestTemplate()
+    toast('Template Excel NERO diunduh')
+  }
+
+  const handleAddRowClick = () => {
+    if (readOnly || !onAddBlankRow) return
+    const createdId = onAddBlankRow()
+    setPendingFocus({
+      rowId: typeof createdId === 'string' ? createdId : undefined,
+      col: 'name',
+      focusLast: typeof createdId !== 'string',
+    })
+  }
+
+  const showStatusCol = Boolean(renderRowAction || onDeleteRow || onRevertRow || rows.some((r) => r.badgeLabel))
+
+  return (
+    <div className="space-y-3">
+      {/* Bilah Alat: Pencarian, Filter, Template, Impor, Ekspor */}
+      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <SearchBar
+            compact
+            value={query}
+            onChange={setQuery}
+            placeholder="Cari nama, gelar, kategori, atau No HP…"
+            className="min-w-[12rem] flex-1 sm:max-w-xs"
+          />
+
+          <select
+            aria-label="Filter kategori"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className="min-h-[42px] rounded-xl border border-line bg-surface pl-3 text-xs font-semibold text-ink"
+          >
+            <option value={ALL}>Semua Kategori</option>
+            {categoryChoices.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+            <option value="__empty__">Tanpa Kategori</option>
+          </select>
+
+          <select
+            aria-label="Filter tipe tamu"
+            value={tierFilter}
+            onChange={(e) => setTierFilter(e.target.value)}
+            className="min-h-[42px] rounded-xl border border-line bg-surface pl-3 text-xs font-semibold text-ink"
+          >
+            <option value={ALL}>Semua Tipe</option>
+            {tierChoices.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {toolbarExtra}
+
+          {allowTemplateDownload && (
+            <button
+              type="button"
+              onClick={() => void handleDownloadTemplate()}
+              className="btn-soft !min-h-[40px] !px-3 text-xs font-bold"
+            >
+              <Download size={14} aria-hidden />
+              <span>Unduh Template</span>
+            </button>
+          )}
+
+          {allowImport && !readOnly && onAppendRows && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.csv,text/csv"
+                className="sr-only"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  void handleFileImport(file)
+                }}
+              />
+              <button
+                type="button"
+                disabled={importingFile}
+                onClick={() => fileInputRef.current?.click()}
+                className="btn-soft !min-h-[40px] !px-3 text-xs font-bold"
+              >
+                <FileUp size={14} aria-hidden />
+                <span>{importingFile ? 'Membaca…' : 'Impor Excel/CSV'}</span>
+              </button>
+            </>
+          )}
+
+          {allowExport && (
+            <div ref={exportMenuRef} className="relative">
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={exportOpen}
+                onClick={() => setExportOpen((v) => !v)}
+                className="btn-tint !min-h-[40px] !px-3 text-xs font-bold"
+              >
+                <FileSpreadsheet size={14} aria-hidden />
+                <span>Ekspor</span>
+                <ChevronDown
+                  size={14}
+                  aria-hidden
+                  className={`transition-transform duration-150 ${exportOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+
+              {exportOpen && (
+                <div
+                  role="menu"
+                  aria-label="Format ekspor daftar tamu"
+                  className="animate-pop absolute right-0 top-[calc(100%+0.35rem)] z-40 w-52 origin-top-right rounded-2xl border border-line bg-surface p-1.5 shadow-soft"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => handleExport('xlsx')}
+                    className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-ink transition-colors hover:bg-subtle"
+                  >
+                    <FileSpreadsheet size={15} className="shrink-0 text-primary-text" aria-hidden />
+                    <span>Excel (.xlsx)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => handleExport('csv')}
+                    className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-ink transition-colors hover:bg-subtle"
+                  >
+                    <FileText size={15} className="shrink-0 text-mute" aria-hidden />
+                    <span>CSV (.csv)</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Wadah Tabel Bergaya Notion (gulir horizontal aman + kolom pertama lengket) */}
+      <div
+        ref={tableContainerRef}
+        className="overflow-hidden rounded-2xl border border-line bg-surface shadow-soft"
+      >
+        <div className="overflow-x-auto [overscroll-behavior-x:contain]">
+          <table className="w-full min-w-[780px] border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-line bg-subtle/75 text-xs font-bold text-mute">
+                <th
+                  scope="col"
+                  className="sticky left-0 z-20 min-w-[200px] border-r border-line bg-subtle px-3 py-2.5 text-ink"
+                >
+                  Nama <span className="text-absent-text" aria-hidden>*</span>
+                </th>
+                <th scope="col" className="w-[108px] border-r border-line/70 px-2.5 py-2.5">
+                  Gelar
+                </th>
+                <th scope="col" className="w-[126px] border-r border-line/70 px-2.5 py-2.5 text-center">
+                  Jumlah Orang
+                </th>
+                <th scope="col" className="w-[160px] border-r border-line/70 px-2.5 py-2.5">
+                  Kategori
+                </th>
+                <th scope="col" className="w-[132px] border-r border-line/70 px-2.5 py-2.5">
+                  Tipe
+                </th>
+                <th scope="col" className="w-[164px] border-r border-line/70 px-2.5 py-2.5">
+                  No HP
+                </th>
+                {showStatusCol && (
+                  <th scope="col" className="min-w-[160px] px-3 py-2.5">
+                    {statusColumnLabel}
+                  </th>
+                )}
+              </tr>
+            </thead>
+
+            <tbody className="divide-y divide-line/80">
+              {visibleRows.length === 0 ? (
+                <tr>
+                  <td colSpan={showStatusCol ? 7 : 6} className="px-6 py-10 text-center">
+                    <p className="text-sm font-semibold text-ink">
+                      {isFiltered ? 'Tidak ada tamu yang cocok dengan filter.' : emptyTitle}
+                    </p>
+                    <p className="mx-auto mt-1 max-w-md text-xs text-mute">
+                      {isFiltered ? 'Ubah kata kunci pencarian atau pilih "Semua" pada filter.' : emptyHint}
+                    </p>
+                  </td>
+                </tr>
+              ) : (
+                visibleRows.map((row, rowIndex) => {
+                  const rowBg = row.dimmed ? 'bg-subtle/40 opacity-65' : 'bg-surface'
+                  const isPriorityTier = row.tier.trim().toLowerCase() === 'vip'
+                  return (
+                    <tr
+                      key={row.id}
+                      className={`group transition-colors duration-100 hover:bg-subtle/35 ${rowBg}`}
+                    >
+                      {/* 1. Nama (kolom lengket kiri, focus-inset agar cincin fokus tidak pernah terpotong) */}
+                      <td className="sticky left-0 z-10 border-r border-line bg-surface p-0 group-hover:bg-subtle/35">
+                        <div className="flex flex-col">
+                          <input
+                            type="text"
+                            data-cell-row={row.id}
+                            data-cell-col="name"
+                            aria-label={`Nama baris ${rowIndex + 1}`}
+                            value={row.name}
+                            readOnly={readOnly}
+                            placeholder="Nama lengkap tamu…"
+                            onChange={(e) => onUpdateRow?.(row.id, { name: e.target.value })}
+                            onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'name')}
+                            onPaste={handleCellPaste}
+                            className="focus-inset min-h-[42px] w-full bg-transparent px-3 py-2 text-sm font-semibold text-ink placeholder:font-normal placeholder:text-mute/65 read-only:cursor-default"
+                          />
+                          {row.subHint && (
+                            <span className="px-3 pb-1.5 text-[11px] font-medium leading-tight text-warn-text">
+                              {row.subHint}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* 2. Gelar */}
+                      <td className="border-r border-line/60 p-0">
+                        <input
+                          type="text"
+                          data-cell-row={row.id}
+                          data-cell-col="title"
+                          aria-label={`Gelar ${row.name || `baris ${rowIndex + 1}`}`}
+                          value={row.title}
+                          readOnly={readOnly}
+                          placeholder="Bapak / Ibu"
+                          onChange={(e) => onUpdateRow?.(row.id, { title: e.target.value })}
+                          onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'title')}
+                          onPaste={handleCellPaste}
+                          className="focus-inset min-h-[42px] w-full bg-transparent px-2.5 py-2 text-sm text-ink placeholder:text-mute/55 read-only:cursor-default"
+                        />
+                      </td>
+
+                      {/* 3. Jumlah Orang */}
+                      <td className="border-r border-line/60 px-1.5 py-1">
+                        <div className="flex items-center justify-center gap-1">
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              aria-label={`Kurangi jumlah orang ${row.name || `baris ${rowIndex + 1}`}`}
+                              disabled={row.pax <= 1}
+                              onClick={() =>
+                                onUpdateRow?.(row.id, { pax: Math.max(1, row.pax - 1) })
+                              }
+                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-canvas text-mute transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.95] disabled:opacity-35"
+                            >
+                              <Minus size={13} aria-hidden />
+                            </button>
+                          )}
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            data-cell-row={row.id}
+                            data-cell-col="pax"
+                            aria-label={`Jumlah orang ${row.name || `baris ${rowIndex + 1}`}`}
+                            value={row.pax}
+                            readOnly={readOnly}
+                            onChange={(e) => {
+                              const digits = e.target.value.replace(/\D/g, '')
+                              const parsed = parseInt(digits, 10)
+                              onUpdateRow?.(row.id, {
+                                pax: Number.isFinite(parsed) && parsed >= 1 ? Math.min(999, parsed) : 1,
+                              })
+                            }}
+                            onFocus={(e) => !readOnly && e.target.select()}
+                            onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'pax')}
+                            className="focus-inset h-8 w-11 rounded-lg bg-transparent text-center text-sm font-bold tabular-nums text-ink"
+                          />
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              aria-label={`Tambah jumlah orang ${row.name || `baris ${rowIndex + 1}`}`}
+                              disabled={row.pax >= 999}
+                              onClick={() =>
+                                onUpdateRow?.(row.id, { pax: Math.min(999, row.pax + 1) })
+                              }
+                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-canvas text-mute transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.95] disabled:opacity-35"
+                            >
+                              <Plus size={13} aria-hidden />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* 4. Kategori */}
+                      <td className="border-r border-line/60 px-2 py-1">
+                        <select
+                          data-cell-row={row.id}
+                          data-cell-col="category"
+                          aria-label={`Kategori ${row.name || `baris ${rowIndex + 1}`}`}
+                          value={row.category}
+                          disabled={readOnly}
+                          onChange={(e) => onUpdateRow?.(row.id, { category: e.target.value })}
+                          onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'category')}
+                          className="focus-inset min-h-[34px] w-full rounded-full border border-line/80 bg-canvas pl-3 text-xs font-semibold text-ink disabled:cursor-default disabled:opacity-80"
+                        >
+                          <option value="">— Tanpa Kategori —</option>
+                          {categoryChoices.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+
+                      {/* 5. Tipe */}
+                      <td className="border-r border-line/60 px-2 py-1">
+                        <select
+                          data-cell-row={row.id}
+                          data-cell-col="tier"
+                          aria-label={`Tipe ${row.name || `baris ${rowIndex + 1}`}`}
+                          value={row.tier}
+                          disabled={readOnly}
+                          onChange={(e) => onUpdateRow?.(row.id, { tier: e.target.value })}
+                          onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'tier')}
+                          className={`focus-inset min-h-[34px] w-full rounded-full border pl-3 text-xs font-bold disabled:cursor-default disabled:opacity-80 ${
+                            isPriorityTier
+                              ? 'border-vip-text/30 bg-vip-bg text-vip-text'
+                              : 'border-line/80 bg-canvas text-ink'
+                          }`}
+                        >
+                          {!row.tier && <option value="">Pilih Tipe</option>}
+                          {tierChoices.map((tier) => (
+                            <option key={tier} value={tier}>
+                              {tier}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+
+                      {/* 6. No HP */}
+                      <td className="border-r border-line/60 p-0">
+                        <input
+                          type="tel"
+                          inputMode="tel"
+                          data-cell-row={row.id}
+                          data-cell-col="phoneWa"
+                          aria-label={`No HP ${row.name || `baris ${rowIndex + 1}`}`}
+                          value={row.phoneWa}
+                          readOnly={readOnly}
+                          placeholder="0812…"
+                          onChange={(e) => onUpdateRow?.(row.id, { phoneWa: e.target.value })}
+                          onBlur={(e) => {
+                            if (readOnly) return
+                            const normalized = normalizePhoneOnBlur(e.target.value)
+                            if (normalized !== row.phoneWa) {
+                              onUpdateRow?.(row.id, { phoneWa: normalized })
+                            }
+                          }}
+                          onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'phoneWa')}
+                          onPaste={handleCellPaste}
+                          className="focus-inset min-h-[42px] w-full bg-transparent px-2.5 py-2 text-sm tabular-nums text-ink placeholder:text-mute/55 read-only:cursor-default"
+                        />
+                      </td>
+
+                      {/* 7. Status & Aksi */}
+                      {showStatusCol && (
+                        <td className="px-2.5 py-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            {row.badgeLabel && (
+                              <span
+                                className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${badgeClasses(
+                                  row.badgeTone,
+                                )}`}
+                              >
+                                {row.badgeLabel}
+                              </span>
+                            )}
+
+                            <div className="ml-auto flex items-center gap-1">
+                              {renderRowAction?.(row)}
+                              {!readOnly && row.canRevert && onRevertRow && (
+                                <button
+                                  type="button"
+                                  title="Batalkan perubahan baris ini"
+                                  aria-label={`Batalkan perubahan ${row.name || `baris ${rowIndex + 1}`}`}
+                                  onClick={() => onRevertRow(row.id)}
+                                  className="flex h-8 w-8 items-center justify-center rounded-lg text-mute transition-colors hover:bg-subtle hover:text-ink"
+                                >
+                                  <RotateCcw size={14} aria-hidden />
+                                </button>
+                              )}
+                              {!readOnly && row.canDelete && onDeleteRow && (
+                                <button
+                                  type="button"
+                                  title="Hapus baris"
+                                  aria-label={`Hapus baris ${row.name || rowIndex + 1}`}
+                                  onClick={() => onDeleteRow(row.id)}
+                                  className="flex h-8 w-8 items-center justify-center rounded-lg text-mute transition-colors hover:bg-absent-bg hover:text-absent-text"
+                                >
+                                  <Trash2 size={14} aria-hidden />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  )
+                })
+              )}
+            </tbody>
+
+            {/* Baris Hantu "+ Tambah Baris" bergaya Notion */}
+            {!readOnly && allowAddRow && onAddBlankRow && (
+              <tfoot>
+                <tr className="border-t border-line bg-canvas/60">
+                  <td colSpan={showStatusCol ? 7 : 6} className="p-0">
+                    <button
+                      type="button"
+                      onClick={handleAddRowClick}
+                      className="focus-inset flex min-h-[44px] w-full items-center gap-2 px-3.5 text-left text-xs font-bold text-primary-text transition-colors hover:bg-primary-bg/45"
+                    >
+                      <Plus size={15} aria-hidden />
+                      <span>Tambah Baris</span>
+                      <span className="ml-1 font-normal text-mute">
+                        · Tekan Enter di baris terakhir atau tempel langsung dari Excel / Google Sheets
+                      </span>
+                    </button>
+                  </td>
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}

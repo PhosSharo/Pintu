@@ -20,6 +20,7 @@ export default defineConfig({
           /^\/auth\//i,
           /^\/functions\//i,
           /^\/a(\/|$)/i,
+          /^\/bride(\/|$)/i,
         ],
         runtimeCaching: [
           // RPC publik & mutasi Supabase (termasuk host cross-origin) tidak boleh pernah dilayani dari cache SW.
@@ -39,11 +40,10 @@ export default defineConfig({
             method: 'GET',
             handler: 'NetworkOnly',
           },
-          // Navigasi /a/:slug selalu mengambil app shell segar dari jaringan (tanpa menyimpan
-          // cache per slug) dan jatuh ke precached index.html hanya saat benar-benar luring.
+          // Navigasi /a/:slug dan /bride/:slug selalu mengambil app shell segar dari jaringan.
           {
             urlPattern: ({ request, url }) =>
-              request.mode === 'navigate' && /^\/a(\/|$)/i.test(url.pathname),
+              request.mode === 'navigate' && (/^\/a(\/|$)/i.test(url.pathname) || /^\/bride(\/|$)/i.test(url.pathname)),
             handler: 'NetworkOnly',
             options: {
               precacheFallback: {

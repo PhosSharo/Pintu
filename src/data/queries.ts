@@ -86,6 +86,7 @@ export const mapEvent = (r: Raw): EventRecord => ({
   name: str(r.name),
   date: (r.date as string | null) ?? null,
   slug: typeof r.slug === 'string' && r.slug.trim() ? r.slug.trim() : null,
+  portalSlug: typeof r.portal_slug === 'string' && r.portal_slug.trim() ? r.portal_slug.trim() : null,
   eventCode: typeof r.event_code === 'string' && r.event_code.trim() ? r.event_code.trim().toUpperCase() : null,
   type: r.type === 'acara_umum' ? 'acara_umum' : 'pernikahan',
   status: r.status === 'arsip' ? 'arsip' : 'aktif',

@@ -1,5 +1,6 @@
 /**
- * Hook bersama untuk jumlah antrean moderasi tertunda (`album_photos` + `event_wishes`)
+ * Hook bersama untuk jumlah antrean moderasi tertunda
+ * (`album_photos` + `event_wishes` + `guest_merge_requests`)
  * yang selalu hidup via Supabase Realtime sehingga lencana `Moderasi` di sidebar
  * Panel Admin langsung memperbarui angka tanpa menyegarkan halaman.
  */
@@ -7,16 +8,22 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { getSupabase } from '../../lib/supabase'
 import { countPendingAlbumPhotos } from '../album/albumApi'
 import { countPendingEventWishes } from '../../data/wishes'
+import { countPendingGuestMergeRequests } from '../../data/couplePortal'
 import type { PendingModerationSummary } from '../../lib/moderation'
 
-const EMPTY_COUNTS: PendingModerationSummary = {
+export interface AdminModerationBadgeCounts extends PendingModerationSummary {
+  pendingMerges: number
+}
+
+const EMPTY_COUNTS: AdminModerationBadgeCounts = {
   pendingPhotos: 0,
   pendingWishes: 0,
+  pendingMerges: 0,
   pendingTotal: 0,
 }
 
 export function useModerationPendingCounts(eventId: string | null | undefined) {
-  const [counts, setCounts] = useState<PendingModerationSummary>(EMPTY_COUNTS)
+  const [counts, setCounts] = useState<AdminModerationBadgeCounts>(EMPTY_COUNTS)
   const mountedRef = useRef(true)
   const seqRef = useRef(0)
 
@@ -26,15 +33,17 @@ export function useModerationPendingCounts(eventId: string | null | undefined) {
       return
     }
     const seq = ++seqRef.current
-    const [pendingPhotos, pendingWishes] = await Promise.all([
+    const [pendingPhotos, pendingWishes, pendingMerges] = await Promise.all([
       countPendingAlbumPhotos(eventId),
       countPendingEventWishes(eventId),
+      countPendingGuestMergeRequests(eventId),
     ])
     if (!mountedRef.current || seqRef.current !== seq) return
     setCounts({
       pendingPhotos,
       pendingWishes,
-      pendingTotal: pendingPhotos + pendingWishes,
+      pendingMerges,
+      pendingTotal: pendingPhotos + pendingWishes + pendingMerges,
     })
   }, [eventId])
 
@@ -65,6 +74,13 @@ export function useModerationPendingCounts(eventId: string | null | undefined) {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'event_wishes', filter: `event_id=eq.${eventId}` },
+        () => {
+          void refresh()
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'guest_merge_requests', filter: `event_id=eq.${eventId}` },
         () => {
           void refresh()
         },
