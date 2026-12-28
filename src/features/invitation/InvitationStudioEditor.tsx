@@ -865,6 +865,9 @@ export default function InvitationStudioEditor({
                         </button>
                       ))}
                     </div>
+                    <p className="text-[11px] leading-relaxed text-mute">
+                      Pilih Terang untuk foto berlatar putih/cerah, atau Dramatis untuk foto bernuansa gelap.
+                    </p>
                   </div>
 
                   {/* Foto Latar Desktop / Lanskap */}

@@ -665,6 +665,41 @@ export default function StudioInspector({
             )}
           </div>
 
+          <div className="rounded-2xl border border-line bg-canvas p-3.5 space-y-2">
+            <p className="text-xs font-bold text-ink">Nuansa Foto Sampul</p>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'light', label: 'Terang' },
+                  { id: 'soft', label: 'Lembut' },
+                  { id: 'dramatic', label: 'Dramatis' },
+                ] as const
+              ).map((scrim) => (
+                <button
+                  key={scrim.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() =>
+                    onChange((p) => ({
+                      ...p,
+                      style: { ...p.style, coverScrim: scrim.id },
+                    }))
+                  }
+                  className={`min-h-[36px] rounded-xl border text-xs font-bold transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.97] ${
+                    config.style.coverScrim === scrim.id
+                      ? 'border-primary-solid bg-primary-bg text-primary-text'
+                      : 'border-line bg-surface text-mute hover:text-ink'
+                  }`}
+                >
+                  {scrim.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] leading-relaxed text-mute">
+              Pilih Terang untuk foto berlatar putih/cerah, atau Dramatis untuk foto bernuansa gelap.
+            </p>
+          </div>
+
           <div className="rounded-2xl border border-line bg-canvas p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">

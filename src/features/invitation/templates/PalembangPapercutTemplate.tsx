@@ -185,6 +185,75 @@ function deriveCoupleMonogram(
   return '&'
 }
 
+function resolvePalembangCoverMood(scrim: InvitationStudioConfig['style']['coverScrim']) {
+  if (scrim === 'light') {
+    return {
+      mode: 'light' as const,
+      isBright: true,
+      coverStageBg: 'linear-gradient(180deg, #F4ECDC 0%, #F4ECDC 66%, #F2EBD9 100%)',
+      coverPhotoScrim:
+        'linear-gradient(180deg, rgb(244 236 220 / 0.94) 0%, rgb(244 236 220 / 0.72) 25%, rgb(244 236 220 / 0.22) 38%, transparent 48%, transparent 66%, rgb(244 236 220 / 0.62) 82%, rgb(244 236 220 / 0.96) 100%)',
+      heroPhotoScrim:
+        'linear-gradient(180deg, rgb(244 236 220 / 0.92) 0%, rgb(244 236 220 / 0.68) 24%, rgb(244 236 220 / 0.22) 37%, transparent 47%, transparent 78%, rgb(244 236 220 / 0.64) 92%, #F2EBD9 100%)',
+      eyebrowColor: '#7A5229',
+      titleColor: '#3A1114',
+      ampersandColor: '#B08238',
+      dateColor: '#7A5229',
+      ruleColor: '#B08238',
+      textShadow: '0 1px 10px rgb(250 245 234 / 0.75)',
+      plaqueBg: 'rgb(250 245 234 / 0.95)',
+      plaqueBorder: 'rgb(201 162 91 / 0.6)',
+      plaqueEyebrowColor: '#7A5229',
+      plaqueGuestColor: '#3A1114',
+    }
+  }
+
+  if (scrim === 'dramatic') {
+    return {
+      mode: 'dramatic' as const,
+      isBright: false,
+      coverStageBg: 'linear-gradient(180deg, #1C0A0C 0%, #1C0A0C 62%, #F2EBD9 100%)',
+      coverPhotoScrim:
+        'linear-gradient(180deg, rgb(28 10 12 / 0.86) 0%, rgb(28 10 12 / 0.66) 24%, rgb(28 10 12 / 0.16) 39%, transparent 48%, transparent 62%, rgb(28 10 12 / 0.88) 80%, rgb(24 8 10 / 0.97) 100%)',
+      heroPhotoScrim:
+        'linear-gradient(180deg, rgb(28 10 12 / 0.84) 0%, rgb(28 10 12 / 0.6) 24%, rgb(28 10 12 / 0.14) 38%, transparent 48%, transparent 80%, rgb(28 10 12 / 0.22) 100%)',
+      eyebrowColor: '#DFC079',
+      titleColor: '#FAF4E8',
+      ampersandColor: '#DFC079',
+      dateColor: '#E5CFAF',
+      ruleColor: '#DFC079',
+      textShadow: '0 2px 14px rgb(20 6 8 / 0.72)',
+      plaqueBg: 'rgb(36 11 14 / 0.92)',
+      plaqueBorder: 'rgb(223 192 121 / 0.45)',
+      plaqueEyebrowColor: '#DFC079',
+      plaqueGuestColor: '#FAF4E8',
+    }
+  }
+
+  // Default 'soft' ('Lembut'): scrim lokal lembut di belakang pita judul, bawah menyatu bersih ke awan krem
+  return {
+    mode: 'soft' as const,
+    isBright: false,
+    coverStageBg: 'linear-gradient(180deg, #2D1013 0%, #2D1013 56%, #F2EBD9 100%)',
+    coverPhotoScrim:
+      'linear-gradient(180deg, rgb(36 12 15 / 0.58) 0%, rgb(36 12 15 / 0.36) 24%, rgb(36 12 15 / 0.1) 36%, transparent 44%, transparent 62%, rgb(40 13 16 / 0.64) 79%, rgb(242 235 217 / 0.84) 95%, #F2EBD9 100%)',
+    heroPhotoScrim:
+      'linear-gradient(180deg, rgb(36 12 15 / 0.56) 0%, rgb(36 12 15 / 0.34) 24%, rgb(36 12 15 / 0.08) 36%, transparent 44%, transparent 78%, rgb(242 235 217 / 0.56) 92%, #F2EBD9 100%)',
+    eyebrowColor: '#DFC079',
+    titleColor: '#FAF4E8',
+    ampersandColor: '#DFC079',
+    dateColor: '#FAF4E8',
+    ruleColor: '#DFC079',
+    textShadow: '0 2px 16px rgb(24 7 9 / 0.74), 0 1px 3px rgb(24 7 9 / 0.55)',
+    plaqueBg: 'rgb(42 12 15 / 0.88)',
+    plaqueBorder: 'rgb(223 192 121 / 0.42)',
+    plaqueEyebrowColor: '#DFC079',
+    plaqueGuestColor: '#FAF4E8',
+  }
+}
+
+type PalembangCoverMoodTokens = ReturnType<typeof resolvePalembangCoverMood>
+
 function inferSpouseRoleLabel(parentNote: string, fallback: string): string {
   if (/\bputra\b/i.test(parentNote)) return 'Mempelai Pria'
   if (/\bputri\b/i.test(parentNote)) return 'Mempelai Wanita'
@@ -603,6 +672,7 @@ function PalembangInteriorHero({
   heroPhotoUrl,
   couplePair,
   palette,
+  coverMood,
   previewInStudio,
   isDesktopStage,
   editMode,
@@ -615,6 +685,7 @@ function PalembangInteriorHero({
   heroPhotoUrl: string
   couplePair: [string, string] | null
   palette: PalembangPalette
+  coverMood: PalembangCoverMoodTokens
   previewInStudio: boolean
   isDesktopStage: boolean
   editMode: boolean
@@ -667,28 +738,27 @@ function PalembangInteriorHero({
               : 'h-[80svh] min-h-[76svh] max-h-[800px]'
         }`}
       >
-        {/* Potret Full-Bleed tinggi dengan wajah mempelai lega di zona tengah */}
+        {/* Potret Full-Bleed tinggi dengan wajah mempelai lega di bawah judul & di atas awan/Limas */}
         <motion.div
           initial={skipIntro ? false : { opacity: 0, scale: 1.08 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ duration: 1.45, delay: 0.08, ease: LUXURY_EASE }}
           style={disableParallax ? undefined : { y: photoY, scale: photoScale }}
-          className="inv-palembang-hero-mist absolute -bottom-4 -top-4 inset-x-0 z-[2] overflow-hidden"
+          className="inv-palembang-hero-mist absolute -bottom-4 -top-2 inset-x-0 z-[2] overflow-hidden"
         >
           <img
             src={heroPhotoUrl}
             alt={config.cover.title}
-            className={`h-full w-full object-cover object-[50%_30%] ${
+            className={`h-full w-full object-cover object-[50%_36%] ${
               reducedMotion ? '' : 'inv-palembang-ken-burns'
             }`}
           />
-          {/* Vignette marun gelap hanya di kanopi atas (0–36%) agar judul terbaca jernih tanpa menyentuh wajah (42–60%) */}
+          {/* Scrim adaptif sesuai Nuansa Foto Sampul (Terang / Lembut / Dramatis) */}
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0"
             style={{
-              background:
-                'linear-gradient(180deg, rgb(34 9 12 / 0.8) 0%, rgb(34 9 12 / 0.58) 20%, rgb(34 9 12 / 0.14) 36%, transparent 45%, transparent 82%, rgb(48 15 18 / 0.14) 100%)',
+              background: coverMood.heroPhotoScrim,
             }}
           />
         </motion.div>
@@ -730,7 +800,7 @@ function PalembangInteriorHero({
           animateOnMount
           edgeOffsetClass="hero"
           widthClass={previewInStudio ? 'w-[70px]' : 'w-[82px]'}
-          topClass="top-[24%]"
+          topClass="top-[28%]"
           opacityClass="opacity-90"
           zClass="z-[14]"
         />
@@ -746,21 +816,21 @@ function PalembangInteriorHero({
           className="pointer-events-none absolute -left-[2%] -top-2 z-[18] w-[104%] max-w-none object-contain"
         />
 
-        {/* JUDUL MEMPELAI LANGSUNG TERLIHAT DI KANOPI ATAS (TEPAT DI BAWAH 02-top-arch, DI ATAS WAJAH) */}
+        {/* JUDUL MEMPELAI BERSIH DI BAWAH FILIGRI 02-top-arch (110px Studio / 130px Mobile, nol tumpang tindih ukiran) */}
         <div
-          className={`relative z-[22] px-9 text-center ${
+          className={`relative z-[22] px-10 text-center ${
             previewInStudio
-              ? 'pt-[60px]'
-              : 'pt-[max(4.6rem,calc(env(safe-area-inset-top)+3.75rem))]'
+              ? 'pt-[110px]'
+              : 'pt-[max(8.15rem,calc(env(safe-area-inset-top)+7.15rem))]'
           }`}
-          style={{ textShadow: '0 2px 14px rgb(24 6 8 / 0.68)' }}
+          style={{ textShadow: coverMood.textShadow }}
         >
           <motion.p
             initial={skipIntro ? false : { opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.9, delay: 0.32, ease: LUXURY_EASE }}
             className="text-[10px] font-bold uppercase tracking-[0.28em]"
-            style={{ color: palette.darkGold }}
+            style={{ color: coverMood.eyebrowColor }}
           >
             {config.cover.eyebrow}
           </motion.p>
@@ -775,18 +845,18 @@ function PalembangInteriorHero({
                 className={`inv-display mt-1 font-semibold leading-[1.08] ${
                   isLongTitle
                     ? previewInStudio
-                      ? 'text-[1.72rem]'
-                      : 'text-[2.05rem]'
+                      ? 'text-[1.68rem]'
+                      : 'text-[2rem]'
                     : previewInStudio
-                      ? 'text-[2.15rem]'
-                      : 'text-[2.55rem]'
+                      ? 'text-[2.1rem]'
+                      : 'text-[2.5rem]'
                 }`}
-                style={{ color: palette.ivoryInk }}
+                style={{ color: coverMood.titleColor }}
               >
                 {couplePair[0]}{' '}
                 <span
                   className="inv-serif-italic mx-0.5 font-semibold"
-                  style={{ color: palette.darkGold }}
+                  style={{ color: coverMood.ampersandColor }}
                 >
                   &amp;
                 </span>{' '}
@@ -795,9 +865,9 @@ function PalembangInteriorHero({
             ) : (
               <h1
                 className={`inv-display mt-1 font-semibold leading-[1.1] ${
-                  previewInStudio ? 'text-[1.85rem]' : 'text-[2.2rem]'
+                  previewInStudio ? 'text-[1.8rem]' : 'text-[2.15rem]'
                 }`}
-                style={{ color: palette.ivoryInk }}
+                style={{ color: coverMood.titleColor }}
               >
                 {config.cover.title}
               </h1>
@@ -813,18 +883,18 @@ function PalembangInteriorHero({
             <span
               aria-hidden
               className="h-px w-7"
-              style={{ backgroundColor: palette.darkGold, opacity: 0.68 }}
+              style={{ backgroundColor: coverMood.ruleColor, opacity: 0.65 }}
             />
             <p
               className="text-[10px] font-semibold uppercase tracking-[0.24em]"
-              style={{ color: palette.champagneMuted }}
+              style={{ color: coverMood.dateColor }}
             >
               {config.cover.dateLabel}
             </p>
             <span
               aria-hidden
               className="h-px w-7"
-              style={{ backgroundColor: palette.darkGold, opacity: 0.68 }}
+              style={{ backgroundColor: coverMood.ruleColor, opacity: 0.65 }}
             />
           </motion.div>
         </div>
@@ -1984,6 +2054,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
     () => resolvePalembangPalette(config.style.accentColor || '#C9A25B'),
     [config.style.accentColor],
   )
+  const coverMood = useMemo(
+    () => resolvePalembangCoverMood(config.style.coverScrim),
+    [config.style.coverScrim],
+  )
 
   const palembangCtaTheme = useMemo(
     () => ({
@@ -2059,6 +2133,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
   const qrSectionVisible = visibleIds.includes('qr')
   const albumSectionVisible = visibleIds.includes('album')
   const mergeAlbumIntoQr = qrSectionVisible && albumSectionVisible
+  const hasAnyGift =
+    config.gift.accounts.length > 0 ||
+    Boolean(sanitizeAssetUrl(config.gift.qrisImageUrl)) ||
+    Boolean(config.gift.shippingAddress.trim())
 
   const storyDeckItems: StoryDeckItem[] = useMemo(
     () =>
@@ -3064,8 +3142,32 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
       /* ---------------- AMPLOP DIGITAL (Segel Lilin Amplop 19-wax-seal-crest + Rekening/QRIS) ---------------- */
       case 'gift':
+        if (!hasAnyGift && !editMode) return null
+        if (!hasAnyGift && editMode) {
+          return (
+            <section className="px-5 py-6">
+              <div
+                className="rounded-2xl border border-dashed px-4 py-5 text-center"
+                style={{
+                  borderColor: `color-mix(in srgb, ${palette.borderGold} 65%, transparent)`,
+                  backgroundColor: `color-mix(in srgb, ${palette.parchmentCard} 75%, transparent)`,
+                }}
+              >
+                <p
+                  className="text-[10px] font-bold uppercase tracking-[0.22em]"
+                  style={{ color: palette.lightAccentText }}
+                >
+                  {config.gift.heading || 'Tanda Kasih'}
+                </p>
+                <p className="mt-1.5 text-xs leading-relaxed" style={{ color: palette.mutedOnLight }}>
+                  Belum ada rekening atau QRIS — klik untuk mengisi Tanda Kasih
+                </p>
+              </div>
+            </section>
+          )
+        }
         return (
-          <section className="px-5 py-11">
+          <section className="px-5 py-8">
             <CeremonialReveal
               instant={editMode}
               reducedMotion={reducedMotion}
@@ -3118,7 +3220,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
       /* ---------------- MODERATED UCAPAN & DOA (Framed by Airy Side Vines) ---------------- */
       case 'wishes':
         return (
-          <section className="relative overflow-x-clip px-5 py-11">
+          <section className="relative overflow-x-clip px-5 pb-10 pt-7">
             <PalembangSideVines
               instant={editMode}
               reducedMotion={reducedMotion}
@@ -3209,7 +3311,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                     : 'fixed inset-0 mx-auto h-[100svh] w-full max-w-[460px]'
                 } z-50 overflow-hidden`}
               >
-                {/* 0.0s: Dasar Parchment-ke-Marun Hangat */}
+                {/* 0.0s: Dasar Adaptif (Parchment Hangat untuk Terang · Marun Gelap untuk Lembut/Dramatis) */}
                 <motion.div
                   aria-hidden
                   initial={{ opacity: reducedMotion ? 0 : 0.88 }}
@@ -3222,7 +3324,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   }}
                   className="pointer-events-none absolute inset-0 z-0"
                   style={{
-                    background: `linear-gradient(180deg, #331013 0%, #331013 62%, ${palette.parchmentBg} 100%)`,
+                    background: coverMood.coverStageBg,
                   }}
                 />
 
@@ -3249,16 +3351,15 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   <img
                     src={heroPhotoUrl}
                     alt=""
-                    className={`h-full w-full object-cover object-[50%_34%] ${
+                    className={`h-full w-full object-cover object-[50%_38%] ${
                       reducedMotion ? '' : 'inv-palembang-ken-burns'
                     }`}
                   />
-                  {/* Scrim Editorial Marun-Gelap — Kanopi atas & zona bawah pekat, wajah tengah 100% terang & bebas teks */}
+                  {/* Scrim Adaptif sesuai Nuansa Foto Sampul (Terang / Lembut / Dramatis) */}
                   <div
                     className="absolute inset-0"
                     style={{
-                      background:
-                        'linear-gradient(180deg, rgb(34 9 12 / 0.78) 0%, rgb(34 9 12 / 0.54) 22%, rgb(34 9 12 / 0.1) 36%, transparent 44%, transparent 62%, rgb(34 9 12 / 0.86) 80%, rgb(30 8 10 / 0.96) 100%)',
+                      background: coverMood.coverPhotoScrim,
                     }}
                   />
                 </motion.div>
@@ -3489,20 +3590,20 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   <FloatingPetalSprites particles={COVER_PETALS} reducedMotion={reducedMotion} />
                 </div>
 
-                {/* 0.55s–1.08s: Komposisi Aman-Wajah — Judul di Kanopi Atas, Wajah Mempelai Lega di Tengah, Tamu & CTA di Bawah */}
+                {/* 0.55s–1.08s: Komposisi Aman-Wajah — Judul Bersih di Bawah Filigri 02-top-arch (110px/130px), Wajah Lega, Tamu & CTA di Bawah */}
                 <motion.div
                   exit={{ opacity: 0, scale: 0.96 }}
                   transition={{ duration: reducedMotion ? 0.2 : 0.44, ease: LUXURY_EASE }}
-                  className={`relative z-30 flex h-full flex-col items-center justify-between px-9 text-center ${
+                  className={`relative z-30 flex h-full flex-col items-center justify-between px-10 text-center ${
                     previewInStudio
-                      ? 'pb-[66px] pt-[60px]'
-                      : 'pb-[max(4.75rem,calc(env(safe-area-inset-bottom)+4.1rem))] pt-[max(4.75rem,calc(env(safe-area-inset-top)+3.85rem))]'
+                      ? 'pb-[64px] pt-[110px]'
+                      : 'pb-[max(4.75rem,calc(env(safe-area-inset-bottom)+4.1rem))] pt-[max(8.15rem,calc(env(safe-area-inset-top)+7.15rem))]'
                   }`}
                 >
-                  {/* Atas (Kanopi Tenang di Bawah Mahkota Aesan Gede, Di Atas Kepala Mempelai) */}
+                  {/* Atas (Bersih di Bawah Filigri Mahkota Aesan Gede, Di Atas Wajah Mempelai) */}
                   <div
                     className="flex w-full flex-col items-center"
-                    style={{ textShadow: '0 2px 14px rgb(24 6 8 / 0.68)' }}
+                    style={{ textShadow: coverMood.textShadow }}
                   >
                     <div className="overflow-hidden">
                       <motion.p
@@ -3514,7 +3615,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                           ease: LUXURY_EASE,
                         }}
                         className="text-[10px] font-bold uppercase tracking-[0.28em]"
-                        style={{ color: palette.darkGold }}
+                        style={{ color: coverMood.eyebrowColor }}
                       >
                         {config.cover.eyebrow}
                       </motion.p>
@@ -3535,18 +3636,18 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                             className={`inv-display mt-1 font-semibold leading-[1.06] ${
                               isLongCoverTitle
                                 ? previewInStudio
-                                  ? 'text-[1.72rem]'
-                                  : 'text-[2.05rem]'
+                                  ? 'text-[1.68rem]'
+                                  : 'text-[2rem]'
                                 : previewInStudio
-                                  ? 'text-[2.15rem]'
-                                  : 'text-[2.55rem]'
+                                  ? 'text-[2.1rem]'
+                                  : 'text-[2.5rem]'
                             }`}
-                            style={{ color: palette.ivoryInk }}
+                            style={{ color: coverMood.titleColor }}
                           >
                             {couplePair[0]}{' '}
                             <span
                               className="inv-serif-italic font-semibold"
-                              style={{ color: palette.darkGold }}
+                              style={{ color: coverMood.ampersandColor }}
                             >
                               &amp;
                             </span>{' '}
@@ -3555,9 +3656,9 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                         ) : (
                           <h1
                             className={`inv-display mt-1 font-semibold leading-tight ${
-                              previewInStudio ? 'text-[1.85rem]' : 'text-[2.2rem]'
+                              previewInStudio ? 'text-[1.8rem]' : 'text-[2.15rem]'
                             }`}
-                            style={{ color: palette.ivoryInk }}
+                            style={{ color: coverMood.titleColor }}
                           >
                             {config.cover.title}
                           </h1>
@@ -3578,18 +3679,18 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                       <span
                         aria-hidden
                         className="h-px w-7"
-                        style={{ backgroundColor: palette.darkGold, opacity: 0.65 }}
+                        style={{ backgroundColor: coverMood.ruleColor, opacity: 0.65 }}
                       />
                       <p
                         className="text-[10px] font-semibold uppercase tracking-[0.24em]"
-                        style={{ color: palette.champagneMuted }}
+                        style={{ color: coverMood.dateColor }}
                       >
                         {config.cover.dateLabel}
                       </p>
                       <span
                         aria-hidden
                         className="h-px w-7"
-                        style={{ backgroundColor: palette.darkGold, opacity: 0.65 }}
+                        style={{ backgroundColor: coverMood.ruleColor, opacity: 0.65 }}
                       />
                     </motion.div>
                   </div>
@@ -3612,7 +3713,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                           hasAudio={audio.hasAudio}
                           playing={audio.playing}
                           onToggle={audio.toggle}
-                          tokens={maroonTokens}
+                          tokens={coverMood.isBright ? parchmentTokens : maroonTokens}
                         />
                       </motion.div>
                     )}
@@ -3627,19 +3728,19 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                       }}
                       className="w-full max-w-[254px] rounded-2xl border px-4 py-2.5 shadow-soft"
                       style={{
-                        backgroundColor: 'rgb(42 12 15 / 0.9)',
-                        borderColor: 'rgb(223 192 121 / 0.42)',
+                        backgroundColor: coverMood.plaqueBg,
+                        borderColor: coverMood.plaqueBorder,
                       }}
                     >
                       <p
                         className="text-[9px] font-bold uppercase tracking-[0.22em]"
-                        style={{ color: palette.darkGold }}
+                        style={{ color: coverMood.plaqueEyebrowColor }}
                       >
                         Kepada Yth.
                       </p>
                       <p
                         className="mt-0.5 text-sm font-semibold leading-snug [overflow-wrap:anywhere]"
-                        style={{ color: palette.ivoryInk }}
+                        style={{ color: coverMood.plaqueGuestColor }}
                       >
                         {guestLabel}
                       </p>
@@ -3674,6 +3775,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                 heroPhotoUrl={heroPhotoUrl}
                 couplePair={couplePair}
                 palette={palette}
+                coverMood={coverMood}
                 previewInStudio={previewInStudio}
                 isDesktopStage={isDesktopStage}
                 editMode={editMode}
@@ -3687,6 +3789,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               <div className="flex-1">
                 {visibleSections.map((sec, idx) => {
                   if (sec.id === 'album' && mergeAlbumIntoQr) return null
+                  if (sec.id === 'gift' && !editMode && !hasAnyGift) return null
                   return (
                     <EditableSectionFrame
                       key={sec.id}

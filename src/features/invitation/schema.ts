@@ -1154,10 +1154,13 @@ export function hydrateInvitationConfig(
       ? rawStyle.fontPairing
       : 'editorial-serif'
 
+  const rawCoverScrim = rawStyle.coverScrim ?? rawStyle.coverMood
   const coverScrim: InvitationCoverScrim =
-    rawStyle.coverScrim === 'dramatic' || rawStyle.coverScrim === 'light'
-      ? rawStyle.coverScrim
-      : 'soft'
+    rawCoverScrim === 'dramatic'
+      ? 'dramatic'
+      : rawCoverScrim === 'light' || rawCoverScrim === 'bright'
+        ? 'light'
+        : 'soft'
 
   const accentHex =
     typeof rawStyle.accentColor === 'string' && /^#[0-9a-f]{6}$/i.test(rawStyle.accentColor.trim())
