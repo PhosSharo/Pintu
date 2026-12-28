@@ -30,6 +30,7 @@
     "barcode-detector": "^3.2.6",
     "dexie": "^4.4.7",
     "dexie-react-hooks": "^4.4.0",
+    "framer-motion": "^15.0.3",
     "lean-qr": "^2.7.4",
     "lucide-react": "^1.87.0",
     "papaparse": "^5.7.1",

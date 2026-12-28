@@ -1,14 +1,17 @@
 /**
  * Template Basic 1: Ivory Editorial (`ivory-editorial`)
- * Estetika: surat cetak editorial porselen hangat, garis bingkai ganda presisi,
- * potret lengkung klasik, serta ritme tipografi tenang ala majalah pernikahan.
+ * Estetika: Vogue / Kinfolk Print Magazine — kertas hangat `#F8F5F0`, tinta obsidian `#161513`,
+ * aksen sampanye `#9E8356`, fotografi editorial penuh layar (`potrait-2`, `lanscape-1`, `lanscape-2`),
+ * tata letak asimetris majalah, pita hitung mundur kontras tinggi, dan tiket pameran QR.
  */
 import { useMemo, useState } from 'react'
-import { AtSign, Sparkles } from 'lucide-react'
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
+import { ArrowDown, AtSign } from 'lucide-react'
 import { fullName } from '../../../lib/guests'
 import {
   sanitizeAssetUrl,
   sanitizeExternalHttpUrl,
+  TEMPLATE_SHOWCASE_MEDIA,
   type InvitationSectionId,
 } from '../schema'
 import {
@@ -19,39 +22,21 @@ import {
   FloatingInvitationChrome,
   GiftBlock,
   InvitationGalleryGrid,
+  LUXURY_EASE,
+  MaskedTextReveal,
   QrAccessCardBlock,
-  RevealBlock,
   ScheduleCard,
+  splitCouplePair,
+  SpringReveal,
   useInvitationAudio,
   VideoBlock,
   WishesBlock,
+  type GalleryDisplayPhoto,
   type InvitationTemplateProps,
   type TemplateVisualTokens,
 } from '../widgets'
 
-function monogramOf(title: string): string {
-  const parts = title
-    .split(/\s*(?:&|\+|dan)\s*/i)
-    .map((s) => s.trim())
-    .filter(Boolean)
-  if (parts.length >= 2) {
-    return `${parts[0][0] ?? 'A'}${parts[1][0] ?? 'R'}`.toUpperCase()
-  }
-  return (title.replace(/[^A-Za-z]/g, '').slice(0, 2) || 'NR').toUpperCase()
-}
-
-function EditorialDivider({ color }: { color: string }) {
-  return (
-    <div className="my-2 flex items-center justify-center gap-3" aria-hidden>
-      <span className="h-px w-10" style={{ backgroundColor: color, opacity: 0.35 }} />
-      <span
-        className="h-1.5 w-1.5 rotate-45"
-        style={{ backgroundColor: color, opacity: 0.7 }}
-      />
-      <span className="h-px w-10" style={{ backgroundColor: color, opacity: 0.35 }} />
-    </div>
-  )
-}
+const SHOWCASE = TEMPLATE_SHOWCASE_MEDIA['ivory-editorial']
 
 export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
   const {
@@ -77,35 +62,53 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
 
   const audio = useInvitationAudio(config.music.audioUrl, config.music.enabled)
 
-  const accent = config.style.accentColor || '#8C6B42'
+  const accent = config.style.accentColor || '#9E8356'
   const tokens: TemplateVisualTokens = useMemo(
     () => ({
       isDark: false,
-      canvasBg: '#F7F4EE',
-      surfaceBg: '#FFFDF9',
-      elevatedBg: '#F4EFE6',
-      inkColor: '#231F1C',
-      mutedColor: '#6B6259',
-      borderColor: '#E3DACB',
+      canvasBg: '#F8F5F0',
+      surfaceBg: '#FFFFFF',
+      elevatedBg: '#F1ECE3',
+      inkColor: '#161513',
+      mutedColor: '#6A635A',
+      borderColor: '#DDD5C8',
       accentColor: accent,
-      accentTextOnSolid: '#FFFDF9',
-      accentSoftBg: `color-mix(in srgb, ${accent} 12%, #FFFDF9)`,
-      cardRadius: '20px',
+      accentTextOnSolid: '#F8F5F0',
+      accentSoftBg: `color-mix(in srgb, ${accent} 11%, #FFFFFF)`,
+      cardRadius: '6px',
       qrCardVariant: 'editorial',
     }),
     [accent],
   )
 
   const fontClass = `inv-font-${config.style.fontPairing}`
-  const heroUrl = sanitizeAssetUrl(config.cover.heroPhotoUrl)
+  const heroUrl = sanitizeAssetUrl(config.cover.heroPhotoUrl) || SHOWCASE.hero
   const guestLabel = fullName(guest)
+  const couplePair = splitCouplePair(config.cover.title)
+  const issueYear =
+    config.cover.dateLabel.match(/\b(20\d{2})\b/)?.[1] ??
+    config.countdown.targetIso.slice(0, 4) ??
+    '2026'
+
   const visibleSections = useMemo(
     () => config.sections.filter((s) => s.visible),
     [config.sections],
   )
   const visibleIds = useMemo(() => visibleSections.map((s) => s.id), [visibleSections])
 
-  const handleOpenInvitation = () => {
+  const galleryPhotos: GalleryDisplayPhoto[] = useMemo(() => {
+    if (config.gallery.photos.length > 0) {
+      return config.gallery.photos.map((p, idx) => ({
+        id: p.id,
+        url: p.url,
+        caption: p.caption,
+        aspect: idx % 3 === 1 ? 'landscape' : 'portrait',
+      }))
+    }
+    return SHOWCASE.gallery.map((g) => ({ ...g }))
+  }, [config.gallery.photos])
+
+  const handleOpen = () => {
     if (editMode) return
     setOpened(true)
     if (config.music.enabled && config.music.autoplayOnOpen) {
@@ -113,341 +116,452 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
     }
   }
 
-  const coverScrimBg =
+  const coverGradient =
     config.style.coverScrim === 'dramatic'
-      ? 'linear-gradient(180deg, rgb(25 20 16 / 0.35) 0%, rgb(25 20 16 / 0.72) 100%)'
+      ? 'linear-gradient(180deg, rgb(18 16 14 / 0.45) 0%, rgb(18 16 14 / 0.14) 38%, rgb(14 13 12 / 0.92) 100%)'
       : config.style.coverScrim === 'light'
-        ? 'linear-gradient(180deg, rgb(247 244 238 / 0.15) 0%, rgb(247 244 238 / 0.85) 100%)'
-        : 'linear-gradient(180deg, rgb(35 31 28 / 0.18) 0%, rgb(35 31 28 / 0.52) 100%)'
+        ? 'linear-gradient(180deg, rgb(22 21 19 / 0.28) 0%, rgb(22 21 19 / 0.08) 42%, rgb(18 16 14 / 0.78) 100%)'
+        : 'linear-gradient(180deg, rgb(20 18 16 / 0.36) 0%, rgb(20 18 16 / 0.1) 40%, rgb(15 14 12 / 0.88) 100%)'
 
   const renderSectionContent = (id: InvitationSectionId) => {
     switch (id) {
+      /* ---------------- QUOTE: Editorial Whitespace + Masked Lines ---------------- */
       case 'quote':
         return (
-          <section className="px-6 py-9 text-center">
-            <EditorialDivider color={tokens.accentColor} />
-            <blockquote
-              className="inv-heading mt-4 text-[15px] italic leading-relaxed"
-              style={{ color: tokens.inkColor }}
-            >
-              “{config.quote.text}”
-            </blockquote>
-            {config.quote.source && (
+          <section className="px-7 py-14 text-center">
+            <MaskedTextReveal instant={editMode}>
               <p
-                className="mt-3 text-xs font-semibold tracking-[0.12em]"
+                className="text-[10px] font-bold uppercase tracking-[0.26em]"
                 style={{ color: tokens.accentColor }}
               >
-                — {config.quote.source}
+                Prolog
               </p>
+            </MaskedTextReveal>
+            <MaskedTextReveal instant={editMode} delay={0.08} className="mt-4">
+              <blockquote
+                className="inv-heading text-[21px] font-light italic leading-[1.55]"
+                style={{ color: tokens.inkColor }}
+              >
+                “{config.quote.text}”
+              </blockquote>
+            </MaskedTextReveal>
+            {config.quote.source && (
+              <MaskedTextReveal instant={editMode} delay={0.16} className="mt-5">
+                <div className="inline-flex items-center gap-3">
+                  <span className="h-px w-8" style={{ backgroundColor: tokens.accentColor }} />
+                  <span
+                    className="text-[11px] font-bold uppercase tracking-[0.22em]"
+                    style={{ color: tokens.accentColor }}
+                  >
+                    {config.quote.source}
+                  </span>
+                  <span className="h-px w-8" style={{ backgroundColor: tokens.accentColor }} />
+                </div>
+              </MaskedTextReveal>
             )}
           </section>
         )
 
+      /* ---------------- COUPLE: Asymmetric Staggered Magazine Spread ---------------- */
       case 'couple': {
-        const bridePhoto = sanitizeAssetUrl(config.couple.bride.photoUrl)
-        const groomPhoto = sanitizeAssetUrl(config.couple.groom.photoUrl)
-        const people = [
-          { key: 'bride', person: config.couple.bride, photo: bridePhoto },
-          { key: 'groom', person: config.couple.groom, photo: groomPhoto },
-        ]
+        const bridePhoto = sanitizeAssetUrl(config.couple.bride.photoUrl) || SHOWCASE.bride
+        const groomPhoto = sanitizeAssetUrl(config.couple.groom.photoUrl) || SHOWCASE.groom
+        const brideInitial = (
+          config.couple.bride.shortName ||
+          config.couple.bride.fullName ||
+          'A'
+        )[0]?.toUpperCase()
+        const groomInitial = (
+          config.couple.groom.shortName ||
+          config.couple.groom.fullName ||
+          'R'
+        )[0]?.toUpperCase()
+
+        const formatIg = (raw: string) =>
+          raw
+            .replace(/^@/, '')
+            .replace(/^https?:\/\/(www\.)?instagram\.com\//i, '')
+            .replace(/\/$/, '')
+
+        const brideIg = config.couple.bride.instagram
+          ? sanitizeExternalHttpUrl(
+              config.couple.bride.instagram.startsWith('http')
+                ? config.couple.bride.instagram
+                : `https://instagram.com/${formatIg(config.couple.bride.instagram)}`,
+            )
+          : null
+
+        const groomIg = config.couple.groom.instagram
+          ? sanitizeExternalHttpUrl(
+              config.couple.groom.instagram.startsWith('http')
+                ? config.couple.groom.instagram
+                : `https://instagram.com/${formatIg(config.couple.groom.instagram)}`,
+            )
+          : null
+
         return (
-          <section className="px-6 py-9 text-center">
-            <p
-              className="text-[11px] font-bold tracking-[0.18em]"
-              style={{ color: tokens.accentColor }}
-            >
-              Mempelai
-            </p>
-            <p
-              className="mx-auto mt-2 max-w-[320px] text-xs leading-relaxed"
-              style={{ color: tokens.mutedColor }}
-            >
+          <section className="border-t px-6 py-12" style={{ borderColor: tokens.borderColor }}>
+            <div className="mb-8 flex items-end justify-between gap-4">
+              <div>
+                <p
+                  className="text-[10px] font-bold uppercase tracking-[0.26em]"
+                  style={{ color: tokens.accentColor }}
+                >
+                  Profil Mempelai
+                </p>
+                <h2
+                  className="inv-display mt-1 text-3xl font-normal leading-none"
+                  style={{ color: tokens.inkColor }}
+                >
+                  Dua Insan
+                </h2>
+              </div>
+              <span
+                className="font-mono text-[10px] tracking-[0.2em]"
+                style={{ color: tokens.mutedColor }}
+              >
+                01 — 02
+              </span>
+            </div>
+
+            <p className="mb-9 text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
               {config.couple.introNote}
             </p>
 
-            <div className="mt-7 space-y-6">
-              {people.map(({ key, person, photo }, idx) => {
-                const igUrl = person.instagram
-                  ? sanitizeExternalHttpUrl(
-                      person.instagram.startsWith('http')
-                        ? person.instagram
-                        : `https://instagram.com/${person.instagram.replace(/^@/, '')}`,
-                    )
-                  : null
-                return (
-                  <div key={key}>
-                    <div
-                      className="mx-auto flex flex-col items-center rounded-[22px] border p-5"
-                      style={{
-                        backgroundColor: tokens.surfaceBg,
-                        borderColor: tokens.borderColor,
-                      }}
+            {/* Bride: Left-anchored tall 3:4 portrait with right serif watermark */}
+            <SpringReveal instant={editMode} className="relative">
+              <span
+                aria-hidden
+                className="inv-display pointer-events-none absolute -top-6 right-0 select-none text-[6.5rem] font-light leading-none"
+                style={{ color: tokens.accentColor, opacity: 0.14 }}
+              >
+                {brideInitial}
+              </span>
+              <div className="w-[82%]">
+                <div
+                  className="aspect-[3/4] w-full overflow-hidden border"
+                  style={{ borderColor: tokens.borderColor, backgroundColor: tokens.elevatedBg }}
+                >
+                  <img
+                    src={bridePhoto}
+                    alt={config.couple.bride.fullName || config.couple.bride.shortName}
+                    loading="lazy"
+                    className="h-full w-full object-cover object-[58%_35%]"
+                  />
+                </div>
+                <div className="mt-4 pr-2">
+                  <p
+                    className="text-[10px] font-bold uppercase tracking-[0.22em]"
+                    style={{ color: tokens.accentColor }}
+                  >
+                    Mempelai Wanita
+                  </p>
+                  <h3
+                    className="inv-display mt-1 text-3xl font-normal leading-tight"
+                    style={{ color: tokens.inkColor }}
+                  >
+                    {config.couple.bride.fullName || config.couple.bride.shortName}
+                  </h3>
+                  {config.couple.bride.parentNote && (
+                    <p
+                      className="mt-1.5 text-xs leading-relaxed"
+                      style={{ color: tokens.mutedColor }}
                     >
-                      <div
-                        className="h-44 w-36 overflow-hidden border p-1"
-                        style={{
-                          borderRadius: '999px 999px 14px 14px',
-                          borderColor: tokens.accentColor,
-                          backgroundColor: tokens.elevatedBg,
-                        }}
-                      >
-                        {photo ? (
-                          <img
-                            src={photo}
-                            alt={person.fullName || person.shortName}
-                            loading="lazy"
-                            className="h-full w-full object-cover"
-                            style={{ borderRadius: '999px 999px 10px 10px' }}
-                          />
-                        ) : (
-                          <div
-                            className="inv-heading flex h-full w-full items-center justify-center text-3xl font-semibold"
-                            style={{ color: tokens.accentColor }}
-                          >
-                            {(person.shortName || person.fullName || 'M')[0]?.toUpperCase()}
-                          </div>
-                        )}
-                      </div>
+                      {config.couple.bride.parentNote}
+                    </p>
+                  )}
+                  {brideIg && (
+                    <a
+                      href={editMode ? undefined : brideIg}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => editMode && e.preventDefault()}
+                      className="inv-press mt-2.5 inline-flex items-center gap-1 text-[11px] font-semibold underline underline-offset-4"
+                      style={{ color: tokens.inkColor }}
+                    >
+                      <AtSign size={11} aria-hidden />
+                      <span>{formatIg(config.couple.bride.instagram)}</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+            </SpringReveal>
 
-                      <h3
-                        className="inv-heading mt-4 text-2xl font-semibold"
-                        style={{ color: tokens.inkColor }}
-                      >
-                        {person.fullName || person.shortName}
-                      </h3>
-                      {person.parentNote && (
-                        <p
-                          className="mt-1.5 max-w-[260px] text-xs leading-relaxed"
-                          style={{ color: tokens.mutedColor }}
-                        >
-                          {person.parentNote}
-                        </p>
-                      )}
-                      {igUrl && (
-                        <a
-                          href={editMode ? undefined : igUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => editMode && e.preventDefault()}
-                          className="inv-press mt-3 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold"
-                          style={{
-                            borderColor: tokens.borderColor,
-                            color: tokens.accentColor,
-                            backgroundColor: tokens.accentSoftBg,
-                          }}
-                        >
-                          <AtSign size={12} aria-hidden />
-                          <span>{person.instagram.replace(/^@/, '').replace(/^https?:\/\/(www\.)?instagram\.com\//i, '').replace(/\/$/, '')}</span>
-                        </a>
-                      )}
-                    </div>
-
-                    {idx === 0 && (
-                      <p
-                        className="inv-heading my-3 text-3xl italic"
-                        style={{ color: tokens.accentColor }}
-                        aria-hidden
-                      >
-                        &amp;
-                      </p>
-                    )}
-                  </div>
-                )
-              })}
+            {/* Editorial hairline & italic ampersand divider */}
+            <div className="my-8 flex items-center gap-4" aria-hidden>
+              <span className="h-px flex-1" style={{ backgroundColor: tokens.borderColor }} />
+              <span className="inv-display text-4xl italic font-light" style={{ color: tokens.accentColor }}>
+                &amp;
+              </span>
+              <span className="h-px flex-1" style={{ backgroundColor: tokens.borderColor }} />
             </div>
+
+            {/* Groom: Right-anchored tall 3:4 portrait with left serif watermark */}
+            <SpringReveal instant={editMode} delay={0.08} className="relative">
+              <span
+                aria-hidden
+                className="inv-display pointer-events-none absolute -top-6 left-0 select-none text-[6.5rem] font-light leading-none"
+                style={{ color: tokens.accentColor, opacity: 0.14 }}
+              >
+                {groomInitial}
+              </span>
+              <div className="ml-auto w-[82%] text-right">
+                <div
+                  className="aspect-[3/4] w-full overflow-hidden border"
+                  style={{ borderColor: tokens.borderColor, backgroundColor: tokens.elevatedBg }}
+                >
+                  <img
+                    src={groomPhoto}
+                    alt={config.couple.groom.fullName || config.couple.groom.shortName}
+                    loading="lazy"
+                    className="h-full w-full object-cover object-[62%_25%]"
+                  />
+                </div>
+                <div className="mt-4 pl-2">
+                  <p
+                    className="text-[10px] font-bold uppercase tracking-[0.22em]"
+                    style={{ color: tokens.accentColor }}
+                  >
+                    Mempelai Pria
+                  </p>
+                  <h3
+                    className="inv-display mt-1 text-3xl font-normal leading-tight"
+                    style={{ color: tokens.inkColor }}
+                  >
+                    {config.couple.groom.fullName || config.couple.groom.shortName}
+                  </h3>
+                  {config.couple.groom.parentNote && (
+                    <p
+                      className="mt-1.5 text-xs leading-relaxed"
+                      style={{ color: tokens.mutedColor }}
+                    >
+                      {config.couple.groom.parentNote}
+                    </p>
+                  )}
+                  {groomIg && (
+                    <a
+                      href={editMode ? undefined : groomIg}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => editMode && e.preventDefault()}
+                      className="inv-press mt-2.5 inline-flex items-center gap-1 text-[11px] font-semibold underline underline-offset-4"
+                      style={{ color: tokens.inkColor }}
+                    >
+                      <AtSign size={11} aria-hidden />
+                      <span>{formatIg(config.couple.groom.instagram)}</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+            </SpringReveal>
           </section>
         )
       }
 
+      /* ---------------- COUNTDOWN: Full-Bleed Dark-Ink Contrast Band ---------------- */
       case 'countdown':
         return (
-          <section className="px-6 py-8">
-            <div
-              className="rounded-[24px] border p-5 text-center"
-              style={{
-                backgroundColor: tokens.surfaceBg,
-                borderColor: tokens.borderColor,
-              }}
+          <section
+            className="px-6 py-12 text-center"
+            style={{ backgroundColor: '#161513', color: '#F8F5F0' }}
+          >
+            <p
+              className="text-[10px] font-bold uppercase tracking-[0.26em]"
+              style={{ color: tokens.accentColor }}
             >
-              <h2
-                className="inv-heading mb-4 text-xl font-semibold"
-                style={{ color: tokens.inkColor }}
-              >
-                {config.countdown.heading}
-              </h2>
-              <CountdownBlock config={config} tokens={tokens} editMode={editMode} />
-            </div>
+              Simpan Tanggalnya
+            </p>
+            <h2 className="inv-display mb-7 mt-1.5 text-3xl font-normal text-[#F8F5F0]">
+              {config.countdown.heading}
+            </h2>
+            <CountdownBlock
+              config={config}
+              tokens={tokens}
+              editMode={editMode}
+              variant="editorial-dark"
+            />
           </section>
         )
 
+      /* ---------------- SCHEDULES: Architectural Typographic Columns ---------------- */
       case 'schedules': {
         const hasAny = config.schedules.akad.enabled || config.schedules.resepsi.enabled
         if (!hasAny && !editMode) return null
         return (
-          <section className="px-6 py-8">
-            <div className="mb-5 text-center">
-              <p
-                className="text-[11px] font-bold tracking-[0.18em]"
-                style={{ color: tokens.accentColor }}
-              >
-                Rangkaian Acara
-              </p>
-              <h2
-                className="inv-heading mt-1 text-2xl font-semibold"
-                style={{ color: tokens.inkColor }}
-              >
-                Waktu &amp; Lokasi
-              </h2>
+          <section className="px-6 py-12">
+            <div className="mb-7 flex items-end justify-between border-b pb-4" style={{ borderColor: '#161513' }}>
+              <div>
+                <p
+                  className="text-[10px] font-bold uppercase tracking-[0.26em]"
+                  style={{ color: tokens.accentColor }}
+                >
+                  Agenda Acara
+                </p>
+                <h2 className="inv-display mt-1 text-3xl font-normal" style={{ color: tokens.inkColor }}>
+                  Waktu &amp; Lokasi
+                </h2>
+              </div>
+              <span className="font-mono text-[10px] tracking-[0.2em]" style={{ color: tokens.mutedColor }}>
+                {issueYear}
+              </span>
             </div>
 
-            <div className="space-y-3.5">
+            <div className="space-y-4">
               {config.schedules.akad.enabled && (
-                <ScheduleCard item={config.schedules.akad} tokens={tokens} editMode={editMode} />
+                <ScheduleCard
+                  item={config.schedules.akad}
+                  tokens={tokens}
+                  editMode={editMode}
+                  indexLabel="01 / AKAD"
+                />
               )}
               {config.schedules.resepsi.enabled && (
-                <ScheduleCard item={config.schedules.resepsi} tokens={tokens} editMode={editMode} />
+                <ScheduleCard
+                  item={config.schedules.resepsi}
+                  tokens={tokens}
+                  editMode={editMode}
+                  indexLabel="02 / RESEPSI"
+                />
               )}
             </div>
 
             {config.schedules.dressCode && (
               <div
-                className="mt-3.5 rounded-2xl border px-4 py-3 text-center"
-                style={{
-                  backgroundColor: tokens.accentSoftBg,
-                  borderColor: tokens.borderColor,
-                }}
+                className="mt-5 flex items-center justify-between gap-3 border-y py-3.5 text-xs"
+                style={{ borderColor: tokens.borderColor }}
               >
-                <p
-                  className="text-[11px] font-bold uppercase tracking-[0.14em]"
+                <span
+                  className="text-[10px] font-bold uppercase tracking-[0.22em]"
                   style={{ color: tokens.accentColor }}
                 >
                   Dress Code
-                </p>
-                <p className="mt-0.5 text-xs font-semibold" style={{ color: tokens.inkColor }}>
+                </span>
+                <span className="text-right font-semibold" style={{ color: tokens.inkColor }}>
                   {config.schedules.dressCode}
-                </p>
+                </span>
               </div>
             )}
           </section>
         )
       }
 
+      /* ---------------- VIDEO: Editorial Film Spread ---------------- */
       case 'video':
         return (
-          <section className="px-6 py-8">
-            <div className="mb-4 text-center">
-              <h2 className="inv-heading text-2xl font-semibold" style={{ color: tokens.inkColor }}>
+          <section className="px-6 py-10">
+            <div className="mb-4 flex items-baseline justify-between gap-2">
+              <h2 className="inv-display text-2xl font-normal" style={{ color: tokens.inkColor }}>
                 {config.video.heading}
               </h2>
-              {config.video.caption && (
-                <p className="mt-1 text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
-                  {config.video.caption}
-                </p>
-              )}
+              <span
+                className="text-[10px] font-bold uppercase tracking-[0.2em]"
+                style={{ color: tokens.accentColor }}
+              >
+                Film
+              </span>
             </div>
+            {config.video.caption && (
+              <p className="mb-4 text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
+                {config.video.caption}
+              </p>
+            )}
             <VideoBlock
               config={config}
               videoMode={videoMode}
               tokens={tokens}
               editMode={editMode}
+              fallbackPoster={SHOWCASE.secondary}
             />
           </section>
         )
 
+      /* ---------------- STORY: Magazine Chapters with Editorial Photography ---------------- */
       case 'story':
         if (config.story.items.length === 0 && !editMode) return null
         return (
-          <section className="px-6 py-8">
-            <div className="mb-5 text-center">
+          <section className="border-t px-6 py-12" style={{ borderColor: tokens.borderColor }}>
+            <div className="mb-8 text-center">
               <p
-                className="text-[11px] font-bold tracking-[0.18em]"
+                className="text-[10px] font-bold uppercase tracking-[0.26em]"
                 style={{ color: tokens.accentColor }}
               >
-                Perjalanan
+                Catatan Perjalanan
               </p>
-              <h2 className="inv-heading mt-1 text-2xl font-semibold" style={{ color: tokens.inkColor }}>
+              <h2 className="inv-display mt-1 text-3xl font-normal" style={{ color: tokens.inkColor }}>
                 {config.story.heading}
               </h2>
             </div>
 
-            <ol className="relative space-y-4 border-l pl-5" style={{ borderColor: tokens.borderColor }}>
-              {config.story.items.map((item) => {
-                const safePhoto = sanitizeAssetUrl(item.photoUrl)
+            <div className="space-y-8">
+              {config.story.items.map((item, idx) => {
+                const photo =
+                  sanitizeAssetUrl(item.photoUrl) ||
+                  SHOWCASE.storyPhotos[idx % SHOWCASE.storyPhotos.length]
                 return (
-                  <li key={item.id} className="relative">
-                    <span
-                      aria-hidden
-                      className="absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full border-2"
-                      style={{
-                        backgroundColor: tokens.surfaceBg,
-                        borderColor: tokens.accentColor,
-                      }}
-                    />
-                    <div
-                      className="rounded-2xl border p-4"
-                      style={{
-                        backgroundColor: tokens.surfaceBg,
-                        borderColor: tokens.borderColor,
-                      }}
-                    >
-                      {item.year && (
-                        <span
-                          className="inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums"
-                          style={{
-                            backgroundColor: tokens.accentSoftBg,
-                            color: tokens.accentColor,
-                          }}
-                        >
-                          {item.year}
-                        </span>
-                      )}
-                      {item.title && (
+                  <SpringReveal key={item.id} instant={editMode} delay={idx * 0.05}>
+                    <article className="space-y-3">
+                      <div
+                        className="aspect-[16/10] w-full overflow-hidden border"
+                        style={{ borderColor: tokens.borderColor }}
+                      >
+                        <img
+                          src={photo}
+                          alt={item.title || `Babak ${idx + 1}`}
+                          loading="lazy"
+                          className="h-full w-full object-cover object-center"
+                        />
+                      </div>
+                      <div className="flex items-baseline justify-between gap-3 border-b pb-2" style={{ borderColor: tokens.borderColor }}>
                         <h3
-                          className="inv-heading mt-2 text-base font-semibold"
+                          className="inv-display text-xl font-normal"
                           style={{ color: tokens.inkColor }}
                         >
                           {item.title}
                         </h3>
-                      )}
+                        {item.year && (
+                          <span
+                            className="font-mono text-[11px] font-bold tracking-[0.16em]"
+                            style={{ color: tokens.accentColor }}
+                          >
+                            {item.year}
+                          </span>
+                        )}
+                      </div>
                       {item.narrative && (
-                        <p
-                          className="mt-1 text-xs leading-relaxed"
-                          style={{ color: tokens.mutedColor }}
-                        >
+                        <p className="text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
                           {item.narrative}
                         </p>
                       )}
-                      {safePhoto && (
-                        <img
-                          src={safePhoto}
-                          alt={item.title || 'Momen kisah cinta'}
-                          loading="lazy"
-                          className="mt-3 aspect-[16/10] w-full rounded-xl object-cover"
-                        />
-                      )}
-                    </div>
-                  </li>
+                    </article>
+                  </SpringReveal>
                 )
               })}
-            </ol>
+            </div>
           </section>
         )
 
+      /* ---------------- GALLERY: Staggered 2-Column Vogue Masonry ---------------- */
       case 'gallery':
         return (
-          <section className="px-6 py-8">
-            <div className="mb-4 text-center">
-              <h2 className="inv-heading text-2xl font-semibold" style={{ color: tokens.inkColor }}>
-                {config.gallery.heading}
-              </h2>
-              {config.gallery.subtitle && (
-                <p className="mt-1 text-xs" style={{ color: tokens.mutedColor }}>
-                  {config.gallery.subtitle}
+          <section className="px-6 py-12">
+            <div className="mb-6 flex items-end justify-between gap-2">
+              <div>
+                <p
+                  className="text-[10px] font-bold uppercase tracking-[0.26em]"
+                  style={{ color: tokens.accentColor }}
+                >
+                  Editorial Lookbook
                 </p>
-              )}
+                <h2 className="inv-display mt-1 text-3xl font-normal" style={{ color: tokens.inkColor }}>
+                  {config.gallery.heading}
+                </h2>
+              </div>
+              <span className="font-mono text-[10px] tracking-[0.18em]" style={{ color: tokens.mutedColor }}>
+                {String(galleryPhotos.length).padStart(2, '0')} FOTO
+              </span>
             </div>
             <InvitationGalleryGrid
-              photos={config.gallery.photos}
+              photos={galleryPhotos}
               tokens={tokens}
               editMode={editMode}
               variant="editorial"
@@ -455,9 +569,10 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
           </section>
         )
 
+      /* ---------------- QR PASS: Minimalist Exhibition Ticket ---------------- */
       case 'qr':
         return (
-          <section className="px-6 py-8">
+          <section className="px-6 py-10">
             <QrAccessCardBlock
               config={config}
               guest={guest}
@@ -468,6 +583,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
           </section>
         )
 
+      /* ---------------- ALBUM ACARA ---------------- */
       case 'album':
         return (
           <section className="px-6 py-4">
@@ -476,15 +592,23 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
               albumHref={albumHref}
               tokens={tokens}
               editMode={editMode}
+              bgPhotoUrl={SHOWCASE.secondary}
             />
           </section>
         )
 
+      /* ---------------- E-GIFT ---------------- */
       case 'gift':
         return (
-          <section className="px-6 py-8">
-            <div className="mb-4 text-center">
-              <h2 className="inv-heading text-2xl font-semibold" style={{ color: tokens.inkColor }}>
+          <section className="px-6 py-10">
+            <div className="mb-5 text-center">
+              <p
+                className="text-[10px] font-bold uppercase tracking-[0.26em]"
+                style={{ color: tokens.accentColor }}
+              >
+                Amplop Digital
+              </p>
+              <h2 className="inv-display mt-1 text-3xl font-normal" style={{ color: tokens.inkColor }}>
                 {config.gift.heading}
               </h2>
             </div>
@@ -492,9 +616,10 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
           </section>
         )
 
+      /* ---------------- WISHES ---------------- */
       case 'wishes':
         return (
-          <section className="px-6 py-8">
+          <section className="px-6 py-10">
             <WishesBlock
               config={config}
               guest={guest}
@@ -510,274 +635,243 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
   }
 
   return (
-    <div
-      className={`${fontClass} inv-body min-h-[100dvh] w-full`}
-      style={{ backgroundColor: previewInStudio ? tokens.canvasBg : '#EAE4D8', color: tokens.inkColor }}
-    >
+    <MotionConfig reducedMotion="user">
       <div
-        className={`relative mx-auto min-h-[100dvh] w-full max-w-[460px] ${
-          previewInStudio ? '' : 'border-x shadow-soft'
-        }`}
-        style={{ backgroundColor: tokens.canvasBg, borderColor: tokens.borderColor }}
+        className={`${fontClass} inv-body min-h-[100dvh] w-full`}
+        style={{
+          backgroundColor: previewInStudio ? tokens.canvasBg : '#EAE4DA',
+          color: tokens.inkColor,
+        }}
       >
-        {/* Sampul Pembuka (Gate penuh layar sebelum dibuka, atau header hero ketika mode Edit) */}
-        {!isOpened && (
-          <div
-            className={`inv-cover-gate ${
-              previewInStudio ? 'absolute inset-0 min-h-full' : 'fixed inset-0 min-h-[100dvh]'
-            } z-50 mx-auto flex w-full max-w-[460px] flex-col justify-between overflow-hidden px-6 pb-[max(2.25rem,env(safe-area-inset-bottom))] pt-[max(2rem,env(safe-area-inset-top))] text-center`}
-            data-opened={isOpened ? 'true' : 'false'}
-            style={{ backgroundColor: tokens.canvasBg }}
-          >
-            {/* Bingkai garis ganda letterpress */}
-            <div
-              aria-hidden
-              className="pointer-events-none absolute inset-3.5 rounded-[26px] border"
-              style={{ borderColor: tokens.borderColor }}
-            />
-            <div
-              aria-hidden
-              className="pointer-events-none absolute inset-5 rounded-[20px] border"
-              style={{ borderColor: tokens.accentColor, opacity: 0.25 }}
-            />
-
-            <div className="relative z-10 flex flex-col items-center pt-4">
-              <p
-                className="text-[11px] font-bold uppercase tracking-[0.26em]"
-                style={{ color: tokens.accentColor }}
+        <div
+          className={`relative mx-auto min-h-[100dvh] w-full max-w-[460px] ${
+            previewInStudio ? '' : 'border-x shadow-soft'
+          }`}
+          style={{ backgroundColor: tokens.canvasBg, borderColor: tokens.borderColor }}
+        >
+          {/* ==================== FULL-BLEED VOGUE MAGAZINE COVER ==================== */}
+          <AnimatePresence>
+            {!isOpened && (
+              <motion.div
+                key="ivory-cover"
+                initial={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: '-100%' }}
+                transition={{ duration: 0.72, ease: LUXURY_EASE }}
+                className={`${
+                  previewInStudio ? 'absolute inset-0 h-[680px]' : 'fixed inset-0 h-[100svh]'
+                } z-50 mx-auto flex w-full max-w-[460px] flex-col justify-between overflow-hidden bg-[#161513] text-[#F8F5F0]`}
               >
-                {config.cover.eyebrow}
-              </p>
-              <div className="mt-2">
-                <CoverMusicBadge
-                  title={config.music.title}
-                  hasAudio={audio.hasAudio}
-                  playing={audio.playing}
-                  onToggle={audio.toggle}
-                  tokens={tokens}
-                />
-              </div>
-            </div>
-
-            <div className="relative z-10 my-auto flex flex-col items-center py-4">
-              {/* Potret lengkung editorial */}
-              <div
-                className="relative h-60 w-48 overflow-hidden border p-1.5 shadow-soft"
-                style={{
-                  borderRadius: '999px 999px 18px 18px',
-                  borderColor: tokens.accentColor,
-                  backgroundColor: tokens.surfaceBg,
-                }}
-              >
-                {heroUrl ? (
-                  <>
-                    <img
-                      src={heroUrl}
-                      alt={config.cover.title}
-                      className="h-full w-full object-cover"
-                      style={{ borderRadius: '999px 999px 14px 14px' }}
-                    />
-                    <div
-                      aria-hidden
-                      className="absolute inset-1.5"
-                      style={{
-                        borderRadius: '999px 999px 14px 14px',
-                        background: coverScrimBg,
-                        opacity: 0.35,
-                      }}
-                    />
-                  </>
-                ) : (
-                  <div
-                    className="flex h-full w-full flex-col items-center justify-center"
-                    style={{
-                      borderRadius: '999px 999px 14px 14px',
-                      backgroundColor: tokens.elevatedBg,
-                    }}
-                  >
-                    <span
-                      className="inv-heading text-5xl font-semibold tracking-tight"
-                      style={{ color: tokens.accentColor }}
-                    >
-                      {monogramOf(config.cover.title)}
-                    </span>
-                    <Sparkles
-                      size={16}
-                      className="mt-2"
-                      style={{ color: tokens.accentColor, opacity: 0.7 }}
-                      aria-hidden
-                    />
-                  </div>
-                )}
-              </div>
-
-              <h1
-                className="inv-heading mt-6 text-4xl font-semibold leading-tight"
-                style={{ color: tokens.inkColor }}
-              >
-                {config.cover.title}
-              </h1>
-              <p
-                className="mt-2 text-xs font-semibold tracking-[0.14em]"
-                style={{ color: tokens.mutedColor }}
-              >
-                {config.cover.dateLabel}
-              </p>
-            </div>
-
-            <div className="relative z-10 space-y-3.5 pb-2">
-              <div
-                className="mx-auto max-w-[300px] rounded-2xl border px-4 py-3"
-                style={{
-                  backgroundColor: tokens.surfaceBg,
-                  borderColor: tokens.borderColor,
-                }}
-              >
-                <p className="text-[11px] font-medium" style={{ color: tokens.mutedColor }}>
-                  Kepada Yth. Bapak/Ibu/Saudara/i
-                </p>
-                <p
-                  className="mt-0.5 text-base font-bold [overflow-wrap:anywhere]"
-                  style={{ color: tokens.inkColor }}
-                >
-                  {guestLabel}
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleOpenInvitation}
-                className="inv-press inline-flex min-h-[50px] min-w-[210px] items-center justify-center rounded-full px-7 text-sm font-bold shadow-soft"
-                style={{
-                  backgroundColor: tokens.accentColor,
-                  color: tokens.accentTextOnSolid,
-                }}
-              >
-                {config.cover.openButtonLabel}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Isi Undangan */}
-        <div className={isOpened ? 'pb-24' : 'hidden'}>
-          {/* Hero Pembuka */}
-          <div
-            data-selected={editMode && selectedTarget === 'cover' ? 'true' : 'false'}
-            role={editMode ? 'button' : undefined}
-            tabIndex={editMode ? 0 : undefined}
-            onClick={() => editMode && onSelectTarget?.('cover')}
-            onKeyDown={(e) => {
-              if (editMode && (e.key === 'Enter' || e.key === ' ')) {
-                e.preventDefault()
-                onSelectTarget?.('cover')
-              }
-            }}
-            className={`relative overflow-hidden border-b px-6 pb-10 pt-12 text-center ${
-              editMode ? 'inv-edit-section cursor-pointer' : ''
-            }`}
-            style={{
-              backgroundColor: tokens.surfaceBg,
-              borderColor: tokens.borderColor,
-            }}
-          >
-            <p
-              className="text-[11px] font-bold uppercase tracking-[0.24em]"
-              style={{ color: tokens.accentColor }}
-            >
-              {config.cover.eyebrow}
-            </p>
-            <h1
-              className="inv-heading mt-3 text-4xl font-semibold leading-tight"
-              style={{ color: tokens.inkColor }}
-            >
-              {config.cover.title}
-            </h1>
-            <p
-              className="mt-2 text-xs font-semibold tracking-[0.12em]"
-              style={{ color: tokens.mutedColor }}
-            >
-              {config.cover.dateLabel}
-            </p>
-
-            {heroUrl && (
-              <div
-                className="mx-auto mt-6 aspect-[4/5] max-w-[300px] overflow-hidden border p-1.5"
-                style={{
-                  borderRadius: '999px 999px 18px 18px',
-                  borderColor: tokens.accentColor,
-                  backgroundColor: tokens.canvasBg,
-                }}
-              >
-                <img
+                {/* Edge-to-edge editorial photograph with slow Ken Burns drift */}
+                <motion.img
                   src={heroUrl}
                   alt={config.cover.title}
-                  className="h-full w-full object-cover"
-                  style={{ borderRadius: '999px 999px 14px 14px' }}
+                  initial={{ scale: 1.09 }}
+                  animate={{ scale: 1.0 }}
+                  transition={{ duration: 13, ease: 'easeOut' }}
+                  className="absolute inset-0 h-full w-full object-cover object-[50%_38%]"
                 />
-              </div>
-            )}
+                <div
+                  aria-hidden
+                  className="absolute inset-0"
+                  style={{ background: coverGradient }}
+                />
 
-            <p
-              className="mx-auto mt-5 max-w-[310px] text-xs leading-relaxed"
-              style={{ color: tokens.mutedColor }}
+                {/* Top Magazine Masthead */}
+                <div className="relative z-10 px-6 pt-[max(1.5rem,env(safe-area-inset-top))]">
+                  <div className="flex items-center justify-between border-b border-white/25 pb-2.5 text-[9.5px] font-bold uppercase tracking-[0.26em] text-white/90">
+                    <span>The Wedding Issue</span>
+                    <span>Vol. 01 · {issueYear}</span>
+                  </div>
+                  <div className="mt-3 flex justify-end">
+                    <CoverMusicBadge
+                      title={config.music.title}
+                      hasAudio={audio.hasAudio}
+                      playing={audio.playing}
+                      onToggle={audio.toggle}
+                      tokens={{ ...tokens, isDark: true, borderColor: 'rgb(255 255 255 / 0.25)' }}
+                    />
+                  </div>
+                </div>
+
+                {/* Bottom Stacked Editorial Typography + Guest Nameplate + Hairline Pill CTA */}
+                <div className="relative z-10 px-6 pb-[max(2rem,env(safe-area-inset-bottom))]">
+                  <motion.div
+                    initial={{ opacity: 0, y: 18 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.7, ease: LUXURY_EASE, delay: 0.12 }}
+                  >
+                    <p
+                      className="text-[10px] font-bold uppercase tracking-[0.28em]"
+                      style={{ color: '#E6D6B8' }}
+                    >
+                      {config.cover.eyebrow}
+                    </p>
+
+                    {couplePair ? (
+                      <h1 className="inv-display mt-2 text-[3.1rem] font-normal leading-[0.94] text-[#F8F5F0]">
+                        <span className="block">{couplePair[0]}</span>
+                        <span className="block pl-7">
+                          <span className="italic font-light text-[#DEC89F]">&amp;</span>{' '}
+                          {couplePair[1]}
+                        </span>
+                      </h1>
+                    ) : (
+                      <h1 className="inv-display mt-2 text-5xl font-normal leading-[0.98] text-[#F8F5F0]">
+                        {config.cover.title}
+                      </h1>
+                    )}
+
+                    <p className="mt-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-white/75">
+                      {config.cover.dateLabel}
+                    </p>
+                  </motion.div>
+
+                  <motion.div
+                    initial={{ opacity: 0, y: 16 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.7, ease: LUXURY_EASE, delay: 0.26 }}
+                    className="mt-6 flex items-end justify-between gap-3 border-t border-white/25 pt-4"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[10px] uppercase tracking-[0.2em] text-white/65">
+                        Kepada Yth.
+                      </p>
+                      <p className="mt-0.5 truncate text-sm font-semibold text-white">
+                        {guestLabel}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleOpen}
+                      className="inv-press inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full border border-white/80 bg-white px-5 text-[11px] font-bold uppercase tracking-[0.16em] text-[#161513]"
+                    >
+                      {config.cover.openButtonLabel}
+                    </button>
+                  </motion.div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* ==================== OPENED MAGAZINE INTERIOR ==================== */}
+          <div className={isOpened ? 'pb-24' : 'hidden'}>
+            {/* Full-Bleed Editorial Hero */}
+            <div
+              data-selected={editMode && selectedTarget === 'cover' ? 'true' : 'false'}
+              role={editMode ? 'button' : undefined}
+              tabIndex={editMode ? 0 : undefined}
+              onClick={() => editMode && onSelectTarget?.('cover')}
+              onKeyDown={(e) => {
+                if (editMode && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault()
+                  onSelectTarget?.('cover')
+                }
+              }}
+              className={`relative flex w-full flex-col justify-between overflow-hidden bg-[#161513] text-[#F8F5F0] ${
+                previewInStudio ? 'h-[560px]' : 'h-[82svh] min-h-[540px]'
+              } ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
             >
-              {config.cover.subtitle}
-            </p>
+              <img
+                src={heroUrl}
+                alt={config.cover.title}
+                className="absolute inset-0 h-full w-full object-cover object-[50%_38%]"
+              />
+              <div
+                aria-hidden
+                className="absolute inset-0"
+                style={{ background: coverGradient }}
+              />
+
+              <div className="relative z-10 px-6 pt-6">
+                <div className="flex items-center justify-between border-b border-white/25 pb-2.5 text-[9.5px] font-bold uppercase tracking-[0.26em] text-white/85">
+                  <span>The Wedding Issue</span>
+                  <span>Vol. 01 · {issueYear}</span>
+                </div>
+              </div>
+
+              <div className="relative z-10 px-6 pb-8">
+                <p
+                  className="text-[10px] font-bold uppercase tracking-[0.28em]"
+                  style={{ color: '#E6D6B8' }}
+                >
+                  {config.cover.eyebrow}
+                </p>
+                {couplePair ? (
+                  <h1 className="inv-display mt-2 text-[3rem] font-normal leading-[0.94] text-[#F8F5F0]">
+                    <span className="block">{couplePair[0]}</span>
+                    <span className="block pl-7">
+                      <span className="italic font-light text-[#DEC89F]">&amp;</span>{' '}
+                      {couplePair[1]}
+                    </span>
+                  </h1>
+                ) : (
+                  <h1 className="inv-display mt-2 text-5xl font-normal leading-[0.98] text-[#F8F5F0]">
+                    {config.cover.title}
+                  </h1>
+                )}
+                <p className="mt-3 max-w-[300px] text-xs leading-relaxed text-white/80">
+                  {config.cover.subtitle}
+                </p>
+                <div className="mt-5 flex items-center justify-between border-t border-white/25 pt-3 text-[10px] font-bold uppercase tracking-[0.22em] text-white/75">
+                  <span>{config.cover.dateLabel}</span>
+                  <span className="inline-flex items-center gap-1">
+                    Gulir <ArrowDown size={11} aria-hidden />
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {visibleSections.map((sec, idx) => (
+              <EditableSectionFrame
+                key={sec.id}
+                id={sec.id}
+                editMode={editMode}
+                selected={selectedTarget === sec.id}
+                canMoveUp={idx > 0}
+                canMoveDown={idx < visibleSections.length - 1}
+                onSelect={onSelectTarget}
+                onMove={onMoveSection}
+                onHide={onToggleSection}
+              >
+                {renderSectionContent(sec.id)}
+              </EditableSectionFrame>
+            ))}
+
+            {/* Colophon Footer */}
+            <footer className="border-t px-6 py-12 text-center" style={{ borderColor: tokens.borderColor }}>
+              <p
+                className="text-[10px] font-bold uppercase tracking-[0.28em]"
+                style={{ color: tokens.accentColor }}
+              >
+                Terima Kasih
+              </p>
+              <p className="inv-display mt-2 text-3xl font-normal" style={{ color: tokens.inkColor }}>
+                {config.cover.title}
+              </p>
+              <p className="mx-auto mt-2 max-w-[280px] text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
+                Merupakan kehormatan besar menyambut kehadiran dan doa restu Anda.
+              </p>
+              <p
+                className="mt-6 text-[9.5px] font-bold uppercase tracking-[0.28em]"
+                style={{ color: tokens.mutedColor, opacity: 0.6 }}
+              >
+                NERO EDITORIAL EDITION
+              </p>
+            </footer>
           </div>
 
-          {/* Seksi-seksi Terurut */}
-          {visibleSections.map((sec, idx) => (
-            <EditableSectionFrame
-              key={sec.id}
-              id={sec.id}
-              editMode={editMode}
-              selected={selectedTarget === sec.id}
-              canMoveUp={idx > 0}
-              canMoveDown={idx < visibleSections.length - 1}
-              onSelect={onSelectTarget}
-              onMove={onMoveSection}
-              onHide={onToggleSection}
-            >
-              <RevealBlock instant={editMode || previewInStudio}>
-                {renderSectionContent(sec.id)}
-              </RevealBlock>
-            </EditableSectionFrame>
-          ))}
-
-          {/* Penutup */}
-          <footer
-            className="border-t px-6 py-10 text-center"
-            style={{ borderColor: tokens.borderColor }}
-          >
-            <p className="text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
-              Terima kasih atas doa restu dan kehadiran Anda di hari istimewa kami.
-            </p>
-            <p
-              className="inv-heading mt-3 text-2xl font-semibold"
-              style={{ color: tokens.inkColor }}
-            >
-              {config.cover.title}
-            </p>
-            <p
-              className="mt-4 text-[10px] font-semibold tracking-[0.2em]"
-              style={{ color: tokens.mutedColor, opacity: 0.7 }}
-            >
-              NERO DIGITAL INVITATION
-            </p>
-          </footer>
+          <FloatingInvitationChrome
+            opened={isOpened}
+            visibleSectionIds={visibleIds}
+            tokens={tokens}
+            hasAudio={audio.hasAudio}
+            audioPlaying={audio.playing}
+            onToggleAudio={audio.toggle}
+            previewInStudio={previewInStudio}
+          />
         </div>
-
-        <FloatingInvitationChrome
-          opened={isOpened}
-          visibleSectionIds={visibleIds}
-          tokens={tokens}
-          hasAudio={audio.hasAudio}
-          audioPlaying={audio.playing}
-          onToggleAudio={audio.toggle}
-          previewInStudio={previewInStudio}
-        />
       </div>
-    </div>
+    </MotionConfig>
   )
 }

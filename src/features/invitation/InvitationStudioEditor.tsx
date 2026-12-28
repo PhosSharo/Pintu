@@ -56,6 +56,7 @@ import {
   serializeInvitationConfig,
   STUDIO_SAMPLE_GUEST,
   STUDIO_SAMPLE_WISHES,
+  TEMPLATE_SHOWCASE_MEDIA,
   validateInvitationAgainstEntitlements,
   type InvitationEntitlements,
   type InvitationSectionId,
@@ -131,7 +132,7 @@ export default function InvitationStudioEditor({
   const [mobileView, setMobileView] = useState<MobileStudioView>('editor')
   const [canvasMode, setCanvasMode] = useState<'edit' | 'guest'>('edit')
   const [guestPreviewKey, setGuestPreviewKey] = useState(0)
-  const [selectedTarget, setSelectedTarget] = useState<StudioEditableTarget>('cover')
+  const [selectedTarget, setSelectedTarget] = useState<StudioEditableTarget | null>(null)
   const [fullPreviewOpen, setFullPreviewOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [savedJustNow, setSavedJustNow] = useState(false)
@@ -139,6 +140,8 @@ export default function InvitationStudioEditor({
   const [assetUploadingKey, setAssetUploadingKey] = useState<string | null>(null)
   const [musicUploading, setMusicUploading] = useState(false)
   const musicInputRef = useRef<HTMLInputElement>(null)
+  const phoneViewportRef = useRef<HTMLDivElement>(null)
+  const fullPreviewScrollRef = useRef<HTMLDivElement>(null)
   const resetTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
 
   useEffect(() => () => clearTimeout(resetTimerRef.current), [])
@@ -563,62 +566,173 @@ export default function InvitationStudioEditor({
           {/* 1. TAB TEMA & GAYA */}
           {leftTab === 'tema' && (
             <div className="space-y-5">
-              {/* Pemilih 3 Template */}
-              <div className="space-y-2.5">
+              {/* Pemilih 3 Template dengan Thumbnail Fotografi Editorial Nyata */}
+              <div className="space-y-3">
                 <p className="text-xs font-bold uppercase tracking-[0.14em] text-mute">
                   Pilih Template Undangan
                 </p>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 xl:grid-cols-1 2xl:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
                   {INVITATION_TEMPLATES.map((tpl) => {
                     const selected = templateId === tpl.id
                     const allowed = isTemplateAllowed(tpl.id, entitlements.allowedTemplates)
+                    const media = TEMPLATE_SHOWCASE_MEDIA[tpl.id]
+                    const isPremium = tpl.id === 'keraton-noir-25d'
+                    const isSage = tpl.id === 'sage-botanika'
+
                     return (
                       <button
                         key={tpl.id}
                         type="button"
                         onClick={() => handleSelectTemplate(tpl.id)}
-                        className={`flex flex-col rounded-2xl border p-3.5 text-left transition-[transform,border-color,background-color] duration-150 active:scale-[0.98] ${
+                        className={`group flex flex-col overflow-hidden rounded-2xl border text-left transition-[transform,border-color,background-color] duration-150 active:scale-[0.985] ${
                           selected
-                            ? 'border-primary-solid bg-primary-bg/35 ring-1 ring-primary-solid/35'
+                            ? 'border-primary-solid bg-primary-bg/25 ring-2 ring-primary-solid/45'
                             : 'border-line bg-canvas hover:border-[var(--border-hover)]'
                         }`}
                       >
-                        {/* Miniatur palet visual */}
+                        {/* Art-Directed Real Photography Mini Cover Thumbnail */}
                         <div
-                          className="relative mb-3 flex h-20 w-full flex-col justify-between overflow-hidden rounded-xl border p-2.5"
-                          style={{
-                            backgroundColor: tpl.swatches.canvas,
-                            borderColor: tpl.swatches.accent,
-                          }}
+                          className="relative aspect-[3/4] w-full overflow-hidden"
+                          style={{ backgroundColor: tpl.swatches.canvas }}
                         >
-                          <div className="flex items-center justify-between gap-1">
-                            <span
-                              className="rounded-full px-2 py-0.5 text-[10px] font-bold"
-                              style={{
-                                backgroundColor: tpl.tier === 'premium' ? tpl.swatches.accent : tpl.swatches.surface,
-                                color: tpl.tier === 'premium' ? '#111613' : tpl.swatches.ink,
-                              }}
-                            >
-                              {tpl.tier === 'premium' ? 'Premium 2.5D' : 'Basic'}
-                            </span>
-                            {!allowed && (
-                              <span className="inline-flex items-center gap-0.5 rounded-full bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                                <Lock size={10} aria-hidden /> Pratinjau
-                              </span>
-                            )}
-                          </div>
-                          <p
-                            className="font-display text-sm font-semibold leading-tight"
-                            style={{ color: tpl.swatches.ink }}
-                          >
-                            {tpl.name}
-                          </p>
+                          {isSage ? (
+                            /* Sage Botanika: Sunlit cream frame + tall sculpted Roman arch window */
+                            <div className="flex h-full w-full flex-col items-center justify-between p-3">
+                              <div className="flex w-full items-center justify-between gap-1">
+                                <span className="rounded-full bg-[#1E352B] px-2 py-0.5 text-[9.5px] font-bold text-[#FBF9F4]">
+                                  Basic
+                                </span>
+                                {selected && (
+                                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary-solid text-white">
+                                    <Check size={11} aria-hidden />
+                                  </span>
+                                )}
+                              </div>
+                              <div
+                                className="relative my-1.5 w-[82%] flex-1 overflow-hidden border p-1"
+                                style={{
+                                  borderRadius: '999px 999px 14px 14px',
+                                  borderColor: '#B58E63',
+                                  backgroundColor: '#FFFFFF',
+                                }}
+                              >
+                                <div
+                                  className="relative h-full w-full overflow-hidden"
+                                  style={{ borderRadius: '999px 999px 10px 10px' }}
+                                >
+                                  <img
+                                    src={media.thumbnail}
+                                    alt={tpl.name}
+                                    loading="lazy"
+                                    className="h-full w-full object-cover object-[50%_20%] transition-transform duration-500 group-hover:scale-[1.05]"
+                                  />
+                                  <div
+                                    aria-hidden
+                                    className="absolute inset-0"
+                                    style={{
+                                      background:
+                                        'linear-gradient(180deg, transparent 52%, rgb(22 39 31 / 0.78) 100%)',
+                                    }}
+                                  />
+                                  <span className="inv-script absolute inset-x-1 bottom-2 text-center text-base text-[#F2DEC0]">
+                                    The Wedding of
+                                  </span>
+                                </div>
+                              </div>
+                              <p
+                                className="text-center text-[13px] tracking-[0.06em] text-[#1E352B]"
+                                style={{ fontFamily: "'Cormorant Garamond', Georgia, serif" }}
+                              >
+                                Adinda &amp; Raka
+                              </p>
+                            </div>
+                          ) : (
+                            /* Ivory Editorial & Keraton Royal 2.5D: Full-bleed art-directed photography */
+                            <>
+                              <img
+                                src={media.thumbnail}
+                                alt={tpl.name}
+                                loading="lazy"
+                                className="h-full w-full object-cover object-[50%_36%] transition-transform duration-500 group-hover:scale-[1.05]"
+                              />
+                              <div
+                                aria-hidden
+                                className="absolute inset-0"
+                                style={{
+                                  background: isPremium
+                                    ? 'linear-gradient(180deg, rgb(9 11 10 / 0.58) 0%, rgb(9 11 10 / 0.14) 40%, rgb(9 11 10 / 0.94) 100%)'
+                                    : 'linear-gradient(180deg, rgb(20 18 16 / 0.42) 0%, rgb(20 18 16 / 0.08) 42%, rgb(15 14 12 / 0.88) 100%)',
+                                }}
+                              />
+                              {isPremium && (
+                                <div
+                                  aria-hidden
+                                  className="pointer-events-none absolute inset-2.5 border"
+                                  style={{ borderColor: 'rgb(216 183 121 / 0.48)' }}
+                                />
+                              )}
+
+                              {/* Top badges */}
+                              <div className="absolute inset-x-2.5 top-2.5 flex items-center justify-between gap-1">
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px] font-bold shadow-soft"
+                                  style={{
+                                    backgroundColor: isPremium ? '#D8B779' : '#F8F5F0',
+                                    color: '#121312',
+                                  }}
+                                >
+                                  {isPremium && <Crown size={10} aria-hidden />}
+                                  <span>{isPremium ? 'Premium 2.5D' : 'Basic'}</span>
+                                </span>
+
+                                {!allowed ? (
+                                  <span className="inline-flex items-center gap-0.5 rounded-full bg-black/75 px-2 py-0.5 text-[9.5px] font-bold text-white">
+                                    <Lock size={9} aria-hidden /> Pratinjau
+                                  </span>
+                                ) : selected ? (
+                                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary-solid text-white">
+                                    <Check size={11} aria-hidden />
+                                  </span>
+                                ) : null}
+                              </div>
+
+                              {/* Editorial Typography Overlay */}
+                              <div className="absolute inset-x-3 bottom-3 text-left text-[#F8F5F0]">
+                                <p
+                                  className="text-[8px] font-bold uppercase tracking-[0.24em]"
+                                  style={{ color: isPremium ? '#D8B779' : '#E6D6B8' }}
+                                >
+                                  {isPremium ? 'Royal 2.5D Stage' : 'The Wedding Issue'}
+                                </p>
+                                <p
+                                  className="mt-0.5 text-lg leading-[1.05]"
+                                  style={{
+                                    fontFamily: "'Bodoni Moda', 'Cormorant Garamond', Georgia, serif",
+                                  }}
+                                >
+                                  Adinda{' '}
+                                  <span
+                                    className="italic font-light"
+                                    style={{ color: isPremium ? '#D8B779' : '#DEC89F' }}
+                                  >
+                                    &amp;
+                                  </span>{' '}
+                                  Raka
+                                </p>
+                              </div>
+                            </>
+                          )}
                         </div>
 
-                        <p className="text-xs font-bold text-ink">{tpl.tagline}</p>
-                        <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-mute">
-                          {tpl.description}
-                        </p>
+                        {/* Footer info */}
+                        <div className="flex flex-1 flex-col justify-between p-3">
+                          <div>
+                            <p className="text-xs font-bold text-ink">{tpl.name}</p>
+                            <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-mute">
+                              {tpl.tagline}
+                            </p>
+                          </div>
+                        </div>
                       </button>
                     )
                   })}
@@ -981,7 +1095,7 @@ export default function InvitationStudioEditor({
           {leftTab === 'konten' && (
             <StudioInspector
               eventId={event.id}
-              target={selectedTarget}
+              target={selectedTarget ?? 'cover'}
               config={config}
               entitlements={entitlements}
               disabled={!canEdit}
@@ -1042,32 +1156,41 @@ export default function InvitationStudioEditor({
               )}
             </div>
 
-            {/* Frame Ponsel 390px */}
-            <div className="mx-auto w-full max-w-[390px] overflow-hidden rounded-[36px] border-[6px] border-[#1F1D1B] bg-[#1F1D1B] shadow-soft">
-              {/* Notch bar */}
-              <div className="flex h-6 items-center justify-center bg-[#1F1D1B]" aria-hidden>
-                <span className="h-1.5 w-20 rounded-full bg-white/20" />
-              </div>
+            {/* Frame Ponsel 390px Realistis */}
+            <div className="mx-auto w-full max-w-[390px] rounded-[44px] border border-white/10 bg-[#141517] p-[7px] shadow-[0_20px_50px_-14px_rgb(0_0_0/0.38)]">
+              <div className="relative overflow-hidden rounded-[37px] bg-[#0B0C0C]">
+                {/* Dynamic Island Notch mengambang halus */}
+                <div
+                  aria-hidden
+                  className="pointer-events-none absolute inset-x-0 top-2.5 z-[60] flex justify-center"
+                >
+                  <span className="h-[18px] w-[86px] rounded-full bg-black/90 ring-1 ring-white/10" />
+                </div>
 
-              {/* Viewport Ponsel Bergulir */}
-              <div className="relative h-[680px] w-full overflow-y-auto overflow-x-hidden [overscroll-behavior:contain]">
-                <InvitationRenderer
-                  key={`${templateId}-${canvasMode}-${guestPreviewKey}`}
-                  templateId={templateId}
-                  config={config}
-                  guest={previewGuest}
-                  eventName={event.name}
-                  albumHref={albumHref}
-                  videoMode={entitlements.videoMode}
-                  wishes={previewWishes}
-                  editMode={canvasMode === 'edit'}
-                  previewInStudio
-                  forceOpened={canvasMode === 'edit'}
-                  selectedTarget={selectedTarget}
-                  onSelectTarget={handleCanvasSelectTarget}
-                  onMoveSection={handleMoveSection}
-                  onToggleSection={handleToggleSection}
-                />
+                {/* Viewport Ponsel Bergulir (ref dikirim ke useScroll parallax) */}
+                <div
+                  ref={phoneViewportRef}
+                  className="relative h-[680px] w-full overflow-y-auto overflow-x-hidden [overscroll-behavior:contain]"
+                >
+                  <InvitationRenderer
+                    key={`${templateId}-${canvasMode}-${guestPreviewKey}`}
+                    templateId={templateId}
+                    config={config}
+                    guest={previewGuest}
+                    eventName={event.name}
+                    albumHref={albumHref}
+                    videoMode={entitlements.videoMode}
+                    wishes={previewWishes}
+                    editMode={canvasMode === 'edit'}
+                    previewInStudio
+                    scrollContainerRef={phoneViewportRef}
+                    forceOpened={canvasMode === 'edit'}
+                    selectedTarget={selectedTarget}
+                    onSelectTarget={handleCanvasSelectTarget}
+                    onMoveSection={handleMoveSection}
+                    onToggleSection={handleToggleSection}
+                  />
+                </div>
               </div>
             </div>
 
@@ -1088,7 +1211,7 @@ export default function InvitationStudioEditor({
           aria-label="Pratinjau Penuh Undangan Digital"
           className="fixed inset-0 z-[80] flex flex-col bg-canvas"
         >
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-4 py-2.5">
+          <div className="relative z-[70] flex shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-4 py-2.5">
             <div className="flex items-center gap-2">
               <span className="text-sm font-bold text-ink">Pratinjau Penuh — {activeTemplateMeta.name}</span>
               {isCurrentTemplateLocked && (
@@ -1105,7 +1228,7 @@ export default function InvitationStudioEditor({
               <X size={15} aria-hidden /> Tutup Pratinjau
             </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div ref={fullPreviewScrollRef} className="relative min-h-0 flex-1 overflow-y-auto">
             <InvitationRenderer
               key={`full-${templateId}`}
               templateId={templateId}
@@ -1117,6 +1240,7 @@ export default function InvitationStudioEditor({
               wishes={previewWishes}
               editMode={false}
               previewInStudio={false}
+              scrollContainerRef={fullPreviewScrollRef}
               forceOpened={false}
             />
           </div>

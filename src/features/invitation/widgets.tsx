@@ -1,14 +1,15 @@
 /**
- * Komponen Bersama Undangan Digital NERO:
- * - RevealBlock (IntersectionObserver, GPU-composited)
- * - EditableSectionFrame (cincin seleksi + tombol cepat Naik/Turun/Sembunyikan di Studio Kanvas)
- * - CountdownBlock (+ tombol Simpan ke Kalender `.ics`)
- * - VideoBlock (facade YouTube/Vimeo ramah privasi lazy-load + `<video>` native)
- * - QrAccessCardBlock (Kartu Akses QR Hari-H NERO kontras tinggi + Unduh PNG)
- * - AlbumAcaraBlock (tautan `/a/:slug?invite=:token`)
- * - GiftBlock (rekening salin 1-ketuk, QRIS zoom modal, alamat kirim kado)
+ * Komponen Bersama Undangan Digital NERO (bertenaga Framer Motion, lazy-loaded bersama template):
+ * - MaskedLineReveal & SpringReveal (Framer Motion whileInView, transform + opacity GPU-only)
+ * - EditableSectionFrame (cincin seleksi tenang + toolbar cepat Naik/Turun/Sembunyikan di Studio)
+ * - CountdownBlock (+ tombol Simpan ke Kalender `.ics`, varian editorial / botanical / royal)
+ * - VideoBlock (cinema 16:9 frame + facade YouTube/Vimeo ramah privasi lazy-load + `<video>` native)
+ * - QrAccessCardBlock (Exhibition Ticket / Botanical Keepsake / VIP Gold Boarding-Pass QR + Unduh PNG)
+ * - AlbumAcaraBlock (kartu spotlight Album Acara -> `/a/:slug?invite=:token`)
+ * - GiftBlock (drawer opsional + rekening salin 1-ketuk + QRIS zoom Framer Motion + alamat kado)
  * - WishesBlock (formulir moderasi + daftar ucapan + Balasan Pengantin)
- * - FloatingAudioButton & FloatingSectionDock (solid chrome, nol backdrop-blur)
+ * - InvitationGalleryGrid (Vogue masonry / horizontal snap filmstrip / luxury full-bleed + lightbox)
+ * - FloatingInvitationChrome (Rotating Vinyl Music Pill + Quick Jump Dock solid tanpa blur)
  */
 import {
   useEffect,
@@ -17,7 +18,9 @@ import {
   useState,
   type FormEvent,
   type ReactNode,
+  type RefObject,
 } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
 import {
   ArrowDown,
   ArrowUp,
@@ -25,6 +28,10 @@ import {
   CalendarPlus,
   Camera,
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   Copy,
   Download,
   EyeOff,
@@ -39,8 +46,6 @@ import {
   QrCode,
   Send,
   Users,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react'
 import type { EventWish, InvitationVideoMode } from '../../data/types'
@@ -78,7 +83,6 @@ export interface TemplateVisualTokens {
   accentTextOnSolid: string
   accentSoftBg: string
   cardRadius: string
-  /** Kelas ekstra opsional untuk Kartu QR (mis. bingkai emas VIP di Keraton 2.5D). */
   qrCardVariant?: 'editorial' | 'botanical' | 'royal-vip'
 }
 
@@ -98,6 +102,8 @@ export interface InvitationTemplateProps {
   editMode?: boolean
   /** True ketika dirender di dalam frame pratinjau Studio (bukan halaman publik penuh). */
   previewInStudio?: boolean
+  /** Ref wadah gulir (mis. viewport ponsel 390px di Studio) agar useScroll bekerja mulus. */
+  scrollContainerRef?: RefObject<HTMLDivElement | null>
   /** Paksa sampul terbuka (mis. saat mode edit kanvas agar semua seksi bisa diklik). */
   forceOpened?: boolean
   selectedTarget?: StudioEditableTarget | null
@@ -105,6 +111,8 @@ export interface InvitationTemplateProps {
   onMoveSection?: (id: InvitationSectionId, dir: -1 | 1) => void
   onToggleSection?: (id: InvitationSectionId) => void
 }
+
+export const LUXURY_EASE = [0.22, 1, 0.36, 1] as const
 
 /* ------------------------------ Util Clipboard ------------------------------ */
 
@@ -128,46 +136,74 @@ async function copyTextSafe(value: string): Promise<boolean> {
   }
 }
 
-/* ------------------------------ RevealBlock ------------------------------ */
+export function splitCouplePair(title: string): [string, string] | null {
+  const parts = title
+    .split(/\s*(?:&|\+|dan)\s*/i)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (parts.length >= 2) return [parts[0], parts[1]]
+  return null
+}
 
-export function RevealBlock({
+/* -------------------------- Framer Motion Primitives -------------------------- */
+
+export function SpringReveal({
   children,
   className = '',
   instant = false,
+  delay = 0,
+  y = 24,
+  mode = 'editorial',
 }: {
   children: ReactNode
   className?: string
   instant?: boolean
+  delay?: number
+  y?: number
+  mode?: 'editorial' | 'spring'
 }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [visible, setVisible] = useState(instant)
-
-  useEffect(() => {
-    if (instant) {
-      setVisible(true)
-      return
-    }
-    const el = ref.current
-    if (!el || typeof IntersectionObserver === 'undefined') {
-      setVisible(true)
-      return
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setVisible(true)
-          observer.disconnect()
-        }
-      },
-      { rootMargin: '0px 0px -48px 0px', threshold: 0.08 },
-    )
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [instant])
-
+  if (instant) {
+    return <div className={className}>{children}</div>
+  }
   return (
-    <div ref={ref} className={`inv-reveal ${className}`} data-visible={visible ? 'true' : 'false'}>
+    <motion.div
+      className={className}
+      initial={{ opacity: 0, y }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, amount: 0.16 }}
+      transition={
+        mode === 'spring'
+          ? { type: 'spring', stiffness: 120, damping: 20, mass: 0.9, delay }
+          : { duration: 0.72, ease: LUXURY_EASE, delay }
+      }
+    >
       {children}
+    </motion.div>
+  )
+}
+
+export function MaskedTextReveal({
+  children,
+  className = '',
+  instant = false,
+  delay = 0,
+}: {
+  children: ReactNode
+  className?: string
+  instant?: boolean
+  delay?: number
+}) {
+  if (instant) return <div className={className}>{children}</div>
+  return (
+    <div className={`overflow-hidden ${className}`}>
+      <motion.div
+        initial={{ y: 28, opacity: 0 }}
+        whileInView={{ y: 0, opacity: 1 }}
+        viewport={{ once: true, amount: 0.2 }}
+        transition={{ duration: 0.72, ease: LUXURY_EASE, delay }}
+      >
+        {children}
+      </motion.div>
     </div>
   )
 }
@@ -227,7 +263,7 @@ export function EditableSectionFrame({
     >
       {selected && (
         <div
-          className="sticky top-2 z-30 mx-2 flex items-center justify-between gap-1.5 rounded-xl border border-[#4E8A6E] bg-[#181E1B] px-2.5 py-1.5 text-[11px] font-bold text-white shadow-soft"
+          className="sticky top-2 z-30 mx-2 flex items-center justify-between gap-1.5 rounded-xl border border-[#4E8A6E] bg-[#141917] px-2.5 py-1.5 text-[11px] font-bold text-white shadow-soft"
           onClick={(e) => e.stopPropagation()}
         >
           <span className="truncate">{meta.label}</span>
@@ -237,7 +273,6 @@ export function EditableSectionFrame({
               disabled={!canMoveUp}
               onClick={() => onMove?.(id, -1)}
               aria-label={`Naikkan ${meta.label}`}
-              title="Naik"
               className="inline-flex h-7 items-center gap-0.5 rounded-lg bg-white/10 px-2 text-[11px] font-semibold text-white hover:bg-white/20 disabled:opacity-35"
             >
               <ArrowUp size={12} aria-hidden /> Naik
@@ -247,7 +282,6 @@ export function EditableSectionFrame({
               disabled={!canMoveDown}
               onClick={() => onMove?.(id, 1)}
               aria-label={`Turunkan ${meta.label}`}
-              title="Turun"
               className="inline-flex h-7 items-center gap-0.5 rounded-lg bg-white/10 px-2 text-[11px] font-semibold text-white hover:bg-white/20 disabled:opacity-35"
             >
               <ArrowDown size={12} aria-hidden /> Turun
@@ -256,7 +290,6 @@ export function EditableSectionFrame({
               type="button"
               onClick={() => onHide?.(id)}
               aria-label={`Sembunyikan ${meta.label}`}
-              title="Sembunyikan"
               className="inline-flex h-7 items-center gap-0.5 rounded-lg bg-white/10 px-2 text-[11px] font-semibold text-[#F89696] hover:bg-white/20"
             >
               <EyeOff size={12} aria-hidden /> Sembunyikan
@@ -264,9 +297,7 @@ export function EditableSectionFrame({
           </div>
         </div>
       )}
-      <div className={selected ? 'pointer-events-none select-none' : 'pointer-events-none select-none'}>
-        {children}
-      </div>
+      <div className="pointer-events-none select-none">{children}</div>
     </div>
   )
 }
@@ -301,10 +332,12 @@ export function CountdownBlock({
   config,
   tokens,
   editMode,
+  variant = 'editorial',
 }: {
   config: InvitationStudioConfig
   tokens: TemplateVisualTokens
   editMode?: boolean
+  variant?: 'editorial-dark' | 'botanical' | 'royal-obsidian' | 'editorial'
 }) {
   const [rem, setRem] = useState(() => computeRemaining(config.countdown.targetIso))
   const [icsSaved, setIcsSaved] = useState(false)
@@ -338,40 +371,44 @@ export function CountdownBlock({
     }
   }
 
+  const isDarkBand = variant === 'editorial-dark' || variant === 'royal-obsidian'
+  const numColor =
+    variant === 'royal-obsidian'
+      ? tokens.accentColor
+      : variant === 'editorial-dark'
+        ? '#F8F5F0'
+        : tokens.inkColor
+  const labelColor = isDarkBand ? 'rgb(245 239 228 / 0.65)' : tokens.mutedColor
+  const dividerCol = isDarkBand ? 'rgb(245 239 228 / 0.16)' : tokens.borderColor
+
   return (
-    <div className="space-y-4 text-center">
+    <div className="space-y-5 text-center">
       {rem.passed ? (
         <p
-          className="rounded-2xl border px-4 py-3 text-sm font-semibold"
+          className="rounded-xl border px-4 py-3 text-xs font-semibold tracking-wide"
           style={{
-            backgroundColor: tokens.accentSoftBg,
-            borderColor: tokens.borderColor,
-            color: tokens.inkColor,
+            borderColor: dividerCol,
+            color: numColor,
           }}
         >
-          Hari bahagia telah tiba — sampai jumpa di lokasi acara.
+          Hari bahagia telah tiba — sampai berjumpa di lokasi acara.
         </p>
       ) : (
-        <div className="grid grid-cols-4 gap-2">
+        <div
+          className="grid grid-cols-4 divide-x"
+          style={{ borderColor: dividerCol }}
+        >
           {boxes.map((b) => (
-            <div
-              key={b.label}
-              className="border px-2 py-3 text-center"
-              style={{
-                backgroundColor: tokens.elevatedBg,
-                borderColor: tokens.borderColor,
-                borderRadius: tokens.cardRadius,
-              }}
-            >
+            <div key={b.label} className="px-1.5 py-1 text-center" style={{ borderColor: dividerCol }}>
               <p
-                className="inv-heading text-2xl font-semibold tabular-nums leading-none"
-                style={{ color: tokens.accentColor }}
+                className="inv-display text-3xl font-normal tabular-nums leading-none sm:text-[2.15rem]"
+                style={{ color: numColor }}
               >
                 {String(b.value).padStart(2, '0')}
               </p>
               <p
-                className="mt-1.5 text-[11px] font-semibold"
-                style={{ color: tokens.mutedColor }}
+                className="mt-2 text-[10px] font-semibold uppercase tracking-[0.18em]"
+                style={{ color: labelColor }}
               >
                 {b.label}
               </p>
@@ -384,16 +421,15 @@ export function CountdownBlock({
         <button
           type="button"
           onClick={handleSaveCalendar}
-          className="inv-press inline-flex min-h-[44px] items-center justify-center gap-2 border px-5 text-xs font-bold"
+          className="inv-press inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full border px-5 text-[11px] font-bold uppercase tracking-[0.14em]"
           style={{
-            backgroundColor: tokens.surfaceBg,
-            borderColor: tokens.accentColor,
-            color: tokens.accentColor,
-            borderRadius: '9999px',
+            backgroundColor: isDarkBand ? 'transparent' : tokens.surfaceBg,
+            borderColor: isDarkBand ? tokens.accentColor : tokens.accentColor,
+            color: isDarkBand ? tokens.accentColor : tokens.accentColor,
           }}
         >
-          {icsSaved ? <Check size={15} aria-hidden /> : <CalendarPlus size={15} aria-hidden />}
-          <span>{icsSaved ? 'Berhasil diunduh (.ics)' : 'Simpan ke Kalender (.ics)'}</span>
+          {icsSaved ? <Check size={14} aria-hidden /> : <CalendarPlus size={14} aria-hidden />}
+          <span>{icsSaved ? 'Tersimpan (.ics)' : 'Simpan ke Kalender'}</span>
         </button>
       )}
     </div>
@@ -407,11 +443,13 @@ export function VideoBlock({
   videoMode,
   tokens,
   editMode,
+  fallbackPoster,
 }: {
   config: InvitationStudioConfig
   videoMode: InvitationVideoMode
   tokens: TemplateVisualTokens
   editMode?: boolean
+  fallbackPoster?: string
 }) {
   const [playingEmbed, setPlayingEmbed] = useState(false)
 
@@ -424,8 +462,11 @@ export function VideoBlock({
     [config.video.uploadedUrl],
   )
   const safePoster = useMemo(
-    () => sanitizeAssetUrl(config.video.posterUrl) || sanitizeAssetUrl(config.cover.heroPhotoUrl),
-    [config.video.posterUrl, config.cover.heroPhotoUrl],
+    () =>
+      sanitizeAssetUrl(config.video.posterUrl) ||
+      sanitizeAssetUrl(config.cover.heroPhotoUrl) ||
+      sanitizeAssetUrl(fallbackPoster),
+    [config.video.posterUrl, config.cover.heroPhotoUrl, fallbackPoster],
   )
 
   useEffect(() => {
@@ -460,7 +501,7 @@ export function VideoBlock({
         style={{
           borderColor: tokens.borderColor,
           borderRadius: tokens.cardRadius,
-          backgroundColor: '#0A0D0C',
+          backgroundColor: '#070908',
         }}
       >
         <video
@@ -483,7 +524,7 @@ export function VideoBlock({
         style={{
           borderColor: tokens.borderColor,
           borderRadius: tokens.cardRadius,
-          backgroundColor: '#121514',
+          backgroundColor: '#090B0A',
         }}
       >
         {playingEmbed && !editMode ? (
@@ -507,28 +548,30 @@ export function VideoBlock({
                 src={facadeThumb}
                 alt={config.video.heading || 'Cuplikan video pernikahan'}
                 loading="lazy"
-                className="h-full w-full object-cover opacity-80 transition-transform duration-300 group-hover:scale-[1.03]"
+                className="h-full w-full object-cover opacity-80 transition-transform duration-500 group-hover:scale-[1.04]"
               />
             )}
+            {/* Letterbox subtle cinema vignette */}
             <div
               className="absolute inset-0"
               style={{
                 background:
-                  'linear-gradient(180deg, rgb(0 0 0 / 0.15) 0%, rgb(0 0 0 / 0.58) 100%)',
+                  'linear-gradient(180deg, rgb(0 0 0 / 0.25) 0%, rgb(0 0 0 / 0.15) 45%, rgb(0 0 0 / 0.72) 100%)',
               }}
             />
             <span
-              className="relative flex h-16 w-16 items-center justify-center rounded-full shadow-soft"
+              className="relative flex h-16 w-16 items-center justify-center rounded-full border-2 shadow-soft"
               style={{
                 backgroundColor: tokens.accentColor,
+                borderColor: 'rgb(255 255 255 / 0.45)',
                 color: tokens.accentTextOnSolid,
               }}
             >
-              <Play size={24} className="translate-x-0.5" fill="currentColor" aria-hidden />
+              <Play size={22} className="translate-x-0.5" fill="currentColor" aria-hidden />
             </span>
-            <span className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-[11px] font-semibold text-white/90">
-              <span>Ketuk untuk memutar</span>
-              <span className="rounded-full bg-black/55 px-2.5 py-0.5 text-[10px] uppercase tracking-wider">
+            <span className="absolute bottom-3 left-3.5 right-3.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.16em] text-white/90">
+              <span>Putar Film Pernikahan</span>
+              <span className="rounded-full border border-white/25 bg-black/60 px-2.5 py-0.5">
                 {parsedEmbed.provider === 'youtube' ? 'YouTube' : 'Vimeo'}
               </span>
             </span>
@@ -542,14 +585,31 @@ export function VideoBlock({
 
   return (
     <div
-      className="border border-dashed px-4 py-7 text-center text-xs"
+      className="relative aspect-video w-full overflow-hidden border border-dashed"
       style={{
         borderColor: tokens.borderColor,
-        color: tokens.mutedColor,
         borderRadius: tokens.cardRadius,
+        backgroundColor: '#0E1110',
       }}
     >
-      Tempel tautan YouTube/Vimeo{videoMode === 'embed_and_upload' ? ' atau unggah MP4/WebM' : ''} di panel inspektor.
+      {safePoster && (
+        <img
+          src={safePoster}
+          alt=""
+          className="h-full w-full object-cover opacity-35"
+        />
+      )}
+      <div className="absolute inset-0 flex flex-col items-center justify-center px-5 text-center text-white">
+        <span
+          className="flex h-12 w-12 items-center justify-center rounded-full border"
+          style={{ borderColor: tokens.accentColor, color: tokens.accentColor }}
+        >
+          <Play size={18} className="translate-x-0.5" aria-hidden />
+        </span>
+        <p className="mt-2.5 text-xs font-semibold">
+          Tempel tautan YouTube/Vimeo{videoMode === 'embed_and_upload' ? ' atau unggah MP4/WebM' : ''} di Inspektor.
+        </p>
+      </div>
     </div>
   )
 }
@@ -597,7 +657,9 @@ export function QrAccessCardBlock({
 
   const coupleTitle = config.cover.title.trim() || eventName
   const guestDisplay = fullName(guest)
-  const isVipCard = tokens.qrCardVariant === 'royal-vip'
+  const variant = tokens.qrCardVariant ?? 'editorial'
+  const isVipCard = variant === 'royal-vip'
+  const isEditorial = variant === 'editorial'
 
   const handleDownload = () => {
     if (editMode) return
@@ -621,67 +683,82 @@ export function QrAccessCardBlock({
 
   return (
     <div
-      className="relative overflow-hidden border"
+      className={`relative overflow-hidden border ${isVipCard ? 'inv-vip-gold-card' : ''}`}
       style={{
-        backgroundColor: isVipCard ? '#121D19' : tokens.surfaceBg,
-        borderColor: isVipCard ? tokens.accentColor : tokens.borderColor,
-        borderRadius: tokens.cardRadius,
+        backgroundColor: isVipCard ? undefined : tokens.surfaceBg,
+        borderColor: isVipCard
+          ? tokens.accentColor
+          : isEditorial
+            ? '#161513'
+            : tokens.borderColor,
+        borderRadius: isEditorial ? '4px' : tokens.cardRadius,
       }}
     >
-      {/* Pita aksen atas */}
+      {/* Top header strip */}
       <div
-        className="h-1.5 w-full"
-        style={{ backgroundColor: tokens.accentColor }}
-        aria-hidden
-      />
+        className="flex items-center justify-between border-b px-5 py-3 text-[10px] font-bold uppercase tracking-[0.2em]"
+        style={{
+          borderColor: isVipCard ? 'rgb(216 183 121 / 0.28)' : tokens.borderColor,
+          backgroundColor: isEditorial ? '#161513' : isVipCard ? 'rgb(216 183 121 / 0.1)' : tokens.accentSoftBg,
+          color: isEditorial ? '#F8F5F0' : tokens.accentColor,
+        }}
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <QrCode size={13} aria-hidden />
+          <span>
+            {isVipCard
+              ? 'VIP Boarding Pass'
+              : isEditorial
+                ? 'Admit One · Exhibition Pass'
+                : config.qr.heading}
+          </span>
+        </span>
+        <span className="font-mono tracking-[0.14em] opacity-80">{guest.inviteToken}</span>
+      </div>
 
+      {/* Gold corner flourishes for VIP Royal */}
       {isVipCard && (
         <>
           <span
             aria-hidden
-            className="pointer-events-none absolute left-3 top-4 h-4 w-4 border-l-2 border-t-2"
+            className="pointer-events-none absolute left-3 top-12 h-3.5 w-3.5 border-l border-t"
             style={{ borderColor: tokens.accentColor }}
           />
           <span
             aria-hidden
-            className="pointer-events-none absolute right-3 top-4 h-4 w-4 border-r-2 border-t-2"
+            className="pointer-events-none absolute right-3 top-12 h-3.5 w-3.5 border-r border-t"
             style={{ borderColor: tokens.accentColor }}
           />
           <span
             aria-hidden
-            className="pointer-events-none absolute bottom-3 left-3 h-4 w-4 border-b-2 border-l-2"
+            className="pointer-events-none absolute bottom-3 left-3 h-3.5 w-3.5 border-b border-l"
             style={{ borderColor: tokens.accentColor }}
           />
           <span
             aria-hidden
-            className="pointer-events-none absolute bottom-3 right-3 h-4 w-4 border-b-2 border-r-2"
+            className="pointer-events-none absolute bottom-3 right-3 h-3.5 w-3.5 border-b border-r"
             style={{ borderColor: tokens.accentColor }}
           />
         </>
       )}
 
       <div className="px-5 py-6 text-center">
-        <div
-          className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold"
-          style={{
-            backgroundColor: tokens.accentSoftBg,
-            color: tokens.accentColor,
-          }}
+        <p
+          className="text-[10px] font-semibold uppercase tracking-[0.2em]"
+          style={{ color: tokens.mutedColor }}
         >
-          <QrCode size={13} aria-hidden />
-          <span>{isVipCard ? 'VIP Boarding Pass · Hari-H' : config.qr.heading}</span>
-        </div>
-
+          Tamu Undangan
+        </p>
         <h3
-          className="inv-heading mt-3 text-xl font-semibold leading-snug"
+          className="inv-display mt-1.5 text-2xl font-medium leading-snug"
           style={{ color: tokens.inkColor }}
         >
           {guestDisplay}
         </h3>
 
-        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
           <span
-            className="inline-flex items-center gap-1 rounded-full border px-3 py-0.5 text-xs font-bold tabular-nums"
+            className="inline-flex items-center gap-1 rounded-full border px-3 py-0.5 text-xs font-semibold tabular-nums"
             style={{
               backgroundColor: tokens.elevatedBg,
               borderColor: tokens.borderColor,
@@ -704,40 +781,48 @@ export function QrAccessCardBlock({
           )}
         </div>
 
-        {/* Perforasi tiket */}
+        {/* Perforated ticket divider with edge notches */}
         <div className="my-5 flex items-center" aria-hidden>
           <span
             className="-ml-8 h-5 w-5 shrink-0 rounded-full border"
-            style={{ backgroundColor: tokens.canvasBg, borderColor: tokens.borderColor }}
+            style={{
+              backgroundColor: tokens.canvasBg,
+              borderColor: isVipCard ? tokens.accentColor : tokens.borderColor,
+            }}
           />
           <div
             className="mx-2 flex-1 border-t border-dashed"
-            style={{ borderColor: tokens.borderColor }}
+            style={{
+              borderColor: isVipCard ? 'rgb(216 183 121 / 0.42)' : tokens.borderColor,
+            }}
           />
           <span
             className="-mr-8 h-5 w-5 shrink-0 rounded-full border"
-            style={{ backgroundColor: tokens.canvasBg, borderColor: tokens.borderColor }}
+            style={{
+              backgroundColor: tokens.canvasBg,
+              borderColor: isVipCard ? tokens.accentColor : tokens.borderColor,
+            }}
           />
         </div>
 
-        {/* Inset QR PUTIH MURNI kontras tinggi agar pemindai ballroom selalu <100ms */}
-        <div className="mx-auto inline-block rounded-2xl border-2 border-white bg-white p-3 shadow-soft">
+        {/* Pure White High-Contrast QR Inset (100% scanner reliable in dark ballrooms) */}
+        <div className="mx-auto inline-block rounded-2xl border-2 border-white bg-white p-3.5 shadow-soft">
           <canvas
             ref={qrCanvasRef}
-            className="mx-auto block max-w-full rounded-md"
+            className="mx-auto block max-w-full rounded-sm"
             style={{ imageRendering: 'pixelated' }}
             aria-label="Kode QR kehadiran tamu"
           />
         </div>
 
         <p
-          className="mt-3 font-mono text-xs font-bold tracking-[0.14em]"
-          style={{ color: tokens.inkColor }}
+          className="mt-3 font-mono text-xs font-bold tracking-[0.18em]"
+          style={{ color: isVipCard ? tokens.accentColor : tokens.inkColor }}
         >
-          KODE: {guest.inviteToken}
+          {guest.inviteToken}
         </p>
         <p
-          className="mx-auto mt-1 max-w-[280px] text-xs leading-relaxed"
+          className="mx-auto mt-1 max-w-[270px] text-xs leading-relaxed"
           style={{ color: tokens.mutedColor }}
         >
           {config.qr.note}
@@ -746,14 +831,15 @@ export function QrAccessCardBlock({
         <button
           type="button"
           onClick={handleDownload}
-          className="inv-press mt-4 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-bold"
+          className="inv-press mt-5 inline-flex min-h-[46px] w-full items-center justify-center gap-2 px-4 text-xs font-bold uppercase tracking-[0.12em]"
           style={{
-            backgroundColor: tokens.accentColor,
-            color: tokens.accentTextOnSolid,
+            backgroundColor: isEditorial ? '#161513' : tokens.accentColor,
+            color: isEditorial ? '#F8F5F0' : tokens.accentTextOnSolid,
+            borderRadius: isEditorial ? '9999px' : '12px',
           }}
         >
-          {downloaded ? <Check size={16} aria-hidden /> : <Download size={16} aria-hidden />}
-          <span>{downloaded ? 'Kartu QR Tersimpan (PNG)' : 'Unduh / Simpan Kartu QR (PNG)'}</span>
+          {downloaded ? <Check size={15} aria-hidden /> : <Download size={15} aria-hidden />}
+          <span>{downloaded ? 'Kartu QR Tersimpan (PNG)' : 'Unduh / Simpan QR'}</span>
         </button>
       </div>
     </div>
@@ -767,70 +853,102 @@ export function AlbumAcaraBlock({
   albumHref,
   tokens,
   editMode,
+  bgPhotoUrl,
 }: {
   config: InvitationStudioConfig
   albumHref: string | null
   tokens: TemplateVisualTokens
   editMode?: boolean
+  bgPhotoUrl?: string
 }) {
   if (!albumHref && !editMode) return null
+  const safeBg = sanitizeAssetUrl(bgPhotoUrl)
 
   return (
     <div
-      className="border p-5"
+      className="relative overflow-hidden border"
       style={{
         backgroundColor: tokens.surfaceBg,
         borderColor: tokens.borderColor,
         borderRadius: tokens.cardRadius,
       }}
     >
-      <div className="flex items-start gap-3.5">
-        <span
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl"
-          style={{
-            backgroundColor: tokens.accentSoftBg,
-            color: tokens.accentColor,
-          }}
-        >
-          <Camera size={20} aria-hidden />
-        </span>
-        <div className="min-w-0 flex-1">
-          <h3
-            className="inv-heading text-lg font-semibold leading-tight"
-            style={{ color: tokens.inkColor }}
-          >
-            {config.album.heading}
-          </h3>
-          <p
-            className="mt-1 text-xs leading-relaxed"
-            style={{ color: tokens.mutedColor }}
-          >
-            {config.album.note}
-          </p>
-        </div>
-      </div>
-
-      {albumHref ? (
-        <a
-          href={editMode ? undefined : albumHref}
-          onClick={(e) => {
-            if (editMode) e.preventDefault()
-          }}
-          className="inv-press mt-4 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-4 text-xs font-bold"
-          style={{
-            backgroundColor: tokens.accentSoftBg,
-            borderColor: tokens.borderColor,
-            color: tokens.accentColor,
-          }}
-        >
-          <Camera size={15} aria-hidden />
-          <span>{config.album.ctaLabel}</span>
-        </a>
-      ) : (
-        <p className="mt-3 text-[11px]" style={{ color: tokens.mutedColor }}>
-          Tautan otomatis aktif ketika modul Album Acara dinyalakan.
-        </p>
+      {safeBg && (
+        <>
+          <img
+            src={safeBg}
+            alt=""
+            loading="lazy"
+            className="absolute inset-0 h-full w-full object-cover opacity-20"
+          />
+          <div
+            aria-hidden
+            className="absolute inset-0"
+            style={{
+              background: tokens.isDark
+                ? 'linear-gradient(135deg, rgb(9 11 10 / 0.88) 0%, rgb(20 23 21 / 0.8) 100%)'
+                : 'linear-gradient(135deg, rgb(255 255 255 / 0.9) 0%, rgb(251 249 244 / 0.84) 100%)',
+            }}
+          />
+        </>
       )}
+
+      <div className="relative p-5">
+        <div className="flex items-start gap-3.5">
+          <span
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border"
+            style={{
+              backgroundColor: tokens.accentSoftBg,
+              borderColor: tokens.borderColor,
+              color: tokens.accentColor,
+            }}
+          >
+            <Camera size={18} aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p
+              className="text-[10px] font-bold uppercase tracking-[0.18em]"
+              style={{ color: tokens.accentColor }}
+            >
+              Galeri Bersama
+            </p>
+            <h3
+              className="inv-heading mt-0.5 text-xl font-medium leading-tight"
+              style={{ color: tokens.inkColor }}
+            >
+              {config.album.heading}
+            </h3>
+            <p
+              className="mt-1 text-xs leading-relaxed"
+              style={{ color: tokens.mutedColor }}
+            >
+              {config.album.note}
+            </p>
+          </div>
+        </div>
+
+        {albumHref ? (
+          <a
+            href={editMode ? undefined : albumHref}
+            onClick={(e) => {
+              if (editMode) e.preventDefault()
+            }}
+            className="inv-press mt-4 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border px-4 text-xs font-bold uppercase tracking-[0.12em]"
+            style={{
+              backgroundColor: tokens.accentSoftBg,
+              borderColor: tokens.accentColor,
+              color: tokens.accentColor,
+            }}
+          >
+            <Camera size={14} aria-hidden />
+            <span>{config.album.ctaLabel}</span>
+          </a>
+        ) : (
+          <p className="mt-3 text-[11px]" style={{ color: tokens.mutedColor }}>
+            Tautan otomatis aktif ketika modul Album Acara dinyalakan.
+          </p>
+        )}
+      </div>
     </div>
   )
 }
@@ -841,11 +959,14 @@ export function GiftBlock({
   config,
   tokens,
   editMode,
+  collapsible = false,
 }: {
   config: InvitationStudioConfig
   tokens: TemplateVisualTokens
   editMode?: boolean
+  collapsible?: boolean
 }) {
+  const [drawerOpen, setDrawerOpen] = useState(!collapsible || Boolean(editMode))
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [qrisZoomOpen, setQrisZoomOpen] = useState(false)
   const safeQris = sanitizeAssetUrl(config.gift.qrisImageUrl)
@@ -857,6 +978,8 @@ export function GiftBlock({
 
   if (!hasAnyGift && !editMode) return null
 
+  const isExpanded = Boolean(editMode) || drawerOpen
+
   const handleCopy = async (id: string, value: string) => {
     if (editMode || !value.trim()) return
     const ok = await copyTextSafe(value.trim())
@@ -867,202 +990,250 @@ export function GiftBlock({
   }
 
   return (
-    <div className="space-y-3.5">
+    <div className="space-y-4">
       {config.gift.intro && (
         <p
-          className="text-center text-xs leading-relaxed"
+          className="mx-auto max-w-[320px] text-center text-xs leading-relaxed"
           style={{ color: tokens.mutedColor }}
         >
           {config.gift.intro}
         </p>
       )}
 
-      {!hasAnyGift && editMode && (
-        <div
-          className="border border-dashed px-4 py-6 text-center text-xs"
-          style={{
-            borderColor: tokens.borderColor,
-            color: tokens.mutedColor,
-            borderRadius: tokens.cardRadius,
-          }}
-        >
-          Tambahkan nomor rekening bank, gambar QRIS, atau alamat kirim kado di panel inspektor.
-        </div>
-      )}
-
-      {config.gift.accounts.map((acc) => {
-        const isCopied = copiedId === acc.id
-        return (
-          <div
-            key={acc.id}
-            className="border p-4"
-            style={{
-              backgroundColor: tokens.surfaceBg,
-              borderColor: tokens.borderColor,
-              borderRadius: tokens.cardRadius,
-            }}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p
-                  className="text-[11px] font-bold uppercase tracking-[0.14em]"
-                  style={{ color: tokens.accentColor }}
-                >
-                  {acc.bankName || 'Transfer Bank'}
-                </p>
-                <p
-                  className="mt-1 font-mono text-base font-bold tracking-wider tabular-nums [overflow-wrap:anywhere]"
-                  style={{ color: tokens.inkColor }}
-                >
-                  {acc.accountNumber}
-                </p>
-                {acc.accountHolder && (
-                  <p className="mt-0.5 text-xs" style={{ color: tokens.mutedColor }}>
-                    a.n. {acc.accountHolder}
-                  </p>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => void handleCopy(acc.id, acc.accountNumber)}
-                className="inv-press inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold"
-                style={{
-                  backgroundColor: isCopied ? tokens.accentColor : tokens.accentSoftBg,
-                  borderColor: tokens.borderColor,
-                  color: isCopied ? tokens.accentTextOnSolid : tokens.accentColor,
-                }}
-              >
-                {isCopied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
-                <span>{isCopied ? 'Tersalin' : 'Salin'}</span>
-              </button>
-            </div>
-          </div>
-        )
-      })}
-
-      {safeQris && (
-        <div
-          className="border p-4 text-center"
-          style={{
-            backgroundColor: tokens.surfaceBg,
-            borderColor: tokens.borderColor,
-            borderRadius: tokens.cardRadius,
-          }}
-        >
-          <p
-            className="text-xs font-bold uppercase tracking-[0.14em]"
-            style={{ color: tokens.accentColor }}
-          >
-            {config.gift.qrisLabel || 'Pindai QRIS'}
-          </p>
+      {collapsible && !editMode && hasAnyGift && (
+        <div className="text-center">
           <button
             type="button"
-            onClick={() => !editMode && setQrisZoomOpen(true)}
-            className="inv-press mx-auto mt-3 block overflow-hidden rounded-2xl border border-white bg-white p-2.5 shadow-soft"
+            onClick={() => setDrawerOpen((v) => !v)}
+            aria-expanded={isExpanded}
+            className="inv-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border px-6 text-xs font-bold uppercase tracking-[0.14em]"
+            style={{
+              backgroundColor: isExpanded ? tokens.accentSoftBg : tokens.accentColor,
+              borderColor: tokens.accentColor,
+              color: isExpanded ? tokens.accentColor : tokens.accentTextOnSolid,
+            }}
           >
-            <img
-              src={safeQris}
-              alt={config.gift.qrisLabel || 'Kode QRIS Amplop Digital'}
-              loading="lazy"
-              className="mx-auto max-h-56 w-auto rounded-lg object-contain"
-            />
+            <Gift size={14} aria-hidden />
+            <span>{isExpanded ? 'Sembunyikan Tanda Kasih' : 'Kirim Tanda Kasih'}</span>
+            {isExpanded ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
           </button>
-          <p className="mt-2 text-[11px]" style={{ color: tokens.mutedColor }}>
-            Ketuk gambar untuk memperbesar QRIS
-          </p>
         </div>
       )}
 
-      {config.gift.shippingAddress.trim() && (
-        <div
-          className="border p-4"
-          style={{
-            backgroundColor: tokens.surfaceBg,
-            borderColor: tokens.borderColor,
-            borderRadius: tokens.cardRadius,
-          }}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p
-                className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em]"
-                style={{ color: tokens.accentColor }}
-              >
-                <Gift size={13} aria-hidden /> Kirim Kado Fisik
-              </p>
-              {config.gift.shippingRecipient && (
-                <p className="mt-1 text-xs font-bold" style={{ color: tokens.inkColor }}>
-                  {config.gift.shippingRecipient}
-                </p>
-              )}
-              <p
-                className="mt-0.5 whitespace-pre-line text-xs leading-relaxed"
-                style={{ color: tokens.mutedColor }}
-              >
-                {config.gift.shippingAddress}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                void handleCopy(
-                  'shipping',
-                  [config.gift.shippingRecipient, config.gift.shippingAddress]
-                    .filter(Boolean)
-                    .join(' — '),
-                )
-              }
-              className="inv-press inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border px-2.5 text-xs font-bold"
-              style={{
-                backgroundColor: copiedId === 'shipping' ? tokens.accentColor : tokens.accentSoftBg,
-                borderColor: tokens.borderColor,
-                color: copiedId === 'shipping' ? tokens.accentTextOnSolid : tokens.accentColor,
-              }}
-            >
-              {copiedId === 'shipping' ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
-              <span>{copiedId === 'shipping' ? 'Tersalin' : 'Salin'}</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {qrisZoomOpen && safeQris && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Perbesar QRIS"
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-5"
-          onClick={() => setQrisZoomOpen(false)}
-        >
-          <div
-            className="relative max-w-sm rounded-3xl bg-white p-4 text-center shadow-soft"
-            onClick={(e) => e.stopPropagation()}
+      <AnimatePresence initial={false}>
+        {isExpanded && (
+          <motion.div
+            key="gift-drawer"
+            initial={collapsible && !editMode ? { opacity: 0, y: 12 } : false}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.28, ease: LUXURY_EASE }}
+            className="space-y-3"
           >
-            <button
-              type="button"
-              onClick={() => setQrisZoomOpen(false)}
-              aria-label="Tutup pratinjau QRIS"
-              className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-neutral-100 text-neutral-800"
+            {!hasAnyGift && editMode && (
+              <div
+                className="border border-dashed px-4 py-6 text-center text-xs"
+                style={{
+                  borderColor: tokens.borderColor,
+                  color: tokens.mutedColor,
+                  borderRadius: tokens.cardRadius,
+                }}
+              >
+                Tambahkan nomor rekening bank, gambar QRIS, atau alamat kirim kado di panel Inspektor.
+              </div>
+            )}
+
+            {config.gift.accounts.map((acc) => {
+              const isCopied = copiedId === acc.id
+              return (
+                <div
+                  key={acc.id}
+                  className="border p-4"
+                  style={{
+                    backgroundColor: tokens.surfaceBg,
+                    borderColor: tokens.borderColor,
+                    borderRadius: tokens.cardRadius,
+                  }}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p
+                        className="text-[10px] font-bold uppercase tracking-[0.18em]"
+                        style={{ color: tokens.accentColor }}
+                      >
+                        {acc.bankName || 'Transfer Bank'}
+                      </p>
+                      <p
+                        className="mt-1 font-mono text-base font-bold tracking-wider tabular-nums [overflow-wrap:anywhere]"
+                        style={{ color: tokens.inkColor }}
+                      >
+                        {acc.accountNumber}
+                      </p>
+                      {acc.accountHolder && (
+                        <p className="mt-0.5 text-xs" style={{ color: tokens.mutedColor }}>
+                          a.n. {acc.accountHolder}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy(acc.id, acc.accountNumber)}
+                      className="inv-press inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold"
+                      style={{
+                        backgroundColor: isCopied ? tokens.accentColor : tokens.accentSoftBg,
+                        borderColor: tokens.borderColor,
+                        color: isCopied ? tokens.accentTextOnSolid : tokens.accentColor,
+                      }}
+                    >
+                      {isCopied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+                      <span>{isCopied ? 'Tersalin' : 'Salin'}</span>
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+
+            {safeQris && (
+              <div
+                className="border p-4 text-center"
+                style={{
+                  backgroundColor: tokens.surfaceBg,
+                  borderColor: tokens.borderColor,
+                  borderRadius: tokens.cardRadius,
+                }}
+              >
+                <p
+                  className="text-[10px] font-bold uppercase tracking-[0.18em]"
+                  style={{ color: tokens.accentColor }}
+                >
+                  {config.gift.qrisLabel || 'Pindai QRIS'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => !editMode && setQrisZoomOpen(true)}
+                  className="inv-press mx-auto mt-3 block overflow-hidden rounded-2xl border border-white bg-white p-2.5 shadow-soft"
+                >
+                  <img
+                    src={safeQris}
+                    alt={config.gift.qrisLabel || 'Kode QRIS Amplop Digital'}
+                    loading="lazy"
+                    className="mx-auto max-h-56 w-auto rounded-lg object-contain"
+                  />
+                </button>
+                <p className="mt-2 text-[11px]" style={{ color: tokens.mutedColor }}>
+                  Ketuk gambar untuk memperbesar QRIS
+                </p>
+              </div>
+            )}
+
+            {config.gift.shippingAddress.trim() && (
+              <div
+                className="border p-4"
+                style={{
+                  backgroundColor: tokens.surfaceBg,
+                  borderColor: tokens.borderColor,
+                  borderRadius: tokens.cardRadius,
+                }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p
+                      className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em]"
+                      style={{ color: tokens.accentColor }}
+                    >
+                      <Gift size={12} aria-hidden /> Kirim Kado Fisik
+                    </p>
+                    {config.gift.shippingRecipient && (
+                      <p className="mt-1 text-xs font-bold" style={{ color: tokens.inkColor }}>
+                        {config.gift.shippingRecipient}
+                      </p>
+                    )}
+                    <p
+                      className="mt-0.5 whitespace-pre-line text-xs leading-relaxed"
+                      style={{ color: tokens.mutedColor }}
+                    >
+                      {config.gift.shippingAddress}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCopy(
+                        'shipping',
+                        [config.gift.shippingRecipient, config.gift.shippingAddress]
+                          .filter(Boolean)
+                          .join(' — '),
+                      )
+                    }
+                    className="inv-press inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-bold"
+                    style={{
+                      backgroundColor:
+                        copiedId === 'shipping' ? tokens.accentColor : tokens.accentSoftBg,
+                      borderColor: tokens.borderColor,
+                      color:
+                        copiedId === 'shipping' ? tokens.accentTextOnSolid : tokens.accentColor,
+                    }}
+                  >
+                    {copiedId === 'shipping' ? (
+                      <Check size={12} aria-hidden />
+                    ) : (
+                      <Copy size={12} aria-hidden />
+                    )}
+                    <span>{copiedId === 'shipping' ? 'Tersalin' : 'Salin'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {qrisZoomOpen && safeQris && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Perbesar QRIS"
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/85 p-5"
+            onClick={() => setQrisZoomOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              transition={{ duration: 0.22, ease: LUXURY_EASE }}
+              className="relative max-w-sm rounded-3xl bg-white p-4 text-center shadow-soft"
+              onClick={(e) => e.stopPropagation()}
             >
-              <X size={18} aria-hidden />
-            </button>
-            <img
-              src={safeQris}
-              alt="Kode QRIS"
-              className="mx-auto max-h-[70dvh] w-auto rounded-xl object-contain"
-            />
-            <a
-              href={safeQris}
-              download="qris-amplop-digital.webp"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-3 inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-neutral-900 px-4 text-xs font-bold text-white"
-            >
-              <Download size={15} aria-hidden /> Simpan Gambar QRIS
-            </a>
-          </div>
-        </div>
-      )}
+              <button
+                type="button"
+                onClick={() => setQrisZoomOpen(false)}
+                aria-label="Tutup pratinjau QRIS"
+                className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-neutral-100 text-neutral-800"
+              >
+                <X size={18} aria-hidden />
+              </button>
+              <img
+                src={safeQris}
+                alt="Kode QRIS"
+                className="mx-auto max-h-[70dvh] w-auto rounded-xl object-contain"
+              />
+              <a
+                href={safeQris}
+                download="qris-amplop-digital.webp"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-neutral-900 px-4 text-xs font-bold text-white"
+              >
+                <Download size={15} aria-hidden /> Simpan Gambar QRIS
+              </a>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
@@ -1142,13 +1313,17 @@ export function WishesBlock({
     >
       <div className="text-center">
         <span
-          className="mx-auto flex h-10 w-10 items-center justify-center rounded-2xl"
-          style={{ backgroundColor: tokens.accentSoftBg, color: tokens.accentColor }}
+          className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border"
+          style={{
+            backgroundColor: tokens.accentSoftBg,
+            borderColor: tokens.borderColor,
+            color: tokens.accentColor,
+          }}
         >
-          <MessageSquareHeart size={18} aria-hidden />
+          <MessageSquareHeart size={17} aria-hidden />
         </span>
         <h3
-          className="inv-heading mt-3 text-xl font-semibold"
+          className="inv-display mt-3 text-2xl font-medium"
           style={{ color: tokens.inkColor }}
         >
           {config.wishes.heading}
@@ -1158,7 +1333,7 @@ export function WishesBlock({
         </p>
       </div>
 
-      <form className="mt-4 space-y-3" onSubmit={(e) => void handleSubmit(e)}>
+      <form className="mt-5 space-y-3" onSubmit={(e) => void handleSubmit(e)}>
         <div>
           <label
             htmlFor="inv-wish-author"
@@ -1254,7 +1429,7 @@ export function WishesBlock({
         <button
           type="submit"
           disabled={editMode || submitting || !authorName.trim() || !message.trim()}
-          className="inv-press inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-bold disabled:opacity-45"
+          className="inv-press inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full px-4 text-xs font-bold uppercase tracking-[0.12em] disabled:opacity-45"
           style={{
             backgroundColor: tokens.accentColor,
             color: tokens.accentTextOnSolid,
@@ -1267,7 +1442,7 @@ export function WishesBlock({
             </>
           ) : (
             <>
-              <Send size={15} aria-hidden />
+              <Send size={14} aria-hidden />
               <span>Kirim Ucapan</span>
             </>
           )}
@@ -1275,13 +1450,13 @@ export function WishesBlock({
       </form>
 
       {/* Daftar ucapan disetujui + Balasan Pengantin */}
-      <div className="mt-5 border-t pt-4" style={{ borderColor: tokens.borderColor }}>
+      <div className="mt-6 border-t pt-4" style={{ borderColor: tokens.borderColor }}>
         <div className="mb-3 flex items-center justify-between gap-2">
           <span
-            className="text-xs font-bold uppercase tracking-[0.14em]"
+            className="text-[10px] font-bold uppercase tracking-[0.18em]"
             style={{ color: tokens.mutedColor }}
           >
-            Ucapan Tamu
+            Buku Tamu Digital
           </span>
           {wishes.length > 0 && (
             <span
@@ -1341,7 +1516,6 @@ export function WishesBlock({
                     {w.message}
                   </p>
 
-                  {/* Balasan Pengantin */}
                   {w.coupleReply && (
                     <div
                       className="mt-2.5 rounded-xl border-l-2 px-3 py-2"
@@ -1351,7 +1525,7 @@ export function WishesBlock({
                       }}
                     >
                       <p
-                        className="text-[10px] font-bold uppercase tracking-[0.12em]"
+                        className="text-[10px] font-bold uppercase tracking-[0.14em]"
                         style={{ color: tokens.accentColor }}
                       >
                         Balasan Pengantin
@@ -1380,10 +1554,12 @@ export function ScheduleCard({
   item,
   tokens,
   editMode,
+  indexLabel,
 }: {
   item: InvitationStudioConfig['schedules']['akad']
   tokens: TemplateVisualTokens
   editMode?: boolean
+  indexLabel?: string
 }) {
   const safeMaps = sanitizeExternalHttpUrl(item.mapsUrl)
   return (
@@ -1395,13 +1571,30 @@ export function ScheduleCard({
         borderRadius: tokens.cardRadius,
       }}
     >
-      <p
-        className="text-[11px] font-bold uppercase tracking-[0.16em]"
-        style={{ color: tokens.accentColor }}
-      >
-        {item.title}
-      </p>
-      <div className="mt-2.5 space-y-1.5 text-sm">
+      <div className="flex items-baseline justify-between gap-2">
+        <p
+          className="inv-display text-2xl font-medium"
+          style={{ color: tokens.inkColor }}
+        >
+          {item.title}
+        </p>
+        {indexLabel && (
+          <span
+            className="font-mono text-[10px] font-bold tracking-[0.18em]"
+            style={{ color: tokens.accentColor }}
+          >
+            {indexLabel}
+          </span>
+        )}
+      </div>
+
+      <div
+        className="my-3 h-px w-full"
+        style={{ backgroundColor: tokens.borderColor }}
+        aria-hidden
+      />
+
+      <div className="space-y-1.5 text-sm">
         {item.dateLabel && (
           <p className="flex items-center gap-2 font-semibold" style={{ color: tokens.inkColor }}>
             <Calendar size={14} className="shrink-0" style={{ color: tokens.accentColor }} aria-hidden />
@@ -1414,7 +1607,7 @@ export function ScheduleCard({
           </p>
         )}
         {item.venueName && (
-          <p className="flex items-start gap-2 pt-1 text-sm font-bold" style={{ color: tokens.inkColor }}>
+          <p className="flex items-start gap-2 pt-1.5 text-sm font-bold" style={{ color: tokens.inkColor }}>
             <MapPin size={14} className="mt-0.5 shrink-0" style={{ color: tokens.accentColor }} aria-hidden />
             <span>{item.venueName}</span>
           </p>
@@ -1434,22 +1627,29 @@ export function ScheduleCard({
           onClick={(e) => {
             if (editMode) e.preventDefault()
           }}
-          className="inv-press mt-4 inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold"
+          className="inv-press mt-4 inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-full border px-4 text-xs font-bold uppercase tracking-[0.12em]"
           style={{
             backgroundColor: tokens.accentSoftBg,
-            borderColor: tokens.borderColor,
+            borderColor: tokens.accentColor,
             color: tokens.accentColor,
           }}
         >
-          <MapPin size={14} aria-hidden />
-          <span>Buka Petunjuk Arah</span>
+          <MapPin size={13} aria-hidden />
+          <span>Petunjuk Lokasi</span>
         </a>
       )}
     </div>
   )
 }
 
-/* ----------------------------- PhotoLightbox ----------------------------- */
+/* --------------------- Editorial / Filmstrip / Royal Gallery --------------------- */
+
+export interface GalleryDisplayPhoto {
+  id: string
+  url: string
+  caption: string
+  aspect?: 'portrait' | 'landscape'
+}
 
 export function InvitationGalleryGrid({
   photos,
@@ -1457,12 +1657,13 @@ export function InvitationGalleryGrid({
   editMode,
   variant = 'editorial',
 }: {
-  photos: InvitationStudioConfig['gallery']['photos']
+  photos: readonly GalleryDisplayPhoto[]
   tokens: TemplateVisualTokens
   editMode?: boolean
-  variant?: 'editorial' | 'staggered' | 'royal'
+  variant?: 'editorial' | 'filmstrip' | 'royal'
 }) {
   const [activeIdx, setActiveIdx] = useState<number | null>(null)
+
   const validPhotos = useMemo(
     () =>
       photos
@@ -1471,100 +1672,328 @@ export function InvitationGalleryGrid({
     [photos],
   )
 
-  if (validPhotos.length === 0) {
-    if (!editMode) return null
+  useEffect(() => {
+    if (activeIdx === null) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveIdx(null)
+      if (e.key === 'ArrowRight') {
+        setActiveIdx((curr) => (curr === null ? null : (curr + 1) % validPhotos.length))
+      }
+      if (e.key === 'ArrowLeft') {
+        setActiveIdx((curr) =>
+          curr === null ? null : (curr - 1 + validPhotos.length) % validPhotos.length,
+        )
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [activeIdx, validPhotos.length])
+
+  if (validPhotos.length === 0) return null
+
+  const renderGrid = () => {
+    /* 1. SAGE BOTANIKA — Horizontal Snap Filmstrip + Mini Grid */
+    if (variant === 'filmstrip') {
+      return (
+        <div className="space-y-3">
+          <div className="inv-no-scrollbar -mx-5 flex snap-x snap-mandatory gap-3 overflow-x-auto px-5 pb-1">
+            {validPhotos.map((photo, idx) => (
+              <motion.button
+                key={photo.id}
+                type="button"
+                whileTap={{ scale: 0.98 }}
+                onClick={() => !editMode && setActiveIdx(idx)}
+                className="group relative w-[74%] shrink-0 snap-center overflow-hidden border text-left"
+                style={{
+                  borderColor: tokens.borderColor,
+                  borderRadius: idx % 2 === 0 ? '999px 999px 22px 22px' : '22px',
+                  backgroundColor: tokens.elevatedBg,
+                }}
+              >
+                <div className="aspect-[3/4] w-full overflow-hidden">
+                  <img
+                    src={photo.safeUrl}
+                    alt={photo.caption || `Foto galeri ${idx + 1}`}
+                    loading="lazy"
+                    decoding="async"
+                    className="h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.04]"
+                  />
+                </div>
+                {photo.caption && (
+                  <div
+                    className="px-3.5 py-2.5 text-[11px] font-medium"
+                    style={{ backgroundColor: tokens.surfaceBg, color: tokens.mutedColor }}
+                  >
+                    {photo.caption}
+                  </div>
+                )}
+              </motion.button>
+            ))}
+          </div>
+
+          {validPhotos.length > 1 && (
+            <div className="grid grid-cols-4 gap-2">
+              {validPhotos.slice(0, 4).map((photo, idx) => (
+                <button
+                  key={`mini-${photo.id}`}
+                  type="button"
+                  onClick={() => !editMode && setActiveIdx(idx)}
+                  aria-label={`Lihat foto ${idx + 1}`}
+                  className="inv-press aspect-square overflow-hidden rounded-xl border"
+                  style={{ borderColor: tokens.borderColor }}
+                >
+                  <img
+                    src={photo.safeUrl}
+                    alt=""
+                    loading="lazy"
+                    className="h-full w-full object-cover"
+                  />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )
+    }
+
+    /* 2. KERATON ROYAL 2.5D — Full-Bleed Feature + Asymmetric Luxury Portraits */
+    if (variant === 'royal') {
+      const [lead, ...rest] = validPhotos
+      return (
+        <div className="space-y-2.5">
+          {lead && (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.99 }}
+              onClick={() => !editMode && setActiveIdx(0)}
+              className="group relative block aspect-[16/11] w-full overflow-hidden border text-left"
+              style={{
+                borderColor: tokens.borderColor,
+                borderRadius: '14px',
+                backgroundColor: '#0E1110',
+              }}
+            >
+              <img
+                src={lead.safeUrl}
+                alt={lead.caption || 'Foto unggulan'}
+                loading="lazy"
+                className="h-full w-full object-cover object-[50%_30%] transition-transform duration-500 group-hover:scale-[1.04]"
+              />
+              <div
+                aria-hidden
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'linear-gradient(180deg, transparent 50%, rgb(9 11 10 / 0.78) 100%)',
+                }}
+              />
+              {lead.caption && (
+                <span className="absolute bottom-3 left-3.5 right-3.5 text-xs font-medium text-[#F5EFE4]">
+                  {lead.caption}
+                </span>
+              )}
+            </motion.button>
+          )}
+
+          {rest.length > 0 && (
+            <div className="grid grid-cols-2 gap-2.5">
+              {rest.map((photo, idx) => {
+                const realIdx = idx + 1
+                const isWide = photo.aspect === 'landscape' && rest.length % 2 === 1 && idx === rest.length - 1
+                return (
+                  <motion.button
+                    key={photo.id}
+                    type="button"
+                    whileTap={{ scale: 0.98 }}
+                    onClick={() => !editMode && setActiveIdx(realIdx)}
+                    className={`group relative overflow-hidden border text-left ${
+                      isWide ? 'col-span-2 aspect-[16/10]' : idx % 2 === 1 ? 'mt-3 aspect-[3/4]' : 'aspect-[3/4]'
+                    }`}
+                    style={{
+                      borderColor: tokens.borderColor,
+                      borderRadius: '14px',
+                      backgroundColor: '#0E1110',
+                    }}
+                  >
+                    <img
+                      src={photo.safeUrl}
+                      alt={photo.caption || `Foto galeri ${realIdx + 1}`}
+                      loading="lazy"
+                      className="h-full w-full object-cover object-[50%_25%] transition-transform duration-500 group-hover:scale-[1.04]"
+                    />
+                    <div
+                      aria-hidden
+                      className="absolute inset-0"
+                      style={{
+                        background:
+                          'linear-gradient(180deg, transparent 58%, rgb(9 11 10 / 0.75) 100%)',
+                      }}
+                    />
+                    {photo.caption && (
+                      <span className="absolute bottom-2.5 left-2.5 right-2.5 line-clamp-1 text-[11px] text-[#F5EFE4]/90">
+                        {photo.caption}
+                      </span>
+                    )}
+                  </motion.button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )
+    }
+
+    /* 3. IVORY EDITORIAL — Staggered 2-Column Vogue Masonry */
+    const leftCol = validPhotos.filter((_, i) => i % 2 === 0)
+    const rightCol = validPhotos.filter((_, i) => i % 2 === 1)
+
     return (
-      <div
-        className="border border-dashed px-4 py-7 text-center text-xs"
-        style={{
-          borderColor: tokens.borderColor,
-          color: tokens.mutedColor,
-          borderRadius: tokens.cardRadius,
-        }}
-      >
-        Unggah foto prewedding di panel inspektor untuk mengisi galeri.
+      <div className="grid grid-cols-2 items-start gap-2.5">
+        <div className="space-y-2.5">
+          {leftCol.map((photo, i) => {
+            const realIdx = i * 2
+            const aspect = photo.aspect === 'landscape' ? 'aspect-[4/3]' : 'aspect-[3/4]'
+            return (
+              <motion.button
+                key={photo.id}
+                type="button"
+                whileTap={{ scale: 0.98 }}
+                onClick={() => !editMode && setActiveIdx(realIdx)}
+                className="group relative block w-full overflow-hidden border text-left"
+                style={{
+                  borderColor: tokens.borderColor,
+                  backgroundColor: tokens.elevatedBg,
+                }}
+              >
+                <div className={`${aspect} w-full overflow-hidden`}>
+                  <img
+                    src={photo.safeUrl}
+                    alt={photo.caption || `Foto ${realIdx + 1}`}
+                    loading="lazy"
+                    className="h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.04]"
+                  />
+                </div>
+              </motion.button>
+            )
+          })}
+        </div>
+
+        <div className="mt-7 space-y-2.5">
+          {rightCol.map((photo, i) => {
+            const realIdx = i * 2 + 1
+            const aspect = photo.aspect === 'landscape' ? 'aspect-[4/3]' : 'aspect-[3/4]'
+            return (
+              <motion.button
+                key={photo.id}
+                type="button"
+                whileTap={{ scale: 0.98 }}
+                onClick={() => !editMode && setActiveIdx(realIdx)}
+                className="group relative block w-full overflow-hidden border text-left"
+                style={{
+                  borderColor: tokens.borderColor,
+                  backgroundColor: tokens.elevatedBg,
+                }}
+              >
+                <div className={`${aspect} w-full overflow-hidden`}>
+                  <img
+                    src={photo.safeUrl}
+                    alt={photo.caption || `Foto ${realIdx + 1}`}
+                    loading="lazy"
+                    className="h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.04]"
+                  />
+                </div>
+              </motion.button>
+            )
+          })}
+        </div>
       </div>
     )
   }
 
   return (
     <>
-      <div className="grid grid-cols-2 gap-2.5">
-        {validPhotos.map((photo, idx) => {
-          const isFeature = variant !== 'staggered' && idx === 0 && validPhotos.length % 2 === 1
-          const aspectClass = isFeature
-            ? 'col-span-2 aspect-[16/10]'
-            : variant === 'staggered' && idx % 3 === 0
-              ? 'aspect-[3/4]'
-              : 'aspect-[4/5]'
-          return (
-            <button
-              key={photo.id}
-              type="button"
-              onClick={() => !editMode && setActiveIdx(idx)}
-              className={`inv-press group relative overflow-hidden border ${aspectClass}`}
-              style={{
-                borderColor: tokens.borderColor,
-                borderRadius: variant === 'royal' ? '14px' : tokens.cardRadius,
-                backgroundColor: tokens.elevatedBg,
-              }}
-            >
-              <img
-                src={photo.safeUrl}
-                alt={photo.caption || `Foto galeri ${idx + 1}`}
-                loading="lazy"
-                decoding="async"
-                className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-              />
-              {photo.caption && (
-                <span className="absolute inset-x-0 bottom-0 bg-black/60 px-2.5 py-1.5 text-left text-[11px] font-medium text-white line-clamp-1">
-                  {photo.caption}
-                </span>
-              )}
-            </button>
-          )
-        })}
-      </div>
+      {renderGrid()}
 
-      {activeIdx !== null && validPhotos[activeIdx] && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Pratinjau foto galeri"
-          className="fixed inset-0 z-[90] flex flex-col items-center justify-center bg-black/90 p-4"
-          onClick={() => setActiveIdx(null)}
-        >
-          <button
-            type="button"
+      <AnimatePresence>
+        {activeIdx !== null && validPhotos[activeIdx] && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pratinjau foto galeri"
+            className="fixed inset-0 z-[90] flex flex-col items-center justify-center bg-black/92 p-4"
             onClick={() => setActiveIdx(null)}
-            aria-label="Tutup foto"
-            className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white"
           >
-            <X size={20} aria-hidden />
-          </button>
-          <img
-            src={validPhotos[activeIdx].safeUrl}
-            alt={validPhotos[activeIdx].caption || 'Foto prewedding'}
-            className="max-h-[80dvh] max-w-full rounded-2xl object-contain"
-            onClick={(e) => e.stopPropagation()}
-          />
-          {validPhotos[activeIdx].caption && (
-            <p className="mt-3 max-w-md text-center text-sm text-white/90">
-              {validPhotos[activeIdx].caption}
-            </p>
-          )}
-        </div>
-      )}
+            <button
+              type="button"
+              onClick={() => setActiveIdx(null)}
+              aria-label="Tutup foto"
+              className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white"
+            >
+              <X size={20} aria-hidden />
+            </button>
+
+            {validPhotos.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Foto sebelumnya"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setActiveIdx((activeIdx - 1 + validPhotos.length) % validPhotos.length)
+                  }}
+                  className="absolute left-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-white"
+                >
+                  <ChevronLeft size={20} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Foto berikutnya"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setActiveIdx((activeIdx + 1) % validPhotos.length)
+                  }}
+                  className="absolute right-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-white"
+                >
+                  <ChevronRight size={20} aria-hidden />
+                </button>
+              </>
+            )}
+
+            <motion.img
+              key={validPhotos[activeIdx].id}
+              initial={{ opacity: 0, scale: 0.94 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              transition={{ duration: 0.24, ease: LUXURY_EASE }}
+              src={validPhotos[activeIdx].safeUrl}
+              alt={validPhotos[activeIdx].caption || 'Foto prewedding'}
+              className="max-h-[78dvh] max-w-full rounded-xl object-contain"
+              onClick={(e) => e.stopPropagation()}
+            />
+            {validPhotos[activeIdx].caption && (
+              <p className="mt-3 max-w-md text-center text-xs tracking-wide text-white/85">
+                {validPhotos[activeIdx].caption}
+              </p>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   )
 }
 
-/* --------------------- Floating Audio & Navigation Dock --------------------- */
+/* --------------------- Audio Hook & Floating Vinyl Dock --------------------- */
 
 export function useInvitationAudio(audioUrl: string, enabled: boolean) {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const [playing, setPlaying] = useState(false)
-  const safeAudio = useMemo(() => (enabled ? sanitizeAssetUrl(audioUrl) : null), [audioUrl, enabled])
+  const safeAudio = useMemo(
+    () => (enabled ? sanitizeAssetUrl(audioUrl) : null),
+    [audioUrl, enabled],
+  )
 
   useEffect(() => {
     if (!safeAudio) {
@@ -1652,7 +2081,12 @@ export function FloatingInvitationChrome({
   }
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-[460px] items-center justify-center gap-2 px-4">
+    <motion.div
+      initial={{ opacity: 0, y: 18 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.4, ease: LUXURY_EASE, delay: 0.25 }}
+      className="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-[460px] items-center justify-center gap-2 px-4"
+    >
       {quickTargets.length > 0 && (
         <nav
           aria-label="Navigasi cepat undangan"
@@ -1679,25 +2113,39 @@ export function FloatingInvitationChrome({
         </nav>
       )}
 
+      {/* Rotating Vinyl Disc Music Pill */}
       {hasAudio && (
         <button
           type="button"
           onClick={onToggleAudio}
           aria-label={audioPlaying ? 'Matikan musik latar' : 'Putar musik latar'}
           title={audioPlaying ? 'Matikan musik' : 'Putar musik'}
-          className="inv-press pointer-events-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full border shadow-soft"
+          className="inv-press pointer-events-auto relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border shadow-soft"
           style={{
-            backgroundColor: tokens.surfaceBg,
+            backgroundColor: '#131514',
             borderColor: tokens.accentColor,
             color: tokens.accentColor,
           }}
         >
-          <span className={audioPlaying ? 'inv-disc-spinning inline-flex' : 'inline-flex'}>
-            {audioPlaying ? <Volume2 size={17} aria-hidden /> : <VolumeX size={17} aria-hidden />}
+          <span
+            className={`relative flex h-8 w-8 items-center justify-center rounded-full border border-white/15 ${
+              audioPlaying ? 'inv-disc-spinning' : ''
+            }`}
+            style={{
+              background:
+                'radial-gradient(circle, #181B19 0%, #181B19 32%, #0B0D0C 34%, #1C201E 62%, #0B0D0C 66%, #161917 100%)',
+            }}
+          >
+            <span
+              className="flex h-4 w-4 items-center justify-center rounded-full"
+              style={{ backgroundColor: tokens.accentColor, color: '#0E100F' }}
+            >
+              {audioPlaying ? <Pause size={9} aria-hidden /> : <Music size={9} aria-hidden />}
+            </span>
           </span>
         </button>
       )}
-    </div>
+    </motion.div>
   )
 }
 
@@ -1722,15 +2170,15 @@ export function CoverMusicBadge({
         e.stopPropagation()
         onToggle()
       }}
-      className="inv-press inline-flex min-h-[34px] max-w-full items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold"
+      className="inv-press inline-flex min-h-[32px] max-w-full items-center gap-1.5 rounded-full border px-3 text-[10px] font-bold tracking-wider"
       style={{
-        backgroundColor: tokens.surfaceBg,
+        backgroundColor: tokens.isDark ? 'rgb(9 11 10 / 0.72)' : 'rgb(255 255 255 / 0.85)',
         borderColor: tokens.borderColor,
-        color: tokens.inkColor,
+        color: tokens.isDark ? '#F5EFE4' : tokens.inkColor,
       }}
     >
-      {playing ? <Pause size={12} aria-hidden /> : <Music size={12} aria-hidden />}
-      <span className="truncate max-w-[160px]">{title || 'Musik Latar'}</span>
+      {playing ? <Pause size={11} aria-hidden /> : <Music size={11} aria-hidden />}
+      <span className="max-w-[140px] truncate">{title || 'Musik Latar'}</span>
     </button>
   )
 }

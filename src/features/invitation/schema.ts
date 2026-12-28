@@ -68,68 +68,200 @@ export const ALL_TEMPLATE_IDS: readonly InvitationTemplateId[] = [
   'keraton-noir-25d',
 ]
 
+export interface TemplateShowcaseMedia {
+  thumbnail: string
+  hero: string
+  secondary: string
+  bride: string
+  groom: string
+  storyPhotos: readonly [string, string, string]
+  gallery: readonly {
+    id: string
+    url: string
+    caption: string
+    aspect: 'portrait' | 'landscape'
+  }[]
+}
+
+export const TEMPLATE_SHOWCASE_MEDIA: Record<InvitationTemplateId, TemplateShowcaseMedia> = {
+  'ivory-editorial': {
+    thumbnail: '/placeholder-bride-photo/potrait-2.jpg',
+    hero: '/placeholder-bride-photo/potrait-2.jpg',
+    secondary: '/placeholder-bride-photo/lanscape-1.jpg',
+    bride: '/placeholder-bride-photo/potrait-2.jpg',
+    groom: '/placeholder-bride-photo/lanscape-1.jpg',
+    storyPhotos: [
+      '/placeholder-bride-photo/lanscape-1.jpg',
+      '/placeholder-bride-photo/potrait-2.jpg',
+      '/placeholder-bride-photo/lanscape-2.jpg',
+    ],
+    gallery: [
+      {
+        id: 'showcase-iv-1',
+        url: '/placeholder-bride-photo/potrait-2.jpg',
+        caption: 'Langkah tenang di teras bersejarah',
+        aspect: 'portrait',
+      },
+      {
+        id: 'showcase-iv-2',
+        url: '/placeholder-bride-photo/lanscape-1.jpg',
+        caption: 'Hembusan angin pantai dalam monokrom',
+        aspect: 'landscape',
+      },
+      {
+        id: 'showcase-iv-3',
+        url: '/placeholder-bride-photo/lanscape-2.jpg',
+        caption: 'Sorak bahagia bersama sahabat tercinta',
+        aspect: 'landscape',
+      },
+      {
+        id: 'showcase-iv-4',
+        url: '/placeholder-bride-photo/potrait-1.jpg',
+        caption: 'Cahaya senja yang abadi',
+        aspect: 'portrait',
+      },
+    ],
+  },
+  'sage-botanika': {
+    thumbnail: '/placeholder-bride-photo/potrait-1.jpg',
+    hero: '/placeholder-bride-photo/potrait-1.jpg',
+    secondary: '/placeholder-bride-photo/lanscape-4.jpg',
+    bride: '/placeholder-bride-photo/potrait-1.jpg',
+    groom: '/placeholder-bride-photo/potrait-3.jpg',
+    storyPhotos: [
+      '/placeholder-bride-photo/potrait-1.jpg',
+      '/placeholder-bride-photo/potrait-3.jpg',
+      '/placeholder-bride-photo/lanscape-4.jpg',
+    ],
+    gallery: [
+      {
+        id: 'showcase-sg-1',
+        url: '/placeholder-bride-photo/potrait-1.jpg',
+        caption: 'Hangat cahaya sore di padang keemasan',
+        aspect: 'portrait',
+      },
+      {
+        id: 'showcase-sg-2',
+        url: '/placeholder-bride-photo/potrait-3.jpg',
+        caption: 'Tawa lepas di bawah langit terbuka',
+        aspect: 'portrait',
+      },
+      {
+        id: 'showcase-sg-3',
+        url: '/placeholder-bride-photo/lanscape-4.jpg',
+        caption: 'Perayaan taman penuh kehangatan',
+        aspect: 'landscape',
+      },
+      {
+        id: 'showcase-sg-4',
+        url: '/placeholder-bride-photo/potrait-2.jpg',
+        caption: 'Momen teduh menjelang hari bahagia',
+        aspect: 'portrait',
+      },
+    ],
+  },
+  'keraton-noir-25d': {
+    thumbnail: '/placeholder-bride-photo/potrait-4.jpg',
+    hero: '/placeholder-bride-photo/potrait-4.jpg',
+    secondary: '/placeholder-bride-photo/lanscape-3.jpg',
+    bride: '/placeholder-bride-photo/potrait-4.jpg',
+    groom: '/placeholder-bride-photo/lanscape-3.jpg',
+    storyPhotos: [
+      '/placeholder-bride-photo/potrait-4.jpg',
+      '/placeholder-bride-photo/lanscape-3.jpg',
+      '/placeholder-bride-photo/potrait-2.jpg',
+    ],
+    gallery: [
+      {
+        id: 'showcase-kr-1',
+        url: '/placeholder-bride-photo/potrait-4.jpg',
+        caption: 'Dalam teduhnya malam tropis',
+        aspect: 'portrait',
+      },
+      {
+        id: 'showcase-kr-2',
+        url: '/placeholder-bride-photo/lanscape-3.jpg',
+        caption: 'Dansa pertama di bawah kilau keemasan',
+        aspect: 'landscape',
+      },
+      {
+        id: 'showcase-kr-3',
+        url: '/placeholder-bride-photo/potrait-2.jpg',
+        caption: 'Keanggunan klasik yang abadi',
+        aspect: 'portrait',
+      },
+      {
+        id: 'showcase-kr-4',
+        url: '/placeholder-bride-photo/lanscape-1.jpg',
+        caption: 'Monokrom penuh makna',
+        aspect: 'landscape',
+      },
+    ],
+  },
+}
+
 export const INVITATION_TEMPLATES: readonly InvitationTemplateMeta[] = [
   {
     id: 'ivory-editorial',
     name: 'Ivory Editorial',
     tier: 'basic',
-    tagline: 'Editorial porselen hangat & tipografi klasik',
+    tagline: 'Editorial majalah Vogue & Kinfolk yang abadi',
     description:
-      'Bingkai garis ganda bergaya surat cetak mewah dengan nuansa porselen gading dan perunggu antik. Bersih, rapi, dan abadi.',
-    defaultAccent: '#8C6B42',
+      'Fotografi editorial penuh layar dengan tipografi Bodoni Moda tajam, tata letak asimetris berkelas, dan kartu QR bergaya tiket pameran.',
+    defaultAccent: '#9E8356',
     swatches: {
-      canvas: '#F7F4EE',
-      surface: '#FFFDF9',
-      ink: '#231F1C',
-      accent: '#8C6B42',
+      canvas: '#F8F5F0',
+      surface: '#FFFFFF',
+      ink: '#161513',
+      accent: '#9E8356',
     },
     accentPresets: [
-      { id: 'bronze', label: 'Perunggu Antik', hex: '#8C6B42' },
-      { id: 'espresso', label: 'Espresso Hangat', hex: '#4B3A30' },
-      { id: 'rosewood', label: 'Mawar Klasik', hex: '#8D5459' },
-      { id: 'navy', label: 'Biru Pusaka', hex: '#273B52' },
+      { id: 'champagne', label: 'Sampanye Editorial', hex: '#9E8356' },
+      { id: 'obsidian', label: 'Obsidian Monokrom', hex: '#23201D' },
+      { id: 'rosewood', label: 'Mawar Klasik', hex: '#8A5258' },
+      { id: 'navy', label: 'Biru Pusaka', hex: '#24384E' },
     ],
   },
   {
     id: 'sage-botanika',
     name: 'Sage Botanika',
     tier: 'basic',
-    tagline: 'Minimalis botani modern bernuansa taman',
+    tagline: 'Romansa taman keemasan & bingkai lengkung organik',
     description:
-      'Komposisi asimetris segar dengan siluet daun halus, warna embun eukaliptus, dan ritme baca yang ringan.',
-    defaultAccent: '#3E6B53',
+      'Jendela lengkung Romawi bermandikan cahaya senja, aksen kaligrafi Pinyon Script lembut, galeri filmstrip, dan nuansa hutan eukaliptus.',
+    defaultAccent: '#1E352B',
     swatches: {
-      canvas: '#EFF3EE',
-      surface: '#FBFDFB',
-      ink: '#1C2A22',
-      accent: '#3E6B53',
+      canvas: '#FBF9F4',
+      surface: '#FFFFFF',
+      ink: '#1E352B',
+      accent: '#B58E63',
     },
     accentPresets: [
-      { id: 'sage', label: 'Sage Taman', hex: '#3E6B53' },
-      { id: 'olive', label: 'Zaitun Lembut', hex: '#5B6B3A' },
-      { id: 'eucalyptus', label: 'Eukaliptus Batu', hex: '#3C5E66' },
-      { id: 'sand', label: 'Pasir Hangat', hex: '#8A7252' },
+      { id: 'forest', label: 'Hutan Botani', hex: '#1E352B' },
+      { id: 'terracotta', label: 'Emas Terakota', hex: '#B58E63' },
+      { id: 'sage', label: 'Sage Eukaliptus', hex: '#3B6650' },
+      { id: 'olive', label: 'Zaitun Hangat', hex: '#58673C' },
     ],
   },
   {
     id: 'keraton-noir-25d',
     name: 'Keraton Royal 2.5D',
     tier: 'premium',
-    tagline: 'Panggung 2.5D berlapis mewah, tirai beludru & emas',
+    tagline: 'Panggung sinematik 2.5D mewah, tirai teater & kilau emas',
     description:
-      'Pengalaman sinematik ala Viding Studio: panggung 2.5D dengan pembukaan tirai beludru, bingkai lengkung ukiran, paralaks GPU halus, kartu QR VIP berlapis emas, dan dukungan penuh aset .webp/.webm kustom.',
-    defaultAccent: '#C9A45C',
+      'Pembukaan fotografi full-bleed sinematik dengan tirai teater 2-panel, paralaks kedalaman 2.5D, partikel emas melayang, dan VIP Gold Boarding Pass QR.',
+    defaultAccent: '#D8B779',
     swatches: {
-      canvas: '#0D1512',
-      surface: '#131E1A',
+      canvas: '#090B0A',
+      surface: '#141715',
       ink: '#F5EFE4',
-      accent: '#C9A45C',
+      accent: '#D8B779',
     },
     accentPresets: [
-      { id: 'royal-gold', label: 'Emas Keraton', hex: '#C9A45C' },
-      { id: 'champagne', label: 'Sampanye Mawar', hex: '#D09683' },
-      { id: 'platinum', label: 'Perak Platinum', hex: '#BAC4C8' },
-      { id: 'amber-gold', label: 'Tembaga Agung', hex: '#C68B59' },
+      { id: 'champagne-gold', label: 'Emas Sampanye', hex: '#D8B779' },
+      { id: 'rose-gold', label: 'Mawar Keemasan', hex: '#D49A89' },
+      { id: 'platinum', label: 'Perak Platinum', hex: '#C2CCD0' },
+      { id: 'amber-bronze', label: 'Perunggu Keraton', hex: '#C98F5B' },
     ],
     supports25dAssets: true,
   },
@@ -833,9 +965,6 @@ export function hydrateInvitationConfig(
   const sections = isLegacyOnly
     ? baseSections.map((sec) => {
         if (sec.id === 'video') return { ...sec, visible: false }
-        if (sec.id === 'gallery' && parsedGalleryPhotos.length === 0 && !fallbackHero) {
-          return { ...sec, visible: false }
-        }
         return sec
       })
     : baseSections
