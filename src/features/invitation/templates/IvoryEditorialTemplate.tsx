@@ -1,11 +1,17 @@
 /**
  * Template Basic 1: Ivory Editorial (`ivory-editorial`)
  * Estetika: Vogue / Kinfolk Print Magazine — kertas hangat `#F8F5F0`, tinta obsidian `#161513`,
- * aksen sampanye `#9E8356`, fotografi editorial penuh layar (`potrait-2`, `lanscape-1`, `lanscape-2`),
- * tata letak asimetris majalah, pita hitung mundur kontras tinggi, dan tiket pameran QR.
+ * aksen sampanye `#9E8356`, fotografi editorial penuh layar, tata letak asimetris majalah,
+ * pita hitung mundur kontras tinggi, dan tiket pameran QR.
+ *
+ * Koreografi Seremonial 60fps:
+ * - Pra-dekode gambar hero (cap 400ms) sebelum frame 1 koreografi masuk sampul.
+ * - Transisi CSS GPU murni (`translate3d`, `scale`, `opacity`, kurva `cubic-bezier(0.19, 1, 0.22, 1)`).
+ * - Tirai "Buka Undangan" GPU murni sambil menunda mount seksi bawah lipatan sampai tirai tuntas.
+ * - Satu `IntersectionObserver` ringan (`<CeremonialReveal>`) dengan ketukan modular 180–220ms.
  */
-import { useMemo, useRef, useState } from 'react'
-import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
+import { useMemo, useRef, useState, type CSSProperties } from 'react'
+import { MotionConfig } from 'framer-motion'
 import { ArrowDown, AtSign } from 'lucide-react'
 import { fullName } from '../../../lib/guests'
 import {
@@ -18,13 +24,16 @@ import {
   type InvitationSectionId,
 } from '../schema'
 import {
-  CEREMONIAL_EASE,
-  COVER_ENTRANCE_DURATION,
-  COVER_ITEM_DURATION,
-  COVER_STAGGER,
-  CURTAIN_OPEN_DURATION,
-  REDUCED_MOTION_DURATION,
+  COVER_SEQUENCE_MS,
+  CURTAIN_OPEN_MS,
+  REDUCED_MOTION_MS,
+  SECTION_BEAT_MS,
 } from '../motion'
+import {
+  CeremonialReveal,
+  useCurtainController,
+  usePredecodedReady,
+} from '../CeremonialReveal'
 import {
   AlbumAcaraBlock,
   AmbientHeroMedia,
@@ -34,11 +43,9 @@ import {
   FloatingMusicPill,
   GiftBlock,
   InvitationGalleryGrid,
-  MaskedTextReveal,
   QrAccessCardBlock,
   ScheduleCard,
   splitCouplePair,
-  SpringReveal,
   StylizedVenueMap,
   useInvitationAudio,
   usePrefersReducedMotion,
@@ -75,8 +82,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
     onToggleSection,
   } = props
 
-  const [opened, setOpened] = useState(Boolean(forceOpened || editMode))
-  const isOpened = Boolean(forceOpened || editMode || opened)
+  const immediatelyOpened = Boolean(forceOpened || editMode)
   const containedInStage = Boolean(previewInStudio || isDesktopStage)
   const reducedMotion = usePrefersReducedMotion()
   const [frozenCoverHeight, setFrozenCoverHeight] = useState<number | null>(null)
@@ -108,6 +114,20 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
 
   const fontClass = `inv-font-${config.style.fontPairing}`
   const heroUrl = sanitizeAssetUrl(config.cover.heroPhotoUrl) || SHOWCASE.hero
+  const predecodeList = useMemo(() => [heroUrl], [heroUrl])
+  const coverReady = usePredecodedReady(predecodeList, {
+    skip: immediatelyOpened || previewInStudio || reducedMotion,
+  })
+
+  const curtain = useCurtainController({
+    immediatelyOpened,
+    reducedMotion,
+    predecodeUrls: predecodeList,
+    onUnlockAudio:
+      config.music.enabled && config.music.autoplayOnOpen ? audio.unlockAndPlay : undefined,
+    onOpenedChange,
+  })
+
   const guestLabel = fullName(guest)
   const couplePair = useMemo<[string, string] | null>(() => {
     const parsed = splitCouplePair(config.cover.title)
@@ -144,15 +164,12 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
 
   const handleOpen = () => {
     if (editMode) return
-    if (containedInStage && coverRef.current) {
-      const h = coverRef.current.getBoundingClientRect().height
-      if (h > 0) setFrozenCoverHeight(Math.round(h))
-    }
-    setOpened(true)
-    onOpenedChange?.(true)
-    if (config.music.enabled && config.music.autoplayOnOpen) {
-      audio.unlockAndPlay()
-    }
+    curtain.openCover(() => {
+      if (containedInStage && coverRef.current) {
+        const h = coverRef.current.getBoundingClientRect().height
+        if (h > 0) setFrozenCoverHeight(Math.round(h))
+      }
+    })
   }
 
   const coverGradient =
@@ -162,30 +179,62 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
         ? 'linear-gradient(180deg, rgb(22 21 19 / 0.22) 0%, rgb(22 21 19 / 0.03) 34%, rgb(22 21 19 / 0.08) 56%, rgb(18 16 14 / 0.68) 100%)'
         : 'linear-gradient(180deg, rgb(20 18 16 / 0.3) 0%, rgb(20 18 16 / 0.05) 35%, rgb(20 18 16 / 0.1) 55%, rgb(15 14 12 / 0.78) 100%)'
 
+  const curtainExitStyle: CSSProperties = {
+    ...(containedInStage && frozenCoverHeight ? { height: `${frozenCoverHeight}px` } : {}),
+    opacity: curtain.coverExiting ? 0 : 1,
+    transform: curtain.coverExiting
+      ? reducedMotion
+        ? 'translate3d(0, 0, 0)'
+        : 'translate3d(0, -100%, 0)'
+      : 'translate3d(0, 0, 0)',
+    transitionDuration: `${reducedMotion ? REDUCED_MOTION_MS : CURTAIN_OPEN_MS}ms`,
+    pointerEvents: curtain.coverExiting ? 'none' : 'auto',
+  }
+
   const renderSectionContent = (id: InvitationSectionId) => {
     switch (id) {
-      /* ---------------- QUOTE: Editorial Whitespace + Masked Lines ---------------- */
+      /* ---------------- QUOTE: Editorial Whitespace + Modular Beats ---------------- */
       case 'quote':
         return (
           <section className="px-7 py-14 text-center">
-            <MaskedTextReveal scrollContainerRef={scrollContainerRef}>
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.ornament}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+            >
               <p
                 className="text-[10px] font-bold uppercase tracking-[0.26em]"
                 style={{ color: tokens.accentColor }}
               >
                 Prolog
               </p>
-            </MaskedTextReveal>
-            <MaskedTextReveal scrollContainerRef={scrollContainerRef} delay={0.08} className="mt-4">
+            </CeremonialReveal>
+            <CeremonialReveal
+              tier="heading"
+              delayMs={SECTION_BEAT_MS.heading}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+              className="mt-4"
+            >
               <blockquote
                 className="inv-heading text-[21px] font-light italic leading-[1.55]"
                 style={{ color: tokens.inkColor }}
               >
                 “{config.quote.text}”
               </blockquote>
-            </MaskedTextReveal>
+            </CeremonialReveal>
             {config.quote.source && (
-              <MaskedTextReveal scrollContainerRef={scrollContainerRef} delay={0.16} className="mt-5">
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.content}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+                className="mt-5"
+              >
                 <div className="inline-flex items-center gap-3">
                   <span className="h-px w-8" style={{ backgroundColor: tokens.accentColor }} />
                   <span
@@ -196,7 +245,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                   </span>
                   <span className="h-px w-8" style={{ backgroundColor: tokens.accentColor }} />
                 </div>
-              </MaskedTextReveal>
+              </CeremonialReveal>
             )}
           </section>
         )
@@ -245,7 +294,14 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
 
         return (
           <section className="border-t px-6 py-12" style={{ borderColor: tokens.borderColor }}>
-            <div className="mb-8 flex items-end justify-between gap-4">
+            <CeremonialReveal
+              tier="heading"
+              delayMs={SECTION_BEAT_MS.ornament}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+              className="mb-8 flex items-end justify-between gap-4"
+            >
               <div>
                 <p
                   className="text-[10px] font-bold uppercase tracking-[0.26em]"
@@ -266,14 +322,29 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
               >
                 01 — 02
               </span>
-            </div>
+            </CeremonialReveal>
 
-            <p className="mb-9 text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
-              {config.couple.introNote}
-            </p>
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.heading}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+            >
+              <p className="mb-9 text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
+                {config.couple.introNote}
+              </p>
+            </CeremonialReveal>
 
-            {/* First spouse: left-anchored editorial spread (or centered typography-only when photos hidden) */}
-            <SpringReveal scrollContainerRef={scrollContainerRef} className="relative">
+            {/* First spouse: left-anchored editorial spread */}
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.heading}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+              className="relative"
+            >
               <span
                 aria-hidden
                 className={`inv-display pointer-events-none absolute -top-6 select-none text-[6.5rem] font-light leading-none ${
@@ -283,7 +354,11 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
               >
                 {firstInitial}
               </span>
-              <div className={showCouplePhotos ? 'w-[82%]' : 'relative mx-auto max-w-[310px] py-3 text-center'}>
+              <div
+                className={
+                  showCouplePhotos ? 'w-[82%]' : 'relative mx-auto max-w-[310px] py-3 text-center'
+                }
+              >
                 {showCouplePhotos && (
                   <div
                     className="aspect-[3/4] w-full overflow-hidden border"
@@ -293,6 +368,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                       src={firstPhoto}
                       alt={firstSpouse.person.fullName || firstSpouse.person.shortName}
                       loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover object-[58%_35%]"
                     />
                   </div>
@@ -333,19 +409,39 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                   )}
                 </div>
               </div>
-            </SpringReveal>
+            </CeremonialReveal>
 
             {/* Editorial hairline & italic ampersand divider */}
-            <div className="my-8 flex items-center gap-4" aria-hidden>
+            <CeremonialReveal
+              tier="ornament"
+              y={8}
+              scale={1}
+              scaleX={0.84}
+              origin="center"
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+              className="my-8 flex items-center gap-4"
+            >
               <span className="h-px flex-1" style={{ backgroundColor: tokens.borderColor }} />
-              <span className="inv-display text-4xl italic font-light" style={{ color: tokens.accentColor }}>
+              <span
+                className="inv-display text-4xl italic font-light"
+                style={{ color: tokens.accentColor }}
+              >
                 &amp;
               </span>
               <span className="h-px flex-1" style={{ backgroundColor: tokens.borderColor }} />
-            </div>
+            </CeremonialReveal>
 
-            {/* Second spouse: right-anchored editorial spread (or centered typography-only when photos hidden) */}
-            <SpringReveal scrollContainerRef={scrollContainerRef} delay={0.14} className="relative">
+            {/* Second spouse: right-anchored editorial spread */}
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.heading}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+              className="relative"
+            >
               <span
                 aria-hidden
                 className={`inv-display pointer-events-none absolute -top-6 select-none text-[6.5rem] font-light leading-none ${
@@ -371,6 +467,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                       src={secondPhoto}
                       alt={secondSpouse.person.fullName || secondSpouse.person.shortName}
                       loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover object-[62%_25%]"
                     />
                   </div>
@@ -411,7 +508,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                   )}
                 </div>
               </div>
-            </SpringReveal>
+            </CeremonialReveal>
           </section>
         )
       }
@@ -423,21 +520,45 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
             className="px-6 py-12 text-center"
             style={{ backgroundColor: '#161513', color: '#F8F5F0' }}
           >
-            <p
-              className="text-[10px] font-bold uppercase tracking-[0.26em]"
-              style={{ color: tokens.accentColor }}
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.ornament}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
             >
-              Simpan Tanggalnya
-            </p>
-            <h2 className="inv-display mb-7 mt-1.5 text-3xl font-normal text-[#F8F5F0]">
-              {config.countdown.heading}
-            </h2>
-            <CountdownBlock
-              config={config}
-              tokens={tokens}
-              editMode={editMode}
-              variant="editorial-dark"
-            />
+              <p
+                className="text-[10px] font-bold uppercase tracking-[0.26em]"
+                style={{ color: tokens.accentColor }}
+              >
+                Simpan Tanggalnya
+              </p>
+            </CeremonialReveal>
+            <CeremonialReveal
+              tier="heading"
+              delayMs={SECTION_BEAT_MS.heading}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+            >
+              <h2 className="inv-display mb-7 mt-1.5 text-3xl font-normal text-[#F8F5F0]">
+                {config.countdown.heading}
+              </h2>
+            </CeremonialReveal>
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.content}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+            >
+              <CountdownBlock
+                config={config}
+                tokens={tokens}
+                editMode={editMode}
+                variant="editorial-dark"
+              />
+            </CeremonialReveal>
           </section>
         )
 
@@ -471,7 +592,15 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
         ]
         return (
           <section className="px-6 py-12">
-            <div className="mb-7 flex items-end justify-between border-b pb-4" style={{ borderColor: '#161513' }}>
+            <CeremonialReveal
+              tier="heading"
+              delayMs={SECTION_BEAT_MS.ornament}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+              className="mb-7 flex items-end justify-between border-b pb-4"
+              style={{ borderColor: '#161513' }}
+            >
               <div>
                 <p
                   className="text-[10px] font-bold uppercase tracking-[0.26em]"
@@ -479,49 +608,85 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                 >
                   Agenda Acara
                 </p>
-                <h2 className="inv-display mt-1 text-3xl font-normal" style={{ color: tokens.inkColor }}>
+                <h2
+                  className="inv-display mt-1 text-3xl font-normal"
+                  style={{ color: tokens.inkColor }}
+                >
                   Waktu &amp; Lokasi
                 </h2>
               </div>
-              <span className="font-mono text-[10px] tracking-[0.2em]" style={{ color: tokens.mutedColor }}>
+              <span
+                className="font-mono text-[10px] tracking-[0.2em]"
+                style={{ color: tokens.mutedColor }}
+              >
                 {issueYear}
               </span>
-            </div>
+            </CeremonialReveal>
 
             <div className="space-y-4">
               {config.schedules.akad.enabled && (
-                <ScheduleCard
-                  item={config.schedules.akad}
-                  tokens={tokens}
-                  editMode={editMode}
-                  indexLabel="01 / AKAD"
-                  hideMapsButton={config.schedules.showMap}
-                />
+                <CeremonialReveal
+                  tier="detail"
+                  delayMs={SECTION_BEAT_MS.heading}
+                  instant={editMode}
+                  reducedMotion={reducedMotion}
+                  scrollContainerRef={scrollContainerRef}
+                >
+                  <ScheduleCard
+                    item={config.schedules.akad}
+                    tokens={tokens}
+                    editMode={editMode}
+                    indexLabel="01 / AKAD"
+                    hideMapsButton={config.schedules.showMap}
+                  />
+                </CeremonialReveal>
               )}
               {config.schedules.resepsi.enabled && (
-                <ScheduleCard
-                  item={config.schedules.resepsi}
-                  tokens={tokens}
-                  editMode={editMode}
-                  indexLabel="02 / RESEPSI"
-                  hideMapsButton={config.schedules.showMap}
-                />
+                <CeremonialReveal
+                  tier="detail"
+                  delayMs={SECTION_BEAT_MS.content}
+                  instant={editMode}
+                  reducedMotion={reducedMotion}
+                  scrollContainerRef={scrollContainerRef}
+                >
+                  <ScheduleCard
+                    item={config.schedules.resepsi}
+                    tokens={tokens}
+                    editMode={editMode}
+                    indexLabel="02 / RESEPSI"
+                    hideMapsButton={config.schedules.showMap}
+                  />
+                </CeremonialReveal>
               )}
             </div>
 
             {config.schedules.showMap && mapLocations.length > 0 && (
-              <div className="mt-6">
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+                className="mt-6"
+              >
                 <StylizedVenueMap
                   locations={mapLocations}
                   variant="ivory"
                   tokens={tokens}
                   editMode={editMode}
+                  reducedMotion={reducedMotion}
+                  scrollContainerRef={scrollContainerRef}
                 />
-              </div>
+              </CeremonialReveal>
             )}
 
             {config.schedules.dressCode && (
-              <div
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
                 className="mt-5 flex items-center justify-between gap-3 border-y py-3.5 text-xs"
                 style={{ borderColor: tokens.borderColor }}
               >
@@ -534,7 +699,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                 <span className="text-right font-semibold" style={{ color: tokens.inkColor }}>
                   {config.schedules.dressCode}
                 </span>
-              </div>
+              </CeremonialReveal>
             )}
           </section>
         )
@@ -544,7 +709,14 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
       case 'video':
         return (
           <section className="px-6 py-10">
-            <div className="mb-4 flex items-baseline justify-between gap-2">
+            <CeremonialReveal
+              tier="heading"
+              delayMs={SECTION_BEAT_MS.ornament}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+              className="mb-4 flex items-baseline justify-between gap-2"
+            >
               <h2 className="inv-display text-2xl font-normal" style={{ color: tokens.inkColor }}>
                 {config.video.heading}
               </h2>
@@ -554,19 +726,35 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
               >
                 Film
               </span>
-            </div>
+            </CeremonialReveal>
             {config.video.caption && (
-              <p className="mb-4 text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
-                {config.video.caption}
-              </p>
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+              >
+                <p className="mb-4 text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
+                  {config.video.caption}
+                </p>
+              </CeremonialReveal>
             )}
-            <VideoBlock
-              config={config}
-              videoMode={videoMode}
-              tokens={tokens}
-              editMode={editMode}
-              fallbackPoster={SHOWCASE.secondary}
-            />
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.content}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+            >
+              <VideoBlock
+                config={config}
+                videoMode={videoMode}
+                tokens={tokens}
+                editMode={editMode}
+                fallbackPoster={SHOWCASE.secondary}
+              />
+            </CeremonialReveal>
           </section>
         )
 
@@ -575,17 +763,27 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
         if (config.story.items.length === 0 && !editMode) return null
         return (
           <section className="border-t px-6 py-12" style={{ borderColor: tokens.borderColor }}>
-            <div className="mb-8 text-center">
+            <CeremonialReveal
+              tier="heading"
+              delayMs={SECTION_BEAT_MS.ornament}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+              className="mb-8 text-center"
+            >
               <p
                 className="text-[10px] font-bold uppercase tracking-[0.26em]"
                 style={{ color: tokens.accentColor }}
               >
                 Catatan Perjalanan
               </p>
-              <h2 className="inv-display mt-1 text-3xl font-normal" style={{ color: tokens.inkColor }}>
+              <h2
+                className="inv-display mt-1 text-3xl font-normal"
+                style={{ color: tokens.inkColor }}
+              >
                 {config.story.heading}
               </h2>
-            </div>
+            </CeremonialReveal>
 
             <div className="space-y-8">
               {config.story.items.map((item, idx) => {
@@ -593,7 +791,14 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                   sanitizeAssetUrl(item.photoUrl) ||
                   SHOWCASE.storyPhotos[idx % SHOWCASE.storyPhotos.length]
                 return (
-                  <SpringReveal key={item.id} scrollContainerRef={scrollContainerRef} delay={idx * 0.05}>
+                  <CeremonialReveal
+                    key={item.id}
+                    tier="detail"
+                    delayMs={Math.min(idx, 2) * SECTION_BEAT_MS.step}
+                    instant={editMode}
+                    reducedMotion={reducedMotion}
+                    scrollContainerRef={scrollContainerRef}
+                  >
                     <article className="space-y-3">
                       <div
                         className="aspect-[16/10] w-full overflow-hidden border"
@@ -603,10 +808,14 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                           src={photo}
                           alt={item.title || `Babak ${idx + 1}`}
                           loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover object-center"
                         />
                       </div>
-                      <div className="flex items-baseline justify-between gap-3 border-b pb-2" style={{ borderColor: tokens.borderColor }}>
+                      <div
+                        className="flex items-baseline justify-between gap-3 border-b pb-2"
+                        style={{ borderColor: tokens.borderColor }}
+                      >
                         <h3
                           className="inv-display text-xl font-normal"
                           style={{ color: tokens.inkColor }}
@@ -628,7 +837,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                         </p>
                       )}
                     </article>
-                  </SpringReveal>
+                  </CeremonialReveal>
                 )
               })}
             </div>
@@ -639,7 +848,14 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
       case 'gallery':
         return (
           <section className="px-5 py-12">
-            <div className="mb-6 flex items-end justify-between gap-2 px-1">
+            <CeremonialReveal
+              tier="heading"
+              delayMs={SECTION_BEAT_MS.ornament}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+              className="mb-6 flex items-end justify-between gap-2 px-1"
+            >
               <div>
                 <p
                   className="text-[10px] font-bold uppercase tracking-[0.26em]"
@@ -647,20 +863,27 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                 >
                   Editorial Lookbook
                 </p>
-                <h2 className="inv-display mt-1 text-3xl font-normal" style={{ color: tokens.inkColor }}>
+                <h2
+                  className="inv-display mt-1 text-3xl font-normal"
+                  style={{ color: tokens.inkColor }}
+                >
                   {config.gallery.heading}
                 </h2>
               </div>
-              <span className="font-mono text-[10px] tracking-[0.18em]" style={{ color: tokens.mutedColor }}>
+              <span
+                className="font-mono text-[10px] tracking-[0.18em]"
+                style={{ color: tokens.mutedColor }}
+              >
                 {String(galleryPhotos.length).padStart(2, '0')} FOTO
               </span>
-            </div>
+            </CeremonialReveal>
             <InvitationGalleryGrid
               photos={galleryPhotos}
               tokens={tokens}
               editMode={editMode}
               variant="editorial"
               previewInStudio={previewInStudio}
+              scrollContainerRef={scrollContainerRef}
             />
           </section>
         )
@@ -669,7 +892,13 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
       case 'qr':
         return (
           <section className="px-6 py-10">
-            <SpringReveal scrollContainerRef={scrollContainerRef}>
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.ornament}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+            >
               <QrAccessCardBlock
                 config={config}
                 guest={guest}
@@ -681,7 +910,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                 onSelectAlbumInStudio={() => onSelectTarget?.('album')}
                 onSubmitRsvp={onSubmitRsvp}
               />
-            </SpringReveal>
+            </CeremonialReveal>
           </section>
         )
 
@@ -691,12 +920,20 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
         if (!albumHref && !editMode) return null
         return (
           <section className="px-6 py-6">
-            <AlbumAcaraBlock
-              config={config}
-              albumHref={albumHref}
-              tokens={tokens}
-              editMode={editMode}
-            />
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.ornament}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+            >
+              <AlbumAcaraBlock
+                config={config}
+                albumHref={albumHref}
+                tokens={tokens}
+                editMode={editMode}
+              />
+            </CeremonialReveal>
           </section>
         )
 
@@ -704,18 +941,45 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
       case 'gift':
         return (
           <section className="px-6 py-8">
-            <div className="mb-5 text-center">
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.ornament}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+              className="text-center"
+            >
               <p
                 className="text-[10px] font-bold uppercase tracking-[0.26em]"
                 style={{ color: tokens.accentColor }}
               >
                 Amplop Digital
               </p>
-              <h2 className="inv-display mt-1 text-3xl font-normal" style={{ color: tokens.inkColor }}>
+            </CeremonialReveal>
+            <CeremonialReveal
+              tier="heading"
+              delayMs={SECTION_BEAT_MS.heading}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+              className="mb-5 text-center"
+            >
+              <h2
+                className="inv-display mt-1 text-3xl font-normal"
+                style={{ color: tokens.inkColor }}
+              >
                 {config.gift.heading}
               </h2>
-            </div>
-            <GiftBlock config={config} tokens={tokens} editMode={editMode} />
+            </CeremonialReveal>
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.content}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+            >
+              <GiftBlock config={config} tokens={tokens} editMode={editMode} />
+            </CeremonialReveal>
           </section>
         )
 
@@ -723,15 +987,23 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
       case 'wishes':
         return (
           <section className="px-6 pb-10 pt-7">
-            <WishesBlock
-              config={config}
-              guest={guest}
-              wishes={wishes}
-              wishesLoading={wishesLoading}
-              onSubmitWish={onSubmitWish}
-              tokens={tokens}
-              editMode={editMode}
-            />
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.ornament}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+            >
+              <WishesBlock
+                config={config}
+                guest={guest}
+                wishes={wishes}
+                wishesLoading={wishesLoading}
+                onSubmitWish={onSubmitWish}
+                tokens={tokens}
+                editMode={editMode}
+              />
+            </CeremonialReveal>
           </section>
         )
     }
@@ -740,8 +1012,8 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className={`${fontClass} inv-body w-full ${
-          !isOpened && containedInStage
+        className={`inv-ceremonial-root ${fontClass} inv-body w-full ${
+          !curtain.isOpened && containedInStage
             ? 'h-full'
             : containedInStage
               ? 'min-h-full'
@@ -754,7 +1026,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
       >
         <div
           className={`relative mx-auto w-full ${
-            !isOpened && containedInStage
+            !curtain.isOpened && containedInStage
               ? 'h-full max-w-none'
               : containedInStage
                 ? 'min-h-full max-w-none'
@@ -762,39 +1034,202 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
           }`}
           style={{ backgroundColor: tokens.canvasBg, borderColor: tokens.borderColor }}
         >
-          {/* ==================== FULL-BLEED VOGUE MAGAZINE COVER ==================== */}
-          <AnimatePresence>
-            {!isOpened && (
-              <motion.div
-                ref={coverRef}
-                key="ivory-cover"
-                initial={{ opacity: 1, y: 0 }}
-                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: '-100%' }}
-                transition={{
-                  duration: reducedMotion ? REDUCED_MOTION_DURATION : CURTAIN_OPEN_DURATION,
-                  ease: CEREMONIAL_EASE,
-                }}
-                style={
-                  containedInStage && frozenCoverHeight
-                    ? { height: `${frozenCoverHeight}px` }
-                    : undefined
-                }
-                className={`${
-                  containedInStage
-                    ? 'absolute inset-x-0 top-0 h-full w-full'
-                    : 'fixed inset-0 mx-auto h-[100dvh] min-h-[100svh] w-full max-w-[460px]'
-                } z-50 flex flex-col justify-between overflow-hidden bg-[#161513] text-[#F8F5F0]`}
+          {/* ==================== FULL-BLEED VOGUE MAGAZINE COVER (GPU CURTAIN) ==================== */}
+          {curtain.coverMounted && (
+            <div
+              ref={coverRef}
+              data-exiting={curtain.coverExiting ? 'true' : 'false'}
+              style={curtainExitStyle}
+              className={`inv-curtain-layer ${
+                containedInStage
+                  ? 'absolute inset-x-0 top-0 h-full w-full'
+                  : 'fixed inset-0 mx-auto h-[100dvh] min-h-[100svh] w-full max-w-[460px]'
+              } z-50 flex flex-col justify-between overflow-hidden bg-[#161513] text-[#F8F5F0]`}
+            >
+              {/* Beat 1 (0ms, 1500ms): Edge-to-edge editorial photograph fades in after GPU pre-decode */}
+              <CeremonialReveal
+                tier="ornament"
+                trigger="mount"
+                ready={coverReady}
+                delayMs={COVER_SEQUENCE_MS.media.delayMs}
+                durationMs={COVER_SEQUENCE_MS.media.durationMs}
+                y={0}
+                scale={1.03}
+                instant={previewInStudio}
+                reducedMotion={reducedMotion}
+                className="absolute inset-0"
               >
-                {/* Edge-to-edge editorial photograph (tampil langsung pada frame 1 agar LCP instan) */}
-                <motion.div
-                  initial={reducedMotion ? { opacity: 1 } : { opacity: 0.88, scale: 1.04 }}
-                  animate={{ opacity: 1, scale: 1.0 }}
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className="absolute inset-0"
+                <AmbientHeroMedia
+                  mediaType={config.cover.heroMediaType}
+                  videoUrl={config.cover.heroVideoUrl}
+                  posterUrl={heroUrl}
+                  alt={config.cover.title}
+                  reducedMotion={reducedMotion || curtain.coverExiting}
+                  eager={previewInStudio}
+                  className={reducedMotion || curtain.coverExiting ? '' : 'inv-ken-burns'}
+                />
+              </CeremonialReveal>
+              <div
+                aria-hidden
+                className="absolute inset-0"
+                style={{ background: coverGradient }}
+              />
+
+              {/* Beat 2 (220ms, 1400ms): Top Magazine Masthead */}
+              <CeremonialReveal
+                tier="ornament"
+                trigger="mount"
+                ready={coverReady}
+                delayMs={COVER_SEQUENCE_MS.ornament.delayMs}
+                durationMs={COVER_SEQUENCE_MS.ornament.durationMs}
+                y={-14}
+                scale={1}
+                instant={previewInStudio}
+                reducedMotion={reducedMotion}
+                className="relative z-10 px-6 pt-[max(1.5rem,env(safe-area-inset-top))]"
+              >
+                <div className="flex items-center justify-between gap-3 border-b border-white/25 pb-2.5 text-[9.5px] font-bold uppercase tracking-[0.2em] text-white/90">
+                  <span className="shrink-0">The Wedding Issue</span>
+                  <span className="truncate text-right tracking-[0.16em]">
+                    {config.cover.dateLabel}
+                  </span>
+                </div>
+                <div className="mt-3 flex justify-end">
+                  <CoverMusicBadge
+                    title={config.music.title}
+                    hasAudio={audio.hasAudio}
+                    playing={audio.playing}
+                    onToggle={audio.toggle}
+                    tokens={{ ...tokens, isDark: true, borderColor: 'rgb(255 255 255 / 0.25)' }}
+                  />
+                </div>
+              </CeremonialReveal>
+
+              {/* Beats 3–6: Eyebrow -> Couple Names -> Guest Nameplate + Date -> CTA */}
+              <div className="relative z-10 px-6 pb-[max(2rem,env(safe-area-inset-bottom))]">
+                <CeremonialReveal
+                  tier="detail"
+                  trigger="mount"
+                  ready={coverReady}
+                  delayMs={COVER_SEQUENCE_MS.eyebrow.delayMs}
+                  durationMs={COVER_SEQUENCE_MS.eyebrow.durationMs}
+                  instant={previewInStudio}
+                  reducedMotion={reducedMotion}
                 >
+                  <p
+                    className="text-[10px] font-bold uppercase tracking-[0.28em]"
+                    style={{ color: '#E6D6B8' }}
+                  >
+                    {config.cover.eyebrow}
+                  </p>
+                </CeremonialReveal>
+
+                <CeremonialReveal
+                  tier="heading"
+                  trigger="mount"
+                  ready={coverReady}
+                  delayMs={COVER_SEQUENCE_MS.title.delayMs}
+                  durationMs={COVER_SEQUENCE_MS.title.durationMs}
+                  instant={previewInStudio}
+                  reducedMotion={reducedMotion}
+                >
+                  {couplePair ? (
+                    <h1 className="inv-display mt-2 text-[3.1rem] font-normal leading-[0.94] text-[#F8F5F0]">
+                      <span className="block">{couplePair[0]}</span>
+                      <span className="block pl-7">
+                        <span className="italic font-light text-[#DEC89F]">&amp;</span>{' '}
+                        {couplePair[1]}
+                      </span>
+                    </h1>
+                  ) : (
+                    <h1 className="inv-display mt-2 text-5xl font-normal leading-[0.98] text-[#F8F5F0]">
+                      {config.cover.title}
+                    </h1>
+                  )}
+                </CeremonialReveal>
+
+                <CeremonialReveal
+                  tier="detail"
+                  trigger="mount"
+                  ready={coverReady}
+                  delayMs={COVER_SEQUENCE_MS.guestCard.delayMs}
+                  durationMs={COVER_SEQUENCE_MS.guestCard.durationMs}
+                  instant={previewInStudio}
+                  reducedMotion={reducedMotion}
+                >
+                  <p className="mt-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-white/75">
+                    {config.cover.dateLabel}
+                  </p>
+                </CeremonialReveal>
+
+                <div className="mt-6 flex items-end justify-between gap-3 border-t border-white/25 pt-4">
+                  <CeremonialReveal
+                    tier="detail"
+                    trigger="mount"
+                    ready={coverReady}
+                    delayMs={COVER_SEQUENCE_MS.guestCard.delayMs}
+                    durationMs={COVER_SEQUENCE_MS.guestCard.durationMs}
+                    instant={previewInStudio}
+                    reducedMotion={reducedMotion}
+                    className="min-w-0"
+                  >
+                    <p className="text-[10px] uppercase tracking-[0.2em] text-white/65">
+                      Kepada Yth.
+                    </p>
+                    <p className="mt-0.5 truncate text-sm font-semibold text-white">
+                      {guestLabel}
+                    </p>
+                  </CeremonialReveal>
+
+                  <CeremonialReveal
+                    tier="detail"
+                    trigger="mount"
+                    ready={coverReady}
+                    delayMs={COVER_SEQUENCE_MS.cta.delayMs}
+                    durationMs={COVER_SEQUENCE_MS.cta.durationMs}
+                    instant={previewInStudio}
+                    reducedMotion={reducedMotion}
+                    className="shrink-0"
+                  >
+                    <button
+                      type="button"
+                      onClick={handleOpen}
+                      className="inv-press inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full border border-white/80 bg-white px-5 text-[11px] font-bold uppercase tracking-[0.16em] text-[#161513]"
+                    >
+                      {config.cover.openButtonLabel}
+                    </button>
+                  </CeremonialReveal>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ==================== OPENED MAGAZINE INTERIOR ==================== */}
+          {curtain.isOpened && (
+            <div>
+              {/* Full-Bleed Editorial Hero (mounts behind exiting cover — zero blank flash) */}
+              <div
+                data-selected={editMode && selectedTarget === 'cover' ? 'true' : 'false'}
+                role={editMode ? 'button' : undefined}
+                tabIndex={editMode ? 0 : undefined}
+                onClick={() => editMode && onSelectTarget?.('cover')}
+                onKeyDown={(e) => {
+                  if (editMode && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault()
+                    onSelectTarget?.('cover')
+                  }
+                }}
+                className={`relative flex w-full flex-col justify-between overflow-hidden bg-[#161513] text-[#F8F5F0] ${
+                  previewInStudio
+                    ? isDesktopStage
+                      ? 'h-[688px]'
+                      : 'h-[650px]'
+                    : isDesktopStage
+                      ? 'h-[calc(100dvh-36px)] min-h-[540px]'
+                      : 'h-[100dvh] min-h-[100svh]'
+                } ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
+              >
+                <div className="pointer-events-none absolute inset-0 overflow-hidden">
                   <AmbientHeroMedia
                     mediaType={config.cover.heroMediaType}
                     videoUrl={config.cover.heroVideoUrl}
@@ -804,59 +1239,46 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                     eager={previewInStudio}
                     className={reducedMotion ? '' : 'inv-ken-burns'}
                   />
-                </motion.div>
+                </div>
                 <div
                   aria-hidden
-                  className="absolute inset-0"
+                  className="pointer-events-none absolute inset-0"
                   style={{ background: coverGradient }}
                 />
 
-                {/* Top Magazine Masthead */}
                 <div className="relative z-10 px-6 pt-[max(1.5rem,env(safe-area-inset-top))]">
-                  <div className="flex items-center justify-between gap-3 border-b border-white/25 pb-2.5 text-[9.5px] font-bold uppercase tracking-[0.2em] text-white/90">
+                  <div className="flex items-center justify-between gap-3 border-b border-white/25 pb-2.5 text-[9.5px] font-bold uppercase tracking-[0.2em] text-white/85">
                     <span className="shrink-0">The Wedding Issue</span>
                     <span className="truncate text-right tracking-[0.16em]">
                       {config.cover.dateLabel}
                     </span>
                   </div>
-                  <div className="mt-3 flex justify-end">
-                    <CoverMusicBadge
-                      title={config.music.title}
-                      hasAudio={audio.hasAudio}
-                      playing={audio.playing}
-                      onToggle={audio.toggle}
-                      tokens={{ ...tokens, isDark: true, borderColor: 'rgb(255 255 255 / 0.25)' }}
-                    />
-                  </div>
                 </div>
 
-                {/* Bottom Stacked Editorial Typography + Guest Nameplate + Hairline Pill CTA (~2.2s bloom) */}
                 <div className="relative z-10 px-6 pb-[max(2rem,env(safe-area-inset-bottom))]">
-                  <motion.p
-                    initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 18 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{
-                      duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                      ease: CEREMONIAL_EASE,
-                      delay: reducedMotion ? 0 : COVER_STAGGER.eyebrow,
-                    }}
-                    className="text-[10px] font-bold uppercase tracking-[0.28em]"
-                    style={{ color: '#E6D6B8' }}
+                  <CeremonialReveal
+                    tier="detail"
+                    trigger="mount"
+                    delayMs={240}
+                    instant={immediatelyOpened || previewInStudio}
+                    reducedMotion={reducedMotion}
                   >
-                    {config.cover.eyebrow}
-                  </motion.p>
-
-                  <motion.div
-                    initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{
-                      duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                      ease: CEREMONIAL_EASE,
-                      delay: reducedMotion ? 0 : COVER_STAGGER.title,
-                    }}
+                    <p
+                      className="text-[10px] font-bold uppercase tracking-[0.28em]"
+                      style={{ color: '#E6D6B8' }}
+                    >
+                      {config.cover.eyebrow}
+                    </p>
+                  </CeremonialReveal>
+                  <CeremonialReveal
+                    tier="heading"
+                    trigger="mount"
+                    delayMs={420}
+                    instant={immediatelyOpened || previewInStudio}
+                    reducedMotion={reducedMotion}
                   >
                     {couplePair ? (
-                      <h1 className="inv-display mt-2 text-[3.1rem] font-normal leading-[0.94] text-[#F8F5F0]">
+                      <h1 className="inv-display mt-2 text-[3rem] font-normal leading-[0.94] text-[#F8F5F0]">
                         <span className="block">{couplePair[0]}</span>
                         <span className="block pl-7">
                           <span className="italic font-light text-[#DEC89F]">&amp;</span>{' '}
@@ -868,199 +1290,111 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                         {config.cover.title}
                       </h1>
                     )}
-                  </motion.div>
-
-                  <motion.p
-                    initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 16 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{
-                      duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                      ease: CEREMONIAL_EASE,
-                      delay: reducedMotion ? 0 : COVER_STAGGER.date,
-                    }}
-                    className="mt-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-white/75"
+                  </CeremonialReveal>
+                  <CeremonialReveal
+                    tier="detail"
+                    trigger="mount"
+                    delayMs={640}
+                    instant={immediatelyOpened || previewInStudio}
+                    reducedMotion={reducedMotion}
                   >
-                    {config.cover.dateLabel}
-                  </motion.p>
+                    <p className="mt-3 max-w-[300px] text-xs leading-relaxed text-white/80">
+                      {config.cover.subtitle}
+                    </p>
+                    <div className="mt-5 flex items-center justify-between border-t border-white/25 pt-3 text-[10px] font-bold uppercase tracking-[0.22em] text-white/75">
+                      <span>{config.cover.dateLabel}</span>
+                      <span className="inline-flex items-center gap-1">
+                        Gulir <ArrowDown size={11} aria-hidden />
+                      </span>
+                    </div>
+                  </CeremonialReveal>
+                </div>
+              </div>
 
-                  <div className="mt-6 flex items-end justify-between gap-3 border-t border-white/25 pt-4">
-                    <motion.div
-                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 16 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{
-                        duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                        ease: CEREMONIAL_EASE,
-                        delay: reducedMotion ? 0 : COVER_STAGGER.guestCard,
-                      }}
-                      className="min-w-0"
+              {/* Below-the-fold sections mount AFTER cover exit finishes so curtain stays locked at 60fps */}
+              {curtain.sectionsMounted && (
+                <>
+                  {visibleSections.map((sec, idx) => {
+                    if (sec.id === 'album' && mergeAlbumIntoQr) return null
+                    return (
+                      <EditableSectionFrame
+                        key={sec.id}
+                        id={sec.id}
+                        editMode={editMode}
+                        selected={selectedTarget === sec.id}
+                        canMoveUp={idx > 0}
+                        canMoveDown={idx < visibleSections.length - 1}
+                        onSelect={onSelectTarget}
+                        onMove={onMoveSection}
+                        onHide={onToggleSection}
+                      >
+                        {renderSectionContent(sec.id)}
+                      </EditableSectionFrame>
+                    )
+                  })}
+
+                  {/* Colophon Footer */}
+                  <footer
+                    className="inv-section-cv border-t px-6 pb-[max(3.5rem,calc(env(safe-area-inset-bottom)+2.5rem))] pt-12 text-center"
+                    style={{ borderColor: tokens.borderColor }}
+                  >
+                    <CeremonialReveal
+                      tier="detail"
+                      delayMs={SECTION_BEAT_MS.ornament}
+                      instant={editMode}
+                      reducedMotion={reducedMotion}
+                      scrollContainerRef={scrollContainerRef}
                     >
-                      <p className="text-[10px] uppercase tracking-[0.2em] text-white/65">
-                        Kepada Yth.
+                      <p
+                        className="text-[10px] font-bold uppercase tracking-[0.28em]"
+                        style={{ color: tokens.accentColor }}
+                      >
+                        Terima Kasih
                       </p>
-                      <p className="mt-0.5 truncate text-sm font-semibold text-white">
-                        {guestLabel}
-                      </p>
-                    </motion.div>
-
-                    <motion.button
-                      type="button"
-                      onClick={handleOpen}
-                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 16 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{
-                        duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                        ease: CEREMONIAL_EASE,
-                        delay: reducedMotion ? 0 : COVER_STAGGER.cta,
-                      }}
-                      className="inv-press inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full border border-white/80 bg-white px-5 text-[11px] font-bold uppercase tracking-[0.16em] text-[#161513]"
+                    </CeremonialReveal>
+                    <CeremonialReveal
+                      tier="heading"
+                      delayMs={SECTION_BEAT_MS.heading}
+                      instant={editMode}
+                      reducedMotion={reducedMotion}
+                      scrollContainerRef={scrollContainerRef}
                     >
-                      {config.cover.openButtonLabel}
-                    </motion.button>
-                  </div>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* ==================== OPENED MAGAZINE INTERIOR ==================== */}
-          {isOpened && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{
-                duration: reducedMotion ? REDUCED_MOTION_DURATION : 0.7,
-                ease: CEREMONIAL_EASE,
-              }}
-            >
-            {/* Full-Bleed Editorial Hero */}
-            <div
-              data-selected={editMode && selectedTarget === 'cover' ? 'true' : 'false'}
-              role={editMode ? 'button' : undefined}
-              tabIndex={editMode ? 0 : undefined}
-              onClick={() => editMode && onSelectTarget?.('cover')}
-              onKeyDown={(e) => {
-                if (editMode && (e.key === 'Enter' || e.key === ' ')) {
-                  e.preventDefault()
-                  onSelectTarget?.('cover')
-                }
-              }}
-              className={`relative flex w-full flex-col justify-between overflow-hidden bg-[#161513] text-[#F8F5F0] ${
-                previewInStudio
-                  ? isDesktopStage
-                    ? 'h-[688px]'
-                    : 'h-[650px]'
-                  : isDesktopStage
-                    ? 'h-[calc(100dvh-36px)] min-h-[540px]'
-                    : 'h-[100dvh] min-h-[100svh]'
-              } ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
-            >
-              <div className="pointer-events-none absolute inset-0 overflow-hidden">
-                <AmbientHeroMedia
-                  mediaType={config.cover.heroMediaType}
-                  videoUrl={config.cover.heroVideoUrl}
-                  posterUrl={heroUrl}
-                  alt={config.cover.title}
-                  reducedMotion={reducedMotion}
-                  eager={previewInStudio}
-                  className={reducedMotion ? '' : 'inv-ken-burns'}
-                />
-              </div>
-              <div
-                aria-hidden
-                className="pointer-events-none absolute inset-0"
-                style={{ background: coverGradient }}
-              />
-
-              <div className="relative z-10 px-6 pt-[max(1.5rem,env(safe-area-inset-top))]">
-                <div className="flex items-center justify-between gap-3 border-b border-white/25 pb-2.5 text-[9.5px] font-bold uppercase tracking-[0.2em] text-white/85">
-                  <span className="shrink-0">The Wedding Issue</span>
-                  <span className="truncate text-right tracking-[0.16em]">
-                    {config.cover.dateLabel}
-                  </span>
-                </div>
-              </div>
-
-              <div className="relative z-10 px-6 pb-[max(2rem,env(safe-area-inset-bottom))]">
-                <p
-                  className="text-[10px] font-bold uppercase tracking-[0.28em]"
-                  style={{ color: '#E6D6B8' }}
-                >
-                  {config.cover.eyebrow}
-                </p>
-                {couplePair ? (
-                  <h1 className="inv-display mt-2 text-[3rem] font-normal leading-[0.94] text-[#F8F5F0]">
-                    <span className="block">{couplePair[0]}</span>
-                    <span className="block pl-7">
-                      <span className="italic font-light text-[#DEC89F]">&amp;</span>{' '}
-                      {couplePair[1]}
-                    </span>
-                  </h1>
-                ) : (
-                  <h1 className="inv-display mt-2 text-5xl font-normal leading-[0.98] text-[#F8F5F0]">
-                    {config.cover.title}
-                  </h1>
-                )}
-                <p className="mt-3 max-w-[300px] text-xs leading-relaxed text-white/80">
-                  {config.cover.subtitle}
-                </p>
-                <div className="mt-5 flex items-center justify-between border-t border-white/25 pt-3 text-[10px] font-bold uppercase tracking-[0.22em] text-white/75">
-                  <span>{config.cover.dateLabel}</span>
-                  <span className="inline-flex items-center gap-1">
-                    Gulir <ArrowDown size={11} aria-hidden />
-                  </span>
-                </div>
-              </div>
+                      <p
+                        className="inv-display mt-2 text-3xl font-normal"
+                        style={{ color: tokens.inkColor }}
+                      >
+                        {config.cover.title}
+                      </p>
+                    </CeremonialReveal>
+                    <CeremonialReveal
+                      tier="detail"
+                      delayMs={SECTION_BEAT_MS.content}
+                      instant={editMode}
+                      reducedMotion={reducedMotion}
+                      scrollContainerRef={scrollContainerRef}
+                    >
+                      <p
+                        className="mx-auto mt-2 max-w-[280px] text-xs leading-relaxed"
+                        style={{ color: tokens.mutedColor }}
+                      >
+                        Merupakan kehormatan besar menyambut kehadiran dan doa restu Anda.
+                      </p>
+                      <p
+                        className="mt-6 text-[9.5px] font-bold uppercase tracking-[0.28em]"
+                        style={{ color: tokens.mutedColor, opacity: 0.6 }}
+                      >
+                        NERO EDITORIAL EDITION
+                      </p>
+                    </CeremonialReveal>
+                  </footer>
+                </>
+              )}
             </div>
-
-            {visibleSections.map((sec, idx) => {
-              if (sec.id === 'album' && mergeAlbumIntoQr) return null
-              return (
-                <EditableSectionFrame
-                  key={sec.id}
-                  id={sec.id}
-                  editMode={editMode}
-                  selected={selectedTarget === sec.id}
-                  canMoveUp={idx > 0}
-                  canMoveDown={idx < visibleSections.length - 1}
-                  onSelect={onSelectTarget}
-                  onMove={onMoveSection}
-                  onHide={onToggleSection}
-                >
-                  {renderSectionContent(sec.id)}
-                </EditableSectionFrame>
-              )
-            })}
-
-            {/* Colophon Footer */}
-            <footer
-              className="border-t px-6 pb-[max(3.5rem,calc(env(safe-area-inset-bottom)+2.5rem))] pt-12 text-center"
-              style={{ borderColor: tokens.borderColor }}
-            >
-              <p
-                className="text-[10px] font-bold uppercase tracking-[0.28em]"
-                style={{ color: tokens.accentColor }}
-              >
-                Terima Kasih
-              </p>
-              <p className="inv-display mt-2 text-3xl font-normal" style={{ color: tokens.inkColor }}>
-                {config.cover.title}
-              </p>
-              <p className="mx-auto mt-2 max-w-[280px] text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
-                Merupakan kehormatan besar menyambut kehadiran dan doa restu Anda.
-              </p>
-              <p
-                className="mt-6 text-[9.5px] font-bold uppercase tracking-[0.28em]"
-                style={{ color: tokens.mutedColor, opacity: 0.6 }}
-              >
-                NERO EDITORIAL EDITION
-              </p>
-            </footer>
-            </motion.div>
           )}
 
           {!isDesktopStage && (
             <FloatingMusicPill
-              opened={isOpened}
+              opened={curtain.isOpened}
               tokens={tokens}
               hasAudio={audio.hasAudio}
               audioPlaying={audio.playing}

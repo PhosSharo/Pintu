@@ -1,10 +1,53 @@
 /* ============================================================================
-   NERO Luxury Digital Invitation Engine — Editorial Typography & Motion Tokens
+   NERO Luxury Digital Invitation Engine — Editorial Typography & Ceremonial Motion
    - Authentic luxury Google Fonts: Playfair Display, Cormorant Garamond,
      Bodoni Moda, Pinyon Script, paired with Plus Jakarta Sans.
-   - GPU-composited animations ONLY (transform, opacity, clip-path).
-   - Zero backdrop-filter: blur(). Zero transition: all.
+   - Dedicated public-invitation ceremonial motion tokens (separate from fast dashboard UI).
+   - Strict GPU-only animations: transform (translate3d/scale/rotate) & opacity ONLY.
+   - Zero filter: blur() animations. Zero box-shadow transitions. Zero backdrop-filter: blur().
+   - Zero layout-property transitions (height/width/margin/top). Zero transition: all.
    ============================================================================ */
+
+.inv-ceremonial-root {
+  --inv-ease-ceremonial: cubic-bezier(0.19, 1, 0.22, 1);
+  --inv-dur-ornament: 1500ms;
+  --inv-dur-heading: 1250ms;
+  --inv-dur-detail: 1020ms;
+  --inv-dur-curtain: 1100ms;
+  --inv-dur-reduced: 240ms;
+}
+
+/* Progressive below-the-fold rendering so cover curtain never competes with layout/paint */
+.inv-section-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 600px;
+}
+
+/* Pure GPU CSS Ceremonial Reveal (IntersectionObserver driven; will-change cleared on settle) */
+.inv-reveal {
+  transition-property: transform, opacity;
+  transition-timing-function: var(--inv-ease-ceremonial, cubic-bezier(0.19, 1, 0.22, 1));
+}
+.inv-reveal[data-state='hidden'],
+.inv-reveal[data-state='revealing'] {
+  will-change: transform, opacity;
+}
+.inv-reveal[data-state='settled'] {
+  will-change: auto;
+}
+
+/* Pure GPU CSS Cover Curtain Layers (will-change promoted only during active exit) */
+.inv-curtain-layer {
+  transition-property: transform, opacity;
+  transition-duration: var(--inv-dur-curtain, 1100ms);
+  transition-timing-function: var(--inv-ease-ceremonial, cubic-bezier(0.19, 1, 0.22, 1));
+}
+.inv-curtain-layer[data-exiting='true'] {
+  will-change: transform, opacity;
+}
+.inv-curtain-layer[data-exiting='false'] {
+  will-change: auto;
+}
 
 /* Tipografi Editorial Mewah per Mode */
 .inv-font-editorial-serif .inv-display {
@@ -306,45 +349,7 @@
   background-size: 160px 160px;
 }
 
-/* Procedural cloud-mist feathered edge masks so real photography melts into parchment/maroon */
-.inv-palembang-cover-mist {
-  -webkit-mask-image: linear-gradient(
-    180deg,
-    rgb(0 0 0 / 0.52) 0%,
-    #000 14%,
-    #000 66%,
-    rgb(0 0 0 / 0.58) 80%,
-    transparent 93%
-  );
-  mask-image: linear-gradient(
-    180deg,
-    rgb(0 0 0 / 0.52) 0%,
-    #000 14%,
-    #000 66%,
-    rgb(0 0 0 / 0.58) 80%,
-    transparent 93%
-  );
-}
-
-.inv-palembang-hero-mist {
-  -webkit-mask-image: linear-gradient(
-    180deg,
-    #000 0%,
-    #000 78%,
-    rgb(0 0 0 / 0.76) 87%,
-    rgb(0 0 0 / 0.28) 95%,
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    180deg,
-    #000 0%,
-    #000 78%,
-    rgb(0 0 0 / 0.76) 87%,
-    rgb(0 0 0 / 0.28) 95%,
-    transparent 100%
-  );
-}
-
+/* Static portrait feather (used only on non-animated portraits, never on Ken Burns layers) */
 .inv-palembang-portrait-feather {
   -webkit-mask-image: linear-gradient(
     180deg,
@@ -363,18 +368,15 @@
 }
 
 .inv-collage-img {
-  transition: transform 680ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 760ms var(--inv-ease-ceremonial, cubic-bezier(0.19, 1, 0.22, 1));
 }
 @media (hover: hover) and (pointer: fine) {
   .inv-collage-card:hover .inv-collage-img {
-    transform: scale(1.045);
+    transform: scale(1.04);
   }
 }
 
-/* Stylized Interactive Venue Map (Palembang warm parchment, Ivory monochrome, Keraton dark-gold) */
-.inv-venue-map-iframe {
-  transition: filter 320ms cubic-bezier(0.23, 1, 0.32, 1);
-}
+/* Stylized Interactive Venue Map (static tint switch — zero animated filter transitions) */
 .inv-venue-map--palembang .inv-venue-map-iframe {
   filter: sepia(0.55) saturate(0.65) hue-rotate(-14deg) contrast(0.95) brightness(0.98);
 }
@@ -495,6 +497,17 @@
 
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
+  .inv-reveal {
+    transition-property: opacity !important;
+    transition-duration: var(--inv-dur-reduced, 240ms) !important;
+    transition-delay: 0ms !important;
+    transform: none !important;
+  }
+  .inv-curtain-layer {
+    transition-property: opacity !important;
+    transition-duration: var(--inv-dur-reduced, 240ms) !important;
+    transition-delay: 0ms !important;
+  }
   .inv-disc-spinning,
   .inv-gold-dust,
   .inv-ken-burns,
@@ -515,8 +528,5 @@
   .inv-palembang-btn-primary:active:not(:disabled),
   .inv-palembang-btn-secondary:active:not(:disabled) {
     transform: none;
-  }
-  .inv-venue-map-iframe {
-    transition-duration: 0ms;
   }
 }

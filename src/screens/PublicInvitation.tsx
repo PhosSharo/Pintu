@@ -107,23 +107,27 @@ export default function PublicInvitation({ token }: { token: string }) {
   const guest = data?.guest
   const isFailed = Boolean(!loading && (errorReason || !data || !guest))
 
-  // Tunda pemuatan ucapan sampai tamu menekan "Buka Undangan" agar jalur kritis sampul
-  // tidak bersaing dengan RPC kedua di jaringan seluler.
+  // Tunda pemuatan ucapan sampai tirai "Buka Undangan" selesai terbuka agar jalur kritis
+  // sampul & animasi tirai 60fps tidak pernah bersaing dengan RPC maupun re-render React.
   useEffect(() => {
     if (quickQrMode || !invitationOpened || !data?.event.id) return
     let cancelled = false
-    setWishesLoading(true)
-    void fetchPublicWishesLite({
-      eventId: data.event.id,
-      inviteToken: guest?.inviteToken || token,
-      limit: 60,
-    }).then((res) => {
+    const timer = window.setTimeout(() => {
       if (cancelled) return
-      setWishesLoading(false)
-      if (res.ok) setWishes(res.data)
-    })
+      setWishesLoading(true)
+      void fetchPublicWishesLite({
+        eventId: data.event.id,
+        inviteToken: guest?.inviteToken || token,
+        limit: 60,
+      }).then((res) => {
+        if (cancelled) return
+        setWishesLoading(false)
+        if (res.ok) setWishes(res.data)
+      })
+    }, 1150)
     return () => {
       cancelled = true
+      window.clearTimeout(timer)
     }
   }, [data?.event.id, guest?.inviteToken, invitationOpened, quickQrMode, token])
 

@@ -74,11 +74,14 @@ import {
 } from './schema'
 import {
   CEREMONIAL_EASE,
-  REDUCED_MOTION_DURATION,
-  SECTION_REVEAL_DURATION,
-  SECTION_REVEAL_OFFSET_Y,
-  SECTION_VIEWPORT,
+  CEREMONIAL_TIERS,
+  SECTION_BEAT_MS,
 } from './motion'
+import {
+  CeremonialReveal,
+  useElementVisible,
+  useNearViewport,
+} from './CeremonialReveal'
 
 /* ------------------------------ Tipe Tema Visual ------------------------------ */
 
@@ -154,7 +157,7 @@ export interface InvitationTemplateProps {
   audioController?: InvitationAudioController
   /** Callback saat tamu membuka sampul ("Buka Undangan"). */
   onOpenedChange?: (opened: boolean) => void
-  /** Ref wadah gulir (mis. kolom kanan desktop atau viewport ponsel di Studio) agar useScroll bekerja mulus. */
+  /** Ref wadah gulir (mis. kolom kanan desktop atau viewport ponsel di Studio) untuk `IntersectionObserver` `<CeremonialReveal>`. */
   scrollContainerRef?: RefObject<HTMLDivElement | null>
   /** Paksa sampul terbuka (mis. saat mode edit kanvas agar semua seksi bisa diklik). */
   forceOpened?: boolean
@@ -197,15 +200,14 @@ export function splitCouplePair(title: string): [string, string] | null {
   return null
 }
 
-/* -------------------------- Framer Motion Primitives -------------------------- */
+/* -------------------------- Ceremonial Reveal Wrappers -------------------------- */
 
 export function SpringReveal({
   children,
   className = '',
   instant = false,
   delay = 0,
-  y = SECTION_REVEAL_OFFSET_Y,
-  mode = 'editorial',
+  y = CEREMONIAL_TIERS.detail.offsetY,
   scrollContainerRef,
 }: {
   children: ReactNode
@@ -217,28 +219,18 @@ export function SpringReveal({
   scrollContainerRef?: RefObject<HTMLDivElement | null>
 }) {
   const reducedMotion = usePrefersReducedMotion()
-  if (instant) {
-    return <div className={className}>{children}</div>
-  }
-  const viewport = scrollContainerRef
-    ? { once: true, amount: 'some' as const, root: scrollContainerRef }
-    : SECTION_VIEWPORT
   return (
-    <motion.div
+    <CeremonialReveal
       className={className}
-      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y }}
-      whileInView={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
-      viewport={viewport}
-      transition={
-        reducedMotion
-          ? { duration: REDUCED_MOTION_DURATION, ease: 'easeOut' }
-          : mode === 'spring'
-            ? { type: 'spring', stiffness: 92, damping: 22, mass: 1.05, delay }
-            : { duration: SECTION_REVEAL_DURATION, ease: CEREMONIAL_EASE, delay }
-      }
+      tier="detail"
+      instant={instant}
+      reducedMotion={reducedMotion}
+      delayMs={Math.round(delay * 1000)}
+      y={y}
+      scrollContainerRef={scrollContainerRef}
     >
       {children}
-    </motion.div>
+    </CeremonialReveal>
   )
 }
 
@@ -256,25 +248,17 @@ export function MaskedTextReveal({
   scrollContainerRef?: RefObject<HTMLDivElement | null>
 }) {
   const reducedMotion = usePrefersReducedMotion()
-  if (instant) return <div className={className}>{children}</div>
-  const viewport = scrollContainerRef
-    ? { once: true, amount: 'some' as const, root: scrollContainerRef }
-    : SECTION_VIEWPORT
   return (
-    <div className={`overflow-hidden ${className}`}>
-      <motion.div
-        initial={reducedMotion ? { opacity: 0 } : { y: SECTION_REVEAL_OFFSET_Y, opacity: 0 }}
-        whileInView={reducedMotion ? { opacity: 1 } : { y: 0, opacity: 1 }}
-        viewport={viewport}
-        transition={
-          reducedMotion
-            ? { duration: REDUCED_MOTION_DURATION, ease: 'easeOut' }
-            : { duration: SECTION_REVEAL_DURATION, ease: CEREMONIAL_EASE, delay }
-        }
-      >
-        {children}
-      </motion.div>
-    </div>
+    <CeremonialReveal
+      className={className}
+      tier="heading"
+      instant={instant}
+      reducedMotion={reducedMotion}
+      delayMs={Math.round(delay * 1000)}
+      scrollContainerRef={scrollContainerRef}
+    >
+      {children}
+    </CeremonialReveal>
   )
 }
 
@@ -303,7 +287,7 @@ export function EditableSectionFrame({
 }) {
   if (!editMode) {
     return (
-      <div id={`inv-sec-${id}`} data-section={id}>
+      <div id={`inv-sec-${id}`} data-section={id} className="inv-section-cv">
         {children}
       </div>
     )
@@ -409,16 +393,19 @@ export function CountdownBlock({
   editMode?: boolean
   variant?: 'editorial-dark' | 'royal-obsidian' | 'editorial'
 }) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const isVisible = useElementVisible(containerRef, { disabled: Boolean(editMode) })
   const [rem, setRem] = useState(() => computeRemaining(config.countdown.targetIso))
   const [icsSaved, setIcsSaved] = useState(false)
 
   useEffect(() => {
     setRem(computeRemaining(config.countdown.targetIso))
+    if (!isVisible) return
     const timer = window.setInterval(() => {
       setRem(computeRemaining(config.countdown.targetIso))
     }, 1000)
     return () => window.clearInterval(timer)
-  }, [config.countdown.targetIso])
+  }, [config.countdown.targetIso, isVisible])
 
   const boxes = [
     { label: 'Hari', value: rem.days },
@@ -452,7 +439,7 @@ export function CountdownBlock({
   const dividerCol = isDarkBand ? 'rgb(245 239 228 / 0.16)' : tokens.borderColor
 
   return (
-    <div className="space-y-5 text-center">
+    <div ref={containerRef} className="space-y-5 text-center">
       {rem.passed ? (
         <p
           className="rounded-xl border px-4 py-3 text-xs font-semibold tracking-wide"
@@ -635,6 +622,7 @@ export function VideoBlock({
                 src={facadeThumb}
                 alt={config.video.heading || 'Cuplikan video pernikahan'}
                 loading="lazy"
+                decoding="async"
                 className="h-full w-full object-cover opacity-80 transition-transform duration-500 group-hover:scale-[1.04]"
               />
             )}
@@ -1185,7 +1173,12 @@ export function QrAccessCardBlock({
   onSelectAlbumInStudio?: () => void
   onSubmitRsvp?: InvitationRsvpSubmitHandler
 }) {
+  const qrCardRef = useRef<HTMLDivElement>(null)
   const qrCanvasRef = useRef<HTMLCanvasElement>(null)
+  const nearViewport = useNearViewport(qrCardRef, {
+    rootMargin: '260px 0px',
+    skip: Boolean(editMode),
+  })
   const [downloaded, setDownloaded] = useState(false)
   const [expandDeclinedQr, setExpandDeclinedQr] = useState(false)
   const timerRef = useRef<number | null>(null)
@@ -1199,7 +1192,7 @@ export function QrAccessCardBlock({
   const showQrBody = !isDeclined || expandDeclinedQr
 
   useEffect(() => {
-    if (!showQrBody) return
+    if (!showQrBody || !nearViewport) return
     let cancelled = false
     void import('../../lib/qrPassCard').then(({ drawQrToCanvas }) => {
       if (cancelled) return
@@ -1215,7 +1208,7 @@ export function QrAccessCardBlock({
     return () => {
       cancelled = true
     }
-  }, [guest.inviteToken, showQrBody])
+  }, [guest.inviteToken, nearViewport, showQrBody])
 
   useEffect(() => {
     return () => {
@@ -1262,6 +1255,7 @@ export function QrAccessCardBlock({
 
   return (
     <div
+      ref={qrCardRef}
       className={`relative overflow-hidden border ${isVipCard ? 'inv-vip-gold-card' : ''}`}
       style={{
         backgroundColor: isVipCard ? undefined : tokens.surfaceBg,
@@ -1679,7 +1673,9 @@ function StylizedDummyQris({
   tokens: TemplateVisualTokens
   label: string
 }) {
+  const boxRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const nearViewport = useNearViewport(boxRef, { rootMargin: '260px 0px' })
 
   const qrColors = useMemo(() => {
     if (tokens.isDark) {
@@ -1697,6 +1693,7 @@ function StylizedDummyQris({
   }, [tokens.isDark, tokens.surfaceBg, tokens.inkColor, tokens.accentColor])
 
   useEffect(() => {
+    if (!nearViewport) return
     let cancelled = false
     void import('../../lib/qrPassCard').then(({ drawStylizedQrToCanvas, DUMMY_QRIS_PAYLOAD }) => {
       if (cancelled) return
@@ -1712,10 +1709,11 @@ function StylizedDummyQris({
     return () => {
       cancelled = true
     }
-  }, [qrColors])
+  }, [nearViewport, qrColors])
 
   return (
     <div
+      ref={boxRef}
       className="border p-4 text-center"
       style={{
         backgroundColor: tokens.surfaceBg,
@@ -1975,6 +1973,7 @@ export function GiftBlock({
                     src={safeQris}
                     alt={config.gift.qrisLabel || 'Kode QRIS Amplop Digital'}
                     loading="lazy"
+                    decoding="async"
                     className="mx-auto max-h-56 w-auto rounded-lg object-contain"
                   />
                 </button>
@@ -2568,6 +2567,7 @@ export interface StylizedVenueMapProps {
   ctaBorderColor?: string
   editMode?: boolean
   reducedMotion?: boolean
+  scrollContainerRef?: RefObject<HTMLDivElement | null>
 }
 
 export function StylizedVenueMap({
@@ -2585,7 +2585,14 @@ export function StylizedVenueMap({
   ctaBorderColor,
   editMode = false,
   reducedMotion = false,
+  scrollContainerRef,
 }: StylizedVenueMapProps) {
+  const mapFrameRef = useRef<HTMLDivElement>(null)
+  const shouldMountIframe = useNearViewport(mapFrameRef, {
+    rootRef: scrollContainerRef,
+    rootMargin: '320px 0px',
+    skip: editMode,
+  })
   const [activeIdx, setActiveIdx] = useState(0)
   const [clarified, setClarified] = useState(false)
 
@@ -2706,29 +2713,30 @@ export function StylizedVenueMap({
 
       {/* Mahkota Mini Palembang di Puncak Tengah Bingkai Peta */}
       {isPalembang && crownAssetUrl && (
-        <motion.div
-          aria-hidden
-          initial={editMode ? false : reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
-          whileInView={editMode ? undefined : { opacity: 1, y: 0 }}
-          viewport={SECTION_VIEWPORT}
-          transition={
-            reducedMotion
-              ? { duration: 0.28, ease: 'easeOut' }
-              : { duration: SECTION_REVEAL_DURATION, ease: CEREMONIAL_EASE }
-          }
+        <CeremonialReveal
+          tier="ornament"
+          y={-12}
+          scale={1.03}
+          instant={editMode}
+          reducedMotion={reducedMotion}
+          scrollContainerRef={scrollContainerRef}
           className="pointer-events-none relative z-20 -mb-[14px] flex justify-center select-none"
         >
           <img
             src={crownAssetUrl}
             alt=""
+            width={960}
+            height={240}
             loading="lazy"
+            decoding="async"
             className="aspect-[4/1] w-[212px] max-w-[72%] object-contain"
           />
-        </motion.div>
+        </CeremonialReveal>
       )}
 
-      {/* Bingkai Peta Interaktif 16:10 Bergaya */}
+      {/* Bingkai Peta Interaktif 16:10 Bergaya — iframe hanya dipasang saat mendekati viewport */}
       <div
+        ref={mapFrameRef}
         data-clarified={clarified ? 'true' : 'false'}
         onPointerDown={() => {
           if (!editMode) setClarified(true)
@@ -2743,16 +2751,29 @@ export function StylizedVenueMap({
           backgroundColor: frameBg,
         }}
       >
-        <iframe
-          key={current.embedUrl}
-          src={current.embedUrl}
-          title={`Peta lokasi ${current.venueName || current.label}`}
-          loading="lazy"
-          referrerPolicy="no-referrer-when-downgrade"
-          className={`inv-venue-map-iframe h-full w-full border-0 ${
-            editMode ? 'pointer-events-none' : 'pointer-events-auto'
-          }`}
-        />
+        {shouldMountIframe ? (
+          <iframe
+            key={current.embedUrl}
+            src={current.embedUrl}
+            title={`Peta lokasi ${current.venueName || current.label}`}
+            loading="lazy"
+            referrerPolicy="no-referrer-when-downgrade"
+            className={`inv-venue-map-iframe h-full w-full border-0 ${
+              editMode ? 'pointer-events-none' : 'pointer-events-auto'
+            }`}
+          />
+        ) : (
+          <div
+            aria-hidden
+            className="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center"
+            style={{ color: tokens.mutedColor }}
+          >
+            <MapPin size={20} style={{ color: tokens.accentColor }} />
+            <span className="text-[11px] font-semibold tracking-wide">
+              {current.venueName || current.label}
+            </span>
+          </div>
+        )}
 
         {/* Garis rambut emas halus di tepi dalam peta Palembang & Keraton */}
         {(isPalembang || isKeraton) && (
@@ -2823,14 +2844,17 @@ export function InvitationGalleryGrid({
   editMode,
   variant = 'editorial',
   previewInStudio = false,
+  scrollContainerRef,
 }: {
   photos: readonly GalleryDisplayPhoto[]
   tokens: TemplateVisualTokens
   editMode?: boolean
   variant?: 'editorial' | 'royal'
   previewInStudio?: boolean
+  scrollContainerRef?: RefObject<HTMLDivElement | null>
 }) {
   const [activeIdx, setActiveIdx] = useState<number | null>(null)
+  const reducedMotion = usePrefersReducedMotion()
 
   const validPhotos = useMemo(
     () =>
@@ -2878,6 +2902,7 @@ export function InvitationGalleryGrid({
         src={photo.safeUrl}
         alt={photo.caption || `Foto galeri ${realIdx + 1}`}
         loading="lazy"
+        decoding="async"
         className="inv-collage-img h-full w-full object-cover object-[50%_26%]"
       />
     </button>
@@ -2917,58 +2942,108 @@ export function InvitationGalleryGrid({
     return (
       <div className="space-y-[6px]">
         {/* Baris 1: Foto Hero 16:10 penuh */}
-        {lead && renderFlushTile(lead, 0, 'aspect-[16/10]')}
+        {lead && (
+          <CeremonialReveal
+            tier="detail"
+            instant={Boolean(editMode)}
+            reducedMotion={reducedMotion}
+            scrollContainerRef={scrollContainerRef}
+          >
+            {renderFlushTile(lead, 0, 'aspect-[16/10]')}
+          </CeremonialReveal>
+        )}
 
         {/* Baris 2 (2 foto total): 16:10 penuh */}
-        {total === 2 && validPhotos[1] && renderFlushTile(validPhotos[1], 1, 'aspect-[16/10]')}
+        {total === 2 && validPhotos[1] && (
+          <CeremonialReveal
+            tier="detail"
+            delayMs={SECTION_BEAT_MS.step}
+            instant={Boolean(editMode)}
+            reducedMotion={reducedMotion}
+            scrollContainerRef={scrollContainerRef}
+          >
+            {renderFlushTile(validPhotos[1], 1, 'aspect-[16/10]')}
+          </CeremonialReveal>
+        )}
 
         {/* Baris 2 (3 foto total): Split asimetris 58/42 dengan tinggi 100% sama */}
         {total === 3 && validPhotos[1] && validPhotos[2] && (
-          <div
-            className={`grid grid-cols-[minmax(0,58fr)_minmax(0,42fr)] gap-[6px] ${
-              previewInStudio ? 'h-[228px]' : 'h-[264px]'
-            }`}
+          <CeremonialReveal
+            tier="detail"
+            delayMs={SECTION_BEAT_MS.step}
+            instant={Boolean(editMode)}
+            reducedMotion={reducedMotion}
+            scrollContainerRef={scrollContainerRef}
           >
-            {renderFlushTile(validPhotos[1], 1, 'h-full')}
-            {renderFlushTile(validPhotos[2], 2, 'h-full')}
-          </div>
+            <div
+              className={`grid grid-cols-[minmax(0,58fr)_minmax(0,42fr)] gap-[6px] ${
+                previewInStudio ? 'h-[228px]' : 'h-[264px]'
+              }`}
+            >
+              {renderFlushTile(validPhotos[1], 1, 'h-full')}
+              {renderFlushTile(validPhotos[2], 2, 'h-full')}
+            </div>
+          </CeremonialReveal>
         )}
 
         {/* Baris 2 (4+ foto): Bento 2-baris rata presisi (Kiri row-span-2 + 2 Kanan sejajar) */}
         {useFlushBento && validPhotos[1] && validPhotos[2] && validPhotos[3] && (
-          <div
-            className={`grid grid-cols-[minmax(0,56fr)_minmax(0,44fr)] grid-rows-2 gap-[6px] ${
-              previewInStudio ? 'h-[272px]' : 'h-[312px]'
-            }`}
+          <CeremonialReveal
+            tier="detail"
+            delayMs={SECTION_BEAT_MS.step}
+            instant={Boolean(editMode)}
+            reducedMotion={reducedMotion}
+            scrollContainerRef={scrollContainerRef}
           >
-            <div className="row-span-2 h-full min-h-0">
-              {renderFlushTile(validPhotos[1], 1, 'h-full')}
+            <div
+              className={`grid grid-cols-[minmax(0,56fr)_minmax(0,44fr)] grid-rows-2 gap-[6px] ${
+                previewInStudio ? 'h-[272px]' : 'h-[312px]'
+              }`}
+            >
+              <div className="row-span-2 h-full min-h-0">
+                {renderFlushTile(validPhotos[1], 1, 'h-full')}
+              </div>
+              <div className="h-full min-h-0">
+                {renderFlushTile(validPhotos[2], 2, 'h-full')}
+              </div>
+              <div className="h-full min-h-0">
+                {renderFlushTile(validPhotos[3], 3, 'h-full')}
+              </div>
             </div>
-            <div className="h-full min-h-0">
-              {renderFlushTile(validPhotos[2], 2, 'h-full')}
-            </div>
-            <div className="h-full min-h-0">
-              {renderFlushTile(validPhotos[3], 3, 'h-full')}
-            </div>
-          </div>
+          </CeremonialReveal>
         )}
 
         {/* Baris 3+ (5+ foto): Pasangan 2-kolom sama tinggi atau penutup 16:10 */}
         {tailRows.map((row) =>
           row.kind === 'single' ? (
-            <div key={row.photo.id}>
-              {renderFlushTile(row.photo, row.realIdx, 'aspect-[16/10]')}
-            </div>
-          ) : (
-            <div
-              key={`${row.left.photo.id}-${row.right.photo.id}`}
-              className={`grid grid-cols-2 gap-[6px] ${
-                previewInStudio ? 'h-[192px]' : 'h-[220px]'
-              }`}
+            <CeremonialReveal
+              key={row.photo.id}
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.step}
+              instant={Boolean(editMode)}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
             >
-              {renderFlushTile(row.left.photo, row.left.realIdx, 'h-full')}
-              {renderFlushTile(row.right.photo, row.right.realIdx, 'h-full')}
-            </div>
+              {renderFlushTile(row.photo, row.realIdx, 'aspect-[16/10]')}
+            </CeremonialReveal>
+          ) : (
+            <CeremonialReveal
+              key={`${row.left.photo.id}-${row.right.photo.id}`}
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.step}
+              instant={Boolean(editMode)}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+            >
+              <div
+                className={`grid grid-cols-2 gap-[6px] ${
+                  previewInStudio ? 'h-[192px]' : 'h-[220px]'
+                }`}
+              >
+                {renderFlushTile(row.left.photo, row.left.realIdx, 'h-full')}
+                {renderFlushTile(row.right.photo, row.right.realIdx, 'h-full')}
+              </div>
+            </CeremonialReveal>
           ),
         )}
       </div>
@@ -3278,7 +3353,10 @@ export function CoverMusicBadge({
  * Dipakai `<AmbientHeroMedia />` untuk jatuh elegan ke foto poster diam.
  */
 export function usePrefersReducedMotion() {
-  const [reducedMotion, setReducedMotion] = useState(false)
+  const [reducedMotion, setReducedMotion] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  })
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)')

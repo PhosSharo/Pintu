@@ -8,7 +8,7 @@
  *     vignette arsitektural, tanda merek halus `NERO` di atas-tengah, & caption editorial
  *     tenang di kiri-bawah.
  *   - Kanan (`430px` / `xl:460px`): Kolom Undangan interaktif dengan gulir mandiri
- *     (`scrollContainerRef` diteruskan ke Framer Motion `useScroll` untuk paralaks 2.5D).
+ *     (`scrollContainerRef` diteruskan ke `IntersectionObserver` bersama pada `<CeremonialReveal>`).
  * - Bilah Bawah Ramping (`h-9`, khusus desktop): footer tenang NERO + tombol Musik
  *   Putar/Jeda kanan-bawah dengan equalizer 3-batang GPU-composited.
  *
@@ -27,6 +27,7 @@ import {
 import {
   AmbientHeroMedia,
   MusicEqualizerBars,
+  usePrefersReducedMotion,
   type InvitationAudioController,
 } from './widgets'
 import { CEREMONIAL_EASE, COVER_ENTRANCE_DURATION, REDUCED_MOTION_DURATION } from './motion'
@@ -58,20 +59,11 @@ export default function InvitationDesktopStage({
     [config, templateId],
   )
   const [slideIdx, setSlideIdx] = useState(0)
-  const [reducedMotion, setReducedMotion] = useState(false)
+  const reducedMotion = usePrefersReducedMotion()
 
   useEffect(() => {
     setSlideIdx(0)
   }, [backdropUrls])
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
-    setReducedMotion(mq.matches)
-    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches)
-    mq.addEventListener?.('change', onChange)
-    return () => mq.removeEventListener?.('change', onChange)
-  }, [])
 
   useEffect(() => {
     if (backdropUrls.length <= 1) return
@@ -104,7 +96,7 @@ export default function InvitationDesktopStage({
 
   return (
     <div
-      className={`${fontClass} ${isPalembang ? 'inv-palembang' : ''} inv-body flex w-full flex-col overflow-hidden ${
+      className={`inv-ceremonial-root ${fontClass} ${isPalembang ? 'inv-palembang' : ''} inv-body flex w-full flex-col overflow-hidden ${
         fillContainer ? 'h-full' : previewInStudio ? 'h-[640px]' : 'h-[100dvh]'
       }`}
       style={{ backgroundColor: isPalembang ? '#2B1012' : isRoyal ? '#070908' : '#151412' }}
@@ -143,7 +135,8 @@ export default function InvitationDesktopStage({
                 key={currentBackdrop}
                 src={currentBackdrop}
                 alt={config.cover.title}
-                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.04 }}
+                decoding="async"
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.03 }}
                 animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{
@@ -269,9 +262,9 @@ export default function InvitationDesktopStage({
                 return (
                   <span
                     key={url}
-                    className="h-1 rounded-full transition-[transform,opacity] duration-300"
+                    className="h-1 w-4 origin-center rounded-full transition-[transform,opacity] duration-300"
                     style={{
-                      width: active ? '18px' : '6px',
+                      transform: active ? 'scaleX(1)' : 'scaleX(0.38)',
                       backgroundColor: active ? accent : 'rgb(255 255 255 / 0.45)',
                       opacity: active ? 1 : 0.65,
                     }}

@@ -1,48 +1,124 @@
 /**
- * Token Gerak Seremonial Bersama untuk seluruh template Undangan Digital NERO
+ * Token Gerak Seremonial Khusus Undangan Digital Publik NERO (`/i/:token`)
  * (`Ivory Editorial`, `Keraton Royal`, dan `Palembang Royal Papercut`).
  *
- * Dirancang agar pembukaan sampul, tirai "Buka Undangan", kemunculan tiap seksi,
- * dan gerak ambien latar terasa perlahan, berbobot, dan tenang — selalu GPU-composited
- * (`transform`, `opacity`) serta tunduk pada `<MotionConfig reducedMotion="user">`.
+ * Terpisah sepenuhnya dari token cepat dasbor operasional staf:
+ * - Kurva eksponensial mewah `cubic-bezier(0.19, 1, 0.22, 1)` tanpa pantulan.
+ * - Tiga jenjang tempo seremonial: Ornamen/Papercut (`1400–1700ms`), Tipografi Utama (`1150–1350ms`),
+ *   dan Detail Pendukung (`950–1100ms`).
+ * - Seluruh kemunculan dijalankan murni di compositor GPU (`translate3d`, `scale`, `rotate`, `opacity`)
+ *   melalui satu `IntersectionObserver` ringan (`rootMargin: "0px 0px -10% 0px"`, `threshold: 0.12`).
  */
 
-/** Kurva deselerasi halus bergaya editorial mewah (tanpa hentakan tajam). */
-export const CEREMONIAL_EASE = [0.16, 1, 0.3, 1] as const
+/** Kurva deselerasi eksponensial seremonial mewah (tanpa pantulan, tanpa hentakan cepat). */
+export const CEREMONIAL_EASE = [0.19, 1, 0.22, 1] as const
 
-/** Durasi pembukaan hero / sampul utama (detik) — responsif di HP sambil tetap anggun. */
-export const COVER_ENTRANCE_DURATION = 0.72
+/** Representasi string CSS kurva seremonial untuk transisi GPU murni. */
+export const CEREMONIAL_EASE_CSS = 'cubic-bezier(0.19, 1, 0.22, 1)'
 
-/** Durasi per elemen teks & kartu di sampul agar mekar halus tanpa membuat tamu menunggu. */
-export const COVER_ITEM_DURATION = 0.52
+export type CeremonialTier = 'ornament' | 'heading' | 'detail'
 
-/** Stagger ringkas 0.06s melintasi eyebrow, nama mempelai, tanggal, kartu tamu, dan CTA (~0.8s total). */
-export const COVER_STAGGER = {
-  eyebrow: 0.04,
-  title: 0.1,
-  date: 0.16,
-  music: 0.2,
-  guestCard: 0.22,
-  cta: 0.28,
+/** Tiga jenjang tempo seremonial (ms + pergeseran GPU awal). */
+export const CEREMONIAL_TIERS: Record<
+  CeremonialTier,
+  { durationMs: number; offsetY: number; scale: number }
+> = {
+  /** Ornamen / bingkai / lapisan papercut: 1400–1700ms, mekar perlahan dari scale 1.03 & +18px. */
+  ornament: {
+    durationMs: 1500,
+    offsetY: 18,
+    scale: 1.03,
+  },
+  /** Nama mempelai & judul seksi utama: 1150–1350ms, melayang halus 16px. */
+  heading: {
+    durationMs: 1250,
+    offsetY: 16,
+    scale: 1,
+  },
+  /** Tanggal, venue, tombol, kartu pendukung: 950–1100ms, melayang 12px. */
+  detail: {
+    durationMs: 1020,
+    offsetY: 12,
+    scale: 1,
+  },
 } as const
 
-/** Durasi serah-terima tirai saat tombol "Buka Undangan" ditekan (detik). */
-export const CURTAIN_OPEN_DURATION = 0.62
+/** Koreografi ketukan pembukaan Sampul / Hero (ms), berjeda 180–240ms per ketukan. */
+export const COVER_SEQUENCE_MS = {
+  media: { delayMs: 0, durationMs: 1500 },
+  ornament: { delayMs: 220, durationMs: 1400 },
+  eyebrow: { delayMs: 420, durationMs: 1050 },
+  title: { delayMs: 620, durationMs: 1300 },
+  guestCard: { delayMs: 860, durationMs: 1050 },
+  cta: { delayMs: 1080, durationMs: 1000 },
+} as const
 
-/** Durasi kemunculan seksi saat bergulir masuk viewport (detik). */
-export const SECTION_REVEAL_DURATION = 0.62
+/** Stagger kedalaman 3 lapis Papercut Palembang (terpisah tepat 180ms tiap kedalaman). */
+export const PALEMBANG_LAYER_DEPTH_MS = {
+  /** Lapisan terluar: Mahkota Aesan Gede & siluet Rumah Limas. */
+  outerArch: { delayMs: 180, durationMs: 1550 },
+  /** Lapisan tengah: Ukiran tepi kiri/kanan & Awan Larat. */
+  middleMotif: { delayMs: 360, durationMs: 1500 },
+  /** Lapisan bingkai dalam: Untai melati & flora sudut bawah. */
+  innerFrame: { delayMs: 540, durationMs: 1450 },
+} as const
+
+/** Ketukan modular di dalam setiap seksi konten (Mempelai, Acara, Galeri, Amplop, Ucapan). */
+export const SECTION_BEAT_MS = {
+  ornament: 0,
+  heading: 180,
+  content: 360,
+  secondary: 540,
+  action: 560,
+  step: 180,
+} as const
+
+/** Batas tunggu maksimal pra-dekode aset hero/ornamen sebelum frame 1 (ms). */
+export const PREDECODE_MAX_WAIT_MS = 400
+
+/** Durasi serah-terima tirai saat tombol "Buka Undangan" ditekan (ms & detik). */
+export const CURTAIN_OPEN_MS = 1100
+export const CURTAIN_OPEN_DURATION = CURTAIN_OPEN_MS / 1000
+
+/** Durasi pudar halus tanpa pergeseran untuk `prefers-reduced-motion: reduce`. */
+export const REDUCED_MOTION_MS = 240
+export const REDUCED_MOTION_DURATION = REDUCED_MOTION_MS / 1000
+
+/** Durasi pembukaan hero / sampul utama (detik — untuk panggung desktop & util Framer Motion). */
+export const COVER_ENTRANCE_DURATION = COVER_SEQUENCE_MS.media.durationMs / 1000
+
+/** Durasi elemen teks/detail sampul (detik). */
+export const COVER_ITEM_DURATION = COVER_SEQUENCE_MS.eyebrow.durationMs / 1000
+
+/** Stagger sampul dalam detik (selaras dengan `COVER_SEQUENCE_MS`). */
+export const COVER_STAGGER = {
+  media: COVER_SEQUENCE_MS.media.delayMs / 1000,
+  ornament: COVER_SEQUENCE_MS.ornament.delayMs / 1000,
+  eyebrow: COVER_SEQUENCE_MS.eyebrow.delayMs / 1000,
+  title: COVER_SEQUENCE_MS.title.delayMs / 1000,
+  date: COVER_SEQUENCE_MS.guestCard.delayMs / 1000,
+  music: 0.96,
+  guestCard: COVER_SEQUENCE_MS.guestCard.delayMs / 1000,
+  cta: COVER_SEQUENCE_MS.cta.delayMs / 1000,
+} as const
+
+/** Durasi bawaan kemunculan seksi saat bergulir masuk viewport (detik). */
+export const SECTION_REVEAL_DURATION = CEREMONIAL_TIERS.detail.durationMs / 1000
 
 /** Pergeseran vertikal awal kemunculan seksi (px). */
-export const SECTION_REVEAL_OFFSET_Y = 18
+export const SECTION_REVEAL_OFFSET_Y = CEREMONIAL_TIERS.heading.offsetY
 
-/** Konfigurasi viewport konsisten untuk seluruh `whileInView` pada template. */
-export const SECTION_VIEWPORT = { once: true, amount: 0.15 } as const
+/** Opsi IntersectionObserver seragam untuk `<CeremonialReveal>` di seluruh 3 template. */
+export const CEREMONIAL_OBSERVER_OPTIONS = {
+  rootMargin: '0px 0px -10% 0px',
+  threshold: 0.12,
+} as const
+
+/** Konfigurasi viewport konsisten untuk fallback Framer Motion. */
+export const SECTION_VIEWPORT = { once: true, amount: 0.12 } as const
 
 /** Durasi napas perlahan Ken Burns pada foto hero (detik). */
 export const AMBIENT_KEN_BURNS_DURATION = 28
-
-/** Durasi pudar singkat tanpa gerak spasial untuk `prefers-reduced-motion: reduce`. */
-export const REDUCED_MOTION_DURATION = 0.28
 
 /**
  * Hitung jarak melingkar kartu pada dek karusel 3D Kisah Cinta terhadap indeks aktif.

@@ -38,16 +38,23 @@ import {
   type InvitationTemplateRequest,
 } from './schema'
 import {
+  PALEMBANG_ABOVE_FOLD_ASSETS,
+  predecodeImageUrls,
+} from './preloadTemplate'
+import {
   AMBIENT_KEN_BURNS_DURATION,
   CEREMONIAL_EASE,
+  CEREMONIAL_EASE_CSS,
+  CEREMONIAL_OBSERVER_OPTIONS,
+  CEREMONIAL_TIERS,
   computeStory3dPose,
   computeStoryDeckOffset,
   COVER_ENTRANCE_DURATION,
-  COVER_STAGGER,
-  CURTAIN_OPEN_DURATION,
-  SECTION_REVEAL_DURATION,
-  SECTION_REVEAL_OFFSET_Y,
-  SECTION_VIEWPORT,
+  COVER_SEQUENCE_MS,
+  CURTAIN_OPEN_MS,
+  PALEMBANG_LAYER_DEPTH_MS,
+  PREDECODE_MAX_WAIT_MS,
+  SECTION_BEAT_MS,
 } from './motion'
 
 describe('hydrateInvitationConfig & backward compatibility', () => {
@@ -226,24 +233,59 @@ describe('hydrateInvitationConfig & backward compatibility', () => {
 })
 
 describe('Token Gerak Seremonial Bersama (motion.ts)', () => {
-  it('menyediakan kurva dan durasi seremonial yang responsif, terukur, dan konsisten', () => {
-    expect(CEREMONIAL_EASE).toEqual([0.16, 1, 0.3, 1])
-    expect(COVER_ENTRANCE_DURATION).toBe(0.72)
-    expect(CURTAIN_OPEN_DURATION).toBe(0.62)
-    expect(SECTION_REVEAL_DURATION).toBe(0.62)
-    expect(SECTION_REVEAL_OFFSET_Y).toBe(18)
-    expect(SECTION_VIEWPORT).toEqual({ once: true, amount: 0.15 })
+  it('menyediakan kurva eksponensial, 3 jenjang tempo, dan stagger seremonial 180–240ms', () => {
+    expect(CEREMONIAL_EASE).toEqual([0.19, 1, 0.22, 1])
+    expect(CEREMONIAL_EASE_CSS).toBe('cubic-bezier(0.19, 1, 0.22, 1)')
+    expect(COVER_ENTRANCE_DURATION).toBe(1.5)
+    expect(CURTAIN_OPEN_MS).toBeGreaterThanOrEqual(950)
+    expect(PREDECODE_MAX_WAIT_MS).toBeLessThanOrEqual(400)
+    expect(CEREMONIAL_OBSERVER_OPTIONS).toEqual({
+      rootMargin: '0px 0px -10% 0px',
+      threshold: 0.12,
+    })
     expect(AMBIENT_KEN_BURNS_DURATION).toBe(28)
 
-    // Verifikasi urutan stagger sampul ringkas & berurutan (0.04s–0.08s antar-elemen)
-    expect(COVER_STAGGER.title - COVER_STAGGER.eyebrow).toBeGreaterThanOrEqual(0.04)
-    expect(COVER_STAGGER.title - COVER_STAGGER.eyebrow).toBeLessThanOrEqual(0.08)
-    expect(COVER_STAGGER.date - COVER_STAGGER.title).toBeGreaterThanOrEqual(0.04)
-    expect(COVER_STAGGER.date - COVER_STAGGER.title).toBeLessThanOrEqual(0.08)
-    expect(COVER_STAGGER.guestCard - COVER_STAGGER.date).toBeGreaterThanOrEqual(0.04)
-    expect(COVER_STAGGER.guestCard - COVER_STAGGER.date).toBeLessThanOrEqual(0.08)
-    expect(COVER_STAGGER.cta - COVER_STAGGER.guestCard).toBeGreaterThanOrEqual(0.04)
-    expect(COVER_STAGGER.cta - COVER_STAGGER.guestCard).toBeLessThanOrEqual(0.08)
+    // 3 jenjang tempo seremonial
+    expect(CEREMONIAL_TIERS.ornament.durationMs).toBeGreaterThanOrEqual(1400)
+    expect(CEREMONIAL_TIERS.ornament.durationMs).toBeLessThanOrEqual(1700)
+    expect(CEREMONIAL_TIERS.ornament.offsetY).toBe(18)
+    expect(CEREMONIAL_TIERS.ornament.scale).toBe(1.03)
+
+    expect(CEREMONIAL_TIERS.heading.durationMs).toBeGreaterThanOrEqual(1150)
+    expect(CEREMONIAL_TIERS.heading.durationMs).toBeLessThanOrEqual(1350)
+    expect(CEREMONIAL_TIERS.heading.offsetY).toBe(16)
+
+    expect(CEREMONIAL_TIERS.detail.durationMs).toBeGreaterThanOrEqual(950)
+    expect(CEREMONIAL_TIERS.detail.durationMs).toBeLessThanOrEqual(1100)
+    expect(CEREMONIAL_TIERS.detail.offsetY).toBe(12)
+
+    // Urutan beat-by-beat sampul (180–240ms antar-ketukan)
+    expect(COVER_SEQUENCE_MS.media).toEqual({ delayMs: 0, durationMs: 1500 })
+    expect(COVER_SEQUENCE_MS.ornament).toEqual({ delayMs: 220, durationMs: 1400 })
+    expect(COVER_SEQUENCE_MS.eyebrow).toEqual({ delayMs: 420, durationMs: 1050 })
+    expect(COVER_SEQUENCE_MS.title).toEqual({ delayMs: 620, durationMs: 1300 })
+    expect(COVER_SEQUENCE_MS.guestCard).toEqual({ delayMs: 860, durationMs: 1050 })
+    expect(COVER_SEQUENCE_MS.cta).toEqual({ delayMs: 1080, durationMs: 1000 })
+
+    // Kedalaman 3 lapis Palembang Royal Papercut tepat 180ms per lapis
+    expect(
+      PALEMBANG_LAYER_DEPTH_MS.middleMotif.delayMs - PALEMBANG_LAYER_DEPTH_MS.outerArch.delayMs,
+    ).toBe(180)
+    expect(
+      PALEMBANG_LAYER_DEPTH_MS.innerFrame.delayMs - PALEMBANG_LAYER_DEPTH_MS.middleMotif.delayMs,
+    ).toBe(180)
+
+    // Ketukan modular seksi konten 160–220ms
+    expect(SECTION_BEAT_MS.heading - SECTION_BEAT_MS.ornament).toBeGreaterThanOrEqual(160)
+    expect(SECTION_BEAT_MS.heading - SECTION_BEAT_MS.ornament).toBeLessThanOrEqual(220)
+    expect(SECTION_BEAT_MS.content - SECTION_BEAT_MS.heading).toBeGreaterThanOrEqual(160)
+    expect(SECTION_BEAT_MS.content - SECTION_BEAT_MS.heading).toBeLessThanOrEqual(220)
+  })
+
+  it('menyediakan daftar aset di atas lipatan Palembang dan predecodeImageUrls yang aman tanpa blokir', async () => {
+    expect(PALEMBANG_ABOVE_FOLD_ASSETS.length).toBeGreaterThanOrEqual(8)
+    await expect(predecodeImageUrls([], 50)).resolves.toBeUndefined()
+    await expect(predecodeImageUrls(['', null, undefined, 'javascript:alert(1)'], 50)).resolves.toBeUndefined()
   })
 })
 
@@ -719,31 +761,31 @@ describe('Resolusi foto latar desktop / lanskap (resolveDesktopBackdropUrls)', (
       TEMPLATE_SHOWCASE_MEDIA['ivory-editorial'].desktopBackdrop,
     ])
     expect(resolveDesktopBackdropUrls(emptyCfg, 'ivory-editorial')).toEqual([
-      '/placeholder-bride-photo/lanscape-1.jpg',
+      '/placeholder-bride-photo/lanscape-1.webp',
     ])
 
     expect(resolveDesktopBackdropUrls(emptyCfg, 'keraton-noir-25d')).toEqual([
       TEMPLATE_SHOWCASE_MEDIA['keraton-noir-25d'].desktopBackdrop,
     ])
     expect(resolveDesktopBackdropUrls(emptyCfg, 'keraton-noir-25d')).toEqual([
-      '/placeholder-bride-photo/lanscape-3.jpg',
+      '/placeholder-bride-photo/lanscape-3.webp',
     ])
 
     expect(resolveDesktopBackdropUrls(emptyCfg, 'sage-botanika')).toEqual([
-      '/placeholder-bride-photo/lanscape-1.jpg',
+      '/placeholder-bride-photo/lanscape-1.webp',
     ])
   })
 
   it('memakai foto pasangan / galeri / fallback fotografi untuk palembang-papercut (tanpa ilustrasi panorama)', () => {
     const emptyCfg = hydrateInvitationConfig({})
     expect(resolveDesktopBackdropUrls(emptyCfg, 'palembang-papercut')).toEqual([
-      '/placeholder-bride-photo/lanscape-3.jpg',
+      '/placeholder-bride-photo/lanscape-3.webp',
     ])
     expect(TEMPLATE_SHOWCASE_MEDIA['palembang-papercut'].desktopBackdrop).toBe(
-      '/placeholder-bride-photo/lanscape-3.jpg',
+      '/placeholder-bride-photo/lanscape-3.webp',
     )
     expect(TEMPLATE_SHOWCASE_MEDIA['palembang-papercut'].hero).toBe(
-      '/placeholder-bride-photo/potrait-4.jpg',
+      '/placeholder-bride-photo/potrait-4.webp',
     )
 
     const withCoverOnly = hydrateInvitationConfig({

@@ -2,19 +2,15 @@
  * Template Basic 2: Keraton Royal (`keraton-noir-25d`)
  * Sinematik Obsidian & Emas — tetap memakai ID internal `keraton-noir-25d` untuk kompatibilitas DB.
  *
- * - Palet: Obsidian sinematik `#090B0A`, perunggu berasap `#141715`, emas sampanye bercahaya `#D8B779`,
- *   alabaster `#F5EFE4`.
- * - Fotografi Utama: `potrait-4.jpg` (pelukan tropis gelap penuh layar) & `lanscape-3.jpg`
- *   (dansa resepsi keemasan untuk pita hitung mundur & panggung latar desktop).
- * - Gerak Framer Motion:
- *   * Pembukaan tirai teater 2-panel (`x: -105% / +105%`) via `AnimatePresence` + unlock audio.
- *   * Paralaks kedalaman `useScroll` + `useTransform` (terhubung ke `scrollContainerRef` pada kolom kanan desktop).
- *   * Partikel debu emas melayang ringan GPU-composited (`prefers-reduced-motion` aman).
- *   * Tetap mendukung penuh lapisan drop-in 2.5D `public/templates/keraton-noir-25d/*.webp`
- *     & `motion-overlay.webm` (serta override URL dari Studio).
+ * Koreografi Seremonial 60fps:
+ * - Pra-dekode gambar hero (cap 400ms) sebelum frame 1 koreografi sampul dimulai.
+ * - Tirai teater 2-panel GPU CSS murni (`translate3d(-100%/+100%, 0, 0)`) tanpa scroll listener berat.
+ * - Menunda mount seksi bawah lipatan sampai tirai selesai terbuka + `content-visibility: auto`.
+ * - Satu `IntersectionObserver` bersama (`<CeremonialReveal>`) dengan ketukan modular 180–220ms.
+ * - Mendukung penuh lapisan drop-in 2.5D `public/templates/keraton-noir-25d/*.webp` & `motion-overlay.webm`.
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { AnimatePresence, MotionConfig, motion, useScroll, useTransform } from 'framer-motion'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { MotionConfig } from 'framer-motion'
 import { ArrowDown, AtSign, Crown } from 'lucide-react'
 import { fullName } from '../../../lib/guests'
 import {
@@ -27,13 +23,16 @@ import {
   type InvitationSectionId,
 } from '../schema'
 import {
-  CEREMONIAL_EASE,
-  COVER_ENTRANCE_DURATION,
-  COVER_ITEM_DURATION,
-  COVER_STAGGER,
-  CURTAIN_OPEN_DURATION,
-  REDUCED_MOTION_DURATION,
+  COVER_SEQUENCE_MS,
+  CURTAIN_OPEN_MS,
+  REDUCED_MOTION_MS,
+  SECTION_BEAT_MS,
 } from '../motion'
+import {
+  CeremonialReveal,
+  useCurtainController,
+  usePredecodedReady,
+} from '../CeremonialReveal'
 import {
   AlbumAcaraBlock,
   AmbientHeroMedia,
@@ -43,13 +42,12 @@ import {
   FloatingMusicPill,
   GiftBlock,
   InvitationGalleryGrid,
-  MaskedTextReveal,
   QrAccessCardBlock,
   ScheduleCard,
   splitCouplePair,
-  SpringReveal,
   StylizedVenueMap,
   useInvitationAudio,
+  usePrefersReducedMotion,
   VideoBlock,
   WishesBlock,
   type GalleryDisplayPhoto,
@@ -98,10 +96,7 @@ function GoldHairlineRule({ gold }: { gold: string }) {
   return (
     <div className="my-2.5 flex items-center justify-center gap-3" aria-hidden>
       <span className="h-px w-10" style={{ backgroundColor: gold, opacity: 0.35 }} />
-      <span
-        className="h-1.5 w-1.5 rotate-45"
-        style={{ backgroundColor: gold, opacity: 0.9 }}
-      />
+      <span className="h-1.5 w-1.5 rotate-45" style={{ backgroundColor: gold, opacity: 0.9 }} />
       <span className="h-px w-10" style={{ backgroundColor: gold, opacity: 0.35 }} />
     </div>
   )
@@ -123,10 +118,10 @@ function KeratonInteriorHero({
   previewInStudio,
   isDesktopStage,
   editMode,
+  instantIntro,
   reducedMotion,
   selected,
   onSelect,
-  scrollContainerRef,
 }: {
   config: InvitationTemplateProps['config']
   heroUrl: string
@@ -137,24 +132,13 @@ function KeratonInteriorHero({
   previewInStudio: boolean
   isDesktopStage: boolean
   editMode: boolean
+  instantIntro: boolean
   reducedMotion: boolean
   selected: boolean
   onSelect?: () => void
-  scrollContainerRef?: RefObject<HTMLDivElement | null>
 }) {
-  const heroSectionRef = useRef<HTMLDivElement>(null)
-  const { scrollYProgress: heroScrollProgress } = useScroll({
-    target: heroSectionRef,
-    container: scrollContainerRef,
-    offset: ['start start', 'end start'],
-  })
-  const heroImageY = useTransform(heroScrollProgress, [0, 1], ['0%', '22%'])
-  const heroImageScale = useTransform(heroScrollProgress, [0, 1], [1.02, 1.12])
-  const heroTextOpacity = useTransform(heroScrollProgress, [0, 0.72], [1, 0.15])
-
   return (
     <div
-      ref={heroSectionRef}
       data-selected={selected ? 'true' : 'false'}
       role={editMode ? 'button' : undefined}
       tabIndex={editMode ? 0 : undefined}
@@ -173,14 +157,15 @@ function KeratonInteriorHero({
             : 'h-[84svh] min-h-[580px] max-h-[820px]'
       } ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
     >
-      <motion.div
-        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.07 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{
-          duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION,
-          ease: CEREMONIAL_EASE,
-        }}
-        style={reducedMotion ? undefined : { y: heroImageY, scale: heroImageScale }}
+      <CeremonialReveal
+        tier="ornament"
+        trigger="mount"
+        delayMs={0}
+        durationMs={COVER_SEQUENCE_MS.media.durationMs}
+        y={0}
+        scale={1.03}
+        instant={instantIntro}
+        reducedMotion={reducedMotion}
         className="absolute inset-0"
       >
         <AmbientHeroMedia
@@ -192,13 +177,25 @@ function KeratonInteriorHero({
           eager={previewInStudio}
           className={reducedMotion ? '' : 'inv-ken-burns'}
         />
-      </motion.div>
+      </CeremonialReveal>
       <div
         aria-hidden
         className="pointer-events-none absolute inset-0"
         style={{ background: heroScrimGradient }}
       />
-      <GoldCornerFrame gold={gold} />
+      <CeremonialReveal
+        tier="ornament"
+        trigger="mount"
+        delayMs={220}
+        durationMs={1400}
+        y={0}
+        scale={1.02}
+        instant={instantIntro}
+        reducedMotion={reducedMotion}
+        className="pointer-events-none absolute inset-0 z-20"
+      >
+        <GoldCornerFrame gold={gold} />
+      </CeremonialReveal>
 
       {/* Ambient Gold Dust inside Hero */}
       {!reducedMotion && (
@@ -224,15 +221,13 @@ function KeratonInteriorHero({
       )}
 
       {/* Kanopi Atas: Eyebrow + Nama Mempelai + Tanggal langsung terbaca tanpa menutup wajah */}
-      <motion.div
-        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 18 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{
-          duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-          delay: reducedMotion ? 0 : 0.14,
-          ease: CEREMONIAL_EASE,
-        }}
-        style={reducedMotion ? undefined : { opacity: heroTextOpacity }}
+      <CeremonialReveal
+        tier="heading"
+        trigger="mount"
+        delayMs={380}
+        durationMs={1250}
+        instant={instantIntro}
+        reducedMotion={reducedMotion}
         className="relative z-20 px-8 pt-9 text-center"
       >
         <div style={{ textShadow: '0 2px 14px rgb(0 0 0 / 0.65)' }}>
@@ -278,18 +273,16 @@ function KeratonInteriorHero({
             {config.cover.dateLabel}
           </p>
         </div>
-      </motion.div>
+      </CeremonialReveal>
 
       {/* Dasar Bawah: Hanya Pengantar Singkat & Petunjuk Gulir */}
-      <motion.div
-        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{
-          duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-          delay: reducedMotion ? 0 : 0.34,
-          ease: CEREMONIAL_EASE,
-        }}
-        style={reducedMotion ? undefined : { opacity: heroTextOpacity }}
+      <CeremonialReveal
+        tier="detail"
+        trigger="mount"
+        delayMs={620}
+        durationMs={1050}
+        instant={instantIntro}
+        reducedMotion={reducedMotion}
         className="relative z-20 px-8 pb-14 text-center"
       >
         {config.cover.subtitle && (
@@ -303,7 +296,7 @@ function KeratonInteriorHero({
         >
           Gulir ke bawah <ArrowDown size={11} />
         </span>
-      </motion.div>
+      </CeremonialReveal>
     </div>
   )
 }
@@ -332,8 +325,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
     onToggleSection,
   } = props
 
-  const [opened, setOpened] = useState(Boolean(forceOpened || editMode))
-  const isOpened = Boolean(forceOpened || editMode || opened)
+  const immediatelyOpened = Boolean(forceOpened || editMode)
   const containedInStage = Boolean(previewInStudio || isDesktopStage)
   const [frozenCoverHeight, setFrozenCoverHeight] = useState<number | null>(null)
   const coverStageRef = useRef<HTMLDivElement>(null)
@@ -341,18 +333,9 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
   // Deteksi progresif aset drop-in 2.5D (load/error hanya 1× saat mount)
   const [loadedAssets, setLoadedAssets] = useState<Record<string, boolean>>({})
   const [failedAssets, setFailedAssets] = useState<Record<string, boolean>>({})
-  const [reducedMotion, setReducedMotion] = useState(false)
+  const reducedMotion = usePrefersReducedMotion()
 
   const audio = useInvitationAudio(config.music.audioUrl, config.music.enabled, audioController)
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
-    setReducedMotion(mq.matches)
-    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches)
-    mq.addEventListener?.('change', onChange)
-    return () => mq.removeEventListener?.('change', onChange)
-  }, [])
 
   // Resolusi URL lapisan 2.5D (override URL Studio atau berkas drop-in default)
   const assetUrls = useMemo(
@@ -416,6 +399,20 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
 
   const fontClass = `inv-font-${config.style.fontPairing}`
   const heroUrl = sanitizeAssetUrl(config.cover.heroPhotoUrl) || SHOWCASE.hero
+  const predecodeList = useMemo(() => [heroUrl], [heroUrl])
+  const coverReady = usePredecodedReady(predecodeList, {
+    skip: immediatelyOpened || previewInStudio || reducedMotion,
+  })
+
+  const curtain = useCurtainController({
+    immediatelyOpened,
+    reducedMotion,
+    predecodeUrls: predecodeList,
+    onUnlockAudio:
+      config.music.enabled && config.music.autoplayOnOpen ? audio.unlockAndPlay : undefined,
+    onOpenedChange,
+  })
+
   const guestLabel = fullName(guest)
   const couplePair: [string, string] | null = useMemo(() => {
     const parsed = splitCouplePair(config.cover.title)
@@ -462,15 +459,12 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
 
   const handleOpenCurtain = () => {
     if (editMode) return
-    if (containedInStage && coverStageRef.current) {
-      const h = coverStageRef.current.getBoundingClientRect().height
-      if (h > 0) setFrozenCoverHeight(Math.round(h))
-    }
-    setOpened(true)
-    onOpenedChange?.(true)
-    if (config.music.enabled && config.music.autoplayOnOpen) {
-      audio.unlockAndPlay()
-    }
+    curtain.openCover(() => {
+      if (containedInStage && coverStageRef.current) {
+        const h = coverStageRef.current.getBoundingClientRect().height
+        if (h > 0) setFrozenCoverHeight(Math.round(h))
+      }
+    })
   }
 
   const formatIg = (raw: string) =>
@@ -479,43 +473,70 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
       .replace(/^https?:\/\/(www\.)?instagram\.com\//i, '')
       .replace(/\/$/, '')
 
+  const curtainDurMs = reducedMotion ? REDUCED_MOTION_MS : CURTAIN_OPEN_MS
+
   const renderSectionContent = (id: InvitationSectionId) => {
     switch (id) {
-      /* ---------------- QUOTE: Rising Luminous Band Over Parallax Hero ---------------- */
+      /* ---------------- QUOTE: Rising Luminous Band ---------------- */
       case 'quote':
         return (
           <section className="relative z-20 -mt-10 px-5 pb-8">
-            <SpringReveal scrollContainerRef={scrollContainerRef}>
-              <div
-                className="relative overflow-hidden rounded-[22px] border px-6 py-9 text-center shadow-soft"
-                style={{
-                  backgroundColor: '#111412',
-                  borderColor: tokens.borderColor,
-                }}
+            <div
+              className="relative overflow-hidden rounded-[22px] border px-6 py-9 text-center shadow-soft"
+              style={{
+                backgroundColor: '#111412',
+                borderColor: tokens.borderColor,
+              }}
+            >
+              <CeremonialReveal
+                tier="ornament"
+                y={8}
+                scale={1}
+                scaleX={0.82}
+                origin="center"
+                delayMs={SECTION_BEAT_MS.ornament}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
               >
                 <GoldHairlineRule gold={gold} />
-                <MaskedTextReveal scrollContainerRef={scrollContainerRef} delay={0.08} className="mt-4">
-                  <blockquote
-                    className="inv-heading text-[20px] font-light italic leading-[1.6]"
-                    style={{ color: tokens.inkColor }}
-                  >
-                    “{config.quote.text}”
-                  </blockquote>
-                </MaskedTextReveal>
-                {config.quote.source && (
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="heading"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+                className="mt-4"
+              >
+                <blockquote
+                  className="inv-heading text-[20px] font-light italic leading-[1.6]"
+                  style={{ color: tokens.inkColor }}
+                >
+                  “{config.quote.text}”
+                </blockquote>
+              </CeremonialReveal>
+              {config.quote.source && (
+                <CeremonialReveal
+                  tier="detail"
+                  delayMs={SECTION_BEAT_MS.content}
+                  instant={editMode}
+                  reducedMotion={reducedMotion}
+                  scrollContainerRef={scrollContainerRef}
+                >
                   <p
                     className="mt-4 text-[10px] font-bold uppercase tracking-[0.24em]"
                     style={{ color: gold }}
                   >
                     {config.quote.source}
                   </p>
-                )}
-              </div>
-            </SpringReveal>
+                </CeremonialReveal>
+              )}
+            </div>
           </section>
         )
 
-      /* ---------------- COUPLE: Face-Safe Diagonal Obsidian Diptych (Zero Text Over Faces) ---------------- */
+      /* ---------------- COUPLE: Face-Safe Diagonal Obsidian Diptych ---------------- */
       case 'couple': {
         const [firstSpouse, secondSpouse] = orderedCouple
         const firstPhoto =
@@ -553,23 +574,60 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
         return (
           <section className="overflow-x-clip px-5 py-12">
             <div className="mb-9 text-center">
-              <span className="inv-script text-3xl" style={{ color: gold }}>
-                Sang Mempelai
-              </span>
-              <GoldHairlineRule gold={gold} />
-              <p
-                className="mx-auto mt-2 max-w-[306px] text-xs leading-relaxed"
-                style={{ color: tokens.mutedColor }}
+              <CeremonialReveal
+                tier="heading"
+                delayMs={SECTION_BEAT_MS.ornament}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
               >
-                {config.couple.introNote}
-              </p>
+                <span className="inv-script text-3xl" style={{ color: gold }}>
+                  Sang Mempelai
+                </span>
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="ornament"
+                y={6}
+                scale={1}
+                scaleX={0.8}
+                origin="center"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+              >
+                <GoldHairlineRule gold={gold} />
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.content}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+              >
+                <p
+                  className="mx-auto mt-2 max-w-[306px] text-xs leading-relaxed"
+                  style={{ color: tokens.mutedColor }}
+                >
+                  {config.couple.introNote}
+                </p>
+              </CeremonialReveal>
             </div>
 
             {showCouplePhotos ? (
               <div className="relative mx-auto max-w-[376px]">
-                {/* BARIS ATAS: Kiri (56%) Potret Bersih Tanpa Teks · Kanan (44%) Bio Editorial */}
+                {/* BARIS ATAS: Kiri (56%) Potret Bersih · Kanan (44%) Bio Editorial */}
                 <div className="relative z-10 grid grid-cols-[minmax(0,56fr)_minmax(0,44fr)] items-center gap-3.5">
-                  <SpringReveal scrollContainerRef={scrollContainerRef} className="relative">
+                  <CeremonialReveal
+                    tier="ornament"
+                    y={16}
+                    scale={1.03}
+                    delayMs={SECTION_BEAT_MS.ornament}
+                    instant={editMode}
+                    reducedMotion={reducedMotion}
+                    scrollContainerRef={scrollContainerRef}
+                    className="relative"
+                  >
                     <div
                       aria-hidden
                       className="pointer-events-none absolute inset-0 translate-x-1.5 -translate-y-1.5 border"
@@ -583,12 +641,20 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                         src={firstPhoto}
                         alt={firstFullName}
                         loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-cover object-[50%_28%]"
                       />
                     </div>
-                  </SpringReveal>
+                  </CeremonialReveal>
 
-                  <SpringReveal scrollContainerRef={scrollContainerRef} delay={0.12} className="pb-5 text-left">
+                  <CeremonialReveal
+                    tier="detail"
+                    delayMs={SECTION_BEAT_MS.heading}
+                    instant={editMode}
+                    reducedMotion={reducedMotion}
+                    scrollContainerRef={scrollContainerRef}
+                    className="pb-5 text-left"
+                  >
                     <p
                       className="text-[9.5px] font-bold uppercase tracking-[0.22em]"
                       style={{ color: gold }}
@@ -627,7 +693,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                         <span className="truncate">{formatIg(firstSpouse.person.instagram)}</span>
                       </a>
                     )}
-                  </SpringReveal>
+                  </CeremonialReveal>
                 </div>
 
                 {/* BARIS BAWAH: Kiri (44%) Bio Rata Kanan · Kanan (56%) Potret Bersih + Ampersand Emas */}
@@ -636,15 +702,35 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                     aria-hidden
                     className="pointer-events-none absolute -top-[26px] left-1/2 z-30 -translate-x-1/2 select-none"
                   >
-                    <span
-                      className="inv-heading block text-[60px] italic font-light leading-none drop-shadow-[0_6px_14px_rgb(0_0_0/0.65)]"
-                      style={{ color: gold }}
+                    <CeremonialReveal
+                      tier="ornament"
+                      y={8}
+                      scale={1.04}
+                      delayMs={SECTION_BEAT_MS.heading}
+                      instant={editMode}
+                      reducedMotion={reducedMotion}
+                      scrollContainerRef={scrollContainerRef}
                     >
-                      &amp;
-                    </span>
+                      <span
+                        className="inv-heading block text-[60px] italic font-light leading-none"
+                        style={{
+                          color: gold,
+                          textShadow: '0 6px 14px rgb(0 0 0 / 0.65)',
+                        }}
+                      >
+                        &amp;
+                      </span>
+                    </CeremonialReveal>
                   </div>
 
-                  <SpringReveal scrollContainerRef={scrollContainerRef} delay={0.18} className="pt-5 text-right">
+                  <CeremonialReveal
+                    tier="detail"
+                    delayMs={SECTION_BEAT_MS.content}
+                    instant={editMode}
+                    reducedMotion={reducedMotion}
+                    scrollContainerRef={scrollContainerRef}
+                    className="pt-5 text-right"
+                  >
                     <p
                       className="text-[9.5px] font-bold uppercase tracking-[0.22em]"
                       style={{ color: gold }}
@@ -683,9 +769,18 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                         <span className="truncate">{formatIg(secondSpouse.person.instagram)}</span>
                       </a>
                     )}
-                  </SpringReveal>
+                  </CeremonialReveal>
 
-                  <SpringReveal scrollContainerRef={scrollContainerRef} delay={0.14} className="relative">
+                  <CeremonialReveal
+                    tier="ornament"
+                    y={16}
+                    scale={1.03}
+                    delayMs={SECTION_BEAT_MS.heading}
+                    instant={editMode}
+                    reducedMotion={reducedMotion}
+                    scrollContainerRef={scrollContainerRef}
+                    className="relative"
+                  >
                     <div
                       aria-hidden
                       className="pointer-events-none absolute inset-0 -translate-x-1.5 -translate-y-1.5 border"
@@ -699,30 +794,57 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                         src={secondPhoto}
                         alt={secondFullName}
                         loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-cover object-[50%_28%]"
                       />
                     </div>
-                  </SpringReveal>
+                  </CeremonialReveal>
                 </div>
               </div>
             ) : (
-              /* Mode Tanpa Foto Profil: Plakat Tipografi Obsidian & Emas yang Simetris */
               <div className="mx-auto max-w-[340px] space-y-5 text-center">
                 {[
-                  { spouse: firstSpouse, fullName: firstFullName, role: firstRole, igUrl: firstIgUrl, delay: 0 },
-                  { spouse: secondSpouse, fullName: secondFullName, role: secondRole, igUrl: secondIgUrl, delay: 0.14 },
+                  {
+                    spouse: firstSpouse,
+                    fullName: firstFullName,
+                    role: firstRole,
+                    igUrl: firstIgUrl,
+                    delayMs: SECTION_BEAT_MS.ornament,
+                  },
+                  {
+                    spouse: secondSpouse,
+                    fullName: secondFullName,
+                    role: secondRole,
+                    igUrl: secondIgUrl,
+                    delayMs: SECTION_BEAT_MS.heading,
+                  },
                 ].map((entry, idx) => (
                   <div key={entry.spouse.role}>
                     {idx === 1 && (
                       <div className="my-4 flex items-center justify-center gap-4" aria-hidden>
-                        <span className="h-px w-10" style={{ backgroundColor: gold, opacity: 0.35 }} />
-                        <span className="inv-heading text-4xl italic font-light" style={{ color: gold }}>
+                        <span
+                          className="h-px w-10"
+                          style={{ backgroundColor: gold, opacity: 0.35 }}
+                        />
+                        <span
+                          className="inv-heading text-4xl italic font-light"
+                          style={{ color: gold }}
+                        >
                           &amp;
                         </span>
-                        <span className="h-px w-10" style={{ backgroundColor: gold, opacity: 0.35 }} />
+                        <span
+                          className="h-px w-10"
+                          style={{ backgroundColor: gold, opacity: 0.35 }}
+                        />
                       </div>
                     )}
-                    <SpringReveal scrollContainerRef={scrollContainerRef} delay={entry.delay}>
+                    <CeremonialReveal
+                      tier="detail"
+                      delayMs={entry.delayMs}
+                      instant={editMode}
+                      reducedMotion={reducedMotion}
+                      scrollContainerRef={scrollContainerRef}
+                    >
                       <div
                         className="rounded-2xl border px-5 py-6"
                         style={{
@@ -769,7 +891,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                           </a>
                         )}
                       </div>
-                    </SpringReveal>
+                    </CeremonialReveal>
                   </div>
                 ))}
               </div>
@@ -781,11 +903,15 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
       /* ---------------- COUNTDOWN: Full-Bleed Reception Photo + Sculpted Obsidian Bar ---------------- */
       case 'countdown':
         return (
-          <section className="relative my-4 overflow-hidden border-y" style={{ borderColor: tokens.borderColor }}>
+          <section
+            className="relative my-4 overflow-hidden border-y"
+            style={{ borderColor: tokens.borderColor }}
+          >
             <img
               src={SHOWCASE.secondary}
               alt="Suasana resepsi keemasan"
               loading="lazy"
+              decoding="async"
               className="absolute inset-0 h-full w-full object-cover object-center"
             />
             <div
@@ -798,32 +924,56 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
             />
 
             <div className="relative z-10 px-6 py-14 text-center">
-              <p
-                className="text-[10px] font-bold uppercase tracking-[0.28em]"
-                style={{ color: gold }}
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.ornament}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
               >
-                Hitung Mundur
-              </p>
-              <h2
-                className="inv-display mb-7 mt-1.5 text-3xl font-normal"
-                style={{ color: tokens.inkColor }}
+                <p
+                  className="text-[10px] font-bold uppercase tracking-[0.28em]"
+                  style={{ color: gold }}
+                >
+                  Hitung Mundur
+                </p>
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="heading"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
               >
-                {config.countdown.heading}
-              </h2>
-              <div
-                className="rounded-2xl border px-3 py-6"
-                style={{
-                  backgroundColor: 'rgb(9 11 10 / 0.72)',
-                  borderColor: tokens.borderColor,
-                }}
+                <h2
+                  className="inv-display mb-7 mt-1.5 text-3xl font-normal"
+                  style={{ color: tokens.inkColor }}
+                >
+                  {config.countdown.heading}
+                </h2>
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.content}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
               >
-                <CountdownBlock
-                  config={config}
-                  tokens={tokens}
-                  editMode={editMode}
-                  variant="royal-obsidian"
-                />
-              </div>
+                <div
+                  className="rounded-2xl border px-3 py-6"
+                  style={{
+                    backgroundColor: 'rgb(9 11 10 / 0.72)',
+                    borderColor: tokens.borderColor,
+                  }}
+                >
+                  <CountdownBlock
+                    config={config}
+                    tokens={tokens}
+                    editMode={editMode}
+                    variant="royal-obsidian"
+                  />
+                </div>
+              </CeremonialReveal>
             </div>
           </section>
         )
@@ -859,21 +1009,55 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
         return (
           <section className="px-5 py-12">
             <div className="mb-7 text-center">
-              <span className="inv-script text-3xl" style={{ color: gold }}>
-                Save the Date
-              </span>
-              <h2
-                className="inv-display mt-0.5 text-3xl font-normal"
-                style={{ color: tokens.inkColor }}
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.ornament}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
               >
-                Rangkaian Acara
-              </h2>
-              <GoldHairlineRule gold={gold} />
+                <span className="inv-script text-3xl" style={{ color: gold }}>
+                  Save the Date
+                </span>
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="heading"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+              >
+                <h2
+                  className="inv-display mt-0.5 text-3xl font-normal"
+                  style={{ color: tokens.inkColor }}
+                >
+                  Rangkaian Acara
+                </h2>
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="ornament"
+                y={6}
+                scale={1}
+                scaleX={0.8}
+                origin="center"
+                delayMs={SECTION_BEAT_MS.content}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+              >
+                <GoldHairlineRule gold={gold} />
+              </CeremonialReveal>
             </div>
 
             <div className="space-y-4">
               {config.schedules.akad.enabled && (
-                <SpringReveal scrollContainerRef={scrollContainerRef}>
+                <CeremonialReveal
+                  tier="detail"
+                  delayMs={SECTION_BEAT_MS.ornament}
+                  instant={editMode}
+                  reducedMotion={reducedMotion}
+                  scrollContainerRef={scrollContainerRef}
+                >
                   <ScheduleCard
                     item={config.schedules.akad}
                     tokens={tokens}
@@ -881,10 +1065,16 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                     indexLabel="01 · AKAD"
                     hideMapsButton={config.schedules.showMap}
                   />
-                </SpringReveal>
+                </CeremonialReveal>
               )}
               {config.schedules.resepsi.enabled && (
-                <SpringReveal scrollContainerRef={scrollContainerRef} delay={0.08}>
+                <CeremonialReveal
+                  tier="detail"
+                  delayMs={SECTION_BEAT_MS.heading}
+                  instant={editMode}
+                  reducedMotion={reducedMotion}
+                  scrollContainerRef={scrollContainerRef}
+                >
                   <ScheduleCard
                     item={config.schedules.resepsi}
                     tokens={tokens}
@@ -892,24 +1082,37 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                     indexLabel="02 · RESEPSI"
                     hideMapsButton={config.schedules.showMap}
                   />
-                </SpringReveal>
+                </CeremonialReveal>
               )}
             </div>
 
             {config.schedules.showMap && mapLocations.length > 0 && (
-              <SpringReveal scrollContainerRef={scrollContainerRef} delay={0.12} className="mt-6">
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+                className="mt-6"
+              >
                 <StylizedVenueMap
                   locations={mapLocations}
                   variant="keraton"
                   tokens={tokens}
                   editMode={editMode}
                   reducedMotion={reducedMotion}
+                  scrollContainerRef={scrollContainerRef}
                 />
-              </SpringReveal>
+              </CeremonialReveal>
             )}
 
             {config.schedules.dressCode && (
-              <div
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
                 className="mt-4 rounded-2xl border px-4 py-3.5 text-center"
                 style={{
                   backgroundColor: tokens.accentSoftBg,
@@ -925,7 +1128,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                 <p className="mt-1 text-xs font-semibold" style={{ color: tokens.inkColor }}>
                   {config.schedules.dressCode}
                 </p>
-              </div>
+              </CeremonialReveal>
             )}
           </section>
         )
@@ -936,33 +1139,60 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
         return (
           <section className="px-5 py-10">
             <div className="mb-5 text-center">
-              <p
-                className="text-[10px] font-bold uppercase tracking-[0.26em]"
-                style={{ color: gold }}
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.ornament}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
               >
-                Wedding Film
-              </p>
-              <h2 className="inv-display mt-1 text-3xl font-normal" style={{ color: tokens.inkColor }}>
-                {config.video.heading}
-              </h2>
-              {config.video.caption && (
-                <p className="mt-1.5 text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
-                  {config.video.caption}
+                <p
+                  className="text-[10px] font-bold uppercase tracking-[0.26em]"
+                  style={{ color: gold }}
+                >
+                  Wedding Film
                 </p>
-              )}
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="heading"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+              >
+                <h2
+                  className="inv-display mt-1 text-3xl font-normal"
+                  style={{ color: tokens.inkColor }}
+                >
+                  {config.video.heading}
+                </h2>
+                {config.video.caption && (
+                  <p className="mt-1.5 text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
+                    {config.video.caption}
+                  </p>
+                )}
+              </CeremonialReveal>
             </div>
-            <div
-              className="rounded-2xl border p-2"
-              style={{ borderColor: tokens.borderColor, backgroundColor: '#0E1110' }}
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.content}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
             >
-              <VideoBlock
-                config={config}
-                videoMode={videoMode}
-                tokens={tokens}
-                editMode={editMode}
-                fallbackPoster={SHOWCASE.secondary}
-              />
-            </div>
+              <div
+                className="rounded-2xl border p-2"
+                style={{ borderColor: tokens.borderColor, backgroundColor: '#0E1110' }}
+              >
+                <VideoBlock
+                  config={config}
+                  videoMode={videoMode}
+                  tokens={tokens}
+                  editMode={editMode}
+                  fallbackPoster={SHOWCASE.secondary}
+                />
+              </div>
+            </CeremonialReveal>
           </section>
         )
 
@@ -972,12 +1202,31 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
         return (
           <section className="px-5 py-12">
             <div className="mb-7 text-center">
-              <span className="inv-script text-3xl" style={{ color: gold }}>
-                Our Journey
-              </span>
-              <h2 className="inv-display mt-0.5 text-3xl font-normal" style={{ color: tokens.inkColor }}>
-                {config.story.heading}
-              </h2>
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.ornament}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+              >
+                <span className="inv-script text-3xl" style={{ color: gold }}>
+                  Our Journey
+                </span>
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="heading"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+              >
+                <h2
+                  className="inv-display mt-0.5 text-3xl font-normal"
+                  style={{ color: tokens.inkColor }}
+                >
+                  {config.story.heading}
+                </h2>
+              </CeremonialReveal>
             </div>
 
             <div className="space-y-5">
@@ -986,7 +1235,14 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                   sanitizeAssetUrl(item.photoUrl) ||
                   SHOWCASE.storyPhotos[idx % SHOWCASE.storyPhotos.length]
                 return (
-                  <SpringReveal key={item.id} scrollContainerRef={scrollContainerRef} delay={idx * 0.05}>
+                  <CeremonialReveal
+                    key={item.id}
+                    tier="detail"
+                    delayMs={Math.min(idx, 2) * SECTION_BEAT_MS.step}
+                    instant={editMode}
+                    reducedMotion={reducedMotion}
+                    scrollContainerRef={scrollContainerRef}
+                  >
                     <article
                       className="overflow-hidden rounded-[20px] border"
                       style={{
@@ -999,6 +1255,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                           src={photo}
                           alt={item.title || 'Momen kisah'}
                           loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover object-[50%_30%]"
                         />
                         <div
@@ -1039,7 +1296,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                         )}
                       </div>
                     </article>
-                  </SpringReveal>
+                  </CeremonialReveal>
                 )
               })}
             </div>
@@ -1051,25 +1308,44 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
         return (
           <section className="px-4 py-12">
             <div className="mb-6 px-2 text-center">
-              <p
-                className="text-[10px] font-bold uppercase tracking-[0.28em]"
-                style={{ color: gold }}
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.ornament}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
               >
-                Galeri Eksklusif
-              </p>
-              <h2 className="inv-display mt-1 text-3xl font-normal" style={{ color: tokens.inkColor }}>
-                {config.gallery.heading}
-              </h2>
-              <span
-                aria-hidden
-                className="mx-auto mt-3 block h-px w-12"
-                style={{ backgroundColor: gold, opacity: 0.45 }}
-              />
-              {config.gallery.subtitle && (
-                <p className="mt-2.5 text-xs" style={{ color: tokens.mutedColor }}>
-                  {config.gallery.subtitle}
+                <p
+                  className="text-[10px] font-bold uppercase tracking-[0.28em]"
+                  style={{ color: gold }}
+                >
+                  Galeri Eksklusif
                 </p>
-              )}
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="heading"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+              >
+                <h2
+                  className="inv-display mt-1 text-3xl font-normal"
+                  style={{ color: tokens.inkColor }}
+                >
+                  {config.gallery.heading}
+                </h2>
+                <span
+                  aria-hidden
+                  className="mx-auto mt-3 block h-px w-12"
+                  style={{ backgroundColor: gold, opacity: 0.45 }}
+                />
+                {config.gallery.subtitle && (
+                  <p className="mt-2.5 text-xs" style={{ color: tokens.mutedColor }}>
+                    {config.gallery.subtitle}
+                  </p>
+                )}
+              </CeremonialReveal>
             </div>
             <InvitationGalleryGrid
               photos={galleryPhotos}
@@ -1077,6 +1353,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
               editMode={editMode}
               variant="royal"
               previewInStudio={previewInStudio}
+              scrollContainerRef={scrollContainerRef}
             />
             {!editMode && (
               <p
@@ -1093,7 +1370,13 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
       case 'qr':
         return (
           <section className="px-5 py-10">
-            <SpringReveal scrollContainerRef={scrollContainerRef}>
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.ornament}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+            >
               <QrAccessCardBlock
                 config={config}
                 guest={guest}
@@ -1105,7 +1388,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                 onSelectAlbumInStudio={() => onSelectTarget?.('album')}
                 onSubmitRsvp={onSubmitRsvp}
               />
-            </SpringReveal>
+            </CeremonialReveal>
           </section>
         )
 
@@ -1115,12 +1398,20 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
         if (!albumHref && !editMode) return null
         return (
           <section className="px-5 py-6">
-            <AlbumAcaraBlock
-              config={config}
-              albumHref={albumHref}
-              tokens={tokens}
-              editMode={editMode}
-            />
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.ornament}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+            >
+              <AlbumAcaraBlock
+                config={config}
+                albumHref={albumHref}
+                tokens={tokens}
+                editMode={editMode}
+              />
+            </CeremonialReveal>
           </section>
         )
 
@@ -1129,14 +1420,41 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
         return (
           <section className="px-5 py-8">
             <div className="mb-4 text-center">
-              <span className="inv-script text-3xl" style={{ color: gold }}>
-                Wedding Gift
-              </span>
-              <h2 className="inv-display mt-0.5 text-3xl font-normal" style={{ color: tokens.inkColor }}>
-                {config.gift.heading}
-              </h2>
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.ornament}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+              >
+                <span className="inv-script text-3xl" style={{ color: gold }}>
+                  Wedding Gift
+                </span>
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="heading"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+              >
+                <h2
+                  className="inv-display mt-0.5 text-3xl font-normal"
+                  style={{ color: tokens.inkColor }}
+                >
+                  {config.gift.heading}
+                </h2>
+              </CeremonialReveal>
             </div>
-            <GiftBlock config={config} tokens={tokens} editMode={editMode} collapsible />
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.content}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+            >
+              <GiftBlock config={config} tokens={tokens} editMode={editMode} collapsible />
+            </CeremonialReveal>
           </section>
         )
 
@@ -1144,15 +1462,23 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
       case 'wishes':
         return (
           <section className="px-5 pb-10 pt-7">
-            <WishesBlock
-              config={config}
-              guest={guest}
-              wishes={wishes}
-              wishesLoading={wishesLoading}
-              onSubmitWish={onSubmitWish}
-              tokens={tokens}
-              editMode={editMode}
-            />
+            <CeremonialReveal
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.ornament}
+              instant={editMode}
+              reducedMotion={reducedMotion}
+              scrollContainerRef={scrollContainerRef}
+            >
+              <WishesBlock
+                config={config}
+                guest={guest}
+                wishes={wishes}
+                wishesLoading={wishesLoading}
+                onSubmitWish={onSubmitWish}
+                tokens={tokens}
+                editMode={editMode}
+              />
+            </CeremonialReveal>
           </section>
         )
     }
@@ -1161,8 +1487,8 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className={`${fontClass} inv-body w-full ${
-          !isOpened && containedInStage
+        className={`inv-ceremonial-root ${fontClass} inv-body w-full ${
+          !curtain.isOpened && containedInStage
             ? 'h-full'
             : containedInStage
               ? 'min-h-full'
@@ -1175,7 +1501,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
       >
         <div
           className={`relative mx-auto w-full overflow-x-clip ${
-            !isOpened && containedInStage
+            !curtain.isOpened && containedInStage
               ? 'h-full max-w-none'
               : containedInStage
                 ? 'min-h-full max-w-none'
@@ -1189,6 +1515,8 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
               src={assetUrls.bgTexture}
               alt=""
               aria-hidden
+              loading="lazy"
+              decoding="async"
               onLoad={() => markLoaded('bgTexture')}
               onError={() => markFailed('bgTexture')}
               className={`pointer-events-none absolute inset-0 z-0 h-full w-full object-cover ${
@@ -1201,6 +1529,8 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
               src={assetUrls.topArch}
               alt=""
               aria-hidden
+              loading="lazy"
+              decoding="async"
               onLoad={() => markLoaded('topArch')}
               onError={() => markFailed('topArch')}
               className={`pointer-events-none absolute inset-x-0 top-0 z-20 w-full object-contain ${
@@ -1213,6 +1543,8 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
               src={assetUrls.sideLeft}
               alt=""
               aria-hidden
+              loading="lazy"
+              decoding="async"
               onLoad={() => markLoaded('sideLeft')}
               onError={() => markFailed('sideLeft')}
               className={`pointer-events-none absolute inset-y-0 left-0 z-20 w-7 object-cover object-left ${
@@ -1225,6 +1557,8 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
               src={assetUrls.sideRight}
               alt=""
               aria-hidden
+              loading="lazy"
+              decoding="async"
               onLoad={() => markLoaded('sideRight')}
               onError={() => markFailed('sideRight')}
               className={`pointer-events-none absolute inset-y-0 right-0 z-20 w-7 object-cover object-right ${
@@ -1232,7 +1566,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
               }`}
             />
           )}
-          {!reducedMotion && !failedAssets.motionOverlay && isOpened && (
+          {!reducedMotion && !failedAssets.motionOverlay && curtain.sectionsMounted && (
             <video
               src={assetUrls.motionOverlay}
               autoPlay
@@ -1246,113 +1580,125 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                 containedInStage
                   ? 'absolute inset-0 h-full w-full'
                   : 'fixed inset-0 mx-auto h-dvh w-full max-w-[460px]'
-              } z-30 object-cover ${
-                loadedAssets.motionOverlay ? 'opacity-60' : 'opacity-0'
-              }`}
+              } z-30 object-cover ${loadedAssets.motionOverlay ? 'opacity-60' : 'opacity-0'}`}
             />
           )}
 
-          {/* ==================== CINEMATIC PRISTINE OPENING COVER (UNBROKEN PHOTO, FACE-SAFE) ==================== */}
-          <AnimatePresence>
-            {!isOpened && (
-              <motion.div
-                ref={coverStageRef}
-                key="keraton-curtain-stage"
-                initial={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{
-                  duration: reducedMotion ? REDUCED_MOTION_DURATION : CURTAIN_OPEN_DURATION,
-                  ease: CEREMONIAL_EASE,
+          {/* ==================== CINEMATIC PRISTINE OPENING COVER (GPU CURTAIN) ==================== */}
+          {curtain.coverMounted && (
+            <div
+              ref={coverStageRef}
+              data-exiting={curtain.coverExiting ? 'true' : 'false'}
+              style={{
+                ...(containedInStage && frozenCoverHeight
+                  ? { height: `${frozenCoverHeight}px` }
+                  : {}),
+                opacity: curtain.coverExiting ? 0 : 1,
+                transitionDuration: `${curtainDurMs}ms`,
+                pointerEvents: curtain.coverExiting ? 'none' : 'auto',
+              }}
+              className={`inv-curtain-layer ${
+                containedInStage
+                  ? 'absolute inset-x-0 top-0 h-full w-full'
+                  : 'fixed inset-0 mx-auto h-[100svh] w-full max-w-[460px]'
+              } z-50 flex flex-col justify-between overflow-hidden bg-[#090B0A]`}
+            >
+              {/* Beat 1 (0ms, 1500ms): Full-bleed photography fades in gently after GPU pre-decode */}
+              <div
+                aria-hidden
+                data-exiting={curtain.coverExiting ? 'true' : 'false'}
+                style={{
+                  opacity: curtain.coverExiting ? 0 : 1,
+                  transform:
+                    curtain.coverExiting && !reducedMotion
+                      ? 'translate3d(0, 0, 0) scale(1.04)'
+                      : 'translate3d(0, 0, 0) scale(1)',
+                  transitionDuration: `${curtainDurMs}ms`,
                 }}
-                style={
-                  containedInStage && frozenCoverHeight
-                    ? { height: `${frozenCoverHeight}px` }
-                    : undefined
-                }
-                className={`${
-                  containedInStage
-                    ? 'absolute inset-x-0 top-0 h-full w-full'
-                    : 'fixed inset-0 mx-auto h-[100svh] w-full max-w-[460px]'
-                } z-50 flex flex-col justify-between overflow-hidden bg-[#090B0A]`}
+                className="inv-curtain-layer pointer-events-none absolute inset-0"
               >
-                {/* Satu Fotografi Penuh Utuh (tampil instan pada frame 1 + 28s slow breathing) */}
-                <motion.div
-                  aria-hidden
-                  initial={reducedMotion ? { opacity: 1 } : { opacity: 0.88, scale: 1.04 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={
-                    reducedMotion
-                      ? { opacity: 0 }
-                      : {
-                          opacity: 0,
-                          scale: 1.04,
-                          transition: { duration: CURTAIN_OPEN_DURATION, ease: CEREMONIAL_EASE },
-                        }
-                  }
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className="pointer-events-none absolute inset-0"
+                <CeremonialReveal
+                  tier="ornament"
+                  trigger="mount"
+                  ready={coverReady}
+                  delayMs={COVER_SEQUENCE_MS.media.delayMs}
+                  durationMs={COVER_SEQUENCE_MS.media.durationMs}
+                  y={0}
+                  scale={1.03}
+                  instant={previewInStudio}
+                  reducedMotion={reducedMotion}
+                  className="absolute inset-0"
                 >
                   <AmbientHeroMedia
                     mediaType={config.cover.heroMediaType}
                     videoUrl={config.cover.heroVideoUrl}
                     posterUrl={heroUrl}
                     decorative
-                    reducedMotion={reducedMotion}
+                    reducedMotion={reducedMotion || curtain.coverExiting}
                     eager={previewInStudio}
-                    className={reducedMotion ? '' : 'inv-ken-burns'}
+                    className={reducedMotion || curtain.coverExiting ? '' : 'inv-ken-burns'}
                   />
-                  {/* Scrim Adaptif — kanopi atas & dasar bawah pekat, wajah tengah 100% terang & bebas teks */}
-                  <div
-                    className="absolute inset-0"
-                    style={{ background: coverScrimGradient }}
-                  />
-                </motion.div>
+                  <div className="absolute inset-0" style={{ background: coverScrimGradient }} />
+                </CeremonialReveal>
+              </div>
 
-                {/* Bingkai Sayap Teater Tipis di Tepi Luar (terbuka keluar seremonial 1.25s saat Buka Undangan) */}
-                <motion.div
-                  aria-hidden
-                  initial={{ x: '0%' }}
-                  exit={{ x: '-100%' }}
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : CURTAIN_OPEN_DURATION,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className="pointer-events-none absolute inset-y-0 left-0 z-10 w-3 border-r"
-                  style={{
-                    backgroundColor: 'rgb(9 11 10 / 0.55)',
-                    borderColor: `color-mix(in srgb, ${gold} 36%, transparent)`,
-                  }}
-                />
-                <motion.div
-                  aria-hidden
-                  initial={{ x: '0%' }}
-                  exit={{ x: '100%' }}
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : CURTAIN_OPEN_DURATION,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className="pointer-events-none absolute inset-y-0 right-0 z-10 w-3 border-l"
-                  style={{
-                    backgroundColor: 'rgb(9 11 10 / 0.55)',
-                    borderColor: `color-mix(in srgb, ${gold} 36%, transparent)`,
-                  }}
-                />
+              {/* Theater side wings (GPU translate3d parting on Buka Undangan) */}
+              <div
+                aria-hidden
+                data-exiting={curtain.coverExiting ? 'true' : 'false'}
+                style={{
+                  backgroundColor: 'rgb(9 11 10 / 0.55)',
+                  borderColor: `color-mix(in srgb, ${gold} 36%, transparent)`,
+                  transform:
+                    curtain.coverExiting && !reducedMotion
+                      ? 'translate3d(-100%, 0, 0)'
+                      : 'translate3d(0, 0, 0)',
+                  opacity: curtain.coverExiting ? 0 : 1,
+                  transitionDuration: `${curtainDurMs}ms`,
+                }}
+                className="inv-curtain-layer pointer-events-none absolute inset-y-0 left-0 z-10 w-3 border-r"
+              />
+              <div
+                aria-hidden
+                data-exiting={curtain.coverExiting ? 'true' : 'false'}
+                style={{
+                  backgroundColor: 'rgb(9 11 10 / 0.55)',
+                  borderColor: `color-mix(in srgb, ${gold} 36%, transparent)`,
+                  transform:
+                    curtain.coverExiting && !reducedMotion
+                      ? 'translate3d(100%, 0, 0)'
+                      : 'translate3d(0, 0, 0)',
+                  opacity: curtain.coverExiting ? 0 : 1,
+                  transitionDuration: `${curtainDurMs}ms`,
+                }}
+                className="inv-curtain-layer pointer-events-none absolute inset-y-0 right-0 z-10 w-3 border-l"
+              />
 
-                {/* Architectural Gold Corner Framing & Floating Ambient Gold Dust */}
-                <motion.div
-                  aria-hidden
-                  exit={{ opacity: 0 }}
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : CURTAIN_OPEN_DURATION * 0.6,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className="pointer-events-none absolute inset-0 z-10"
+              {/* Beat 2 (220ms, 1400ms): Architectural Gold Corner Frame & Ambient Gold Dust */}
+              <div
+                aria-hidden
+                data-exiting={curtain.coverExiting ? 'true' : 'false'}
+                style={{
+                  opacity: curtain.coverExiting ? 0 : 1,
+                  transitionDuration: `${Math.round(curtainDurMs * 0.65)}ms`,
+                }}
+                className="inv-curtain-layer pointer-events-none absolute inset-0 z-10"
+              >
+                <CeremonialReveal
+                  tier="ornament"
+                  trigger="mount"
+                  ready={coverReady}
+                  delayMs={COVER_SEQUENCE_MS.ornament.delayMs}
+                  durationMs={COVER_SEQUENCE_MS.ornament.durationMs}
+                  y={0}
+                  scale={1.03}
+                  instant={previewInStudio}
+                  reducedMotion={reducedMotion}
+                  className="absolute inset-0"
                 >
                   <GoldCornerFrame gold={gold} />
                   {!reducedMotion &&
+                    !curtain.coverExiting &&
                     GOLD_DUST_PARTICLES.map((p) => (
                       <span
                         key={p.id}
@@ -1370,135 +1716,147 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                         }
                       />
                     ))}
-                </motion.div>
+                </CeremonialReveal>
+              </div>
 
-                {/* Komposisi Aman-Wajah dengan Stagger Seremonial (~2.2s bloom) */}
-                <motion.div
-                  exit={{ opacity: 0, scale: 0.96 }}
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : CURTAIN_OPEN_DURATION * 0.65,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className="relative z-20 flex h-full flex-col justify-between px-8 pb-[max(2rem,env(safe-area-inset-bottom))] pt-[max(2.35rem,env(safe-area-inset-top))] text-center"
+              {/* Beats 3–6: Eyebrow -> Couple Names -> Date & Guest Card -> CTA */}
+              <div
+                data-exiting={curtain.coverExiting ? 'true' : 'false'}
+                style={{
+                  opacity: curtain.coverExiting ? 0 : 1,
+                  transform:
+                    curtain.coverExiting && !reducedMotion
+                      ? 'translate3d(0, 0, 0) scale(0.97)'
+                      : 'translate3d(0, 0, 0) scale(1)',
+                  transitionDuration: `${Math.round(curtainDurMs * 0.7)}ms`,
+                }}
+                className="inv-curtain-layer relative z-20 flex h-full flex-col justify-between px-8 pb-[max(2rem,env(safe-area-inset-bottom))] pt-[max(2.35rem,env(safe-area-inset-top))] text-center"
+              >
+                {/* Top Canopy */}
+                <div
+                  className="flex flex-col items-center"
+                  style={{ textShadow: '0 2px 14px rgb(0 0 0 / 0.65)' }}
                 >
-                  {/* Atas: Eyebrow + Nama Mempelai + Tanggal di Kanopi Atas (bebas wajah) */}
-                  <div
-                    className="flex flex-col items-center"
-                    style={{ textShadow: '0 2px 14px rgb(0 0 0 / 0.65)' }}
+                  <CeremonialReveal
+                    tier="detail"
+                    trigger="mount"
+                    ready={coverReady}
+                    delayMs={COVER_SEQUENCE_MS.eyebrow.delayMs}
+                    durationMs={COVER_SEQUENCE_MS.eyebrow.durationMs}
+                    instant={previewInStudio}
+                    reducedMotion={reducedMotion}
                   >
-                    <motion.span
-                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 16 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{
-                        duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                        delay: reducedMotion ? 0 : COVER_STAGGER.eyebrow,
-                        ease: CEREMONIAL_EASE,
-                      }}
+                    <span
                       className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.28em]"
                       style={{ color: gold }}
                     >
                       <Crown size={12} aria-hidden />
                       <span>{config.cover.eyebrow}</span>
-                    </motion.span>
+                    </span>
+                  </CeremonialReveal>
 
-                    <motion.div
-                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 22 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{
-                        duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                        delay: reducedMotion ? 0 : COVER_STAGGER.title,
-                        ease: CEREMONIAL_EASE,
-                      }}
-                    >
-                      {couplePair ? (
-                        <h1
-                          className={`inv-display mt-2 font-normal leading-[1.04] text-[#F5EFE4] ${
-                            isLongCoverTitle
-                              ? previewInStudio
-                                ? 'text-[1.95rem]'
-                                : 'text-[2.25rem]'
-                              : previewInStudio
-                                ? 'text-[2.4rem]'
-                                : 'text-[2.85rem]'
-                          }`}
-                        >
-                          {couplePair[0]}{' '}
-                          <span className="italic font-light" style={{ color: gold }}>
-                            &amp;
-                          </span>{' '}
-                          {couplePair[1]}
-                        </h1>
-                      ) : (
-                        <h1
-                          className={`inv-display mt-2 font-normal leading-tight text-[#F5EFE4] ${
-                            previewInStudio ? 'text-[2rem]' : 'text-[2.4rem]'
-                          }`}
-                        >
-                          {config.cover.title}
-                        </h1>
-                      )}
-                    </motion.div>
-
-                    <motion.div
-                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 16 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{
-                        duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                        delay: reducedMotion ? 0 : COVER_STAGGER.date,
-                        ease: CEREMONIAL_EASE,
-                      }}
-                      className="mt-2.5 flex items-center justify-center gap-2.5"
-                    >
-                      <span
-                        aria-hidden
-                        className="h-px w-7"
-                        style={{ backgroundColor: gold, opacity: 0.6 }}
-                      />
-                      <p
-                        className="text-[10.5px] font-semibold uppercase tracking-[0.24em]"
-                        style={{ color: gold }}
+                  <CeremonialReveal
+                    tier="heading"
+                    trigger="mount"
+                    ready={coverReady}
+                    delayMs={COVER_SEQUENCE_MS.title.delayMs}
+                    durationMs={COVER_SEQUENCE_MS.title.durationMs}
+                    instant={previewInStudio}
+                    reducedMotion={reducedMotion}
+                  >
+                    {couplePair ? (
+                      <h1
+                        className={`inv-display mt-2 font-normal leading-[1.04] text-[#F5EFE4] ${
+                          isLongCoverTitle
+                            ? previewInStudio
+                              ? 'text-[1.95rem]'
+                              : 'text-[2.25rem]'
+                            : previewInStudio
+                              ? 'text-[2.4rem]'
+                              : 'text-[2.85rem]'
+                        }`}
                       >
-                        {config.cover.dateLabel}
-                      </p>
-                      <span
-                        aria-hidden
-                        className="h-px w-7"
-                        style={{ backgroundColor: gold, opacity: 0.6 }}
-                      />
-                    </motion.div>
-                  </div>
-
-                  {/* Bawah: Lencana Musik Opsional + Kartu Tamu + Tombol Buka Undangan */}
-                  <div className="flex flex-col items-center space-y-3">
-                    {audio.hasAudio && (
-                      <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        transition={{
-                          duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                          delay: reducedMotion ? 0 : COVER_STAGGER.music,
-                          ease: CEREMONIAL_EASE,
-                        }}
+                        {couplePair[0]}{' '}
+                        <span className="italic font-light" style={{ color: gold }}>
+                          &amp;
+                        </span>{' '}
+                        {couplePair[1]}
+                      </h1>
+                    ) : (
+                      <h1
+                        className={`inv-display mt-2 font-normal leading-tight text-[#F5EFE4] ${
+                          previewInStudio ? 'text-[2rem]' : 'text-[2.4rem]'
+                        }`}
                       >
-                        <CoverMusicBadge
-                          title={config.music.title}
-                          hasAudio={audio.hasAudio}
-                          playing={audio.playing}
-                          onToggle={audio.toggle}
-                          tokens={tokens}
-                        />
-                      </motion.div>
+                        {config.cover.title}
+                      </h1>
                     )}
+                  </CeremonialReveal>
 
-                    <motion.div
-                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 18 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{
-                        duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                        delay: reducedMotion ? 0 : COVER_STAGGER.guestCard,
-                        ease: CEREMONIAL_EASE,
-                      }}
-                      className="w-full max-w-[272px] rounded-2xl border px-4 py-2.5"
+                  <CeremonialReveal
+                    tier="detail"
+                    trigger="mount"
+                    ready={coverReady}
+                    delayMs={COVER_SEQUENCE_MS.guestCard.delayMs}
+                    durationMs={COVER_SEQUENCE_MS.guestCard.durationMs}
+                    instant={previewInStudio}
+                    reducedMotion={reducedMotion}
+                    className="mt-2.5 flex items-center justify-center gap-2.5"
+                  >
+                    <span
+                      aria-hidden
+                      className="h-px w-7"
+                      style={{ backgroundColor: gold, opacity: 0.6 }}
+                    />
+                    <p
+                      className="text-[10.5px] font-semibold uppercase tracking-[0.24em]"
+                      style={{ color: gold }}
+                    >
+                      {config.cover.dateLabel}
+                    </p>
+                    <span
+                      aria-hidden
+                      className="h-px w-7"
+                      style={{ backgroundColor: gold, opacity: 0.6 }}
+                    />
+                  </CeremonialReveal>
+                </div>
+
+                {/* Bottom Zone: Music Badge + Guest Card + CTA */}
+                <div className="flex flex-col items-center space-y-3">
+                  {audio.hasAudio && (
+                    <CeremonialReveal
+                      tier="detail"
+                      trigger="mount"
+                      ready={coverReady}
+                      delayMs={COVER_SEQUENCE_MS.guestCard.delayMs}
+                      durationMs={COVER_SEQUENCE_MS.guestCard.durationMs}
+                      y={8}
+                      instant={previewInStudio}
+                      reducedMotion={reducedMotion}
+                    >
+                      <CoverMusicBadge
+                        title={config.music.title}
+                        hasAudio={audio.hasAudio}
+                        playing={audio.playing}
+                        onToggle={audio.toggle}
+                        tokens={tokens}
+                      />
+                    </CeremonialReveal>
+                  )}
+
+                  <CeremonialReveal
+                    tier="detail"
+                    trigger="mount"
+                    ready={coverReady}
+                    delayMs={COVER_SEQUENCE_MS.guestCard.delayMs}
+                    durationMs={COVER_SEQUENCE_MS.guestCard.durationMs}
+                    instant={previewInStudio}
+                    reducedMotion={reducedMotion}
+                    className="w-full max-w-[272px]"
+                  >
+                    <div
+                      className="w-full rounded-2xl border px-4 py-2.5"
                       style={{
                         backgroundColor: 'rgb(14 17 16 / 0.88)',
                         borderColor: tokens.borderColor,
@@ -1513,18 +1871,21 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                       <p className="mt-0.5 text-sm font-semibold text-[#F5EFE4] [overflow-wrap:anywhere]">
                         {guestLabel}
                       </p>
-                    </motion.div>
+                    </div>
+                  </CeremonialReveal>
 
-                    <motion.button
+                  <CeremonialReveal
+                    tier="detail"
+                    trigger="mount"
+                    ready={coverReady}
+                    delayMs={COVER_SEQUENCE_MS.cta.delayMs}
+                    durationMs={COVER_SEQUENCE_MS.cta.durationMs}
+                    instant={previewInStudio}
+                    reducedMotion={reducedMotion}
+                  >
+                    <button
                       type="button"
                       onClick={handleOpenCurtain}
-                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 18 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{
-                        duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                        delay: reducedMotion ? 0 : COVER_STAGGER.cta,
-                        ease: CEREMONIAL_EASE,
-                      }}
                       className="inv-press inline-flex min-h-[46px] min-w-[220px] items-center justify-center rounded-full border px-8 text-[11px] font-bold uppercase tracking-[0.18em] shadow-soft"
                       style={{
                         backgroundColor: gold,
@@ -1533,15 +1894,15 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                       }}
                     >
                       {config.cover.openButtonLabel}
-                    </motion.button>
-                  </div>
-                </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+                    </button>
+                  </CeremonialReveal>
+                </div>
+              </div>
+            </div>
+          )}
 
-          {/* ==================== OPENED 2.5D PARALLAX STAGE ==================== */}
-          {isOpened && (
+          {/* ==================== OPENED ROYAL INTERIOR ==================== */}
+          {curtain.isOpened && (
             <div className="relative z-10">
               <KeratonInteriorHero
                 config={config}
@@ -1553,72 +1914,106 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                 previewInStudio={previewInStudio}
                 isDesktopStage={isDesktopStage}
                 editMode={editMode}
+                instantIntro={immediatelyOpened || previewInStudio}
                 reducedMotion={reducedMotion}
                 selected={editMode && selectedTarget === 'cover'}
                 onSelect={() => onSelectTarget?.('cover')}
-                scrollContainerRef={scrollContainerRef}
               />
 
-            {visibleSections.map((sec, idx) => {
-              if (sec.id === 'album' && mergeAlbumIntoQr) return null
-              return (
-                <EditableSectionFrame
-                  key={sec.id}
-                  id={sec.id}
-                  editMode={editMode}
-                  selected={selectedTarget === sec.id}
-                  canMoveUp={idx > 0}
-                  canMoveDown={idx < visibleSections.length - 1}
-                  onSelect={onSelectTarget}
-                  onMove={onMoveSection}
-                  onHide={onToggleSection}
-                >
-                  {renderSectionContent(sec.id)}
-                </EditableSectionFrame>
-              )
-            })}
+              {/* Below-the-fold sections mount AFTER cover curtain settles */}
+              {curtain.sectionsMounted && (
+                <>
+                  {visibleSections.map((sec, idx) => {
+                    if (sec.id === 'album' && mergeAlbumIntoQr) return null
+                    return (
+                      <EditableSectionFrame
+                        key={sec.id}
+                        id={sec.id}
+                        editMode={editMode}
+                        selected={selectedTarget === sec.id}
+                        canMoveUp={idx > 0}
+                        canMoveDown={idx < visibleSections.length - 1}
+                        onSelect={onSelectTarget}
+                        onMove={onMoveSection}
+                        onHide={onToggleSection}
+                      >
+                        {renderSectionContent(sec.id)}
+                      </EditableSectionFrame>
+                    )
+                  })}
 
-            {/* Luxury Footer */}
-            <footer className="relative px-6 pb-[max(3.5rem,calc(env(safe-area-inset-bottom)+2.5rem))] pt-12 text-center">
-              <span className="inv-script text-4xl" style={{ color: gold }}>
-                With Love
-              </span>
-              <p
-                className="inv-display mt-1 text-3xl font-normal"
-                style={{ color: tokens.inkColor }}
-              >
-                {config.cover.title}
-              </p>
-              <p className="mx-auto mt-2 max-w-[290px] text-xs leading-relaxed" style={{ color: tokens.mutedColor }}>
-                Kehadiran dan doa restu Anda menyempurnakan malam penuh kebahagiaan kami.
-              </p>
-              <p
-                className="mt-6 text-[9.5px] font-bold uppercase tracking-[0.28em]"
-                style={{ color: gold, opacity: 0.6 }}
-              >
-                NERO KERATON ROYAL
-              </p>
-            </footer>
+                  {/* Luxury Footer */}
+                  <footer className="inv-section-cv relative px-6 pb-[max(3.5rem,calc(env(safe-area-inset-bottom)+2.5rem))] pt-12 text-center">
+                    <CeremonialReveal
+                      tier="detail"
+                      delayMs={SECTION_BEAT_MS.ornament}
+                      instant={editMode}
+                      reducedMotion={reducedMotion}
+                      scrollContainerRef={scrollContainerRef}
+                    >
+                      <span className="inv-script text-4xl" style={{ color: gold }}>
+                        With Love
+                      </span>
+                    </CeremonialReveal>
+                    <CeremonialReveal
+                      tier="heading"
+                      delayMs={SECTION_BEAT_MS.heading}
+                      instant={editMode}
+                      reducedMotion={reducedMotion}
+                      scrollContainerRef={scrollContainerRef}
+                    >
+                      <p
+                        className="inv-display mt-1 text-3xl font-normal"
+                        style={{ color: tokens.inkColor }}
+                      >
+                        {config.cover.title}
+                      </p>
+                    </CeremonialReveal>
+                    <CeremonialReveal
+                      tier="detail"
+                      delayMs={SECTION_BEAT_MS.content}
+                      instant={editMode}
+                      reducedMotion={reducedMotion}
+                      scrollContainerRef={scrollContainerRef}
+                    >
+                      <p
+                        className="mx-auto mt-2 max-w-[290px] text-xs leading-relaxed"
+                        style={{ color: tokens.mutedColor }}
+                      >
+                        Kehadiran dan doa restu Anda menyempurnakan malam penuh kebahagiaan kami.
+                      </p>
+                      <p
+                        className="mt-6 text-[9.5px] font-bold uppercase tracking-[0.28em]"
+                        style={{ color: gold, opacity: 0.6 }}
+                      >
+                        NERO KERATON ROYAL
+                      </p>
+                    </CeremonialReveal>
+                  </footer>
 
-            {/* Optional 2.5D Bottom Ornament Drop-in */}
-            {!failedAssets.bottomOrnament && (
-              <img
-                src={assetUrls.bottomOrnament}
-                alt=""
-                aria-hidden
-                onLoad={() => markLoaded('bottomOrnament')}
-                onError={() => markFailed('bottomOrnament')}
-                className={`pointer-events-none mx-auto w-full object-contain ${
-                  loadedAssets.bottomOrnament ? 'block' : 'hidden'
-                }`}
-              />
-            )}
+                  {/* Optional 2.5D Bottom Ornament Drop-in */}
+                  {!failedAssets.bottomOrnament && (
+                    <img
+                      src={assetUrls.bottomOrnament}
+                      alt=""
+                      aria-hidden
+                      loading="lazy"
+                      decoding="async"
+                      onLoad={() => markLoaded('bottomOrnament')}
+                      onError={() => markFailed('bottomOrnament')}
+                      className={`pointer-events-none mx-auto w-full object-contain ${
+                        loadedAssets.bottomOrnament ? 'block' : 'hidden'
+                      }`}
+                    />
+                  )}
+                </>
+              )}
             </div>
           )}
 
           {!isDesktopStage && (
             <FloatingMusicPill
-              opened={isOpened}
+              opened={curtain.isOpened}
               tokens={tokens}
               hasAudio={audio.hasAudio}
               audioPlaying={audio.playing}

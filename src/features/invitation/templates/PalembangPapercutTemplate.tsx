@@ -8,7 +8,7 @@
  *   + Plus Jakarta Sans — bebas hairline rapuh di layar standar Windows maupun retina.
  * - Panggung Pembuka & Lanjutan Interior Tinggi (`min-h-[78svh]`–`82svh`): potret penuh di balik
  *   mahkota `02-top-arch.webp` dan bingkai sulur ramping `16/17-side-vine` melebur halus ke
- *   `12-clouds-awan.webp` & `05-bottom-limas.webp` dengan paralaks multi-bidang (`useScroll`/`useTransform`).
+ *   `12-clouds-awan.webp` & `05-bottom-limas.webp` dengan kedalaman 3 lapis (`180ms`/lapis) GPU-only.
  * - Komposisi Berbeda untuk Setiap Bagian:
  *   * Profil Mempelai: Diptik Diagonal Ringkas 2-Baris Asimetris (`56% / 44%` & `44% / 56%`) dengan
  *     medali segel lilin `19-wax-seal-crest.webp` ber-ampersand emas & nama lengkap + gelar.
@@ -28,15 +28,12 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type ReactNode,
   type RefObject,
 } from 'react'
 import {
   AnimatePresence,
   MotionConfig,
   motion,
-  useScroll,
-  useTransform,
   type PanInfo,
 } from 'framer-motion'
 import {
@@ -68,16 +65,21 @@ import {
 } from '../schema'
 import {
   CEREMONIAL_EASE,
+  COVER_SEQUENCE_MS,
+  CURTAIN_OPEN_MS,
+  PALEMBANG_LAYER_DEPTH_MS,
+  REDUCED_MOTION_MS,
+  SECTION_BEAT_MS,
   computeStory3dPose,
   computeStoryDeckOffset,
-  COVER_ENTRANCE_DURATION,
-  COVER_ITEM_DURATION,
-  COVER_STAGGER,
-  CURTAIN_OPEN_DURATION,
-  REDUCED_MOTION_DURATION,
-  SECTION_REVEAL_DURATION,
-  SECTION_REVEAL_OFFSET_Y,
 } from '../motion'
+import { PALEMBANG_ABOVE_FOLD_ASSETS } from '../preloadTemplate'
+import {
+  CeremonialReveal,
+  useCurtainController,
+  useNearViewport,
+  usePredecodedReady,
+} from '../CeremonialReveal'
 import {
   AmbientHeroMedia,
   CountdownBlock,
@@ -89,6 +91,7 @@ import {
   splitCouplePair,
   StylizedVenueMap,
   useInvitationAudio,
+  usePrefersReducedMotion,
   VideoBlock,
   WishesBlock,
   type InvitationTemplateProps,
@@ -274,120 +277,47 @@ function inferSpouseRoleLabel(parentNote: string, fallback: string): string {
   return fallback
 }
 
-/* --------------------- Primitif Koreografi Seremonial --------------------- */
-
-function CeremonialReveal({
-  children,
-  className = '',
-  instant = false,
-  reducedMotion = false,
-  delay = 0,
-  duration = SECTION_REVEAL_DURATION,
-  y = SECTION_REVEAL_OFFSET_Y,
-  x = 0,
-  scale = 0.98,
-  rotate = 0,
-  scrollContainerRef,
-}: {
-  children: ReactNode
-  className?: string
-  instant?: boolean
-  reducedMotion?: boolean
-  delay?: number
-  duration?: number
-  y?: number
-  x?: number
-  scale?: number
-  rotate?: number
-  scrollContainerRef?: RefObject<HTMLDivElement | null>
-}) {
-  if (instant) {
-    return <div className={className}>{children}</div>
-  }
-
-  const viewport = scrollContainerRef
-    ? { once: true, amount: 'some' as const, root: scrollContainerRef }
-    : { once: true, amount: 0.15 as const }
-
-  if (reducedMotion) {
-    return (
-      <motion.div
-        className={className}
-        initial={{ opacity: 0 }}
-        whileInView={{ opacity: 1 }}
-        viewport={viewport}
-        transition={{ duration: REDUCED_MOTION_DURATION, ease: 'easeOut' }}
-      >
-        {children}
-      </motion.div>
-    )
-  }
-
-  return (
-    <motion.div
-      className={className}
-      initial={{ opacity: 0, y, x, scale, rotate }}
-      whileInView={{ opacity: 1, y: 0, x: 0, scale: 1, rotate: 0 }}
-      viewport={viewport}
-      transition={{ duration, ease: CEREMONIAL_EASE, delay }}
-    >
-      {children}
-    </motion.div>
-  )
-}
+/* --------------------- Primitif Ornamen Seremonial (GPU CSS murni) --------------------- */
 
 function PalembangCrestDivider({
   className = '',
   widthClass = 'w-[208px]',
   instant = false,
   reducedMotion = false,
-  delay = 0,
+  delayMs = 0,
   scrollContainerRef,
 }: {
   className?: string
   widthClass?: string
   instant?: boolean
   reducedMotion?: boolean
-  delay?: number
+  delayMs?: number
   scrollContainerRef?: RefObject<HTMLDivElement | null>
 }) {
-  const img = (
-    <img
-      src={ASSETS.crestDivider}
-      alt=""
-      loading="lazy"
-      className={`pointer-events-none aspect-[3/1] max-w-[78%] select-none object-contain ${widthClass}`}
-    />
-  )
-
-  if (instant) {
-    return (
-      <div className={`flex justify-center ${className}`} aria-hidden>
-        {img}
-      </div>
-    )
-  }
-
-  const viewport = scrollContainerRef
-    ? { once: true, amount: 'some' as const, root: scrollContainerRef }
-    : { once: true, amount: 0.15 as const }
-
   return (
-    <motion.div
-      aria-hidden
-      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scaleX: 0.72 }}
-      whileInView={reducedMotion ? { opacity: 1 } : { opacity: 1, scaleX: 1 }}
-      viewport={viewport}
-      transition={
-        reducedMotion
-          ? { duration: REDUCED_MOTION_DURATION, ease: 'easeOut' }
-          : { duration: SECTION_REVEAL_DURATION, ease: CEREMONIAL_EASE, delay }
-      }
-      style={{ transformOrigin: 'center' }}
+    <CeremonialReveal
+      tier="ornament"
+      y={8}
+      scale={1}
+      scaleX={0.82}
+      origin="center"
+      delayMs={delayMs}
+      instant={instant}
+      reducedMotion={reducedMotion}
+      scrollContainerRef={scrollContainerRef}
       className={`flex justify-center ${className}`}
     >
-      {img}
-    </motion.div>
+      <img
+        src={ASSETS.crestDivider}
+        alt=""
+        aria-hidden
+        width={768}
+        height={256}
+        loading="lazy"
+        decoding="async"
+        className={`pointer-events-none aspect-[3/1] max-w-[78%] select-none object-contain ${widthClass}`}
+      />
+    </CeremonialReveal>
   )
 }
 
@@ -399,6 +329,7 @@ function PalembangSideVines({
   instant = false,
   reducedMotion = false,
   animateOnMount = false,
+  delayMs = 0,
   widthClass = 'w-[62px]',
   topClass = 'top-5',
   opacityClass = 'opacity-80',
@@ -409,6 +340,7 @@ function PalembangSideVines({
   instant?: boolean
   reducedMotion?: boolean
   animateOnMount?: boolean
+  delayMs?: number
   widthClass?: string
   topClass?: string
   opacityClass?: string
@@ -420,61 +352,54 @@ function PalembangSideVines({
   const rightOffset = edgeOffsetClass === 'hero' ? '-right-1.5' : '-right-2'
   const commonImg = `aspect-[1/3] h-auto w-full object-contain select-none ${opacityClass}`
 
-  if (instant) {
-    return (
-      <>
-        <div
-          aria-hidden
-          className={`pointer-events-none absolute ${leftOffset} ${topClass} ${zClass} ${widthClass}`}
-        >
-          <img src={ASSETS.sideVineL} alt="" loading="lazy" className={commonImg} />
-        </div>
-        <div
-          aria-hidden
-          className={`pointer-events-none absolute ${rightOffset} ${topClass} ${zClass} ${widthClass}`}
-        >
-          <img src={ASSETS.sideVineR} alt="" loading="lazy" className={commonImg} />
-        </div>
-      </>
-    )
-  }
-
-  const viewport = scrollContainerRef
-    ? { once: true, amount: 'some' as const, root: scrollContainerRef }
-    : { once: true, amount: 0.15 as const }
-
-  const transition = reducedMotion
-    ? { duration: REDUCED_MOTION_DURATION, ease: 'easeOut' as const }
-    : { duration: SECTION_REVEAL_DURATION, ease: CEREMONIAL_EASE, delay: animateOnMount ? 0.26 : 0.08 }
-
-  const leftInitial = reducedMotion ? { opacity: 0 } : { opacity: 0, x: -16 }
-  const rightInitial = reducedMotion ? { opacity: 0 } : { opacity: 0, x: 16 }
-  const targetState = { opacity: 1, x: 0 }
-
   return (
     <>
-      <motion.div
-        aria-hidden
-        initial={leftInitial}
-        animate={animateOnMount ? targetState : undefined}
-        whileInView={animateOnMount ? undefined : targetState}
-        viewport={animateOnMount ? undefined : viewport}
-        transition={transition}
+      <CeremonialReveal
+        tier="ornament"
+        trigger={animateOnMount ? 'mount' : 'inView'}
+        x={-16}
+        y={0}
+        scale={1.02}
+        delayMs={delayMs}
+        instant={instant}
+        reducedMotion={reducedMotion}
+        scrollContainerRef={scrollContainerRef}
         className={`pointer-events-none absolute ${leftOffset} ${topClass} ${zClass} ${widthClass}`}
       >
-        <img src={ASSETS.sideVineL} alt="" loading="lazy" className={commonImg} />
-      </motion.div>
-      <motion.div
-        aria-hidden
-        initial={rightInitial}
-        animate={animateOnMount ? targetState : undefined}
-        whileInView={animateOnMount ? undefined : targetState}
-        viewport={animateOnMount ? undefined : viewport}
-        transition={transition}
+        <img
+          src={ASSETS.sideVineL}
+          alt=""
+          aria-hidden
+          width={240}
+          height={720}
+          loading="lazy"
+          decoding="async"
+          className={commonImg}
+        />
+      </CeremonialReveal>
+      <CeremonialReveal
+        tier="ornament"
+        trigger={animateOnMount ? 'mount' : 'inView'}
+        x={16}
+        y={0}
+        scale={1.02}
+        delayMs={delayMs}
+        instant={instant}
+        reducedMotion={reducedMotion}
+        scrollContainerRef={scrollContainerRef}
         className={`pointer-events-none absolute ${rightOffset} ${topClass} ${zClass} ${widthClass}`}
       >
-        <img src={ASSETS.sideVineR} alt="" loading="lazy" className={commonImg} />
-      </motion.div>
+        <img
+          src={ASSETS.sideVineR}
+          alt=""
+          aria-hidden
+          width={240}
+          height={720}
+          loading="lazy"
+          decoding="async"
+          className={commonImg}
+        />
+      </CeremonialReveal>
     </>
   )
 }
@@ -486,56 +411,45 @@ function PalembangSongketBandDivider({
   className = '',
   instant = false,
   reducedMotion = false,
+  delayMs = 0,
   scrollContainerRef,
 }: {
   className?: string
   instant?: boolean
   reducedMotion?: boolean
+  delayMs?: number
   scrollContainerRef?: RefObject<HTMLDivElement | null>
 }) {
-  const img = (
-    <img
-      src={ASSETS.songketBandDivider}
-      alt=""
-      loading="lazy"
-      className="pointer-events-none aspect-[8/1] w-full select-none object-contain"
-    />
-  )
-
-  if (instant) {
-    return (
-      <div aria-hidden className={`w-full overflow-hidden ${className}`}>
-        {img}
-      </div>
-    )
-  }
-
-  const viewport = scrollContainerRef
-    ? { once: true, amount: 'some' as const, root: scrollContainerRef }
-    : { once: true, amount: 0.2 as const }
-
   return (
-    <motion.div
-      aria-hidden
-      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scaleX: 0.94 }}
-      whileInView={{ opacity: 1, scaleX: 1 }}
-      viewport={viewport}
-      transition={
-        reducedMotion
-          ? { duration: REDUCED_MOTION_DURATION, ease: 'easeOut' }
-          : { duration: SECTION_REVEAL_DURATION, ease: CEREMONIAL_EASE }
-      }
-      style={{ transformOrigin: 'center' }}
+    <CeremonialReveal
+      tier="ornament"
+      y={6}
+      scale={1}
+      scaleX={0.94}
+      origin="center"
+      delayMs={delayMs}
+      instant={instant}
+      reducedMotion={reducedMotion}
+      scrollContainerRef={scrollContainerRef}
       className={`w-full overflow-hidden ${className}`}
     >
-      {img}
-    </motion.div>
+      <img
+        src={ASSETS.songketBandDivider}
+        alt=""
+        aria-hidden
+        width={960}
+        height={120}
+        loading="lazy"
+        decoding="async"
+        className="pointer-events-none aspect-[8/1] w-full select-none object-contain"
+      />
+    </CeremonialReveal>
   )
 }
 
 /**
  * Medali segel lilin emas Palembang (`19-wax-seal-crest.webp`, rasio 1:1, inti marun polos 39% diameter)
- * dengan monogram inisial pasangan emas antik tepat di pusatnya + animasi cap segel `scale: 1.15 -> 1`.
+ * dengan monogram inisial pasangan emas antik tepat di pusatnya + animasi cap segel GPU-only.
  */
 function PalembangWaxSealMedallion({
   symbol = '&',
@@ -544,6 +458,7 @@ function PalembangWaxSealMedallion({
   symbolClass = 'text-[11.5px] tracking-[0.06em]',
   instant = false,
   reducedMotion = false,
+  delayMs = 0,
   scrollContainerRef,
   className = '',
 }: {
@@ -553,56 +468,39 @@ function PalembangWaxSealMedallion({
   symbolClass?: string
   instant?: boolean
   reducedMotion?: boolean
+  delayMs?: number
   scrollContainerRef?: RefObject<HTMLDivElement | null>
   className?: string
 }) {
-  const body = (
-    <>
+  return (
+    <CeremonialReveal
+      tier="ornament"
+      y={12}
+      scale={1.06}
+      delayMs={delayMs}
+      instant={instant}
+      reducedMotion={reducedMotion}
+      scrollContainerRef={scrollContainerRef}
+      className={`relative flex items-center justify-center ${sizeClass} ${className}`}
+    >
       <img
         src={ASSETS.waxSealCrest}
         alt=""
+        aria-hidden
+        width={320}
+        height={320}
         loading="lazy"
-        className="pointer-events-none h-full w-full select-none object-contain drop-shadow-[0_8px_16px_rgb(44_12_15/0.32)]"
+        decoding="async"
+        className="pointer-events-none h-full w-full select-none object-contain"
       />
       <span
+        aria-hidden
         className={`inv-display pointer-events-none absolute inset-0 flex select-none items-center justify-center font-semibold leading-none ${symbolClass}`}
         style={{ color: goldColor }}
       >
         {symbol}
       </span>
-    </>
-  )
-
-  if (instant) {
-    return (
-      <div
-        aria-hidden
-        className={`relative flex items-center justify-center ${sizeClass} ${className}`}
-      >
-        {body}
-      </div>
-    )
-  }
-
-  const viewport = scrollContainerRef
-    ? { once: true, amount: 'some' as const, root: scrollContainerRef }
-    : { once: true, amount: 0.25 as const }
-
-  return (
-    <motion.div
-      aria-hidden
-      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.15 }}
-      whileInView={{ opacity: 1, scale: 1 }}
-      viewport={viewport}
-      transition={
-        reducedMotion
-          ? { duration: REDUCED_MOTION_DURATION, ease: 'easeOut' }
-          : { duration: SECTION_REVEAL_DURATION, ease: CEREMONIAL_EASE }
-      }
-      className={`relative flex items-center justify-center ${sizeClass} ${className}`}
-    >
-      {body}
-    </motion.div>
+    </CeremonialReveal>
   )
 }
 
@@ -679,7 +577,7 @@ function FloatingPetalSprites({
   )
 }
 
-/* --------- Lanjutan Panggung Interior Pertama (Multi-Plane Scroll Parallax) --------- */
+/* --------- Lanjutan Panggung Interior Pertama (3-Layer Papercut Depth Assembly, GPU-only) --------- */
 
 function PalembangInteriorHero({
   config,
@@ -691,10 +589,10 @@ function PalembangInteriorHero({
   previewInStudio,
   isDesktopStage,
   editMode,
+  instantIntro,
   reducedMotion,
   selected,
   onSelect,
-  scrollContainerRef,
 }: {
   config: InvitationStudioConfig
   heroPhotoUrl: string
@@ -705,28 +603,11 @@ function PalembangInteriorHero({
   previewInStudio: boolean
   isDesktopStage: boolean
   editMode: boolean
+  instantIntro: boolean
   reducedMotion: boolean
   selected: boolean
   onSelect?: () => void
-  scrollContainerRef?: RefObject<HTMLDivElement | null>
 }) {
-  const heroStageRef = useRef<HTMLDivElement>(null)
-  const disableParallax = reducedMotion
-
-  const { scrollYProgress } = useScroll({
-    target: heroStageRef,
-    container: scrollContainerRef,
-    offset: ['start start', 'end start'],
-  })
-
-  // Paralaks multi-bidang halus: potret (0.85x), awan (0.6x + geser horizontal), Rumah Limas (0.45x)
-  const photoY = useTransform(scrollYProgress, [0, 1], [0, 64])
-  const photoScale = useTransform(scrollYProgress, [0, 1], [1, 1.05])
-  const cloudsY = useTransform(scrollYProgress, [0, 1], [0, 32])
-  const cloudsX = useTransform(scrollYProgress, [0, 1], [0, 14])
-  const limasY = useTransform(scrollYProgress, [0, 1], [0, 16])
-
-  const skipIntro = reducedMotion
   const isLongTitle = config.cover.title.trim().length > 15
 
   return (
@@ -743,9 +624,8 @@ function PalembangInteriorHero({
       }}
       className={`relative overflow-x-clip pb-4 ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
     >
-      {/* 1. PANGGUNG POSTER TINGGI PERTAMA — Judul di Kanopi Atas, Wajah Mempelai 100% Lega, Limas di Bawah */}
+      {/* 1. PANGGUNG POSTER TINGGI PERTAMA — Stagger 3 Lapisan Kedalaman Papercut (180ms/lapis) */}
       <div
-        ref={heroStageRef}
         className={`relative w-full overflow-hidden ${
           previewInStudio
             ? 'h-[560px]'
@@ -754,13 +634,17 @@ function PalembangInteriorHero({
               : 'h-[80svh] min-h-[76svh] max-h-[800px]'
         }`}
       >
-        {/* Potret Full-Bleed tinggi dengan wajah mempelai lega di bawah judul & di atas awan/Limas */}
-        <motion.div
-          initial={skipIntro ? false : { opacity: 0, scale: 1.08 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: COVER_ENTRANCE_DURATION, delay: 0.08, ease: CEREMONIAL_EASE }}
-          style={disableParallax ? undefined : { y: photoY, scale: photoScale }}
-          className="inv-palembang-hero-mist absolute -bottom-4 -top-2 inset-x-0 z-[2] overflow-hidden"
+        {/* 0ms: Potret Full-Bleed tinggi (tanpa mask-image di atas Ken Burns agar bebas recomposite) */}
+        <CeremonialReveal
+          tier="ornament"
+          trigger="mount"
+          delayMs={COVER_SEQUENCE_MS.media.delayMs}
+          durationMs={COVER_SEQUENCE_MS.media.durationMs}
+          y={0}
+          scale={1.03}
+          instant={instantIntro}
+          reducedMotion={reducedMotion}
+          className="absolute -bottom-4 -top-2 inset-x-0 z-[2] overflow-hidden"
         >
           <AmbientHeroMedia
             mediaType={heroMedia.mediaType}
@@ -771,7 +655,6 @@ function PalembangInteriorHero({
             eager={previewInStudio}
             className={reducedMotion ? '' : 'inv-palembang-ken-burns'}
           />
-          {/* Scrim adaptif sesuai Nuansa Foto Sampul (Terang / Lembut / Dramatis) */}
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0"
@@ -779,7 +662,7 @@ function PalembangInteriorHero({
               background: coverMood.heroPhotoScrim,
             }}
           />
-        </motion.div>
+        </CeremonialReveal>
 
         {/* 3 kelopak melati lembut melayang di depan potret */}
         <div className="pointer-events-none absolute inset-0 z-[6]">
@@ -789,12 +672,16 @@ function PalembangInteriorHero({
           />
         </div>
 
-        {/* Untai Melati Kiri & Kanan menggantung lembut di bawah lengkung mahkota */}
-        <motion.div
-          aria-hidden
-          initial={skipIntro ? false : { opacity: 0, y: -28 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: SECTION_REVEAL_DURATION, delay: 0.24, ease: CEREMONIAL_EASE }}
+        {/* Lapisan 3 (540ms — Inner Frame): Untai Melati Kiri & Kanan */}
+        <CeremonialReveal
+          tier="ornament"
+          trigger="mount"
+          delayMs={PALEMBANG_LAYER_DEPTH_MS.innerFrame.delayMs}
+          durationMs={PALEMBANG_LAYER_DEPTH_MS.innerFrame.durationMs}
+          y={-16}
+          scale={1}
+          instant={instantIntro}
+          reducedMotion={reducedMotion}
           className={`pointer-events-none absolute inset-x-0 z-[12] flex justify-between px-1.5 ${
             previewInStudio ? 'top-[14px]' : 'top-[18px]'
           }`}
@@ -809,13 +696,14 @@ function PalembangInteriorHero({
             compact={previewInStudio}
             reducedMotion={reducedMotion}
           />
-        </motion.div>
+        </CeremonialReveal>
 
-        {/* Bingkai sulur floral tipis 16/17-side-vine (ringan & puitis, menggantikan tirai berat sampul) */}
+        {/* Lapisan 2 (360ms — Middle Motif): Bingkai sulur floral tipis 16/17-side-vine */}
         <PalembangSideVines
-          instant={false}
+          instant={instantIntro}
           reducedMotion={reducedMotion}
           animateOnMount
+          delayMs={PALEMBANG_LAYER_DEPTH_MS.middleMotif.delayMs}
           edgeOffsetClass="hero"
           widthClass={previewInStudio ? 'w-[70px]' : 'w-[82px]'}
           topClass="top-[28%]"
@@ -823,18 +711,30 @@ function PalembangInteriorHero({
           zClass="z-[14]"
         />
 
-        {/* Mahkota Aesan Gede memahkotai potret secara langsung (nol celah krem) */}
-        <motion.img
-          src={ASSETS.topArch}
-          alt=""
-          aria-hidden
-          initial={skipIntro ? false : { opacity: 0, y: -36 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: SECTION_REVEAL_DURATION, delay: 0.16, ease: CEREMONIAL_EASE }}
-          className="pointer-events-none absolute -left-[2%] -top-2 z-[18] w-[104%] max-w-none object-contain"
-        />
+        {/* Lapisan 1 (180ms — Outer Arch): Mahkota Aesan Gede */}
+        <CeremonialReveal
+          tier="ornament"
+          trigger="mount"
+          delayMs={PALEMBANG_LAYER_DEPTH_MS.outerArch.delayMs}
+          durationMs={PALEMBANG_LAYER_DEPTH_MS.outerArch.durationMs}
+          y={-18}
+          scale={1.03}
+          instant={instantIntro}
+          reducedMotion={reducedMotion}
+          className="pointer-events-none absolute -left-[2%] -top-2 z-[18] w-[104%]"
+        >
+          <img
+            src={ASSETS.topArch}
+            alt=""
+            aria-hidden
+            width={960}
+            height={540}
+            decoding="async"
+            className="w-full max-w-none object-contain"
+          />
+        </CeremonialReveal>
 
-        {/* JUDUL MEMPELAI BERSIH DI BAWAH FILIGRI 02-top-arch (110px Studio / 130px Mobile, nol tumpang tindih ukiran) */}
+        {/* JUDUL MEMPELAI BERSIH DI BAWAH FILIGRI 02-top-arch */}
         <div
           className={`relative z-[22] px-10 text-center ${
             previewInStudio
@@ -843,20 +743,29 @@ function PalembangInteriorHero({
           }`}
           style={{ textShadow: coverMood.textShadow }}
         >
-          <motion.p
-            initial={skipIntro ? false : { opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: COVER_ITEM_DURATION, delay: COVER_STAGGER.eyebrow + 0.16, ease: CEREMONIAL_EASE }}
-            className="text-[10px] font-bold uppercase tracking-[0.28em]"
-            style={{ color: coverMood.eyebrowColor }}
+          <CeremonialReveal
+            tier="detail"
+            trigger="mount"
+            delayMs={COVER_SEQUENCE_MS.eyebrow.delayMs}
+            durationMs={COVER_SEQUENCE_MS.eyebrow.durationMs}
+            instant={instantIntro}
+            reducedMotion={reducedMotion}
           >
-            {config.cover.eyebrow}
-          </motion.p>
+            <p
+              className="text-[10px] font-bold uppercase tracking-[0.28em]"
+              style={{ color: coverMood.eyebrowColor }}
+            >
+              {config.cover.eyebrow}
+            </p>
+          </CeremonialReveal>
 
-          <motion.div
-            initial={skipIntro ? false : { opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: COVER_ITEM_DURATION, delay: COVER_STAGGER.title + 0.16, ease: CEREMONIAL_EASE }}
+          <CeremonialReveal
+            tier="heading"
+            trigger="mount"
+            delayMs={COVER_SEQUENCE_MS.title.delayMs}
+            durationMs={COVER_SEQUENCE_MS.title.durationMs}
+            instant={instantIntro}
+            reducedMotion={reducedMotion}
           >
             {couplePair ? (
               <h1
@@ -890,12 +799,15 @@ function PalembangInteriorHero({
                 {config.cover.title}
               </h1>
             )}
-          </motion.div>
+          </CeremonialReveal>
 
-          <motion.div
-            initial={skipIntro ? false : { opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: COVER_ITEM_DURATION, delay: COVER_STAGGER.date + 0.16, ease: CEREMONIAL_EASE }}
+          <CeremonialReveal
+            tier="detail"
+            trigger="mount"
+            delayMs={COVER_SEQUENCE_MS.guestCard.delayMs}
+            durationMs={COVER_SEQUENCE_MS.guestCard.durationMs}
+            instant={instantIntro}
+            reducedMotion={reducedMotion}
             className="mt-2 flex items-center justify-center gap-2.5"
           >
             <span
@@ -914,34 +826,44 @@ function PalembangInteriorHero({
               className="h-px w-7"
               style={{ backgroundColor: coverMood.ruleColor, opacity: 0.65 }}
             />
-          </motion.div>
+          </CeremonialReveal>
         </div>
 
-        {/* Lapisan Awan Larat lebih rendah & lembut agar menopang dasar potret tanpa menelan tubuh mempelai */}
-        <motion.div
-          aria-hidden
-          initial={skipIntro ? false : { opacity: 0, y: 18 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: COVER_ENTRANCE_DURATION * 0.88, delay: 0.28, ease: CEREMONIAL_EASE }}
-          style={disableParallax ? undefined : { y: cloudsY, x: cloudsX }}
+        {/* Lapisan 2 (360ms — Middle Motif): Awan Larat */}
+        <CeremonialReveal
+          tier="ornament"
+          trigger="mount"
+          delayMs={PALEMBANG_LAYER_DEPTH_MS.middleMotif.delayMs}
+          durationMs={PALEMBANG_LAYER_DEPTH_MS.middleMotif.durationMs}
+          y={16}
+          scale={1.02}
+          instant={instantIntro}
+          reducedMotion={reducedMotion}
           className="pointer-events-none absolute inset-x-0 bottom-[2px] z-[20] overflow-hidden"
         >
           <img
             src={ASSETS.cloudsAwan}
             alt=""
+            aria-hidden
+            width={960}
+            height={320}
+            decoding="async"
             className={`-ml-[8%] w-[116%] max-w-none object-contain opacity-65 ${
               reducedMotion ? '' : 'inv-palembang-cloud-drift'
             }`}
           />
-        </motion.div>
+        </CeremonialReveal>
 
-        {/* Siluet Atap Rumah Limas direndahkan halus sehingga membingkai tepi bawah potret secara elegan */}
-        <motion.div
-          aria-hidden
-          initial={skipIntro ? false : { opacity: 0, y: 32 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: COVER_ENTRANCE_DURATION * 0.9, delay: 0.26, ease: CEREMONIAL_EASE }}
-          style={disableParallax ? undefined : { y: limasY }}
+        {/* Lapisan 1 (180ms — Outer Arch): Siluet Atap Rumah Limas */}
+        <CeremonialReveal
+          tier="ornament"
+          trigger="mount"
+          delayMs={PALEMBANG_LAYER_DEPTH_MS.outerArch.delayMs}
+          durationMs={PALEMBANG_LAYER_DEPTH_MS.outerArch.durationMs}
+          y={18}
+          scale={1.03}
+          instant={instantIntro}
+          reducedMotion={reducedMotion}
           className={`pointer-events-none absolute -left-[2%] z-[24] w-[104%] ${
             previewInStudio ? '-bottom-[24px]' : '-bottom-[30px]'
           }`}
@@ -949,9 +871,13 @@ function PalembangInteriorHero({
           <img
             src={ASSETS.bottomLimas}
             alt=""
+            aria-hidden
+            width={960}
+            height={640}
+            decoding="async"
             className="w-full max-w-none object-contain"
           />
-        </motion.div>
+        </CeremonialReveal>
 
         {/* Peleburan Dasar Rumah Limas ke Parchment Hangat agar nol garis tepi kaku */}
         <div
@@ -967,27 +893,40 @@ function PalembangInteriorHero({
       {/* 2. PENGANTAR TENANG DI BAWAH RUMAH LIMAS MENUJU AYAT PEMBUKA */}
       <div className="relative z-20 px-7 pt-3 text-center">
         {config.cover.subtitle && (
-          <motion.p
-            initial={skipIntro ? false : { opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: COVER_ITEM_DURATION, delay: 0.96, ease: CEREMONIAL_EASE }}
-            className="mx-auto max-w-[300px] text-xs leading-[1.75]"
-            style={{ color: palette.mutedOnLight }}
+          <CeremonialReveal
+            tier="detail"
+            trigger="mount"
+            delayMs={960}
+            durationMs={1050}
+            instant={instantIntro}
+            reducedMotion={reducedMotion}
           >
-            {config.cover.subtitle}
-          </motion.p>
+            <p
+              className="mx-auto max-w-[300px] text-xs leading-[1.75]"
+              style={{ color: palette.mutedOnLight }}
+            >
+              {config.cover.subtitle}
+            </p>
+          </CeremonialReveal>
         )}
 
-        <motion.span
-          aria-hidden
-          initial={skipIntro ? false : { opacity: 0 }}
-          animate={{ opacity: 0.78 }}
-          transition={{ duration: COVER_ITEM_DURATION, delay: 1.12, ease: CEREMONIAL_EASE }}
-          className="mt-3.5 inline-flex items-center gap-1.5 text-[9.5px] font-bold uppercase tracking-[0.24em]"
-          style={{ color: palette.lightAccentText }}
+        <CeremonialReveal
+          tier="detail"
+          trigger="mount"
+          delayMs={1140}
+          durationMs={1000}
+          y={8}
+          instant={instantIntro}
+          reducedMotion={reducedMotion}
         >
-          Gulir ke bawah <ArrowDown size={11} />
-        </motion.span>
+          <span
+            aria-hidden
+            className="mt-3.5 inline-flex items-center gap-1.5 text-[9.5px] font-bold uppercase tracking-[0.24em] opacity-80"
+            style={{ color: palette.lightAccentText }}
+          >
+            Gulir ke bawah <ArrowDown size={11} />
+          </span>
+        </CeremonialReveal>
       </div>
     </div>
   )
@@ -1112,13 +1051,14 @@ function PalembangStoryCarousel({
                   isCenter ? '' : 'cursor-pointer'
                 }`}
               >
-                <img
-                  src={item.imageUrl}
-                  alt={item.alt}
-                  loading="lazy"
-                  draggable={false}
-                  className="h-full w-full object-cover object-[50%_24%]"
-                />
+                  <img
+                    src={item.imageUrl}
+                    alt={item.alt}
+                    loading="lazy"
+                    decoding="async"
+                    draggable={false}
+                    className="h-full w-full object-cover object-[50%_24%]"
+                  />
 
                 {/* Scrim lembut bawah hanya menguat di kartu tengah; kartu tetangga tetap terang alami dengan kedalaman */}
                 <motion.div
@@ -1292,19 +1232,8 @@ function PalembangEditorialCollage({
   editMode: boolean
   scrollContainerRef?: RefObject<HTMLDivElement | null>
 }) {
-  const collageRef = useRef<HTMLDivElement>(null)
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
   const total = items.length
-
-  const disableParallax = reducedMotion
-  const { scrollYProgress } = useScroll({
-    target: collageRef,
-    container: scrollContainerRef,
-    offset: ['start end', 'end start'],
-  })
-
-  // Paralaks terkendali hanya di dalam gambar (scale 1.06 + y ±6px) sehingga tepi grid selalu 100% rata
-  const innerImageY = useTransform(scrollYProgress, [0, 1], [-6, 6])
 
   useEffect(() => {
     if (lightboxIdx === null || total === 0) return
@@ -1361,63 +1290,53 @@ function PalembangEditorialCollage({
       aria-label={photo.caption ? `Perbesar foto: ${photo.caption}` : `Perbesar foto ${realIdx + 1}`}
       className={`inv-collage-card inv-press group relative block w-full overflow-hidden rounded-none bg-[#E6DAC2] text-left ${containerClass}`}
     >
-      <motion.div
-        style={disableParallax ? undefined : { y: innerImageY, scale: 1.06 }}
-        className="h-full w-full"
-      >
-        <img
-          src={photo.imageUrl}
-          alt={photo.alt}
-          loading="lazy"
-          className="inv-collage-img h-full w-full object-cover object-[50%_26%]"
-        />
-      </motion.div>
+      <img
+        src={photo.imageUrl}
+        alt={photo.alt}
+        loading="lazy"
+        decoding="async"
+        className="inv-collage-img h-full w-full object-cover object-[50%_26%]"
+      />
     </button>
   )
 
   return (
-    <div ref={collageRef} className="relative px-4">
+    <div className="relative px-4">
       <div className="space-y-[7px]">
         {/* Baris 1: Foto Hero Penuh 16:10 */}
         {heroPhoto && (
-            <CeremonialReveal
-              instant={false}
-              reducedMotion={reducedMotion}
-              y={SECTION_REVEAL_OFFSET_Y}
-              scale={0.985}
-              duration={SECTION_REVEAL_DURATION}
-              scrollContainerRef={scrollContainerRef}
-            >
+          <CeremonialReveal
+            tier="detail"
+            instant={editMode}
+            reducedMotion={reducedMotion}
+            scrollContainerRef={scrollContainerRef}
+          >
             {renderFlushTile(heroPhoto, 0, 'aspect-[16/10]')}
           </CeremonialReveal>
         )}
 
         {/* Baris 2 (2 foto total): Penuh 16:10 */}
         {total === 2 && items[1] && (
-            <CeremonialReveal
-              instant={false}
-              reducedMotion={reducedMotion}
-              delay={0.12}
-              y={SECTION_REVEAL_OFFSET_Y}
-              scale={0.985}
-              duration={SECTION_REVEAL_DURATION}
-              scrollContainerRef={scrollContainerRef}
-            >
+          <CeremonialReveal
+            tier="detail"
+            delayMs={SECTION_BEAT_MS.step}
+            instant={editMode}
+            reducedMotion={reducedMotion}
+            scrollContainerRef={scrollContainerRef}
+          >
             {renderFlushTile(items[1], 1, 'aspect-[16/10]')}
           </CeremonialReveal>
         )}
 
         {/* Baris 2 (3 foto total): Split Lebar Asimetris 58/42 dengan Tinggi Identik 100% Rata */}
         {total === 3 && items[1] && items[2] && (
-            <CeremonialReveal
-              instant={false}
-              reducedMotion={reducedMotion}
-              delay={0.12}
-              y={SECTION_REVEAL_OFFSET_Y}
-              scale={0.985}
-              duration={SECTION_REVEAL_DURATION}
-              scrollContainerRef={scrollContainerRef}
-            >
+          <CeremonialReveal
+            tier="detail"
+            delayMs={SECTION_BEAT_MS.step}
+            instant={editMode}
+            reducedMotion={reducedMotion}
+            scrollContainerRef={scrollContainerRef}
+          >
             <div
               className={`grid grid-cols-[minmax(0,58fr)_minmax(0,42fr)] gap-[7px] ${
                 previewInStudio ? 'h-[230px]' : 'h-[268px]'
@@ -1431,15 +1350,13 @@ function PalembangEditorialCollage({
 
         {/* Baris 2 (4+ foto): Bento 2-Baris Rata Presisi (Kiri row-span-2 + 2 Kotak Kanan Sama Tinggi) */}
         {useFlushBento && items[1] && items[2] && items[3] && (
-            <CeremonialReveal
-              instant={false}
-              reducedMotion={reducedMotion}
-              delay={0.12}
-              y={SECTION_REVEAL_OFFSET_Y}
-              scale={0.985}
-              duration={SECTION_REVEAL_DURATION}
-              scrollContainerRef={scrollContainerRef}
-            >
+          <CeremonialReveal
+            tier="detail"
+            delayMs={SECTION_BEAT_MS.step}
+            instant={editMode}
+            reducedMotion={reducedMotion}
+            scrollContainerRef={scrollContainerRef}
+          >
             <div
               className={`grid grid-cols-[minmax(0,56fr)_minmax(0,44fr)] grid-rows-2 gap-[7px] ${
                 previewInStudio ? 'h-[276px]' : 'h-[316px]'
@@ -1463,12 +1380,10 @@ function PalembangEditorialCollage({
           row.kind === 'single' ? (
             <CeremonialReveal
               key={row.photo.id}
-              instant={false}
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.step}
+              instant={editMode}
               reducedMotion={reducedMotion}
-              delay={0.08}
-              y={20}
-              scale={0.985}
-              duration={1.0}
               scrollContainerRef={scrollContainerRef}
             >
               {renderFlushTile(row.photo, row.realIdx, 'aspect-[16/10]')}
@@ -1476,12 +1391,10 @@ function PalembangEditorialCollage({
           ) : (
             <CeremonialReveal
               key={`${row.left.photo.id}-${row.right.photo.id}`}
-              instant={false}
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.step}
+              instant={editMode}
               reducedMotion={reducedMotion}
-              delay={0.08}
-              y={20}
-              scale={0.985}
-              duration={1.0}
               scrollContainerRef={scrollContainerRef}
             >
               <div
@@ -1615,7 +1528,13 @@ function PalembangUnifiedQrAlbumPass({
   onSelectAlbumInStudio?: () => void
   onSubmitRsvp?: InvitationTemplateProps['onSubmitRsvp']
 }) {
+  const qrCardRef = useRef<HTMLDivElement>(null)
   const qrCanvasRef = useRef<HTMLCanvasElement>(null)
+  const nearViewport = useNearViewport(qrCardRef, {
+    rootRef: scrollContainerRef,
+    rootMargin: '260px 0px',
+    skip: editMode,
+  })
   const [downloaded, setDownloaded] = useState(false)
   const [expandDeclinedQr, setExpandDeclinedQr] = useState(false)
   const timerRef = useRef<number | null>(null)
@@ -1629,7 +1548,7 @@ function PalembangUnifiedQrAlbumPass({
   const showQrBody = !isDeclined || expandDeclinedQr
 
   useEffect(() => {
-    if (!showQrBody) return
+    if (!showQrBody || !nearViewport) return
     let cancelled = false
     void import('../../../lib/qrPassCard').then(({ drawQrToCanvas }) => {
       if (cancelled) return
@@ -1645,7 +1564,7 @@ function PalembangUnifiedQrAlbumPass({
     return () => {
       cancelled = true
     }
-  }, [guest.inviteToken, showQrBody])
+  }, [guest.inviteToken, nearViewport, showQrBody])
 
   useEffect(() => {
     return () => {
@@ -1685,6 +1604,7 @@ function PalembangUnifiedQrAlbumPass({
 
   return (
     <div
+      ref={qrCardRef}
       className="relative overflow-hidden rounded-[20px] border-[1.5px] shadow-soft"
       style={{
         backgroundColor: palette.maroonSurface,
@@ -1696,7 +1616,10 @@ function PalembangUnifiedQrAlbumPass({
         src={ASSETS.bgMaroonSongket}
         alt=""
         aria-hidden
+        width={720}
+        height={1280}
         loading="lazy"
+        decoding="async"
         className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-95"
       />
       <div
@@ -1720,14 +1643,20 @@ function PalembangUnifiedQrAlbumPass({
         src={ASSETS.cornerFloraL}
         alt=""
         aria-hidden
+        width={384}
+        height={384}
         loading="lazy"
+        decoding="async"
         className="pointer-events-none absolute -bottom-3 -left-3 z-0 w-[104px] object-contain opacity-30"
       />
       <img
         src={ASSETS.cornerFloraR}
         alt=""
         aria-hidden
+        width={384}
+        height={384}
         loading="lazy"
+        decoding="async"
         className="pointer-events-none absolute -bottom-3 -right-3 z-0 w-[104px] object-contain opacity-30"
       />
 
@@ -1752,7 +1681,7 @@ function PalembangUnifiedQrAlbumPass({
         <PalembangCrestDivider
           widthClass="w-[186px]"
           className="mb-3"
-          instant={false}
+          instant={editMode}
           reducedMotion={reducedMotion}
           scrollContainerRef={scrollContainerRef}
         />
@@ -2087,23 +2016,13 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
     onToggleSection,
   } = props
 
-  const [opened, setOpened] = useState(Boolean(forceOpened || editMode))
-  const isOpened = Boolean(forceOpened || editMode || opened)
+  const immediatelyOpened = Boolean(forceOpened || editMode)
   const containedInStage = Boolean(previewInStudio || isDesktopStage)
-  const [reducedMotion, setReducedMotion] = useState(false)
+  const reducedMotion = usePrefersReducedMotion()
   const [frozenCoverHeight, setFrozenCoverHeight] = useState<number | null>(null)
   const coverStageRef = useRef<HTMLDivElement>(null)
 
   const audio = useInvitationAudio(config.music.audioUrl, config.music.enabled, audioController)
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
-    setReducedMotion(mq.matches)
-    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches)
-    mq.addEventListener?.('change', onChange)
-    return () => mq.removeEventListener?.('change', onChange)
-  }, [])
 
   const palette = useMemo(
     () => resolvePalembangPalette(config.style.accentColor || '#C9A25B'),
@@ -2235,17 +2154,31 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
       .filter((item): item is NonNullable<typeof item> => item !== null)
   }, [config.gallery.photos])
 
+  const coverPredecodeUrls = useMemo(
+    () => [heroPhotoUrl, ...PALEMBANG_ABOVE_FOLD_ASSETS],
+    [heroPhotoUrl],
+  )
+  const coverReady = usePredecodedReady(coverPredecodeUrls, {
+    skip: immediatelyOpened || previewInStudio || reducedMotion,
+  })
+  const curtain = useCurtainController({
+    immediatelyOpened,
+    reducedMotion,
+    predecodeUrls: coverPredecodeUrls,
+    onUnlockAudio:
+      config.music.enabled && config.music.autoplayOnOpen ? audio.unlockAndPlay : undefined,
+    onOpenedChange,
+  })
+  const curtainDurMs = reducedMotion ? REDUCED_MOTION_MS : CURTAIN_OPEN_MS
+
   const handleOpenStage = () => {
     if (editMode) return
-    if (containedInStage) {
-      const h = coverStageRef.current?.getBoundingClientRect().height
-      if (h && h > 0) setFrozenCoverHeight(Math.round(h))
-    }
-    setOpened(true)
-    onOpenedChange?.(true)
-    if (config.music.enabled && config.music.autoplayOnOpen) {
-      audio.unlockAndPlay()
-    }
+    curtain.openCover(() => {
+      if (containedInStage) {
+        const h = coverStageRef.current?.getBoundingClientRect().height
+        if (h && h > 0) setFrozenCoverHeight(Math.round(h))
+      }
+    })
   }
 
   const formatIg = (raw: string) =>
@@ -2263,8 +2196,9 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
         return (
           <section className="relative overflow-x-clip px-9 pb-10 pt-5 text-center">
             <PalembangSideVines
-              instant={false}
+              instant={editMode}
               reducedMotion={reducedMotion}
+              delayMs={SECTION_BEAT_MS.ornament}
               scrollContainerRef={scrollContainerRef}
               widthClass="w-[62px]"
               topClass="top-4"
@@ -2273,12 +2207,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
             />
             <div className="relative z-10">
               <CeremonialReveal
-                instant={false}
+                tier="heading"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
                 reducedMotion={reducedMotion}
-                delay={0.08}
-                duration={SECTION_REVEAL_DURATION}
-                y={SECTION_REVEAL_OFFSET_Y}
-                scale={1}
                 scrollContainerRef={scrollContainerRef}
               >
                 <blockquote
@@ -2290,12 +2222,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               </CeremonialReveal>
               {config.quote.source && (
                 <CeremonialReveal
-                  instant={false}
+                  tier="detail"
+                  delayMs={SECTION_BEAT_MS.content}
+                  instant={editMode}
                   reducedMotion={reducedMotion}
-                  delay={0.22}
-                  duration={SECTION_REVEAL_DURATION}
-                  y={SECTION_REVEAL_OFFSET_Y}
-                  scale={1}
                   scrollContainerRef={scrollContainerRef}
                   className="mt-4"
                 >
@@ -2322,9 +2252,9 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               <PalembangCrestDivider
                 widthClass="w-[204px]"
                 className="mt-7"
-                instant={false}
+                instant={editMode}
                 reducedMotion={reducedMotion}
-                delay={0.14}
+                delayMs={SECTION_BEAT_MS.secondary}
                 scrollContainerRef={scrollContainerRef}
               />
             </div>
@@ -2368,33 +2298,50 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
         return (
           <section className="overflow-x-clip px-5 py-12">
-            <CeremonialReveal
-              instant={false}
-              reducedMotion={reducedMotion}
-              y={SECTION_REVEAL_OFFSET_Y}
-              duration={SECTION_REVEAL_DURATION}
-              scrollContainerRef={scrollContainerRef}
-              className="mb-9 px-2 text-center"
-            >
-              <p
-                className="text-[10px] font-bold uppercase tracking-[0.24em]"
-                style={{ color: palette.lightAccentText }}
+            <div className="mb-9 px-2 text-center">
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.ornament}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
               >
-                Assalamu’alaikum Warahmatullahi Wabarakatuh
-              </p>
-              <h2
-                className="inv-display mt-2 text-[2rem] font-semibold leading-tight"
-                style={{ color: palette.maroonDeep }}
+                <p
+                  className="text-[10px] font-bold uppercase tracking-[0.24em]"
+                  style={{ color: palette.lightAccentText }}
+                >
+                  Assalamu’alaikum Warahmatullahi Wabarakatuh
+                </p>
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="heading"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
               >
-                Mempelai Berbahagia
-              </h2>
-              <p
-                className="mx-auto mt-3 max-w-[306px] text-xs leading-[1.75]"
-                style={{ color: palette.mutedOnLight }}
+                <h2
+                  className="inv-display mt-2 text-[2rem] font-semibold leading-tight"
+                  style={{ color: palette.maroonDeep }}
+                >
+                  Mempelai Berbahagia
+                </h2>
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.content}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
               >
-                {config.couple.introNote}
-              </p>
-            </CeremonialReveal>
+                <p
+                  className="mx-auto mt-3 max-w-[306px] text-xs leading-[1.75]"
+                  style={{ color: palette.mutedOnLight }}
+                >
+                  {config.couple.introNote}
+                </p>
+              </CeremonialReveal>
+            </div>
 
             {showCouplePhotos ? (
               /* Diptik Diagonal Ringkas 2-Baris Asimetris (56% / 44% lalu 44% / 56%) */
@@ -2404,14 +2351,14 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   {/* Potret 1 + Flora Sudut Luar Kiri ketat di z-0 */}
                   <div className="relative">
                     <CeremonialReveal
-                      instant={false}
+                      tier="ornament"
+                      instant={editMode}
                       reducedMotion={reducedMotion}
-                      x={-18}
-                      y={8}
+                      x={-16}
+                      y={10}
                       rotate={-3}
-                      scale={0.96}
-                      delay={0.14}
-                      duration={SECTION_REVEAL_DURATION}
+                      scale={1.03}
+                      delayMs={SECTION_BEAT_MS.heading}
                       scrollContainerRef={scrollContainerRef}
                       className="pointer-events-none absolute -bottom-4 -left-6 z-0 w-[86px]"
                     >
@@ -2419,7 +2366,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                         src={ASSETS.cornerFloraL}
                         alt=""
                         aria-hidden
+                        width={384}
+                        height={384}
                         loading="lazy"
+                        decoding="async"
                         className={`w-full object-contain opacity-85 ${
                           reducedMotion ? '' : 'inv-palembang-flora-l'
                         }`}
@@ -2427,11 +2377,12 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                     </CeremonialReveal>
 
                     <CeremonialReveal
-                      instant={false}
+                      tier="ornament"
+                      instant={editMode}
                       reducedMotion={reducedMotion}
-                      y={SECTION_REVEAL_OFFSET_Y}
-                      scale={0.96}
-                      duration={SECTION_REVEAL_DURATION}
+                      y={16}
+                      scale={1.03}
+                      delayMs={SECTION_BEAT_MS.ornament}
                       scrollContainerRef={scrollContainerRef}
                       className="relative z-10"
                     >
@@ -2451,6 +2402,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                             src={firstPhoto}
                             alt={firstFullName}
                             loading="lazy"
+                            decoding="async"
                             className="h-full w-full object-cover object-top"
                           />
                         </div>
@@ -2460,11 +2412,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
                   {/* Bio Mempelai 1 */}
                   <CeremonialReveal
-                    instant={false}
+                    tier="detail"
+                    instant={editMode}
                     reducedMotion={reducedMotion}
-                    delay={0.14}
-                    y={SECTION_REVEAL_OFFSET_Y}
-                    duration={SECTION_REVEAL_DURATION}
+                    delayMs={SECTION_BEAT_MS.heading}
                     scrollContainerRef={scrollContainerRef}
                     className="relative z-10 pb-5 pl-0.5 text-left"
                   >
@@ -2521,42 +2472,33 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                     aria-hidden
                     className="pointer-events-none absolute -top-[28px] left-1/2 z-30 -translate-x-1/2 select-none"
                   >
-                    {editMode ? (
+                    <CeremonialReveal
+                      tier="ornament"
+                      y={10}
+                      scale={1.04}
+                      delayMs={SECTION_BEAT_MS.heading}
+                      instant={editMode}
+                      reducedMotion={reducedMotion}
+                      scrollContainerRef={scrollContainerRef}
+                    >
                       <span
-                        className="inv-serif-italic block text-[64px] font-semibold leading-none drop-shadow-[0_6px_14px_rgb(56_18_21/0.34)]"
-                        style={{ color: palette.borderGold }}
+                        className="inv-serif-italic block text-[64px] font-semibold leading-none"
+                        style={{
+                          color: palette.borderGold,
+                          textShadow: '0 6px 14px rgb(56 18 21 / 0.34)',
+                        }}
                       >
                         &amp;
                       </span>
-                    ) : (
-                      <motion.span
-                        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
-                        whileInView={{ opacity: 1, scale: 1 }}
-                        viewport={
-                          scrollContainerRef
-                            ? { once: true, amount: 'some', root: scrollContainerRef }
-                            : { once: true, amount: 0.15 }
-                        }
-                        transition={
-                          reducedMotion
-                            ? { duration: REDUCED_MOTION_DURATION, ease: 'easeOut' }
-                            : { duration: SECTION_REVEAL_DURATION, ease: CEREMONIAL_EASE }
-                        }
-                        className="inv-serif-italic block text-[64px] font-semibold leading-none drop-shadow-[0_6px_14px_rgb(56_18_21/0.34)]"
-                        style={{ color: palette.borderGold }}
-                      >
-                        &amp;
-                      </motion.span>
-                    )}
+                    </CeremonialReveal>
                   </div>
 
                   {/* Bio Mempelai 2 */}
                   <CeremonialReveal
-                    instant={false}
+                    tier="detail"
+                    instant={editMode}
                     reducedMotion={reducedMotion}
-                    delay={0.22}
-                    y={SECTION_REVEAL_OFFSET_Y}
-                    duration={SECTION_REVEAL_DURATION}
+                    delayMs={SECTION_BEAT_MS.content}
                     scrollContainerRef={scrollContainerRef}
                     className="relative z-10 pr-0.5 pt-5 text-right"
                   >
@@ -2608,14 +2550,14 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   {/* Potret 2 + Flora Sudut Luar Kanan ketat di z-0 */}
                   <div className="relative">
                     <CeremonialReveal
-                      instant={false}
+                      tier="ornament"
+                      instant={editMode}
                       reducedMotion={reducedMotion}
-                      x={18}
-                      y={8}
+                      x={16}
+                      y={10}
                       rotate={3}
-                      scale={0.96}
-                      delay={0.28}
-                      duration={SECTION_REVEAL_DURATION}
+                      scale={1.03}
+                      delayMs={SECTION_BEAT_MS.content}
                       scrollContainerRef={scrollContainerRef}
                       className="pointer-events-none absolute -bottom-4 -right-6 z-0 w-[86px]"
                     >
@@ -2623,7 +2565,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                         src={ASSETS.cornerFloraR}
                         alt=""
                         aria-hidden
+                        width={384}
+                        height={384}
                         loading="lazy"
+                        decoding="async"
                         className={`w-full object-contain opacity-85 ${
                           reducedMotion ? '' : 'inv-palembang-flora-r'
                         }`}
@@ -2631,12 +2576,12 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                     </CeremonialReveal>
 
                     <CeremonialReveal
-                      instant={false}
+                      tier="ornament"
+                      instant={editMode}
                       reducedMotion={reducedMotion}
-                      delay={0.18}
-                      y={SECTION_REVEAL_OFFSET_Y}
-                      scale={0.96}
-                      duration={SECTION_REVEAL_DURATION}
+                      y={16}
+                      scale={1.03}
+                      delayMs={SECTION_BEAT_MS.heading}
                       scrollContainerRef={scrollContainerRef}
                       className="relative z-10"
                     >
@@ -2659,6 +2604,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                             src={secondPhoto}
                             alt={secondFullName}
                             loading="lazy"
+                            decoding="async"
                             className="h-full w-full object-cover object-top"
                           />
                         </div>
@@ -2671,8 +2617,20 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               /* Mode Tanpa Foto Profil: Tipografi Monograf Palembang yang Tenang & Anggun */
               <div className="relative mx-auto max-w-[330px] space-y-5 text-center">
                 {[
-                  { spouse: firstSpouse, fullName: firstFullName, role: firstRole, igUrl: firstIgUrl, delay: 0 },
-                  { spouse: secondSpouse, fullName: secondFullName, role: secondRole, igUrl: secondIgUrl, delay: 0.14 },
+                  {
+                    spouse: firstSpouse,
+                    fullName: firstFullName,
+                    role: firstRole,
+                    igUrl: firstIgUrl,
+                    delayMs: SECTION_BEAT_MS.ornament,
+                  },
+                  {
+                    spouse: secondSpouse,
+                    fullName: secondFullName,
+                    role: secondRole,
+                    igUrl: secondIgUrl,
+                    delayMs: SECTION_BEAT_MS.heading,
+                  },
                 ].map((entry, idx) => (
                   <div key={entry.spouse.role}>
                     {idx === 1 && (
@@ -2694,11 +2652,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                       </div>
                     )}
                     <CeremonialReveal
-                      instant={false}
+                      tier="detail"
+                      instant={editMode}
                       reducedMotion={reducedMotion}
-                      delay={entry.delay}
-                      y={SECTION_REVEAL_OFFSET_Y}
-                      duration={SECTION_REVEAL_DURATION}
+                      delayMs={entry.delayMs}
                       scrollContainerRef={scrollContainerRef}
                     >
                       <div
@@ -2708,49 +2665,49 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                           backgroundColor: palette.parchmentCard,
                         }}
                       >
-                      <p
-                        className="text-[9.5px] font-bold uppercase tracking-[0.24em]"
-                        style={{ color: palette.lightAccentText }}
-                      >
-                        {entry.role}
-                      </p>
-                      <h3
-                        className="inv-display mt-2 text-2xl font-semibold leading-snug [overflow-wrap:anywhere]"
-                        style={{ color: palette.maroonDeep }}
-                      >
-                        {entry.fullName}
-                      </h3>
-                      <span
-                        aria-hidden
-                        className="mx-auto my-2.5 block h-px w-10"
-                        style={{ backgroundColor: palette.borderGold, opacity: 0.7 }}
-                      />
-                      {entry.spouse.person.parentNote && (
                         <p
-                          className="text-xs leading-[1.68]"
-                          style={{ color: palette.mutedOnLight }}
+                          className="text-[9.5px] font-bold uppercase tracking-[0.24em]"
+                          style={{ color: palette.lightAccentText }}
                         >
-                          {entry.spouse.person.parentNote}
+                          {entry.role}
                         </p>
-                      )}
-                      {entry.igUrl && (
-                        <a
-                          href={editMode ? undefined : entry.igUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => editMode && e.preventDefault()}
-                          className="inv-press mt-2.5 inline-flex items-center gap-1 text-[11px] font-bold underline-offset-4 hover:underline"
+                        <h3
+                          className="inv-display mt-2 text-2xl font-semibold leading-snug [overflow-wrap:anywhere]"
                           style={{ color: palette.maroonDeep }}
                         >
-                          <AtSign
-                            size={10}
-                            className="shrink-0"
-                            style={{ color: palette.lightAccentText }}
-                            aria-hidden
-                          />
-                          <span>{formatIg(entry.spouse.person.instagram)}</span>
-                        </a>
-                      )}
+                          {entry.fullName}
+                        </h3>
+                        <span
+                          aria-hidden
+                          className="mx-auto my-2.5 block h-px w-10"
+                          style={{ backgroundColor: palette.borderGold, opacity: 0.7 }}
+                        />
+                        {entry.spouse.person.parentNote && (
+                          <p
+                            className="text-xs leading-[1.68]"
+                            style={{ color: palette.mutedOnLight }}
+                          >
+                            {entry.spouse.person.parentNote}
+                          </p>
+                        )}
+                        {entry.igUrl && (
+                          <a
+                            href={editMode ? undefined : entry.igUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => editMode && e.preventDefault()}
+                            className="inv-press mt-2.5 inline-flex items-center gap-1 text-[11px] font-bold underline-offset-4 hover:underline"
+                            style={{ color: palette.maroonDeep }}
+                          >
+                            <AtSign
+                              size={10}
+                              className="shrink-0"
+                              style={{ color: palette.lightAccentText }}
+                              aria-hidden
+                            />
+                            <span>{formatIg(entry.spouse.person.instagram)}</span>
+                          </a>
+                        )}
                       </div>
                     </CeremonialReveal>
                   </div>
@@ -2775,7 +2732,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               src={ASSETS.bgMaroonSongket}
               alt=""
               aria-hidden
+              width={720}
+              height={1280}
               loading="lazy"
+              decoding="async"
               className="pointer-events-none absolute inset-0 h-full w-full object-cover"
             />
             <div
@@ -2789,10 +2749,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
             <div className="relative z-10 px-6 py-12 text-center">
               <CeremonialReveal
-                instant={false}
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.ornament}
+                instant={editMode}
                 reducedMotion={reducedMotion}
-                y={SECTION_REVEAL_OFFSET_Y}
-                duration={SECTION_REVEAL_DURATION}
                 scrollContainerRef={scrollContainerRef}
               >
                 <p
@@ -2801,6 +2761,14 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                 >
                   Menghitung Hari
                 </p>
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="heading"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+              >
                 <h2
                   className="inv-display mt-1.5 text-[2rem] font-semibold"
                   style={{ color: palette.ivoryInk }}
@@ -2812,6 +2780,14 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   className="mx-auto mb-7 mt-3 block h-px w-12"
                   style={{ backgroundColor: palette.borderGold, opacity: 0.55 }}
                 />
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.content}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+              >
                 <CountdownBlock
                   config={config}
                   tokens={maroonTokens}
@@ -2857,16 +2833,18 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
           <section className="relative overflow-x-clip py-6">
             {/* Pita Songket Pucuk Rebung Atas */}
             <PalembangSongketBandDivider
-              instant={false}
+              instant={editMode}
               reducedMotion={reducedMotion}
+              delayMs={SECTION_BEAT_MS.ornament}
               scrollContainerRef={scrollContainerRef}
             />
 
             <div className="relative px-8 py-9">
-              {/* Sulur tipis di tepi luar kiri & kanan (tidak menyentuh teks jadwal) */}
+              {/* Sulur tipis di tepi luar kiri & kanan */}
               <PalembangSideVines
-                instant={false}
+                instant={editMode}
                 reducedMotion={reducedMotion}
+                delayMs={SECTION_BEAT_MS.heading}
                 scrollContainerRef={scrollContainerRef}
                 widthClass="w-[62px]"
                 topClass="top-12"
@@ -2876,10 +2854,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
               <div className="relative z-10">
                 <CeremonialReveal
-                  instant={false}
+                  tier="heading"
+                  delayMs={SECTION_BEAT_MS.heading}
+                  instant={editMode}
                   reducedMotion={reducedMotion}
-                  y={SECTION_REVEAL_OFFSET_Y}
-                  duration={SECTION_REVEAL_DURATION}
                   scrollContainerRef={scrollContainerRef}
                   className="mb-6 text-center"
                 >
@@ -2904,10 +2882,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                 <div className="space-y-4">
                   {config.schedules.akad.enabled && (
                     <CeremonialReveal
-                      instant={false}
+                      tier="detail"
+                      delayMs={SECTION_BEAT_MS.ornament}
+                      instant={editMode}
                       reducedMotion={reducedMotion}
-                      y={SECTION_REVEAL_OFFSET_Y}
-                      duration={SECTION_REVEAL_DURATION}
                       scrollContainerRef={scrollContainerRef}
                     >
                       <PalembangEditorialScheduleRow
@@ -2939,11 +2917,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
                   {config.schedules.resepsi.enabled && (
                     <CeremonialReveal
-                      instant={false}
+                      tier="detail"
+                      delayMs={SECTION_BEAT_MS.heading}
+                      instant={editMode}
                       reducedMotion={reducedMotion}
-                      delay={0.14}
-                      y={SECTION_REVEAL_OFFSET_Y}
-                      duration={SECTION_REVEAL_DURATION}
                       scrollContainerRef={scrollContainerRef}
                     >
                       <PalembangEditorialScheduleRow
@@ -2959,15 +2936,14 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
                 {/* Peta Lokasi Interaktif Bergaya Palembang bermahkota 20-arch-corner-crown.webp */}
                 {showStylizedMap && mapLocations.length > 0 && (
-                    <CeremonialReveal
-                      instant={false}
-                      reducedMotion={reducedMotion}
-                      delay={0.14}
-                      y={SECTION_REVEAL_OFFSET_Y}
-                      duration={SECTION_REVEAL_DURATION}
-                      scrollContainerRef={scrollContainerRef}
-                      className="-mx-2 mt-6"
-                    >
+                  <CeremonialReveal
+                    tier="detail"
+                    delayMs={SECTION_BEAT_MS.heading}
+                    instant={editMode}
+                    reducedMotion={reducedMotion}
+                    scrollContainerRef={scrollContainerRef}
+                    className="-mx-2 mt-6"
+                  >
                     <StylizedVenueMap
                       locations={mapLocations}
                       variant="palembang"
@@ -2979,17 +2955,17 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                       ctaTextColor={palette.ctaPrimaryText}
                       editMode={editMode}
                       reducedMotion={reducedMotion}
+                      scrollContainerRef={scrollContainerRef}
                     />
                   </CeremonialReveal>
                 )}
 
                 {config.schedules.dressCode && (
                   <CeremonialReveal
-                    instant={false}
+                    tier="detail"
+                    delayMs={SECTION_BEAT_MS.heading}
+                    instant={editMode}
                     reducedMotion={reducedMotion}
-                    delay={0.1}
-                    y={18}
-                    duration={0.95}
                     scrollContainerRef={scrollContainerRef}
                     className="mt-7 text-center"
                   >
@@ -3012,7 +2988,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
 
             {/* Pita Songket Pucuk Rebung Bawah */}
             <PalembangSongketBandDivider
-              instant={false}
+              instant={editMode}
               reducedMotion={reducedMotion}
               scrollContainerRef={scrollContainerRef}
             />
@@ -3034,7 +3010,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               src={ASSETS.bgMaroonSongket}
               alt=""
               aria-hidden
+              width={720}
+              height={1280}
               loading="lazy"
+              decoding="async"
               className="pointer-events-none absolute inset-0 h-full w-full object-cover"
             />
             <div
@@ -3046,53 +3025,70 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               }}
             />
 
-            <CeremonialReveal
-              instant={false}
-              reducedMotion={reducedMotion}
-              y={SECTION_REVEAL_OFFSET_Y}
-              duration={SECTION_REVEAL_DURATION}
-              scrollContainerRef={scrollContainerRef}
-              className="relative z-10"
-            >
+            <div className="relative z-10">
               <div className="mb-5 text-center">
-                <p
-                  className="text-[10px] font-bold uppercase tracking-[0.26em]"
-                  style={{ color: palette.darkGold }}
+                <CeremonialReveal
+                  tier="detail"
+                  delayMs={SECTION_BEAT_MS.ornament}
+                  instant={editMode}
+                  reducedMotion={reducedMotion}
+                  scrollContainerRef={scrollContainerRef}
                 >
-                  Film Pernikahan
-                </p>
-                <h2
-                  className="inv-display mt-1.5 text-[2rem] font-semibold"
-                  style={{ color: palette.ivoryInk }}
-                >
-                  {config.video.heading}
-                </h2>
-                {config.video.caption && (
                   <p
-                    className="mx-auto mt-1.5 max-w-[300px] text-xs leading-relaxed"
-                    style={{ color: palette.champagneMuted }}
+                    className="text-[10px] font-bold uppercase tracking-[0.26em]"
+                    style={{ color: palette.darkGold }}
                   >
-                    {config.video.caption}
+                    Film Pernikahan
                   </p>
-                )}
+                </CeremonialReveal>
+                <CeremonialReveal
+                  tier="heading"
+                  delayMs={SECTION_BEAT_MS.heading}
+                  instant={editMode}
+                  reducedMotion={reducedMotion}
+                  scrollContainerRef={scrollContainerRef}
+                >
+                  <h2
+                    className="inv-display mt-1.5 text-[2rem] font-semibold"
+                    style={{ color: palette.ivoryInk }}
+                  >
+                    {config.video.heading}
+                  </h2>
+                  {config.video.caption && (
+                    <p
+                      className="mx-auto mt-1.5 max-w-[300px] text-xs leading-relaxed"
+                      style={{ color: palette.champagneMuted }}
+                    >
+                      {config.video.caption}
+                    </p>
+                  )}
+                </CeremonialReveal>
               </div>
 
-              <div
-                className="rounded-2xl border p-1.5 shadow-soft"
-                style={{
-                  borderColor: 'rgb(229 198 130 / 0.48)',
-                  backgroundColor: 'rgb(34 10 12 / 0.72)',
-                }}
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.content}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
               >
-                <VideoBlock
-                  config={config}
-                  videoMode={videoMode}
-                  tokens={maroonTokens}
-                  editMode={editMode}
-                  fallbackPoster={SHOWCASE.secondary}
-                />
-              </div>
-            </CeremonialReveal>
+                <div
+                  className="rounded-2xl border p-1.5 shadow-soft"
+                  style={{
+                    borderColor: 'rgb(229 198 130 / 0.48)',
+                    backgroundColor: 'rgb(34 10 12 / 0.72)',
+                  }}
+                >
+                  <VideoBlock
+                    config={config}
+                    videoMode={videoMode}
+                    tokens={maroonTokens}
+                    editMode={editMode}
+                    fallbackPoster={SHOWCASE.secondary}
+                  />
+                </div>
+              </CeremonialReveal>
+            </div>
           </section>
         )
 
@@ -3101,42 +3097,50 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
         if (storyDeckItems.length === 0 && !editMode) return null
         return (
           <section className="py-12">
-            <CeremonialReveal
-              instant={false}
-              reducedMotion={reducedMotion}
-              y={SECTION_REVEAL_OFFSET_Y}
-              duration={SECTION_REVEAL_DURATION}
-              scrollContainerRef={scrollContainerRef}
-              className="mb-6 px-6 text-center"
-            >
-              <p
-                className="text-[10px] font-bold uppercase tracking-[0.24em]"
-                style={{ color: palette.lightAccentText }}
+            <div className="mb-6 px-6 text-center">
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.ornament}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
               >
-                Perjalanan Cinta
-              </p>
-              <h2
-                className="inv-display mt-1.5 text-[2rem] font-semibold"
-                style={{ color: palette.maroonDeep }}
+                <p
+                  className="text-[10px] font-bold uppercase tracking-[0.24em]"
+                  style={{ color: palette.lightAccentText }}
+                >
+                  Perjalanan Cinta
+                </p>
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="heading"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
               >
-                {config.story.heading}
-              </h2>
+                <h2
+                  className="inv-display mt-1.5 text-[2rem] font-semibold"
+                  style={{ color: palette.maroonDeep }}
+                >
+                  {config.story.heading}
+                </h2>
+              </CeremonialReveal>
               <PalembangCrestDivider
                 widthClass="w-[196px]"
                 className="mt-2.5"
-                instant={false}
+                instant={editMode}
                 reducedMotion={reducedMotion}
+                delayMs={SECTION_BEAT_MS.content}
                 scrollContainerRef={scrollContainerRef}
               />
-            </CeremonialReveal>
+            </div>
 
             <CeremonialReveal
-              instant={false}
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.content}
+              instant={editMode}
               reducedMotion={reducedMotion}
-              delay={0.14}
-              y={SECTION_REVEAL_OFFSET_Y}
-              scale={0.96}
-              duration={SECTION_REVEAL_DURATION}
               scrollContainerRef={scrollContainerRef}
             >
               <PalembangStoryCarousel
@@ -3149,40 +3153,52 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
           </section>
         )
 
-      /* ---------------- GALLERY: Bespoke Editorial Art-Book Collage + Scroll Parallax ---------------- */
+      /* ---------------- GALLERY: Bespoke Editorial Art-Book Collage ---------------- */
       case 'gallery':
         return (
           <section className="py-12">
-            <CeremonialReveal
-              instant={false}
-              reducedMotion={reducedMotion}
-              y={SECTION_REVEAL_OFFSET_Y}
-              duration={SECTION_REVEAL_DURATION}
-              scrollContainerRef={scrollContainerRef}
-              className="mb-7 px-6 text-center"
-            >
-              <p
-                className="text-[10px] font-bold uppercase tracking-[0.24em]"
-                style={{ color: palette.lightAccentText }}
+            <div className="mb-7 px-6 text-center">
+              <CeremonialReveal
+                tier="detail"
+                delayMs={SECTION_BEAT_MS.ornament}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
               >
-                Momen Abadi
-              </p>
-              <h2
-                className="inv-display mt-1.5 text-[2rem] font-semibold"
-                style={{ color: palette.maroonDeep }}
-              >
-                {config.gallery.heading}
-              </h2>
-              <span
-                aria-hidden
-                className="mx-auto mt-3 block h-px w-12 bg-[#C9A25B]/55"
-              />
-              {config.gallery.subtitle && (
-                <p className="mt-2.5 text-xs leading-relaxed" style={{ color: palette.mutedOnLight }}>
-                  {config.gallery.subtitle}
+                <p
+                  className="text-[10px] font-bold uppercase tracking-[0.24em]"
+                  style={{ color: palette.lightAccentText }}
+                >
+                  Momen Abadi
                 </p>
-              )}
-            </CeremonialReveal>
+              </CeremonialReveal>
+              <CeremonialReveal
+                tier="heading"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
+              >
+                <h2
+                  className="inv-display mt-1.5 text-[2rem] font-semibold"
+                  style={{ color: palette.maroonDeep }}
+                >
+                  {config.gallery.heading}
+                </h2>
+                <span
+                  aria-hidden
+                  className="mx-auto mt-3 block h-px w-12 bg-[#C9A25B]/55"
+                />
+                {config.gallery.subtitle && (
+                  <p
+                    className="mt-2.5 text-xs leading-relaxed"
+                    style={{ color: palette.mutedOnLight }}
+                  >
+                    {config.gallery.subtitle}
+                  </p>
+                )}
+              </CeremonialReveal>
+            </div>
 
             <PalembangEditorialCollage
               items={galleryCollageItems}
@@ -3200,11 +3216,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
         return (
           <section className="px-5 py-11">
             <CeremonialReveal
-              instant={false}
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.ornament}
+              instant={editMode}
               reducedMotion={reducedMotion}
-              y={SECTION_REVEAL_OFFSET_Y}
-              scale={0.96}
-              duration={SECTION_REVEAL_DURATION}
               scrollContainerRef={scrollContainerRef}
             >
               <PalembangUnifiedQrAlbumPass
@@ -3233,10 +3248,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
         return (
           <section className="px-5 py-7">
             <CeremonialReveal
-              instant={false}
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.ornament}
+              instant={editMode}
               reducedMotion={reducedMotion}
-              y={SECTION_REVEAL_OFFSET_Y}
-              duration={SECTION_REVEAL_DURATION}
               scrollContainerRef={scrollContainerRef}
             >
               <div
@@ -3250,7 +3265,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   src={ASSETS.bgMaroonSongket}
                   alt=""
                   aria-hidden
+                  width={720}
+                  height={1280}
                   loading="lazy"
+                  decoding="async"
                   className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-95"
                 />
                 <div
@@ -3308,48 +3326,49 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
       case 'gift':
         return (
           <section className="px-5 py-8">
-            <CeremonialReveal
-              instant={false}
-              reducedMotion={reducedMotion}
-              y={SECTION_REVEAL_OFFSET_Y}
-              duration={SECTION_REVEAL_DURATION}
-              scrollContainerRef={scrollContainerRef}
-              className="mb-5 text-center"
-            >
+            <div className="mb-5 text-center">
               <div className="mb-3 flex justify-center">
                 <PalembangWaxSealMedallion
                   symbol={coupleMonogram}
                   goldColor={palette.darkGold}
                   sizeClass="h-[68px] w-[68px]"
                   symbolClass="text-[11px] tracking-[0.06em]"
-                  instant={false}
+                  instant={editMode}
                   reducedMotion={reducedMotion}
+                  delayMs={SECTION_BEAT_MS.ornament}
                   scrollContainerRef={scrollContainerRef}
                 />
               </div>
-              <p
-                className="text-[10px] font-bold uppercase tracking-[0.24em]"
-                style={{ color: palette.lightAccentText }}
+              <CeremonialReveal
+                tier="heading"
+                delayMs={SECTION_BEAT_MS.heading}
+                instant={editMode}
+                reducedMotion={reducedMotion}
+                scrollContainerRef={scrollContainerRef}
               >
-                Amplop Digital
-              </p>
-              <h2
-                className="inv-display mt-1.5 text-[2rem] font-semibold"
-                style={{ color: palette.maroonDeep }}
-              >
-                {config.gift.heading}
-              </h2>
-              <span
-                aria-hidden
-                className="mx-auto mt-3 block h-px w-12 bg-[#C9A25B]/55"
-              />
-            </CeremonialReveal>
+                <p
+                  className="text-[10px] font-bold uppercase tracking-[0.24em]"
+                  style={{ color: palette.lightAccentText }}
+                >
+                  Amplop Digital
+                </p>
+                <h2
+                  className="inv-display mt-1.5 text-[2rem] font-semibold"
+                  style={{ color: palette.maroonDeep }}
+                >
+                  {config.gift.heading}
+                </h2>
+                <span
+                  aria-hidden
+                  className="mx-auto mt-3 block h-px w-12 bg-[#C9A25B]/55"
+                />
+              </CeremonialReveal>
+            </div>
             <CeremonialReveal
-              instant={false}
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.content}
+              instant={editMode}
               reducedMotion={reducedMotion}
-              delay={0.14}
-              y={SECTION_REVEAL_OFFSET_Y}
-              duration={SECTION_REVEAL_DURATION}
               scrollContainerRef={scrollContainerRef}
             >
               <GiftBlock config={config} tokens={parchmentTokens} editMode={editMode} collapsible />
@@ -3362,8 +3381,9 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
         return (
           <section className="relative overflow-x-clip px-5 pb-10 pt-7">
             <PalembangSideVines
-              instant={false}
+              instant={editMode}
               reducedMotion={reducedMotion}
+              delayMs={SECTION_BEAT_MS.ornament}
               scrollContainerRef={scrollContainerRef}
               widthClass="w-[60px]"
               topClass="top-6"
@@ -3371,10 +3391,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               zClass="z-0"
             />
             <CeremonialReveal
-              instant={false}
+              tier="detail"
+              delayMs={SECTION_BEAT_MS.heading}
+              instant={editMode}
               reducedMotion={reducedMotion}
-              y={SECTION_REVEAL_OFFSET_Y}
-              duration={SECTION_REVEAL_DURATION}
               scrollContainerRef={scrollContainerRef}
               className="relative z-10"
             >
@@ -3396,8 +3416,8 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className={`${fontClass} inv-palembang inv-body w-full ${
-          !isOpened && containedInStage
+        className={`inv-ceremonial-root ${fontClass} inv-palembang inv-body w-full ${
+          !curtain.isOpened && containedInStage
             ? 'h-full'
             : containedInStage
               ? 'min-h-full'
@@ -3410,7 +3430,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
       >
         <div
           className={`relative mx-auto flex w-full flex-col overflow-x-clip ${
-            !isOpened && containedInStage
+            !curtain.isOpened && containedInStage
               ? 'h-full max-w-none'
               : containedInStage
                 ? 'min-h-full max-w-none'
@@ -3431,452 +3451,539 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
             className="inv-palembang-grain pointer-events-none absolute inset-0 z-0 opacity-[0.04]"
           />
 
-          {/* ==================== A. SAMPUL PEMBUKA SEREMONIAL 2.5D (1.65s ENTRANCE + 1.25s CURTAIN) ==================== */}
-          <AnimatePresence>
-            {!isOpened && (
-              <motion.div
-                ref={coverStageRef}
-                key="palembang-cover-stage"
-                initial={{ opacity: 1 }}
-                exit={{ opacity: 1 }}
-                transition={{ duration: reducedMotion ? REDUCED_MOTION_DURATION : CURTAIN_OPEN_DURATION }}
-                style={
-                  containedInStage && frozenCoverHeight
-                    ? { height: `${frozenCoverHeight}px` }
-                    : undefined
-                }
-                className={`${
-                  containedInStage
-                    ? 'absolute inset-x-0 top-0 h-full w-full'
-                    : 'fixed inset-0 mx-auto h-[100svh] w-full max-w-[460px]'
-                } z-50 overflow-hidden`}
-              >
-                {/* 0.0s: Dasar Adaptif (Parchment Hangat untuk Terang · Marun Gelap untuk Lembut/Dramatis) */}
-                <motion.div
-                  aria-hidden
-                  initial={{ opacity: reducedMotion ? 0 : 0.88 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : CURTAIN_OPEN_DURATION * 0.72,
-                    delay: 0.14,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className="pointer-events-none absolute inset-0 z-0"
-                  style={{
-                    background: coverMood.coverStageBg,
-                  }}
-                />
+          {/* ==================== A. SAMPUL PEMBUKA SEREMONIAL 2.5D (3-LAYER DEPTH + GPU CURTAIN) ==================== */}
+          {curtain.coverMounted && (
+            <div
+              ref={coverStageRef}
+              style={{
+                ...(containedInStage && frozenCoverHeight
+                  ? { height: `${frozenCoverHeight}px` }
+                  : {}),
+                pointerEvents: curtain.coverExiting ? 'none' : 'auto',
+              }}
+              className={`${
+                containedInStage
+                  ? 'absolute inset-x-0 top-0 h-full w-full'
+                  : 'fixed inset-0 mx-auto h-[100svh] w-full max-w-[460px]'
+              } z-50 overflow-hidden`}
+            >
+              {/* Dasar Adaptif */}
+              <div
+                aria-hidden
+                data-exiting={curtain.coverExiting ? 'true' : 'false'}
+                style={{
+                  background: coverMood.coverStageBg,
+                  opacity: curtain.coverExiting ? 0 : 1,
+                  transitionDuration: `${Math.round(curtainDurMs * 0.78)}ms`,
+                  transitionDelay: curtain.coverExiting ? '120ms' : '0ms',
+                }}
+                className="inv-curtain-layer pointer-events-none absolute inset-0 z-0"
+              />
 
-                {/* 0.0s: Potret Penuh Mempelai langsung tampak pada frame 1 (scale 1.04 -> 1.0) */}
-                <motion.div
-                  aria-hidden
-                  initial={reducedMotion ? { opacity: 1 } : { opacity: 0.88, scale: 1.04 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={
-                    reducedMotion
-                      ? { opacity: 0, transition: { duration: REDUCED_MOTION_DURATION } }
-                      : {
-                          opacity: 0,
-                          scale: 1.05,
-                          transition: { duration: CURTAIN_OPEN_DURATION * 0.85, delay: 0.1, ease: CEREMONIAL_EASE },
-                        }
-                  }
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className="inv-palembang-cover-mist pointer-events-none absolute inset-0 z-[4] overflow-hidden"
+              {/* Beat 1 (0ms, 1500ms): Potret Penuh Mempelai (GPU pre-decoded, bebas mask-image di atas Ken Burns) */}
+              <div
+                aria-hidden
+                data-exiting={curtain.coverExiting ? 'true' : 'false'}
+                style={{
+                  opacity: curtain.coverExiting ? 0 : 1,
+                  transform:
+                    curtain.coverExiting && !reducedMotion
+                      ? 'translate3d(0, 0, 0) scale(1.04)'
+                      : 'translate3d(0, 0, 0) scale(1)',
+                  transitionDuration: `${Math.round(curtainDurMs * 0.88)}ms`,
+                  transitionDelay: curtain.coverExiting ? '80ms' : '0ms',
+                }}
+                className="inv-curtain-layer pointer-events-none absolute inset-0 z-[4] overflow-hidden"
+              >
+                <CeremonialReveal
+                  tier="ornament"
+                  trigger="mount"
+                  ready={coverReady}
+                  delayMs={COVER_SEQUENCE_MS.media.delayMs}
+                  durationMs={COVER_SEQUENCE_MS.media.durationMs}
+                  y={0}
+                  scale={1.03}
+                  instant={previewInStudio}
+                  reducedMotion={reducedMotion}
+                  className="absolute inset-0"
                 >
                   <AmbientHeroMedia
                     mediaType={heroMedia.mediaType}
                     videoUrl={heroMedia.videoUrl}
                     posterUrl={heroPhotoUrl}
                     decorative
-                    reducedMotion={reducedMotion}
+                    reducedMotion={reducedMotion || curtain.coverExiting}
                     eager={previewInStudio}
-                    className={reducedMotion ? '' : 'inv-palembang-ken-burns'}
+                    className={
+                      reducedMotion || curtain.coverExiting ? '' : 'inv-palembang-ken-burns'
+                    }
                   />
-                  {/* Scrim Adaptif sesuai Nuansa Foto Sampul (Terang / Lembut / Dramatis) */}
                   <div
                     className="absolute inset-0"
                     style={{
                       background: coverMood.coverPhotoScrim,
                     }}
                   />
-                </motion.div>
+                </CeremonialReveal>
+              </div>
 
-                {/* 0.35s: Awan Larat Mengalir di Garis Transisi Foto & Rumah Limas */}
-                <motion.div
-                  aria-hidden
-                  initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={
-                    reducedMotion
-                      ? { opacity: 0, transition: { duration: REDUCED_MOTION_DURATION } }
-                      : {
-                          y: '38%',
-                          opacity: 0,
-                          transition: { duration: CURTAIN_OPEN_DURATION, ease: CEREMONIAL_EASE },
-                        }
-                  }
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION * 0.9,
-                    delay: reducedMotion ? 0 : 0.35,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className={`pointer-events-none absolute inset-x-0 z-[10] overflow-hidden ${
-                    previewInStudio ? 'bottom-[44px]' : 'bottom-[54px]'
-                  }`}
+              {/* Lapisan 2 (360ms — Middle Motif): Awan Larat */}
+              <div
+                aria-hidden
+                data-exiting={curtain.coverExiting ? 'true' : 'false'}
+                style={{
+                  transform:
+                    curtain.coverExiting && !reducedMotion
+                      ? 'translate3d(0, 38%, 0)'
+                      : 'translate3d(0, 0, 0)',
+                  opacity: curtain.coverExiting ? 0 : 1,
+                  transitionDuration: `${curtainDurMs}ms`,
+                }}
+                className={`inv-curtain-layer pointer-events-none absolute inset-x-0 z-[10] overflow-hidden ${
+                  previewInStudio ? 'bottom-[44px]' : 'bottom-[54px]'
+                }`}
+              >
+                <CeremonialReveal
+                  tier="ornament"
+                  trigger="mount"
+                  ready={coverReady}
+                  delayMs={PALEMBANG_LAYER_DEPTH_MS.middleMotif.delayMs}
+                  durationMs={PALEMBANG_LAYER_DEPTH_MS.middleMotif.durationMs}
+                  y={16}
+                  scale={1.02}
+                  instant={previewInStudio}
+                  reducedMotion={reducedMotion}
                 >
                   <img
                     src={ASSETS.cloudsAwan}
                     alt=""
+                    width={960}
+                    height={320}
                     decoding="async"
                     className={`-ml-[12%] w-[124%] max-w-none object-contain opacity-75 ${
-                      reducedMotion ? '' : 'inv-palembang-cloud-drift'
+                      reducedMotion || curtain.coverExiting ? '' : 'inv-palembang-cloud-drift'
                     }`}
                   />
-                </motion.div>
+                </CeremonialReveal>
+              </div>
 
-                {/* 0.14s: Rumah Limas Naik Halus dari y: 36 -> 0 */}
-                <motion.img
-                  src={ASSETS.bottomLimas}
-                  alt=""
-                  aria-hidden
-                  decoding="async"
-                  initial={reducedMotion ? { opacity: 0 } : { y: 36, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  exit={
-                    reducedMotion
-                      ? { opacity: 0, transition: { duration: REDUCED_MOTION_DURATION } }
-                      : {
-                          y: '68%',
-                          opacity: 0,
-                          transition: { duration: CURTAIN_OPEN_DURATION, ease: CEREMONIAL_EASE },
-                        }
-                  }
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION * 0.88,
-                    delay: reducedMotion ? 0 : 0.12,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className="pointer-events-none absolute -left-[2%] bottom-0 z-[12] w-[104%] max-w-none object-contain"
-                />
+              {/* Lapisan 1 (180ms — Outer Arch): Rumah Limas */}
+              <div
+                aria-hidden
+                data-exiting={curtain.coverExiting ? 'true' : 'false'}
+                style={{
+                  transform:
+                    curtain.coverExiting && !reducedMotion
+                      ? 'translate3d(0, 68%, 0)'
+                      : 'translate3d(0, 0, 0)',
+                  opacity: curtain.coverExiting ? 0 : 1,
+                  transitionDuration: `${curtainDurMs}ms`,
+                }}
+                className="inv-curtain-layer pointer-events-none absolute -left-[2%] bottom-0 z-[12] w-[104%]"
+              >
+                <CeremonialReveal
+                  tier="ornament"
+                  trigger="mount"
+                  ready={coverReady}
+                  delayMs={PALEMBANG_LAYER_DEPTH_MS.outerArch.delayMs}
+                  durationMs={PALEMBANG_LAYER_DEPTH_MS.outerArch.durationMs}
+                  y={18}
+                  scale={1.03}
+                  instant={previewInStudio}
+                  reducedMotion={reducedMotion}
+                >
+                  <img
+                    src={ASSETS.bottomLimas}
+                    alt=""
+                    width={960}
+                    height={640}
+                    decoding="async"
+                    className="w-full max-w-none object-contain"
+                  />
+                </CeremonialReveal>
+              </div>
 
-                {/* 0.24s: Ukiran Samping Kiri & Kanan Meluncur Masuk x: ±36 -> 0, Terbelah ±108% (1.25s) saat Buka */}
-                <motion.div
-                  aria-hidden
-                  initial={reducedMotion ? { opacity: 0 } : { x: -36, opacity: 0 }}
-                  animate={{ x: 0, opacity: 1 }}
-                  exit={
-                    reducedMotion
-                      ? { opacity: 0, transition: { duration: REDUCED_MOTION_DURATION } }
-                      : {
-                          x: '-108%',
-                          opacity: 0,
-                          transition: { duration: CURTAIN_OPEN_DURATION, ease: CEREMONIAL_EASE },
-                        }
-                  }
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION * 0.82,
-                    delay: reducedMotion ? 0 : 0.24,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className="pointer-events-none absolute inset-y-0 left-0 z-[15]"
+              {/* Lapisan 2 (360ms — Middle Motif): Ukiran Samping Kiri & Kanan (terbelah ±108% saat Buka) */}
+              <div
+                aria-hidden
+                data-exiting={curtain.coverExiting ? 'true' : 'false'}
+                style={{
+                  width: 'clamp(44px, 13.5%, 60px)',
+                  transform:
+                    curtain.coverExiting && !reducedMotion
+                      ? 'translate3d(-108%, 0, 0)'
+                      : 'translate3d(0, 0, 0)',
+                  opacity: curtain.coverExiting ? 0 : 1,
+                  transitionDuration: `${curtainDurMs}ms`,
+                }}
+                className="inv-curtain-layer pointer-events-none absolute inset-y-0 left-0 z-[15]"
+              >
+                <CeremonialReveal
+                  tier="ornament"
+                  trigger="mount"
+                  ready={coverReady}
+                  delayMs={PALEMBANG_LAYER_DEPTH_MS.middleMotif.delayMs}
+                  durationMs={PALEMBANG_LAYER_DEPTH_MS.middleMotif.durationMs}
+                  x={-18}
+                  y={0}
+                  scale={1}
+                  instant={previewInStudio}
+                  reducedMotion={reducedMotion}
+                  className="h-full w-full"
                   style={{
-                    width: 'clamp(44px, 13.5%, 60px)',
                     backgroundImage: `url('${ASSETS.sideLeft}')`,
                     backgroundSize: '100% auto',
                     backgroundRepeat: 'repeat-y',
                     backgroundPosition: 'left top',
                   }}
-                />
-                <motion.div
-                  aria-hidden
-                  initial={reducedMotion ? { opacity: 0 } : { x: 36, opacity: 0 }}
-                  animate={{ x: 0, opacity: 1 }}
-                  exit={
-                    reducedMotion
-                      ? { opacity: 0, transition: { duration: REDUCED_MOTION_DURATION } }
-                      : {
-                          x: '108%',
-                          opacity: 0,
-                          transition: { duration: CURTAIN_OPEN_DURATION, ease: CEREMONIAL_EASE },
-                        }
-                  }
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION * 0.82,
-                    delay: reducedMotion ? 0 : 0.24,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className="pointer-events-none absolute inset-y-0 right-0 z-[15]"
+                >
+                  <span className="sr-only" />
+                </CeremonialReveal>
+              </div>
+              <div
+                aria-hidden
+                data-exiting={curtain.coverExiting ? 'true' : 'false'}
+                style={{
+                  width: 'clamp(44px, 13.5%, 60px)',
+                  transform:
+                    curtain.coverExiting && !reducedMotion
+                      ? 'translate3d(108%, 0, 0)'
+                      : 'translate3d(0, 0, 0)',
+                  opacity: curtain.coverExiting ? 0 : 1,
+                  transitionDuration: `${curtainDurMs}ms`,
+                }}
+                className="inv-curtain-layer pointer-events-none absolute inset-y-0 right-0 z-[15]"
+              >
+                <CeremonialReveal
+                  tier="ornament"
+                  trigger="mount"
+                  ready={coverReady}
+                  delayMs={PALEMBANG_LAYER_DEPTH_MS.middleMotif.delayMs}
+                  durationMs={PALEMBANG_LAYER_DEPTH_MS.middleMotif.durationMs}
+                  x={18}
+                  y={0}
+                  scale={1}
+                  instant={previewInStudio}
+                  reducedMotion={reducedMotion}
+                  className="h-full w-full"
                   style={{
-                    width: 'clamp(44px, 13.5%, 60px)',
                     backgroundImage: `url('${ASSETS.sideRight}')`,
                     backgroundSize: '100% auto',
                     backgroundRepeat: 'repeat-y',
                     backgroundPosition: 'right top',
                   }}
-                />
+                >
+                  <span className="sr-only" />
+                </CeremonialReveal>
+              </div>
 
-                {/* 0.22s: Untai Melati Kiri & Kanan Turun Halus */}
-                <motion.div
-                  aria-hidden
-                  initial={reducedMotion ? { opacity: 0 } : { y: -34, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  exit={
-                    reducedMotion
-                      ? { opacity: 0, transition: { duration: REDUCED_MOTION_DURATION } }
-                      : {
-                          y: '-56%',
-                          opacity: 0,
-                          transition: { duration: CURTAIN_OPEN_DURATION * 0.94, ease: CEREMONIAL_EASE },
-                        }
-                  }
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION * 0.8,
-                    delay: reducedMotion ? 0 : 0.22,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className={`pointer-events-none absolute inset-x-0 z-[18] flex justify-between px-1.5 ${
-                    previewInStudio ? 'top-[20px]' : 'top-[26px]'
-                  }`}
+              {/* Lapisan 3 (540ms — Inner Frame): Untai Melati Kiri & Kanan */}
+              <div
+                aria-hidden
+                data-exiting={curtain.coverExiting ? 'true' : 'false'}
+                style={{
+                  transform:
+                    curtain.coverExiting && !reducedMotion
+                      ? 'translate3d(0, -56%, 0)'
+                      : 'translate3d(0, 0, 0)',
+                  opacity: curtain.coverExiting ? 0 : 1,
+                  transitionDuration: `${Math.round(curtainDurMs * 0.94)}ms`,
+                }}
+                className={`inv-curtain-layer pointer-events-none absolute inset-x-0 z-[18] ${
+                  previewInStudio ? 'top-[20px]' : 'top-[26px]'
+                }`}
+              >
+                <CeremonialReveal
+                  tier="ornament"
+                  trigger="mount"
+                  ready={coverReady}
+                  delayMs={PALEMBANG_LAYER_DEPTH_MS.innerFrame.delayMs}
+                  durationMs={PALEMBANG_LAYER_DEPTH_MS.innerFrame.durationMs}
+                  y={-16}
+                  scale={1}
+                  instant={previewInStudio}
+                  reducedMotion={reducedMotion}
+                  className="flex justify-between px-1.5"
                 >
                   <SplitHangingTassel
                     side="left"
                     compact={previewInStudio}
-                    reducedMotion={reducedMotion}
+                    reducedMotion={reducedMotion || curtain.coverExiting}
                   />
                   <SplitHangingTassel
                     side="right"
                     compact={previewInStudio}
-                    reducedMotion={reducedMotion}
+                    reducedMotion={reducedMotion || curtain.coverExiting}
                   />
-                </motion.div>
+                </CeremonialReveal>
+              </div>
 
-                {/* Mahkota Lengkung Aesan Gede Turun Halus */}
-                <motion.img
-                  src={ASSETS.topArch}
-                  alt=""
-                  aria-hidden
-                  decoding="async"
-                  initial={reducedMotion ? { opacity: 0 } : { y: -32, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  exit={
-                    reducedMotion
-                      ? { opacity: 0, transition: { duration: REDUCED_MOTION_DURATION } }
-                      : {
-                          y: '-66%',
-                          opacity: 0,
-                          transition: { duration: CURTAIN_OPEN_DURATION, ease: CEREMONIAL_EASE },
-                        }
-                  }
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION * 0.82,
-                    delay: reducedMotion ? 0 : 0.06,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className="pointer-events-none absolute -left-[2%] -top-2 z-[22] w-[104%] max-w-none object-contain"
-                />
+              {/* Lapisan 1 (180ms — Outer Arch): Mahkota Lengkung Aesan Gede */}
+              <div
+                aria-hidden
+                data-exiting={curtain.coverExiting ? 'true' : 'false'}
+                style={{
+                  transform:
+                    curtain.coverExiting && !reducedMotion
+                      ? 'translate3d(0, -66%, 0)'
+                      : 'translate3d(0, 0, 0)',
+                  opacity: curtain.coverExiting ? 0 : 1,
+                  transitionDuration: `${curtainDurMs}ms`,
+                }}
+                className="inv-curtain-layer pointer-events-none absolute -left-[2%] -top-2 z-[22] w-[104%]"
+              >
+                <CeremonialReveal
+                  tier="ornament"
+                  trigger="mount"
+                  ready={coverReady}
+                  delayMs={PALEMBANG_LAYER_DEPTH_MS.outerArch.delayMs}
+                  durationMs={PALEMBANG_LAYER_DEPTH_MS.outerArch.durationMs}
+                  y={-18}
+                  scale={1.03}
+                  instant={previewInStudio}
+                  reducedMotion={reducedMotion}
+                >
+                  <img
+                    src={ASSETS.topArch}
+                    alt=""
+                    width={960}
+                    height={540}
+                    decoding="async"
+                    className="w-full max-w-none object-contain"
+                  />
+                </CeremonialReveal>
+              </div>
 
-                {/* Rangkaian Flora Sudut Bawah */}
-                <motion.img
-                  src={ASSETS.cornerFloraL}
-                  alt=""
-                  aria-hidden
-                  decoding="async"
-                  initial={reducedMotion ? { opacity: 0 } : { x: -16, y: 20, opacity: 0 }}
-                  animate={{ x: 0, y: 0, opacity: 1 }}
-                  exit={
-                    reducedMotion
-                      ? { opacity: 0, transition: { duration: REDUCED_MOTION_DURATION } }
-                      : {
-                          y: '56%',
-                          opacity: 0,
-                          transition: { duration: CURTAIN_OPEN_DURATION * 0.94, ease: CEREMONIAL_EASE },
-                        }
-                  }
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION * 0.8,
-                    delay: reducedMotion ? 0 : 0.16,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className={`pointer-events-none absolute -bottom-1.5 -left-1.5 z-[24] w-[23%] max-w-[100px] object-contain ${
-                    reducedMotion ? '' : 'inv-palembang-flora-l'
-                  }`}
-                />
-                <motion.img
-                  src={ASSETS.cornerFloraR}
-                  alt=""
-                  aria-hidden
-                  decoding="async"
-                  initial={reducedMotion ? { opacity: 0 } : { x: 16, y: 20, opacity: 0 }}
-                  animate={{ x: 0, y: 0, opacity: 1 }}
-                  exit={
-                    reducedMotion
-                      ? { opacity: 0, transition: { duration: REDUCED_MOTION_DURATION } }
-                      : {
-                          y: '56%',
-                          opacity: 0,
-                          transition: { duration: CURTAIN_OPEN_DURATION * 0.94, ease: CEREMONIAL_EASE },
-                        }
-                  }
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION * 0.8,
-                    delay: reducedMotion ? 0 : 0.16,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className={`pointer-events-none absolute -bottom-1.5 -right-1.5 z-[24] w-[23%] max-w-[100px] object-contain ${
-                    reducedMotion ? '' : 'inv-palembang-flora-r'
-                  }`}
-                />
+              {/* Lapisan 3 (540ms — Inner Frame): Rangkaian Flora Sudut Bawah */}
+              <div
+                aria-hidden
+                data-exiting={curtain.coverExiting ? 'true' : 'false'}
+                style={{
+                  transform:
+                    curtain.coverExiting && !reducedMotion
+                      ? 'translate3d(0, 56%, 0)'
+                      : 'translate3d(0, 0, 0)',
+                  opacity: curtain.coverExiting ? 0 : 1,
+                  transitionDuration: `${Math.round(curtainDurMs * 0.94)}ms`,
+                }}
+                className="inv-curtain-layer pointer-events-none absolute -bottom-1.5 -left-1.5 z-[24] w-[23%] max-w-[100px]"
+              >
+                <CeremonialReveal
+                  tier="ornament"
+                  trigger="mount"
+                  ready={coverReady}
+                  delayMs={PALEMBANG_LAYER_DEPTH_MS.innerFrame.delayMs}
+                  durationMs={PALEMBANG_LAYER_DEPTH_MS.innerFrame.durationMs}
+                  x={-14}
+                  y={14}
+                  scale={1.02}
+                  instant={previewInStudio}
+                  reducedMotion={reducedMotion}
+                >
+                  <img
+                    src={ASSETS.cornerFloraL}
+                    alt=""
+                    width={384}
+                    height={384}
+                    decoding="async"
+                    className={`w-full object-contain ${
+                      reducedMotion || curtain.coverExiting ? '' : 'inv-palembang-flora-l'
+                    }`}
+                  />
+                </CeremonialReveal>
+              </div>
+              <div
+                aria-hidden
+                data-exiting={curtain.coverExiting ? 'true' : 'false'}
+                style={{
+                  transform:
+                    curtain.coverExiting && !reducedMotion
+                      ? 'translate3d(0, 56%, 0)'
+                      : 'translate3d(0, 0, 0)',
+                  opacity: curtain.coverExiting ? 0 : 1,
+                  transitionDuration: `${Math.round(curtainDurMs * 0.94)}ms`,
+                }}
+                className="inv-curtain-layer pointer-events-none absolute -bottom-1.5 -right-1.5 z-[24] w-[23%] max-w-[100px]"
+              >
+                <CeremonialReveal
+                  tier="ornament"
+                  trigger="mount"
+                  ready={coverReady}
+                  delayMs={PALEMBANG_LAYER_DEPTH_MS.innerFrame.delayMs}
+                  durationMs={PALEMBANG_LAYER_DEPTH_MS.innerFrame.durationMs}
+                  x={14}
+                  y={14}
+                  scale={1.02}
+                  instant={previewInStudio}
+                  reducedMotion={reducedMotion}
+                >
+                  <img
+                    src={ASSETS.cornerFloraR}
+                    alt=""
+                    width={384}
+                    height={384}
+                    decoding="async"
+                    className={`w-full object-contain ${
+                      reducedMotion || curtain.coverExiting ? '' : 'inv-palembang-flora-r'
+                    }`}
+                  />
+                </CeremonialReveal>
+              </div>
 
-                {/* 4 Partikel Kelopak Melati Halus */}
+              {/* 4 Partikel Kelopak Melati Halus (dijeda saat tirai keluar) */}
+              {!curtain.coverExiting && (
                 <div className="pointer-events-none absolute inset-0 z-[26]">
                   <FloatingPetalSprites particles={COVER_PETALS} reducedMotion={reducedMotion} />
                 </div>
+              )}
 
-                {/* Stagger Seremonial ~2.2s: Eyebrow -> Nama Mempelai -> Tanggal -> Kartu Tamu -> CTA */}
-                <motion.div
-                  exit={{ opacity: 0, scale: 0.96 }}
-                  transition={{
-                    duration: reducedMotion ? REDUCED_MOTION_DURATION : CURTAIN_OPEN_DURATION * 0.55,
-                    ease: CEREMONIAL_EASE,
-                  }}
-                  className={`relative z-30 flex h-full flex-col items-center justify-between px-10 text-center ${
-                    previewInStudio
-                      ? 'pb-[64px] pt-[110px]'
-                      : 'pb-[max(4.75rem,calc(env(safe-area-inset-bottom)+4.1rem))] pt-[max(8.15rem,calc(env(safe-area-inset-top)+7.15rem))]'
-                  }`}
+              {/* Stagger Tipografi Seremonial: 420ms Eyebrow -> 620ms Nama -> 860ms Tanggal & Tamu -> 1080ms CTA */}
+              <div
+                data-exiting={curtain.coverExiting ? 'true' : 'false'}
+                style={{
+                  opacity: curtain.coverExiting ? 0 : 1,
+                  transform:
+                    curtain.coverExiting && !reducedMotion
+                      ? 'translate3d(0, 0, 0) scale(0.97)'
+                      : 'translate3d(0, 0, 0) scale(1)',
+                  transitionDuration: `${Math.round(curtainDurMs * 0.6)}ms`,
+                }}
+                className={`inv-curtain-layer relative z-30 flex h-full flex-col items-center justify-between px-10 text-center ${
+                  previewInStudio
+                    ? 'pb-[64px] pt-[110px]'
+                    : 'pb-[max(4.75rem,calc(env(safe-area-inset-bottom)+4.1rem))] pt-[max(8.15rem,calc(env(safe-area-inset-top)+7.15rem))]'
+                }`}
+              >
+                {/* Atas (Bersih di Bawah Filigri Mahkota Aesan Gede) */}
+                <div
+                  className="flex w-full flex-col items-center"
+                  style={{ textShadow: coverMood.textShadow }}
                 >
-                  {/* Atas (Bersih di Bawah Filigri Mahkota Aesan Gede, Di Atas Wajah Mempelai) */}
-                  <div
-                    className="flex w-full flex-col items-center"
-                    style={{ textShadow: coverMood.textShadow }}
+                  <CeremonialReveal
+                    tier="detail"
+                    trigger="mount"
+                    ready={coverReady}
+                    delayMs={COVER_SEQUENCE_MS.eyebrow.delayMs}
+                    durationMs={COVER_SEQUENCE_MS.eyebrow.durationMs}
+                    instant={previewInStudio}
+                    reducedMotion={reducedMotion}
                   >
-                    <div className="overflow-hidden">
-                      <motion.p
-                        initial={reducedMotion ? { opacity: 0 } : { y: 18, opacity: 0 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        transition={{
-                          duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                          delay: reducedMotion ? 0 : COVER_STAGGER.eyebrow + 0.12,
-                          ease: CEREMONIAL_EASE,
-                        }}
-                        className="text-[10px] font-bold uppercase tracking-[0.28em]"
-                        style={{ color: coverMood.eyebrowColor }}
-                      >
-                        {config.cover.eyebrow}
-                      </motion.p>
-                    </div>
-
-                    <div className="overflow-hidden">
-                      <motion.div
-                        initial={reducedMotion ? { opacity: 0 } : { y: 22, opacity: 0 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        transition={{
-                          duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                          delay: reducedMotion ? 0 : COVER_STAGGER.title + 0.12,
-                          ease: CEREMONIAL_EASE,
-                        }}
-                      >
-                        {couplePair ? (
-                          <h1
-                            className={`inv-display mt-1 font-semibold leading-[1.06] ${
-                              isLongCoverTitle
-                                ? previewInStudio
-                                  ? 'text-[1.68rem]'
-                                  : 'text-[2rem]'
-                                : previewInStudio
-                                  ? 'text-[2.1rem]'
-                                  : 'text-[2.5rem]'
-                            }`}
-                            style={{ color: coverMood.titleColor }}
-                          >
-                            {couplePair[0]}{' '}
-                            <span
-                              className="inv-serif-italic font-semibold"
-                              style={{ color: coverMood.ampersandColor }}
-                            >
-                              &amp;
-                            </span>{' '}
-                            {couplePair[1]}
-                          </h1>
-                        ) : (
-                          <h1
-                            className={`inv-display mt-1 font-semibold leading-tight ${
-                              previewInStudio ? 'text-[1.8rem]' : 'text-[2.15rem]'
-                            }`}
-                            style={{ color: coverMood.titleColor }}
-                          >
-                            {config.cover.title}
-                          </h1>
-                        )}
-                      </motion.div>
-                    </div>
-
-                    <motion.div
-                      initial={reducedMotion ? { opacity: 0 } : { y: 14, opacity: 0 }}
-                      animate={{ y: 0, opacity: 1 }}
-                      transition={{
-                        duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                        delay: reducedMotion ? 0 : COVER_STAGGER.date + 0.12,
-                        ease: CEREMONIAL_EASE,
-                      }}
-                      className="mt-2 flex items-center justify-center gap-2.5"
+                    <p
+                      className="text-[10px] font-bold uppercase tracking-[0.28em]"
+                      style={{ color: coverMood.eyebrowColor }}
                     >
-                      <span
-                        aria-hidden
-                        className="h-px w-7"
-                        style={{ backgroundColor: coverMood.ruleColor, opacity: 0.65 }}
-                      />
-                      <p
-                        className="text-[10px] font-semibold uppercase tracking-[0.24em]"
-                        style={{ color: coverMood.dateColor }}
-                      >
-                        {config.cover.dateLabel}
-                      </p>
-                      <span
-                        aria-hidden
-                        className="h-px w-7"
-                        style={{ backgroundColor: coverMood.ruleColor, opacity: 0.65 }}
-                      />
-                    </motion.div>
-                  </div>
+                      {config.cover.eyebrow}
+                    </p>
+                  </CeremonialReveal>
 
-                  {/* Bawah (Zona Aman di Bawah Tubuh/Wajah, Di Atas Lembah Rumah Limas) */}
-                  <div className="flex w-full flex-col items-center">
-                    {audio.hasAudio && (
-                      <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        transition={{
-                          duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                          delay: reducedMotion ? 0 : COVER_STAGGER.music + 0.12,
-                          ease: CEREMONIAL_EASE,
-                        }}
-                        className="mb-2.5"
+                  <CeremonialReveal
+                    tier="heading"
+                    trigger="mount"
+                    ready={coverReady}
+                    delayMs={COVER_SEQUENCE_MS.title.delayMs}
+                    durationMs={COVER_SEQUENCE_MS.title.durationMs}
+                    instant={previewInStudio}
+                    reducedMotion={reducedMotion}
+                  >
+                    {couplePair ? (
+                      <h1
+                        className={`inv-display mt-1 font-semibold leading-[1.06] ${
+                          isLongCoverTitle
+                            ? previewInStudio
+                              ? 'text-[1.68rem]'
+                              : 'text-[2rem]'
+                            : previewInStudio
+                              ? 'text-[2.1rem]'
+                              : 'text-[2.5rem]'
+                        }`}
+                        style={{ color: coverMood.titleColor }}
                       >
-                        <CoverMusicBadge
-                          title={config.music.title}
-                          hasAudio={audio.hasAudio}
-                          playing={audio.playing}
-                          onToggle={audio.toggle}
-                          tokens={coverMood.isBright ? parchmentTokens : maroonTokens}
-                        />
-                      </motion.div>
+                        {couplePair[0]}{' '}
+                        <span
+                          className="inv-serif-italic font-semibold"
+                          style={{ color: coverMood.ampersandColor }}
+                        >
+                          &amp;
+                        </span>{' '}
+                        {couplePair[1]}
+                      </h1>
+                    ) : (
+                      <h1
+                        className={`inv-display mt-1 font-semibold leading-tight ${
+                          previewInStudio ? 'text-[1.8rem]' : 'text-[2.15rem]'
+                        }`}
+                        style={{ color: coverMood.titleColor }}
+                      >
+                        {config.cover.title}
+                      </h1>
                     )}
+                  </CeremonialReveal>
 
-                    <motion.div
-                      initial={reducedMotion ? { opacity: 0 } : { y: 20, opacity: 0 }}
-                      animate={{ y: 0, opacity: 1 }}
-                      transition={{
-                        duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                        delay: reducedMotion ? 0 : COVER_STAGGER.guestCard + 0.12,
-                        ease: CEREMONIAL_EASE,
-                      }}
-                      className="w-full max-w-[254px] rounded-2xl border px-4 py-2.5 shadow-soft"
+                  <CeremonialReveal
+                    tier="detail"
+                    trigger="mount"
+                    ready={coverReady}
+                    delayMs={COVER_SEQUENCE_MS.guestCard.delayMs}
+                    durationMs={COVER_SEQUENCE_MS.guestCard.durationMs}
+                    instant={previewInStudio}
+                    reducedMotion={reducedMotion}
+                    className="mt-2 flex items-center justify-center gap-2.5"
+                  >
+                    <span
+                      aria-hidden
+                      className="h-px w-7"
+                      style={{ backgroundColor: coverMood.ruleColor, opacity: 0.65 }}
+                    />
+                    <p
+                      className="text-[10px] font-semibold uppercase tracking-[0.24em]"
+                      style={{ color: coverMood.dateColor }}
+                    >
+                      {config.cover.dateLabel}
+                    </p>
+                    <span
+                      aria-hidden
+                      className="h-px w-7"
+                      style={{ backgroundColor: coverMood.ruleColor, opacity: 0.65 }}
+                    />
+                  </CeremonialReveal>
+                </div>
+
+                {/* Bawah (Zona Aman di Bawah Tubuh/Wajah, Di Atas Lembah Rumah Limas) */}
+                <div className="flex w-full flex-col items-center">
+                  {audio.hasAudio && (
+                    <CeremonialReveal
+                      tier="detail"
+                      trigger="mount"
+                      ready={coverReady}
+                      delayMs={COVER_SEQUENCE_MS.guestCard.delayMs}
+                      durationMs={COVER_SEQUENCE_MS.guestCard.durationMs}
+                      y={8}
+                      instant={previewInStudio}
+                      reducedMotion={reducedMotion}
+                      className="mb-2.5"
+                    >
+                      <CoverMusicBadge
+                        title={config.music.title}
+                        hasAudio={audio.hasAudio}
+                        playing={audio.playing}
+                        onToggle={audio.toggle}
+                        tokens={coverMood.isBright ? parchmentTokens : maroonTokens}
+                      />
+                    </CeremonialReveal>
+                  )}
+
+                  <CeremonialReveal
+                    tier="detail"
+                    trigger="mount"
+                    ready={coverReady}
+                    delayMs={COVER_SEQUENCE_MS.guestCard.delayMs}
+                    durationMs={COVER_SEQUENCE_MS.guestCard.durationMs}
+                    instant={previewInStudio}
+                    reducedMotion={reducedMotion}
+                    className="w-full max-w-[254px]"
+                  >
+                    <div
+                      className="w-full rounded-2xl border px-4 py-2.5 shadow-soft"
                       style={{
                         backgroundColor: coverMood.plaqueBg,
                         borderColor: coverMood.plaqueBorder,
@@ -3894,32 +4001,35 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                       >
                         {guestLabel}
                       </p>
-                    </motion.div>
+                    </div>
+                  </CeremonialReveal>
 
-                    <motion.button
+                  <CeremonialReveal
+                    tier="detail"
+                    trigger="mount"
+                    ready={coverReady}
+                    delayMs={COVER_SEQUENCE_MS.cta.delayMs}
+                    durationMs={COVER_SEQUENCE_MS.cta.durationMs}
+                    instant={previewInStudio}
+                    reducedMotion={reducedMotion}
+                  >
+                    <button
                       type="button"
                       onClick={handleOpenStage}
-                      initial={reducedMotion ? { opacity: 0 } : { y: 20, opacity: 0 }}
-                      animate={{ y: 0, opacity: 1 }}
-                      transition={{
-                        duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
-                        delay: reducedMotion ? 0 : COVER_STAGGER.cta + 0.12,
-                        ease: CEREMONIAL_EASE,
-                      }}
                       className="inv-palembang-btn-primary mt-3 inline-flex min-h-[44px] min-w-[214px] items-center justify-center rounded-full px-7 text-[11px] font-semibold uppercase tracking-[0.16em] shadow-soft"
                     >
                       {config.cover.openButtonLabel}
-                    </motion.button>
-                  </div>
-                </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+                    </button>
+                  </CeremonialReveal>
+                </div>
+              </div>
+            </div>
+          )}
 
-          {/* ==================== B. PANGGUNG PHOTO-FIRST SETELAH DIBUKA (NOL PADDING BAWAH) ==================== */}
-          {isOpened && (
+          {/* ==================== B. PANGGUNG PHOTO-FIRST SETELAH DIBUKA ==================== */}
+          {curtain.isOpened && (
             <div className="relative z-10 flex flex-1 flex-col">
-              {/* 1. Lanjutan Hero Interior Tanpa Celah + Paralaks Multi-Bidang */}
+              {/* 1. Lanjutan Hero Interior Tanpa Celah (langsung tampil di balik tirai) */}
               <PalembangInteriorHero
                 config={config}
                 heroPhotoUrl={heroPhotoUrl}
@@ -3930,116 +4040,136 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                 previewInStudio={previewInStudio}
                 isDesktopStage={isDesktopStage}
                 editMode={editMode}
+                instantIntro={immediatelyOpened || previewInStudio}
                 reducedMotion={reducedMotion}
                 selected={selectedTarget === 'cover'}
                 onSelect={() => onSelectTarget?.('cover')}
-                scrollContainerRef={scrollContainerRef}
               />
 
-              {/* 2. Rangkaian Seksi Terkonfigurasi */}
-              <div className="flex-1">
-                {visibleSections.map((sec, idx) => {
-                  if (sec.id === 'album' && mergeAlbumIntoQr) return null
-                  return (
-                    <EditableSectionFrame
-                      key={sec.id}
-                      id={sec.id}
-                      editMode={editMode}
-                      selected={selectedTarget === sec.id}
-                      canMoveUp={idx > 0}
-                      canMoveDown={idx < visibleSections.length - 1}
-                      onSelect={onSelectTarget}
-                      onMove={onMoveSection}
-                      onHide={onToggleSection}
-                    >
-                      {renderSectionContent(sec.id)}
-                    </EditableSectionFrame>
-                  )
-                })}
-              </div>
-
-              {/* 3. Penutup Kerajaan Palembang (Marun Songket 100% Rapat di Tepi Bawah, Nol Celah Parchment) */}
-              <footer
-                className="relative mt-auto overflow-hidden border-t px-6 pb-[max(5rem,calc(env(safe-area-inset-bottom)+4.25rem))] pt-14 text-center"
-                style={{
-                  backgroundColor: palette.maroonSurface,
-                  borderColor: palette.borderGold,
-                }}
-              >
-                <img
-                  src={ASSETS.bgMaroonSongket}
-                  alt=""
-                  aria-hidden
-                  loading="lazy"
-                  className="pointer-events-none absolute inset-0 h-full w-full object-cover"
-                />
-                <div
-                  aria-hidden
-                  className="pointer-events-none absolute inset-0"
-                  style={{
-                    background:
-                      'linear-gradient(180deg, rgb(44 12 15 / 0.48) 0%, rgb(68 20 24 / 0.28) 55%, rgb(38 10 12 / 0.84) 100%)',
-                  }}
-                />
-
-                <CeremonialReveal
-                  instant={false}
-                  reducedMotion={reducedMotion}
-                  y={SECTION_REVEAL_OFFSET_Y}
-                  duration={SECTION_REVEAL_DURATION}
-                  scrollContainerRef={scrollContainerRef}
-                  className="relative z-10"
-                >
-                  <div className="mb-4 flex justify-center">
-                    <PalembangWaxSealMedallion
-                      symbol={coupleMonogram}
-                      goldColor={palette.darkGold}
-                      sizeClass="h-[74px] w-[74px]"
-                      symbolClass="text-[11.5px] tracking-[0.06em]"
-                      instant={false}
-                      reducedMotion={reducedMotion}
-                      scrollContainerRef={scrollContainerRef}
-                    />
+              {/* 2. Rangkaian Seksi Bawah Lipatan — dipasang SETELAH tirai tuntas agar 60fps */}
+              {curtain.sectionsMounted && (
+                <>
+                  <div className="flex-1">
+                    {visibleSections.map((sec, idx) => {
+                      if (sec.id === 'album' && mergeAlbumIntoQr) return null
+                      return (
+                        <EditableSectionFrame
+                          key={sec.id}
+                          id={sec.id}
+                          editMode={editMode}
+                          selected={selectedTarget === sec.id}
+                          canMoveUp={idx > 0}
+                          canMoveDown={idx < visibleSections.length - 1}
+                          onSelect={onSelectTarget}
+                          onMove={onMoveSection}
+                          onHide={onToggleSection}
+                        >
+                          {renderSectionContent(sec.id)}
+                        </EditableSectionFrame>
+                      )
+                    })}
                   </div>
-                  <span className="inv-script text-4xl" style={{ color: palette.darkGold }}>
-                    Terima Kasih
-                  </span>
-                  <p
-                    className="inv-display mt-1.5 text-[2rem] font-semibold leading-tight"
-                    style={{ color: palette.ivoryInk }}
-                  >
-                    {config.cover.title}
-                  </p>
-                  <p
-                    className="mx-auto mt-2.5 max-w-[290px] text-xs leading-[1.72]"
-                    style={{ color: palette.champagneMuted }}
-                  >
-                    Merupakan kebahagiaan dan kehormatan bagi kami atas kehadiran serta doa restu
-                    Bapak/Ibu/Saudara/i.
-                  </p>
-                  <p
-                    className="mt-7 text-[9.5px] font-bold uppercase tracking-[0.28em]"
-                    style={{ color: palette.darkGold, opacity: 0.78 }}
-                  >
-                    NERO · PALEMBANG ROYAL PAPERCUT
-                  </p>
-                </CeremonialReveal>
 
-                <img
-                  src={ASSETS.bottomLimas}
-                  alt=""
-                  aria-hidden
-                  loading="lazy"
-                  className="pointer-events-none absolute -left-[2%] bottom-0 z-0 w-[104%] max-w-none object-contain opacity-35"
-                />
-              </footer>
+                  {/* 3. Penutup Kerajaan Palembang (Marun Songket 100% Rapat di Tepi Bawah) */}
+                  <footer
+                    className="inv-section-cv relative mt-auto overflow-hidden border-t px-6 pb-[max(5rem,calc(env(safe-area-inset-bottom)+4.25rem))] pt-14 text-center"
+                    style={{
+                      backgroundColor: palette.maroonSurface,
+                      borderColor: palette.borderGold,
+                    }}
+                  >
+                    <img
+                      src={ASSETS.bgMaroonSongket}
+                      alt=""
+                      aria-hidden
+                      width={720}
+                      height={1280}
+                      loading="lazy"
+                      decoding="async"
+                      className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+                    />
+                    <div
+                      aria-hidden
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        background:
+                          'linear-gradient(180deg, rgb(44 12 15 / 0.48) 0%, rgb(68 20 24 / 0.28) 55%, rgb(38 10 12 / 0.84) 100%)',
+                      }}
+                    />
+
+                    <div className="relative z-10">
+                      <div className="mb-4 flex justify-center">
+                        <PalembangWaxSealMedallion
+                          symbol={coupleMonogram}
+                          goldColor={palette.darkGold}
+                          sizeClass="h-[74px] w-[74px]"
+                          symbolClass="text-[11.5px] tracking-[0.06em]"
+                          instant={editMode}
+                          reducedMotion={reducedMotion}
+                          delayMs={SECTION_BEAT_MS.ornament}
+                          scrollContainerRef={scrollContainerRef}
+                        />
+                      </div>
+                      <CeremonialReveal
+                        tier="heading"
+                        delayMs={SECTION_BEAT_MS.heading}
+                        instant={editMode}
+                        reducedMotion={reducedMotion}
+                        scrollContainerRef={scrollContainerRef}
+                      >
+                        <span className="inv-script text-4xl" style={{ color: palette.darkGold }}>
+                          Terima Kasih
+                        </span>
+                        <p
+                          className="inv-display mt-1.5 text-[2rem] font-semibold leading-tight"
+                          style={{ color: palette.ivoryInk }}
+                        >
+                          {config.cover.title}
+                        </p>
+                      </CeremonialReveal>
+                      <CeremonialReveal
+                        tier="detail"
+                        delayMs={SECTION_BEAT_MS.content}
+                        instant={editMode}
+                        reducedMotion={reducedMotion}
+                        scrollContainerRef={scrollContainerRef}
+                      >
+                        <p
+                          className="mx-auto mt-2.5 max-w-[290px] text-xs leading-[1.72]"
+                          style={{ color: palette.champagneMuted }}
+                        >
+                          Merupakan kebahagiaan dan kehormatan bagi kami atas kehadiran serta doa
+                          restu Bapak/Ibu/Saudara/i.
+                        </p>
+                        <p
+                          className="mt-7 text-[9.5px] font-bold uppercase tracking-[0.28em]"
+                          style={{ color: palette.darkGold, opacity: 0.78 }}
+                        >
+                          NERO · PALEMBANG ROYAL PAPERCUT
+                        </p>
+                      </CeremonialReveal>
+                    </div>
+
+                    <img
+                      src={ASSETS.bottomLimas}
+                      alt=""
+                      aria-hidden
+                      width={960}
+                      height={640}
+                      loading="lazy"
+                      decoding="async"
+                      className="pointer-events-none absolute -left-[2%] bottom-0 z-0 w-[104%] max-w-none object-contain opacity-35"
+                    />
+                  </footer>
+                </>
+              )}
             </div>
           )}
 
-          {/* Hanya tombol Musik Play/Pause yang tenang di sudut kanan-bawah (tanpa dock navigasi bawah) */}
+          {/* Hanya tombol Musik Play/Pause yang tenang di sudut kanan-bawah */}
           {!isDesktopStage && (
             <FloatingMusicPill
-              opened={isOpened}
+              opened={curtain.isOpened}
               tokens={maroonTokens}
               hasAudio={audio.hasAudio}
               audioPlaying={audio.playing}
