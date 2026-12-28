@@ -233,15 +233,15 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
         <ThemeToggleButton variant="icon" />
       </div>
 
-      <div className="mx-auto my-auto w-full max-w-[440px] py-6">
-        <div className="mb-6 text-center">
-          <span className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-            <HeartHandshake size={28} aria-hidden />
+      <div className="mx-auto my-auto w-full max-w-[440px] py-4 sm:py-6">
+        <div className="mb-5 text-center sm:mb-6">
+          <span className="mx-auto mb-3.5 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-bg text-primary-text sm:mb-4 sm:h-14 sm:w-14">
+            <HeartHandshake size={26} aria-hidden />
           </span>
-          <p className="text-xs font-bold uppercase tracking-[0.2em] text-primary-text">
+          <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary-text sm:text-xs">
             Portal Pengantin
           </p>
-          <h1 className="mt-1.5 font-display text-3xl font-semibold leading-tight text-ink">
+          <h1 className="mt-1.5 break-words font-display text-2xl font-semibold leading-tight text-ink sm:text-3xl">
             {displayTitle}
           </h1>
           {formattedDate && (
@@ -252,7 +252,7 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
           )}
         </div>
 
-        <div className="card animate-pop rounded-3xl p-6 sm:p-8">
+        <div className="card animate-pop rounded-3xl p-5 sm:p-8">
           {accountUnavailable ? (
             <div className="space-y-3 text-center">
               <p className="text-base font-semibold text-ink">

@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react'
 import { WifiOff } from 'lucide-react'
 import { useConnection } from '../lib/connection'
 import { matchPublicRoute } from '../lib/publicRoutes'
+import { resolveCouplePortalRoute } from '../lib/coupleRouting'
 import { useFullScreen } from './ui'
 
 /** Tunggu 3 detik sebelum menampilkan status menyambung ulang. */
@@ -20,6 +21,7 @@ export default function ConnectionPill() {
   const connection = useConnection()
   const { isFullScreen } = useFullScreen()
   const isAlbumRoute = matchPublicRoute()?.kind === 'album'
+  const isCouplePortal = resolveCouplePortalRoute().isCouplePortal
 
   const isOffline = connection.network === 'offline'
   const isReconnecting = !isOffline && connection.realtimeActive && connection.realtime !== 'subscribed'
@@ -41,7 +43,9 @@ export default function ConnectionPill() {
   const visible = isOffline || showReconnect
   const bottomPos = isFullScreen
     ? 'bottom-[max(0.75rem,env(safe-area-inset-bottom))]'
-    : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:landscape:bottom-[max(0.75rem,env(safe-area-inset-bottom))] lg:bottom-[max(0.75rem,env(safe-area-inset-bottom))]'
+    : isCouplePortal
+      ? 'bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-[max(0.75rem,env(safe-area-inset-bottom))]'
+      : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:landscape:bottom-[max(0.75rem,env(safe-area-inset-bottom))] lg:bottom-[max(0.75rem,env(safe-area-inset-bottom))]'
 
   return (
     <div

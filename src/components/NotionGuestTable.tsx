@@ -27,9 +27,11 @@ import {
   FileSpreadsheet,
   FileText,
   FileUp,
+  LayoutGrid,
   Minus,
   Plus,
   RotateCcw,
+  Table2,
   Trash2,
 } from 'lucide-react'
 import { parseGuestCsv, parseGuestSheet } from '../lib/csvImport'
@@ -157,6 +159,7 @@ export default function NotionGuestTable({
   const [tierFilter, setTierFilter] = useState<string>(ALL)
   const [exportOpen, setExportOpen] = useState(false)
   const [importingFile, setImportingFile] = useState(false)
+  const [mobileLayout, setMobileLayout] = useState<'cards' | 'table'>('cards')
   const [pendingFocus, setPendingFocus] = useState<{ rowId?: string; col: EditableCol; focusLast?: boolean } | null>(null)
 
   const resolvedDefaultTier = defaultTier || tiers[0] || ''
@@ -230,7 +233,8 @@ export default function NotionGuestTable({
     }
     if (targetRowId) {
       const selector = `[data-cell-row="${CSS.escape(targetRowId)}"][data-cell-col="${pendingFocus.col}"]`
-      const el = container.querySelector<HTMLElement>(selector)
+      const candidates = Array.from(container.querySelectorAll<HTMLElement>(selector))
+      const el = candidates.find((node) => node.offsetParent !== null) ?? candidates[0]
       if (el) {
         el.focus()
         if (el instanceof HTMLInputElement && el.type === 'text') {
@@ -375,49 +379,85 @@ export default function NotionGuestTable({
   const showStatusCol = Boolean(renderRowAction || onDeleteRow || onRevertRow || rows.some((r) => r.badgeLabel))
 
   return (
-    <div className="space-y-3">
-      {/* Bilah Alat: Pencarian, Filter, Template, Impor, Ekspor */}
+    <div ref={tableContainerRef} className="space-y-3">
+      {/* Bilah Alat: Pencarian, Filter, Mode Tampilan HP, Template, Impor, Ekspor */}
       <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
           <SearchBar
             compact
             value={query}
             onChange={setQuery}
             placeholder="Cari nama, gelar, kategori, atau No HP…"
-            className="min-w-[12rem] flex-1 sm:max-w-xs"
+            className="w-full sm:min-w-[12rem] sm:max-w-xs sm:flex-1"
           />
 
-          <select
-            aria-label="Filter kategori"
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            className="min-h-[42px] rounded-xl border border-line bg-surface pl-3 text-xs font-semibold text-ink"
-          >
-            <option value={ALL}>Semua Kategori</option>
-            {categoryChoices.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-            <option value="__empty__">Tanpa Kategori</option>
-          </select>
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+            <select
+              aria-label="Filter kategori"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="min-h-[42px] w-full rounded-xl border border-line bg-surface pl-3 text-xs font-semibold text-ink sm:w-auto"
+            >
+              <option value={ALL}>Semua Kategori</option>
+              {categoryChoices.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+              <option value="__empty__">Tanpa Kategori</option>
+            </select>
 
-          <select
-            aria-label="Filter tipe tamu"
-            value={tierFilter}
-            onChange={(e) => setTierFilter(e.target.value)}
-            className="min-h-[42px] rounded-xl border border-line bg-surface pl-3 text-xs font-semibold text-ink"
-          >
-            <option value={ALL}>Semua Tipe</option>
-            {tierChoices.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
+            <select
+              aria-label="Filter tipe tamu"
+              value={tierFilter}
+              onChange={(e) => setTierFilter(e.target.value)}
+              className="min-h-[42px] w-full rounded-xl border border-line bg-surface pl-3 text-xs font-semibold text-ink sm:w-auto"
+            >
+              <option value={ALL}>Semua Tipe</option>
+              {tierChoices.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Pemilih mode Kartu / Tabel khusus layar HP & potret sempit */}
+          <div
+            role="group"
+            aria-label="Mode tampilan daftar tamu"
+            className="inline-flex items-center rounded-xl border border-line bg-subtle p-0.5 md:hidden"
+          >
+            <button
+              type="button"
+              aria-pressed={mobileLayout === 'cards'}
+              onClick={() => setMobileLayout('cards')}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-[background-color,color] duration-150 ${
+                mobileLayout === 'cards'
+                  ? 'bg-surface text-primary-text shadow-soft'
+                  : 'text-mute hover:text-ink'
+              }`}
+            >
+              <LayoutGrid size={13} aria-hidden />
+              <span>Kartu</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={mobileLayout === 'table'}
+              onClick={() => setMobileLayout('table')}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-[background-color,color] duration-150 ${
+                mobileLayout === 'table'
+                  ? 'bg-surface text-primary-text shadow-soft'
+                  : 'text-mute hover:text-ink'
+              }`}
+            >
+              <Table2 size={13} aria-hidden />
+              <span>Tabel</span>
+            </button>
+          </div>
+
           {toolbarExtra}
 
           {allowTemplateDownload && (
@@ -427,7 +467,8 @@ export default function NotionGuestTable({
               className="btn-soft !min-h-[40px] !px-3 text-xs font-bold"
             >
               <Download size={14} aria-hidden />
-              <span>Unduh Template</span>
+              <span>Template</span>
+              <span className="hidden sm:inline">Excel</span>
             </button>
           )}
 
@@ -451,7 +492,8 @@ export default function NotionGuestTable({
                 className="btn-soft !min-h-[40px] !px-3 text-xs font-bold"
               >
                 <FileUp size={14} aria-hidden />
-                <span>{importingFile ? 'Membaca…' : 'Impor Excel/CSV'}</span>
+                <span>{importingFile ? 'Membaca…' : 'Impor'}</span>
+                <span className="hidden sm:inline">Excel/CSV</span>
               </button>
             </>
           )}
@@ -478,13 +520,13 @@ export default function NotionGuestTable({
                 <div
                   role="menu"
                   aria-label="Format ekspor daftar tamu"
-                  className="animate-pop absolute right-0 top-[calc(100%+0.35rem)] z-40 w-52 origin-top-right rounded-2xl border border-line bg-surface p-1.5 shadow-soft"
+                  className="animate-pop absolute left-0 top-[calc(100%+0.35rem)] z-40 w-48 origin-top-left rounded-2xl border border-line bg-surface p-1.5 shadow-soft sm:left-auto sm:right-0 sm:w-52 sm:origin-top-right"
                 >
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => handleExport('xlsx')}
-                    className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-ink transition-colors hover:bg-subtle"
+                    className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-ink transition-colors hover:bg-subtle"
                   >
                     <FileSpreadsheet size={15} className="shrink-0 text-primary-text" aria-hidden />
                     <span>Excel (.xlsx)</span>
@@ -493,7 +535,7 @@ export default function NotionGuestTable({
                     type="button"
                     role="menuitem"
                     onClick={() => handleExport('csv')}
-                    className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-ink transition-colors hover:bg-subtle"
+                    className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-ink transition-colors hover:bg-subtle"
                   >
                     <FileText size={15} className="shrink-0 text-mute" aria-hidden />
                     <span>CSV (.csv)</span>
@@ -505,18 +547,266 @@ export default function NotionGuestTable({
         </div>
       </div>
 
-      {/* Wadah Tabel Bergaya Notion (gulir horizontal aman + kolom pertama lengket) */}
+      {/* Mode Kartu Inline khusus Mobile / Potret (< md, tanpa gulir horizontal & tanpa auto-zoom iOS) */}
+      {mobileLayout === 'cards' && (
+        <div className="space-y-2.5 md:hidden">
+          {visibleRows.length === 0 ? (
+            <div className="card px-5 py-9 text-center">
+              <p className="text-sm font-semibold text-ink">
+                {isFiltered ? 'Tidak ada tamu yang cocok dengan filter.' : emptyTitle}
+              </p>
+              <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-mute">
+                {isFiltered ? 'Ubah kata kunci pencarian atau pilih "Semua" pada filter.' : emptyHint}
+              </p>
+            </div>
+          ) : (
+            visibleRows.map((row, rowIndex) => {
+              const isPriorityTier = row.tier.trim().toLowerCase() === 'vip'
+              const customAction = renderRowAction?.(row)
+              return (
+                <article
+                  key={row.id}
+                  className={`card space-y-2.5 p-3.5 ${row.dimmed ? 'opacity-65' : ''}`}
+                >
+                  {/* Baris Nama + Badge + Aksi Baris */}
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <input
+                        type="text"
+                        data-cell-row={row.id}
+                        data-cell-col="name"
+                        aria-label={`Nama baris ${rowIndex + 1}`}
+                        value={row.name}
+                        readOnly={readOnly}
+                        placeholder="Nama lengkap tamu…"
+                        onChange={(e) => onUpdateRow?.(row.id, { name: e.target.value })}
+                        onPaste={handleCellPaste}
+                        className="focus-inset min-h-[42px] w-full rounded-xl border border-line/80 bg-canvas px-3 text-base font-semibold text-ink placeholder:font-normal placeholder:text-mute/65 read-only:cursor-default"
+                      />
+                      {row.subHint && (
+                        <p className="mt-1 px-0.5 text-[11px] font-semibold leading-snug text-warn-text">
+                          {row.subHint}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1 pt-0.5">
+                      {row.badgeLabel && (
+                        <span
+                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-bold ${badgeClasses(
+                            row.badgeTone,
+                          )}`}
+                        >
+                          {row.badgeLabel}
+                        </span>
+                      )}
+                      {!readOnly && row.canRevert && onRevertRow && (
+                        <button
+                          type="button"
+                          title="Batalkan perubahan baris ini"
+                          aria-label={`Batalkan perubahan ${row.name || `baris ${rowIndex + 1}`}`}
+                          onClick={() => onRevertRow(row.id)}
+                          className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-canvas text-mute active:scale-[0.96]"
+                        >
+                          <RotateCcw size={15} aria-hidden />
+                        </button>
+                      )}
+                      {!readOnly && row.canDelete && onDeleteRow && (
+                        <button
+                          type="button"
+                          title="Hapus baris"
+                          aria-label={`Hapus baris ${row.name || `baris ${rowIndex + 1}`}`}
+                          onClick={() => onDeleteRow(row.id)}
+                          className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-canvas text-mute hover:text-absent-text active:scale-[0.96]"
+                        >
+                          <Trash2 size={15} aria-hidden />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Gelar & Jumlah Orang */}
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
+                    <div className="min-w-0">
+                      <label className="mb-1 block text-[11px] font-semibold text-mute">Gelar</label>
+                      <input
+                        type="text"
+                        data-cell-row={row.id}
+                        data-cell-col="title"
+                        aria-label={`Gelar ${row.name || `baris ${rowIndex + 1}`}`}
+                        value={row.title}
+                        readOnly={readOnly}
+                        placeholder="Bapak / Ibu"
+                        onChange={(e) => onUpdateRow?.(row.id, { title: e.target.value })}
+                        className="focus-inset min-h-[42px] w-full rounded-xl border border-line/80 bg-canvas px-3 text-base text-ink placeholder:text-mute/55 read-only:cursor-default"
+                      />
+                    </div>
+
+                    <div>
+                      <span className="mb-1 block text-center text-[11px] font-semibold text-mute">
+                        Jumlah
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            aria-label={`Kurangi jumlah orang ${row.name || `baris ${rowIndex + 1}`}`}
+                            disabled={row.pax <= 1}
+                            onClick={() =>
+                              onUpdateRow?.(row.id, { pax: Math.max(1, row.pax - 1) })
+                            }
+                            className="flex h-[42px] w-10 shrink-0 items-center justify-center rounded-xl border border-line bg-canvas text-ink active:scale-[0.95] disabled:opacity-35"
+                          >
+                            <Minus size={15} aria-hidden />
+                          </button>
+                        )}
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          data-cell-row={row.id}
+                          data-cell-col="pax"
+                          aria-label={`Jumlah orang ${row.name || `baris ${rowIndex + 1}`}`}
+                          value={row.pax}
+                          readOnly={readOnly}
+                          onChange={(e) => {
+                            const digits = e.target.value.replace(/\D/g, '')
+                            const parsed = parseInt(digits, 10)
+                            onUpdateRow?.(row.id, {
+                              pax: Number.isFinite(parsed) && parsed >= 1 ? Math.min(999, parsed) : 1,
+                            })
+                          }}
+                          onFocus={(e) => !readOnly && e.target.select()}
+                          className="focus-inset h-[42px] w-12 rounded-xl border border-line/80 bg-canvas text-center text-base font-bold tabular-nums text-ink"
+                        />
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            aria-label={`Tambah jumlah orang ${row.name || `baris ${rowIndex + 1}`}`}
+                            disabled={row.pax >= 999}
+                            onClick={() =>
+                              onUpdateRow?.(row.id, { pax: Math.min(999, row.pax + 1) })
+                            }
+                            className="flex h-[42px] w-10 shrink-0 items-center justify-center rounded-xl border border-line bg-canvas text-ink active:scale-[0.95] disabled:opacity-35"
+                          >
+                            <Plus size={15} aria-hidden />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Kategori & Tipe */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="min-w-0">
+                      <label className="mb-1 block text-[11px] font-semibold text-mute">Kategori</label>
+                      <select
+                        data-cell-row={row.id}
+                        data-cell-col="category"
+                        aria-label={`Kategori ${row.name || `baris ${rowIndex + 1}`}`}
+                        value={row.category}
+                        disabled={readOnly}
+                        onChange={(e) => onUpdateRow?.(row.id, { category: e.target.value })}
+                        className="focus-inset min-h-[42px] w-full rounded-xl border border-line/80 bg-canvas pl-3 text-sm font-semibold text-ink disabled:opacity-80"
+                      >
+                        <option value="">Tanpa Kategori</option>
+                        {categoryChoices.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="min-w-0">
+                      <label className="mb-1 block text-[11px] font-semibold text-mute">Tipe</label>
+                      <select
+                        data-cell-row={row.id}
+                        data-cell-col="tier"
+                        aria-label={`Tipe ${row.name || `baris ${rowIndex + 1}`}`}
+                        value={row.tier}
+                        disabled={readOnly}
+                        onChange={(e) => onUpdateRow?.(row.id, { tier: e.target.value })}
+                        className={`focus-inset min-h-[42px] w-full rounded-xl border pl-3 text-sm font-bold disabled:opacity-80 ${
+                          isPriorityTier
+                            ? 'border-vip-text/30 bg-vip-bg text-vip-text'
+                            : 'border-line/80 bg-canvas text-ink'
+                        }`}
+                      >
+                        {!row.tier && <option value="">Pilih Tipe</option>}
+                        {tierChoices.map((tier) => (
+                          <option key={tier} value={tier}>
+                            {tier}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* No HP + Keputusan opsional */}
+                  <div className="space-y-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-mute">
+                        No HP / WhatsApp <span className="font-normal">(opsional)</span>
+                      </label>
+                      <input
+                        type="tel"
+                        inputMode="tel"
+                        data-cell-row={row.id}
+                        data-cell-col="phoneWa"
+                        aria-label={`No HP ${row.name || `baris ${rowIndex + 1}`}`}
+                        value={row.phoneWa}
+                        readOnly={readOnly}
+                        placeholder="081234567890"
+                        onChange={(e) => onUpdateRow?.(row.id, { phoneWa: e.target.value })}
+                        onBlur={(e) => {
+                          if (readOnly) return
+                          const normalized = normalizePhoneOnBlur(e.target.value)
+                          if (normalized !== row.phoneWa) {
+                            onUpdateRow?.(row.id, { phoneWa: normalized })
+                          }
+                        }}
+                        className="focus-inset min-h-[42px] w-full rounded-xl border border-line/80 bg-canvas px-3 text-base tabular-nums text-ink placeholder:text-mute/55 read-only:cursor-default"
+                      />
+                    </div>
+
+                    {customAction && (
+                      <div className="flex items-center justify-between gap-2 border-t border-line/70 pt-2">
+                        <span className="text-[11px] font-semibold text-mute">{statusColumnLabel}</span>
+                        <div>{customAction}</div>
+                      </div>
+                    )}
+                  </div>
+                </article>
+              )
+            })
+          )}
+
+          {!readOnly && allowAddRow && onAddBlankRow && (
+            <button
+              type="button"
+              onClick={handleAddRowClick}
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-primary-solid/45 bg-primary-bg/30 px-4 text-sm font-bold text-primary-text transition-[transform,background-color] duration-150 active:scale-[0.98]"
+            >
+              <Plus size={16} aria-hidden />
+              <span>Tambah Baris Tamu</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Wadah Tabel Bergaya Notion (selalu tampil di >= md, atau saat pengguna HP memilih mode Tabel) */}
       <div
-        ref={tableContainerRef}
-        className="overflow-hidden rounded-2xl border border-line bg-surface shadow-soft"
+        className={`overflow-hidden rounded-2xl border border-line bg-surface shadow-soft ${
+          mobileLayout === 'cards' ? 'hidden md:block' : 'block'
+        }`}
       >
         <div className="overflow-x-auto [overscroll-behavior-x:contain]">
-          <table className="w-full min-w-[780px] border-collapse text-left text-sm">
+          <table className="w-full min-w-[740px] border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-line bg-subtle/75 text-xs font-bold text-mute">
                 <th
                   scope="col"
-                  className="sticky left-0 z-20 min-w-[200px] border-r border-line bg-subtle px-3 py-2.5 text-ink"
+                  className="sticky left-0 z-20 min-w-[140px] max-w-[170px] border-r border-line bg-subtle px-3 py-2.5 text-ink sm:min-w-[200px] sm:max-w-none"
                 >
                   Nama <span className="text-absent-text" aria-hidden>*</span>
                 </th>
@@ -789,7 +1079,7 @@ export default function NotionGuestTable({
                     >
                       <Plus size={15} aria-hidden />
                       <span>Tambah Baris</span>
-                      <span className="ml-1 font-normal text-mute">
+                      <span className="ml-1 hidden font-normal text-mute sm:inline">
                         · Tekan Enter di baris terakhir atau tempel langsung dari Excel / Google Sheets
                       </span>
                     </button>

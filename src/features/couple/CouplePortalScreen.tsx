@@ -52,6 +52,7 @@ import {
 import { replyToEventWish } from '../../data/wishes'
 import type { EventWish, Guest, GuestMergeRequestRowPayload } from '../../data/types'
 import { processAlbumCover } from '../album/imagePipeline'
+import '../album/album.css'
 import AlbumLightbox from '../album/AlbumLightbox'
 import { buildSinglePhotoDownloadName } from '../album/helpers'
 import type { AlbumPhoto } from '../album/types'
@@ -71,12 +72,13 @@ type CoupleTab = 'tamu' | 'ucapan' | 'galeri' | 'foto'
 const COUPLE_TABS: {
   id: CoupleTab
   label: string
+  shortLabel: string
   Icon: React.ComponentType<{ size?: number }>
 }[] = [
-  { id: 'tamu', label: 'Undang Tamu', Icon: Users },
-  { id: 'ucapan', label: 'Ucapan & Doa', Icon: MessageSquareHeart },
-  { id: 'galeri', label: 'Galeri Pengunjung', Icon: Camera },
-  { id: 'foto', label: 'Foto & Undangan', Icon: ImagePlus },
+  { id: 'tamu', label: 'Undang Tamu', shortLabel: 'Tamu', Icon: Users },
+  { id: 'ucapan', label: 'Ucapan & Doa', shortLabel: 'Ucapan', Icon: MessageSquareHeart },
+  { id: 'galeri', label: 'Galeri Pengunjung', shortLabel: 'Galeri', Icon: Camera },
+  { id: 'foto', label: 'Foto & Undangan', shortLabel: 'Foto', Icon: ImagePlus },
 ]
 
 const MAX_BACKDROP_PHOTOS = 8
@@ -833,43 +835,47 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         ? 'text-primary-text'
         : 'text-absent-text'
 
+  const hasMobileDockedMergeBar = tab === 'tamu' && stagedPayload.length > 0
+
   return (
-    <div className="flex min-h-[100dvh] flex-col bg-canvas text-ink">
+    <div className="flex min-h-[100dvh] flex-col overflow-x-clip bg-canvas text-ink">
       {/* ======================== HEADER EDITORIAL NERO ======================== */}
       <header className="sticky top-0 z-30 border-b border-line bg-surface">
-        <div className="mx-auto max-w-6xl px-4 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
-            <div className="flex min-w-0 items-center gap-3">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-                <RingsIcon size={23} />
+        <div className="mx-auto max-w-6xl px-3.5 pt-[max(0.6rem,env(safe-area-inset-top))] sm:px-6 md:pt-[max(0.75rem,env(safe-area-inset-top))]">
+          <div className="flex items-center justify-between gap-2 pb-2.5 md:gap-3 md:pb-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5 md:gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-bg text-primary-text md:h-11 md:w-11 md:rounded-2xl">
+                <RingsIcon size={20} className="md:hidden" />
+                <RingsIcon size={23} className="hidden md:block" />
               </span>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-primary-text">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 md:gap-2">
+                  <span className="truncate text-[10px] font-bold uppercase tracking-[0.16em] text-primary-text md:text-[11px] md:tracking-[0.18em]">
                     NERO · Portal Pengantin
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-primary-bg/75 px-2 py-0.5 text-[10.5px] font-bold text-primary-text">
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary-bg/75 px-1.5 py-0.5 text-[10px] font-bold text-primary-text md:px-2 md:text-[10.5px]">
                     <span className="h-1.5 w-1.5 rounded-full bg-primary-solid" aria-hidden />
-                    Live Sync
+                    <span className="hidden sm:inline">Live Sync</span>
+                    <span className="sm:hidden">Live</span>
                   </span>
                 </div>
-                <h1 className="truncate font-display text-xl font-semibold leading-tight text-ink sm:text-2xl">
+                <h1 className="truncate font-display text-lg font-semibold leading-tight text-ink sm:text-xl md:text-2xl">
                   {displayTitle}
                 </h1>
                 {formattedDate && (
-                  <p className="truncate text-xs text-mute">{formattedDate}</p>
+                  <p className="hidden truncate text-xs text-mute sm:block">{formattedDate}</p>
                 )}
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 md:gap-2">
               <button
                 type="button"
                 disabled={refreshing}
                 onClick={() => void loadWorkspace(true)}
                 aria-label="Segarkan data portal"
                 title="Segarkan data"
-                className="btn-soft !min-h-[42px] !px-3 text-xs"
+                className="btn-soft !min-h-[40px] !px-2.5 text-xs md:!min-h-[42px] md:!px-3"
               >
                 <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} aria-hidden />
                 <span className="hidden sm:inline">Segarkan</span>
@@ -878,7 +884,9 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
               <button
                 type="button"
                 onClick={() => void signOut()}
-                className="btn-soft !min-h-[42px] !px-3 text-xs font-bold text-mute hover:text-ink"
+                aria-label="Keluar dari Portal Pengantin"
+                title="Keluar"
+                className="btn-soft !min-h-[40px] !px-2.5 text-xs font-bold text-mute hover:text-ink md:!min-h-[42px] md:!px-3"
               >
                 <LogOut size={15} aria-hidden />
                 <span className="hidden sm:inline">Keluar</span>
@@ -886,10 +894,10 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
             </div>
           </div>
 
-          {/* 4 Tab Fokus Portal Pengantin */}
+          {/* 4 Tab Fokus Portal Pengantin (Desktop / Tablet >= md; mobile pakai bilah navigasi bawah) */}
           <nav
             aria-label="Menu Portal Pengantin"
-            className="-mx-4 flex gap-1 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:px-0 [&::-webkit-scrollbar]:hidden"
+            className="hidden gap-1 md:flex"
           >
             {COUPLE_TABS.map((item) => {
               const active = tab === item.id
@@ -937,70 +945,76 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
       </header>
 
       {/* ======================== KONTEN TAB AKTIF ======================== */}
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 pb-12 sm:px-6">
+      <main
+        className={`mx-auto w-full max-w-6xl flex-1 px-3.5 py-4 sm:px-6 md:py-5 md:pb-12 ${
+          hasMobileDockedMergeBar
+            ? 'pb-[calc(9.5rem+env(safe-area-inset-bottom))]'
+            : 'pb-[calc(5.25rem+env(safe-area-inset-bottom))]'
+        }`}
+      >
         {/* ======================== TAB 1: UNDANG TAMU ======================== */}
         {tab === 'tamu' && (
-          <div className="screen-in space-y-5">
+          <div className="screen-in space-y-4 md:space-y-5">
             {/* Bilah Ringkasan */}
             <section
               aria-label="Ringkasan daftar tamu"
-              className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+              className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4"
             >
-              <div className="card p-4">
-                <p className="text-xs font-semibold text-mute">Tamu Live</p>
-                <p className="mt-1 font-display text-2xl font-semibold tabular-nums text-ink">
+              <div className="card p-3 sm:p-4">
+                <p className="text-[11px] font-semibold text-mute sm:text-xs">Tamu Live</p>
+                <p className="mt-0.5 font-display text-xl font-semibold tabular-nums text-ink sm:mt-1 sm:text-2xl">
                   {totalLiveGuests}
                 </p>
-                <p className="mt-0.5 text-[11px] text-mute">Tersinkron dengan WO</p>
+                <p className="mt-0.5 truncate text-[10.5px] text-mute sm:text-[11px]">Tersinkron dengan WO</p>
               </div>
 
-              <div className="card p-4">
-                <p className="text-xs font-semibold text-mute">Total Orang</p>
-                <p className="mt-1 font-display text-2xl font-semibold tabular-nums text-primary-text">
+              <div className="card p-3 sm:p-4">
+                <p className="text-[11px] font-semibold text-mute sm:text-xs">Total Orang</p>
+                <p className="mt-0.5 font-display text-xl font-semibold tabular-nums text-primary-text sm:mt-1 sm:text-2xl">
                   {totalPeople}
                 </p>
-                <p className="mt-0.5 text-[11px] text-mute">Termasuk draf aktif</p>
+                <p className="mt-0.5 truncate text-[10.5px] text-mute sm:text-[11px]">Termasuk draf aktif</p>
               </div>
 
-              <div className="card p-4">
-                <p className="text-xs font-semibold text-mute">Draf Belum Dikirim</p>
+              <div className="card p-3 sm:p-4">
+                <p className="text-[11px] font-semibold text-mute sm:text-xs">Draf Belum Dikirim</p>
                 <p
-                  className={`mt-1 font-display text-2xl font-semibold tabular-nums ${
+                  className={`mt-0.5 font-display text-xl font-semibold tabular-nums sm:mt-1 sm:text-2xl ${
                     stagedPayload.length > 0 ? 'text-warn-text' : 'text-ink'
                   }`}
                 >
                   {stagedPayload.length}
                 </p>
-                <p className="mt-0.5 text-[11px] text-mute">
-                  {stagedPayload.length > 0 ? 'Siap diajukan ke WO' : 'Semua perubahan tersimpan'}
+                <p className="mt-0.5 truncate text-[10.5px] text-mute sm:text-[11px]">
+                  {stagedPayload.length > 0 ? 'Siap diajukan ke WO' : 'Semua tersimpan'}
                 </p>
               </div>
 
-              <div className="card p-4">
-                <p className="text-xs font-semibold text-mute">Status Pengajuan Terakhir</p>
-                <p className={`mt-1.5 text-sm font-bold leading-snug ${latestStatusTone}`}>
+              <div className="card p-3 sm:p-4">
+                <p className="text-[11px] font-semibold text-mute sm:text-xs">Pengajuan Terakhir</p>
+                <p className={`mt-1 text-xs font-bold leading-snug sm:mt-1.5 sm:text-sm ${latestStatusTone}`}>
                   {latestStatusText}
                 </p>
-                <p className="mt-0.5 text-[11px] text-mute">
-                  {latestMergeRequest ? formatWhen(latestMergeRequest.createdAt) : 'Kirim batch pertama Anda'}
+                <p className="mt-0.5 truncate text-[10.5px] text-mute sm:text-[11px]">
+                  {latestMergeRequest ? formatWhen(latestMergeRequest.createdAt) : 'Belum ada pengajuan'}
                 </p>
               </div>
             </section>
 
             {/* Panel Kirim Pengajuan Merge ke WO */}
             <section
-              className={`card p-4 sm:p-5 ${
+              className={`card p-3.5 sm:p-5 ${
                 stagedPayload.length > 0 ? 'border-primary-solid/45 bg-primary-bg/25' : ''
               }`}
             >
               <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
                 <div className="min-w-0 flex-1 space-y-2">
                   <div>
-                    <h2 className="font-display text-lg font-semibold text-ink">
+                    <h2 className="font-display text-base font-semibold text-ink sm:text-lg">
                       Ajukan Perubahan ke Daftar Tamu WO
                     </h2>
-                    <p className="text-xs leading-relaxed text-mute">
-                      Tambahkan baris baru, tempel langsung dari Excel/Google Sheets, atau ubah tamu yang sudah ada. Setelah selesai, kirim pengajuan agar WO meninjau duplikat lalu menggabungkan ke daftar resmi Hari-H.
+                    <p className="mt-0.5 text-xs leading-relaxed text-mute">
+                      Tambah baris baru atau ubah tamu yang sudah ada, lalu kirim pengajuan agar WO meninjau duplikat dan menggabungkan ke daftar resmi Hari-H.
                     </p>
                   </div>
                   <input
@@ -1008,12 +1022,12 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                     maxLength={300}
                     value={mergeNote}
                     onChange={(e) => setMergeNote(e.target.value)}
-                    placeholder="Catatan singkat untuk WO (opsional), mis. Tamu keluarga pihak pria batch 1"
-                    className="field !min-h-[44px] text-sm"
+                    placeholder="Catatan singkat untuk WO (opsional), mis. Keluarga pihak pria batch 1"
+                    className="field !min-h-[44px] text-base sm:text-sm"
                   />
                 </div>
 
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                   {stagedPayload.length > 0 && (
                     <button
                       type="button"
@@ -1023,7 +1037,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                         setEditedLiveById({})
                         toast('Draf perubahan dibatalkan')
                       }}
-                      className="btn-soft !min-h-[46px] !px-4 text-xs font-bold"
+                      className="btn-soft !min-h-[44px] w-full !px-4 text-xs font-bold sm:w-auto"
                     >
                       Batalkan Draf
                     </button>
@@ -1032,7 +1046,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                     type="button"
                     disabled={stagedPayload.length === 0 || submittingMerge}
                     onClick={() => void handleSubmitMerge()}
-                    className="btn-primary !min-h-[46px] !px-5 text-sm font-bold"
+                    className="btn-primary !min-h-[46px] w-full !px-5 text-sm font-bold sm:w-auto"
                   >
                     {submittingMerge ? (
                       <Loader2 size={16} className="animate-spin" aria-hidden />
@@ -1043,7 +1057,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                       {submittingMerge
                         ? 'Mengirim…'
                         : stagedPayload.length > 0
-                          ? `Kirim Pengajuan Merge ke WO (${stagedPayload.length})`
+                          ? `Kirim Pengajuan Merge (${stagedPayload.length})`
                           : 'Kirim Pengajuan Merge ke WO'}
                     </span>
                   </button>
@@ -1116,7 +1130,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                           </span>
                         </div>
                         {req.note && (
-                          <p className="mt-0.5 truncate text-xs text-mute">Catatan: {req.note}</p>
+                          <p className="mt-0.5 break-words text-xs text-mute">Catatan: {req.note}</p>
                         )}
                         {req.status === 'merged' && req.mergeSummary && (
                           <p className="mt-0.5 text-xs font-medium text-primary-text tabular-nums">
@@ -1124,7 +1138,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                           </p>
                         )}
                         {req.status === 'rejected' && req.mergeSummary?.reason && (
-                          <p className="mt-0.5 text-xs font-medium text-absent-text">
+                          <p className="mt-0.5 break-words text-xs font-medium text-absent-text">
                             Alasan WO: {req.mergeSummary.reason}
                           </p>
                         )}
@@ -1181,18 +1195,20 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                   const isEditingThis = replyingWishId === wish.id
                   const isSavingThis = savingReplyId === wish.id
                   return (
-                    <article key={wish.id} className="p-5 sm:p-6">
-                      <div className="flex items-start gap-3.5">
+                    <article key={wish.id} className="p-4 sm:p-6">
+                      <div className="flex items-start gap-3 sm:gap-3.5">
                         <span
                           aria-hidden
-                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary-bg text-xs font-bold text-primary-text"
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-bg text-xs font-bold text-primary-text sm:h-10 sm:w-10"
                         >
                           {initials(wish.authorName) || 'T'}
                         </span>
 
                         <div className="min-w-0 flex-1 space-y-2.5">
-                          <div className="flex flex-wrap items-baseline justify-between gap-2">
-                            <h3 className="text-base font-bold text-ink">{wish.authorName}</h3>
+                          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                            <h3 className="break-words text-[15px] font-bold text-ink sm:text-base">
+                              {wish.authorName}
+                            </h3>
                             <time
                               dateTime={wish.createdAt}
                               className="text-xs font-medium tabular-nums text-mute"
@@ -1207,7 +1223,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
 
                           {/* Thread Balasan Pengantin */}
                           {isEditingThis ? (
-                            <div className="mt-3 space-y-2.5 border-l-2 border-primary-solid pl-4">
+                            <div className="mt-3 space-y-2.5 border-l-2 border-primary-solid pl-3.5 sm:pl-4">
                               <label
                                 htmlFor={`reply-${wish.id}`}
                                 className="block text-xs font-bold text-primary-text"
@@ -1223,9 +1239,9 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                                 placeholder="Terima kasih banyak atas doa dan kehadirannya…"
                                 disabled={isSavingThis}
                                 autoFocus
-                                className="field min-h-[84px] resize-y py-2.5 text-sm"
+                                className="field min-h-[84px] resize-y py-2.5 text-base sm:text-sm"
                               />
-                              <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                                 <span className="text-[11px] tabular-nums text-mute">
                                   {replyDraft.trim().length} / 280 karakter
                                 </span>
@@ -1235,7 +1251,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                                       type="button"
                                       disabled={isSavingThis}
                                       onClick={() => void handleSaveWishReply(wish.id, '')}
-                                      className="btn-ghost !min-h-[38px] !px-3 text-xs text-absent-text"
+                                      className="btn-ghost !min-h-[42px] !px-3 text-xs text-absent-text sm:!min-h-[38px]"
                                     >
                                       Hapus Balasan
                                     </button>
@@ -1247,7 +1263,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                                       setReplyingWishId(null)
                                       setReplyDraft('')
                                     }}
-                                    className="btn-soft !min-h-[38px] !px-3.5 text-xs"
+                                    className="btn-soft !min-h-[42px] flex-1 !px-3.5 text-xs sm:!min-h-[38px] sm:flex-none"
                                   >
                                     Batal
                                   </button>
@@ -1255,7 +1271,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                                     type="button"
                                     disabled={isSavingThis || !replyDraft.trim()}
                                     onClick={() => void handleSaveWishReply(wish.id, replyDraft)}
-                                    className="btn-primary !min-h-[38px] !px-4 text-xs font-bold"
+                                    className="btn-primary !min-h-[42px] flex-1 !px-4 text-xs font-bold sm:!min-h-[38px] sm:flex-none"
                                   >
                                     {isSavingThis ? (
                                       <Loader2 size={14} className="animate-spin" aria-hidden />
@@ -1477,7 +1493,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
               />
 
               {backdrops.length > 0 && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 lg:grid-cols-4">
                   {backdrops.map((rawUrl, index) => {
                     const displayUrl = resolveWelcomeBackdropUrl(rawUrl)
                     return (
@@ -1509,7 +1525,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                               disabled={index === 0 || photoBusy}
                               onClick={() => void handleReorderBackdrop(index, -1)}
                               aria-label={`Geser foto ${index + 1} ke kiri`}
-                              className="flex h-8 w-8 items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink disabled:opacity-30"
+                              className="flex h-10 w-10 items-center justify-center rounded-xl text-mute hover:bg-subtle hover:text-ink disabled:opacity-30 sm:h-8 sm:w-8 sm:rounded-lg"
                             >
                               <ChevronLeft size={16} aria-hidden />
                             </button>
@@ -1518,7 +1534,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                               disabled={index === backdrops.length - 1 || photoBusy}
                               onClick={() => void handleReorderBackdrop(index, 1)}
                               aria-label={`Geser foto ${index + 1} ke kanan`}
-                              className="flex h-8 w-8 items-center justify-center rounded-lg text-mute hover:bg-subtle hover:text-ink disabled:opacity-30"
+                              className="flex h-10 w-10 items-center justify-center rounded-xl text-mute hover:bg-subtle hover:text-ink disabled:opacity-30 sm:h-8 sm:w-8 sm:rounded-lg"
                             >
                               <ChevronRight size={16} aria-hidden />
                             </button>
@@ -1528,7 +1544,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                             disabled={photoBusy}
                             onClick={() => void handleRemoveBackdrop(index)}
                             aria-label={`Hapus foto mempelai ${index + 1}`}
-                            className="flex h-8 w-8 items-center justify-center rounded-lg text-mute hover:bg-absent-bg hover:text-absent-text disabled:opacity-40"
+                            className="flex h-10 w-10 items-center justify-center rounded-xl text-mute hover:bg-absent-bg hover:text-absent-text disabled:opacity-40 sm:h-8 sm:w-8 sm:rounded-lg"
                           >
                             <Trash2 size={15} aria-hidden />
                           </button>
@@ -1547,7 +1563,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                   }}
                   onDragLeave={() => setDragActive(false)}
                   onDrop={handleBackdropDrop}
-                  className={`rounded-2xl border border-dashed p-5 text-center transition-[border-color,background-color] duration-150 ${
+                  className={`rounded-2xl border border-dashed p-4 text-center transition-[border-color,background-color] duration-150 sm:p-5 ${
                     dragActive
                       ? 'border-primary-solid bg-primary-bg/45'
                       : 'border-line bg-canvas hover:border-[var(--border-hover)]'
@@ -1568,7 +1584,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                       type="button"
                       disabled={photoBusy}
                       onClick={() => backdropFileRef.current?.click()}
-                      className="btn-primary !min-h-[42px] shrink-0 !px-4 text-xs font-bold"
+                      className="btn-primary !min-h-[44px] w-full shrink-0 !px-4 text-xs font-bold sm:w-auto"
                     >
                       {photoBusy ? (
                         <Loader2 size={15} className="animate-spin" aria-hidden />
@@ -1590,13 +1606,13 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
 
             {/* 2. Foto Sampul Undangan & Album */}
             {workspace.albumConfig && (
-              <section className="card space-y-4 p-5 sm:p-6">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+              <section className="card space-y-4 p-4 sm:p-6">
+                <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                   <div>
-                    <h2 className="font-display text-xl font-semibold text-ink">
+                    <h2 className="font-display text-lg font-semibold text-ink sm:text-xl">
                       Foto Sampul Album &amp; Acara
                     </h2>
-                    <p className="mt-0.5 text-sm text-mute">
+                    <p className="mt-0.5 text-xs text-mute sm:text-sm">
                       Tampil sebagai sampul utama halaman Album Acara dan cadangan latar Layar Sapa TV.
                     </p>
                   </div>
@@ -1614,7 +1630,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                         type="button"
                         disabled={coverBusy}
                         onClick={() => void handleRemoveCover()}
-                        className="btn-soft !min-h-[40px] !px-3 text-xs font-bold text-absent-text"
+                        className="btn-soft !min-h-[42px] flex-1 !px-3 text-xs font-bold text-absent-text sm:flex-none"
                       >
                         <Trash2 size={14} aria-hidden /> Hapus
                       </button>
@@ -1623,7 +1639,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                       type="button"
                       disabled={coverBusy}
                       onClick={() => coverFileRef.current?.click()}
-                      className="btn-soft !min-h-[40px] !px-4 text-xs font-bold"
+                      className="btn-soft !min-h-[42px] flex-1 !px-4 text-xs font-bold sm:flex-none"
                     >
                       {coverBusy ? (
                         <Loader2 size={14} className="animate-spin" aria-hidden />
@@ -1652,42 +1668,42 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
             )}
 
             {/* 3. Kustomisasi Undangan Digital (Fondasi Fase 4) */}
-            <section className="card space-y-4 p-5 sm:p-6">
+            <section className="card space-y-4 p-4 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-start gap-3">
-                  <span className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-                    <Sparkles size={20} aria-hidden />
+                  <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text sm:h-11 sm:w-11">
+                    <Sparkles size={19} aria-hidden />
                   </span>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-display text-xl font-semibold text-ink">
+                      <h2 className="font-display text-lg font-semibold text-ink sm:text-xl">
                         Kustomisasi Undangan Digital
                       </h2>
                       <span className="rounded-full bg-subtle px-2.5 py-0.5 text-[11px] font-bold text-mute">
                         Fase Berikutnya
                       </span>
                     </div>
-                    <p className="mt-1 text-sm leading-relaxed text-mute">
+                    <p className="mt-1 text-xs leading-relaxed text-mute sm:text-sm">
                       Pratinjau undangan aktif Anda sudah terhubung dengan Kartu QR Hari-H. Editor kanvas kustomisasi undangan (pilihan tema, kutipan, &amp; galeri undangan) sedang disiapkan untuk pembaruan berikutnya.
                     </p>
                   </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 rounded-2xl border border-line bg-canvas p-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 rounded-2xl border border-line bg-canvas p-3.5 sm:grid-cols-2 sm:p-4">
                 <div>
                   <p className="text-[11px] font-semibold text-mute">Nama Mempelai / Acara</p>
-                  <p className="mt-0.5 text-sm font-bold text-ink">{displayTitle}</p>
+                  <p className="mt-0.5 break-words text-sm font-bold text-ink">{displayTitle}</p>
                 </div>
                 <div>
                   <p className="text-[11px] font-semibold text-mute">Lokasi / Venue</p>
-                  <p className="mt-0.5 text-sm font-bold text-ink">
+                  <p className="mt-0.5 break-words text-sm font-bold text-ink">
                     {workspace.event.invitationConfig.venueName || 'Diatur oleh WO'}
                   </p>
                 </div>
                 <div>
                   <p className="text-[11px] font-semibold text-mute">Tanggal &amp; Waktu</p>
-                  <p className="mt-0.5 text-sm font-bold text-ink">
+                  <p className="mt-0.5 break-words text-sm font-bold text-ink">
                     {[formattedDate, workspace.event.invitationConfig.eventTime].filter(Boolean).join(' · ') || 'Belum diatur'}
                   </p>
                 </div>
@@ -1697,7 +1713,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                       href={`/i/${encodeURIComponent(sampleGuestWithToken.inviteToken)}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="btn-tint !min-h-[42px] !px-4 text-xs font-bold"
+                      className="btn-tint !min-h-[42px] w-full !px-4 text-xs font-bold sm:w-auto"
                     >
                       <span>Lihat Pratinjau Undangan</span>
                       <ExternalLink size={14} aria-hidden />
@@ -1713,6 +1729,87 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
           </div>
         )}
       </main>
+
+      {/* Bilah Aksi Mengambang khusus HP saat ada draf perubahan tamu siap dikirim */}
+      {hasMobileDockedMergeBar && (
+        <div className="fixed inset-x-0 bottom-[calc(3.85rem+env(safe-area-inset-bottom))] z-20 border-t border-primary-solid/35 bg-surface px-3.5 py-2.5 shadow-soft md:hidden">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-bold text-ink tabular-nums">
+                {stagedPayload.length} perubahan tamu
+              </p>
+              <p className="truncate text-[11px] text-mute">Siap diajukan ke WO</p>
+            </div>
+            <button
+              type="button"
+              disabled={submittingMerge}
+              onClick={() => void handleSubmitMerge()}
+              className="btn-primary !min-h-[42px] shrink-0 !px-4 text-xs font-bold"
+            >
+              {submittingMerge ? (
+                <Loader2 size={14} className="animate-spin" aria-hidden />
+              ) : (
+                <Send size={14} aria-hidden />
+              )}
+              <span>{submittingMerge ? 'Mengirim…' : 'Kirim ke WO'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Bilah Navigasi Bawah 4 Tab khusus Mobile / Potret (< md) */}
+      <nav
+        aria-label="Navigasi bawah Portal Pengantin"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pb-[max(0.35rem,env(safe-area-inset-bottom))] md:hidden"
+      >
+        <div className="grid grid-cols-4">
+          {COUPLE_TABS.map((item) => {
+            const active = tab === item.id
+            const badgeCount =
+              item.id === 'tamu' && stagedPayload.length > 0
+                ? stagedPayload.length
+                : item.id === 'ucapan'
+                  ? workspace.wishes.length
+                  : item.id === 'galeri'
+                    ? workspace.albumPhotos.length
+                    : null
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`relative flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 pt-1.5 text-[11px] font-bold transition-[transform,color] duration-150 active:scale-[0.96] ${
+                  active ? 'text-primary-text' : 'text-mute'
+                }`}
+              >
+                {active && (
+                  <span
+                    aria-hidden
+                    className="absolute top-0 h-[3px] w-8 rounded-b-full bg-primary-solid"
+                  />
+                )}
+                <span className="relative">
+                  <item.Icon size={20} />
+                  {badgeCount !== null && badgeCount > 0 && (
+                    <span
+                      className={`absolute -right-2.5 -top-1.5 inline-flex min-w-[17px] items-center justify-center rounded-full px-1 py-0.5 text-[9.5px] font-bold tabular-nums leading-none ${
+                        item.id === 'tamu'
+                          ? 'bg-warn-bg text-warn-text ring-1 ring-surface'
+                          : 'bg-primary-bg text-primary-text ring-1 ring-surface'
+                      }`}
+                    >
+                      {badgeCount > 99 ? '99+' : badgeCount}
+                    </span>
+                  )}
+                </span>
+                <span className="truncate">{item.shortLabel}</span>
+              </button>
+            )
+          })}
+        </div>
+      </nav>
 
       {/* Lightbox Galeri Pengunjung */}
       <AlbumLightbox
