@@ -1,41 +1,49 @@
 /**
- * NERO Digital Invitation Studio Workbench — dipakai bersama oleh Panel Admin & Portal Pengantin.
+ * NERO Digital Invitation Studio Workbench — dipakai bersama oleh Panel Admin & Portal Pengantin
+ * dalam layar penuh mandiri (`100vw × 100dvh`, tanpa bilah samping Admin maupun header Portal).
  *
- * Arsitektur Workbench 2-Tampilan (full-bleed edge-to-edge di dalam tab khusus `Studio Undangan`):
- * - Bilah Atas Tunggal (`h-14 shrink-0 border-b`):
- *   - Kiri: Switcher mode (`Katalog Tema` | `Editor Kanvas`) + nama tema aktif + indikator belum tersimpan.
- *   - Tengah (saat `Editor Kanvas`): SATU grup kontrol segaris (`Edit | Pratinjau` + pemisah + `Ponsel | Lanskap`).
- *   - Kanan: Kuota foto ringkas (`X/Y foto`), `Live ↗`, `Reset`, dan CTA `Simpan & Publikasikan`.
- * - View 1 (`Katalog Tema`): Galeri 3-kolom bergaya Viding dengan pratinjau langsung, harga per tema, & modal pembelian hybrid Console + WhatsApp.
- * - View 2 (`Editor Kanvas`):
- *   - Sidebar Inspektor Kiri fluid (`w-[300px] xl:w-[320px] 2xl:w-[360px] shrink-0 h-full border-r`) yang TIDAK PERNAH menyusut saat `Lanskap` aktif, berisi 3 tab (`Gaya` | `Seksi` | `Konten`).
- *     Di tablet/seluler (< 1024px) Inspektor menjadi laci geser (tombol `Sunting`) agar kanvas tetap penuh.
- *   - Panggung Kanvas Kanan luas berlatar titik arsitektural (`.studio-canvas-stage`):
- *     - `Ponsel`: mockup ponsel `390px` terpusat dengan bilah status terpisah + gulir internal halus.
- *     - `Lanskap`: mockup peramban desktop `1280 × 760` dengan penskalaan otomatis GPU `transform: scale(...)` via `ResizeObserver`.
- *     - Tombol ikon `Pratinjau Layar Penuh` senyap di sudut kanan bawah panggung.
+ * Arsitektur 3-Zona Katsudoto-Inspired:
+ * - Kiri Jauh (Zone A): Rel Ikon Vertikal Ramping (`w-[72px]`) berisi 4 pilar tenang:
+ *   `Desain` | `Sampul` | `Konten` | `Susunan`, di bawah tombol kembali `← Atur Tampilan` / `← Kembali`.
+ * - Panel Editor (Zone B): Panel fokus (`w-[360px] xl:w-[410px]`) dengan Header atas (atau
+ *   breadcrumb `← Kembali · Informasi Mempelai`), area formulir bergulir mandiri, dan
+ *   Bilah Aksi Bawah lengket (`Reset` + CTA pil `Simpan Perubahan` / `Ajukan Pembelian`).
+ * - Panggung Pratinjau Kanan (Zone C): Bilah URL mengambang (`Salin` & `Buka ↗`), baris
+ *   pengalih perangkat & mode terpusat (`Ponsel | Lanskap · Edit | Pratinjau · Layar Penuh`),
+ *   dan mockup berskala otomatis GPU `transform: scale(...)` via `ResizeObserver` di atas
+ *   kanvas titik arsitektural (Terang & Gelap).
+ * - Tablet & Seluler (`< 1024px`): Pengalih atas bersih (`Sunting | Pratinjau`).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
+  BookOpen,
+  CalendarClock,
   Check,
+  ChevronRight,
+  Clock,
+  Copy,
   ExternalLink,
-  Eye,
-  EyeOff,
-  LayoutGrid,
+  FileText,
+  Gift,
+  GripVertical,
+  Heart,
+  Images,
   Layers,
   Loader2,
   Lock,
   Maximize2,
+  MessageCircle,
   Monitor,
   Palette,
   RotateCcw,
   ShoppingBag,
-  SlidersHorizontal,
   Smartphone,
   Trash2,
   Upload,
+  Users,
   X,
 } from 'lucide-react'
 import type { EventRecord, EventWish } from '../../data/types'
@@ -48,10 +56,12 @@ import {
 } from '../../data/couplePortal'
 import { uploadStudioMedia } from '../../lib/mediaStorage'
 import { publicInvitationUrl } from '../../lib/inviteToken'
+import { formatDate } from '../../lib/format'
+import { ThemeToggleButton } from '../../components/ThemeToggle'
 import { useToast } from '../../components/ui'
 import InvitationRenderer from './InvitationRenderer'
 import StudioInspector, { StudioMusicPanel } from './StudioInspector'
-import { TemplateCatalogView, TemplatePurchaseModal } from './TemplateCatalogView'
+import { TemplatePurchaseModal } from './TemplateCatalogView'
 import {
   DEFAULT_INVITATION_ENTITLEMENTS,
   DEFAULT_TEMPLATE_CATALOG,
@@ -59,7 +69,9 @@ import {
   formatIdrPrice,
   getTemplateMeta,
   hydrateInvitationConfig,
+  INVITATION_TEMPLATES,
   isTemplateAllowed,
+  normalizeEventDateIso,
   resolveTemplateAccess,
   resolveTemplateId,
   SECTION_LABELS,
@@ -74,18 +86,305 @@ import {
   type InvitationStudioConfig,
   type InvitationTemplateCatalogEntry,
   type InvitationTemplateId,
+  type InvitationTemplateMeta,
   type InvitationTemplateRequest,
+  type ResolvedTemplateAccess,
   type StudioEditableTarget,
 } from './schema'
 
-type StudioViewMode = 'catalog' | 'canvas'
-type LeftInspectorTab = 'gaya' | 'seksi' | 'konten'
+type RailTab = 'desain' | 'sampul' | 'konten' | 'susunan'
+type DesignSubTab = 'template' | 'warna' | 'tipografi'
+type ContentGroupId = 'couple' | 'schedule' | 'story' | 'media' | 'gift'
 type PreviewViewportMode = 'mobile' | 'landscape'
+type MobilePane = 'edit' | 'preview'
 
 const VIRTUAL_DESKTOP_W = 1280
 const VIRTUAL_DESKTOP_H = 760
 const VIRTUAL_PHONE_W = 404
 const VIRTUAL_PHONE_H = 700
+
+const RAIL_ITEMS: readonly {
+  id: RailTab
+  label: string
+  Icon: React.ComponentType<{ size?: number; className?: string }>
+}[] = [
+  { id: 'desain', label: 'Desain', Icon: Palette },
+  { id: 'sampul', label: 'Sampul', Icon: BookOpen },
+  { id: 'konten', label: 'Konten', Icon: FileText },
+  { id: 'susunan', label: 'Susunan', Icon: Layers },
+]
+
+const CONTENT_GROUPS: readonly {
+  id: ContentGroupId
+  title: string
+  subtitle: string
+  Icon: React.ComponentType<{ size?: number; className?: string }>
+  defaultTarget: StudioEditableTarget
+  subTabs?: readonly { id: StudioEditableTarget | 'album-qr'; label: string }[]
+}[] = [
+  {
+    id: 'couple',
+    title: 'Informasi Mempelai',
+    subtitle: 'Urutan nama, foto profil, gelar & orang tua',
+    Icon: Users,
+    defaultTarget: 'couple',
+  },
+  {
+    id: 'schedule',
+    title: 'Jadwal & Peta',
+    subtitle: 'Akad, resepsi, peta lokasi & hitung mundur',
+    Icon: CalendarClock,
+    defaultTarget: 'schedules',
+    subTabs: [
+      { id: 'schedules', label: 'Jadwal & Peta' },
+      { id: 'countdown', label: 'Hitung Mundur' },
+    ],
+  },
+  {
+    id: 'story',
+    title: 'Kutipan & Kisah',
+    subtitle: 'Ayat pembuka & linimasa perjalanan cinta',
+    Icon: Heart,
+    defaultTarget: 'quote',
+    subTabs: [
+      { id: 'quote', label: 'Kutipan' },
+      { id: 'story', label: 'Kisah Cinta' },
+    ],
+  },
+  {
+    id: 'media',
+    title: 'Galeri, Video & Album',
+    subtitle: 'Foto prewedding, film pernikahan, album & QR',
+    Icon: Images,
+    defaultTarget: 'gallery',
+    subTabs: [
+      { id: 'gallery', label: 'Galeri' },
+      { id: 'video', label: 'Video' },
+      { id: 'album-qr', label: 'Album & QR' },
+    ],
+  },
+  {
+    id: 'gift',
+    title: 'Tanda Kasih & Ucapan',
+    subtitle: 'Rekening bank, QRIS, kado & buku ucapan',
+    Icon: Gift,
+    defaultTarget: 'gift',
+    subTabs: [
+      { id: 'gift', label: 'Tanda Kasih' },
+      { id: 'wishes', label: 'Ucapan' },
+    ],
+  },
+]
+
+function targetToContentGroup(target: StudioEditableTarget): {
+  group: ContentGroupId
+  subTab: StudioEditableTarget | 'album-qr'
+} {
+  switch (target) {
+    case 'couple':
+      return { group: 'couple', subTab: 'couple' }
+    case 'schedules':
+    case 'countdown':
+      return { group: 'schedule', subTab: target }
+    case 'quote':
+    case 'story':
+      return { group: 'story', subTab: target }
+    case 'gallery':
+    case 'video':
+      return { group: 'media', subTab: target }
+    case 'album':
+    case 'qr':
+      return { group: 'media', subTab: 'album-qr' }
+    case 'gift':
+    case 'wishes':
+      return { group: 'gift', subTab: target }
+    default:
+      return { group: 'couple', subTab: 'couple' }
+  }
+}
+
+/* -------------------- Minimal Phone-Bezel Template Card -------------------- */
+
+function TemplatePhoneCard({
+  tpl,
+  coupleTitle,
+  dateLabel,
+  isActive,
+  access,
+  onSelect,
+}: {
+  tpl: InvitationTemplateMeta
+  coupleTitle: string
+  dateLabel: string
+  isActive: boolean
+  access: ResolvedTemplateAccess
+  onSelect: () => void
+}) {
+  const media = TEMPLATE_SHOWCASE_MEDIA[tpl.id]
+  const isRoyal = tpl.id === 'keraton-noir-25d'
+  const isPalembang = tpl.id === 'palembang-papercut'
+  const cleanTitle = coupleTitle.trim() || 'Adinda & Raka'
+
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-pressed={isActive}
+      className={`group relative flex flex-col overflow-hidden rounded-2xl border text-left transition-[border-color,transform] duration-150 active:scale-[0.985] ${
+        isActive
+          ? 'border-primary-solid bg-surface ring-2 ring-primary-solid/20'
+          : 'border-line bg-surface hover:border-[var(--border-hover)]'
+      }`}
+    >
+      {/* Tiny Top Status Pill (Dipilih / Harga / Menunggu — ZERO Basic/Premium badges) */}
+      <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-center justify-between gap-1">
+        {isActive ? (
+          <span className="inline-flex items-center gap-1 rounded-full bg-primary-solid px-2 py-0.5 text-[10px] font-bold text-white shadow-soft">
+            <Check size={10} aria-hidden />
+            <span>Dipilih</span>
+          </span>
+        ) : (
+          <span />
+        )}
+
+        {!access.unlocked && (
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px] font-bold shadow-soft ${
+              access.status === 'pending'
+                ? 'bg-warn-bg text-warn-text'
+                : 'border border-line bg-surface text-ink'
+            }`}
+          >
+            {access.status === 'pending' ? (
+              <>
+                <Clock size={9} aria-hidden />
+                <span>Menunggu</span>
+              </>
+            ) : (
+              <>
+                <Lock size={9} aria-hidden />
+                <span className="tabular-nums">{formatIdrPrice(access.priceIdr)}</span>
+              </>
+            )}
+          </span>
+        )}
+      </div>
+
+      {/* Mini Phone Bezel Stage */}
+      <div className="flex w-full items-center justify-center bg-canvas px-3 pb-3 pt-7">
+        <div className="relative aspect-[9/17] w-full max-w-[114px] overflow-hidden rounded-[18px] border-[3.5px] border-[#1A1B1E] bg-[#0B0C0C] shadow-soft">
+          {/* Dynamic island notch */}
+          <span
+            aria-hidden
+            className="pointer-events-none absolute left-1/2 top-1.5 z-30 h-[6px] w-[28px] -translate-x-1/2 rounded-full bg-[#111214]"
+          />
+
+          {/* Live Art-Directed Cover */}
+          <div
+            className="relative h-full w-full overflow-hidden"
+            style={{ backgroundColor: isPalembang ? '#3A1316' : tpl.swatches.canvas }}
+          >
+            <img
+              src={media.thumbnail}
+              alt={tpl.name}
+              loading="lazy"
+              className="h-full w-full object-cover object-[50%_32%] transition-transform duration-500 [transition-timing-function:var(--ease-out)] group-hover:scale-[1.04]"
+            />
+
+            {isPalembang ? (
+              <>
+                <div
+                  aria-hidden
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background:
+                      'linear-gradient(180deg, rgb(44 13 16 / 0.52) 0%, rgb(44 13 16 / 0.1) 42%, rgb(48 15 18 / 0.9) 86%, #F2EBD9 100%)',
+                  }}
+                />
+                <img
+                  src="/templates/palembang-papercut/02-top-arch.webp"
+                  alt=""
+                  loading="lazy"
+                  className="pointer-events-none absolute -left-[4%] -top-1 z-10 w-[108%] max-w-none object-contain"
+                />
+                <img
+                  src="/templates/palembang-papercut/05-bottom-limas.webp"
+                  alt=""
+                  loading="lazy"
+                  className="pointer-events-none absolute -left-[2%] bottom-0 z-10 w-[104%] max-w-none object-contain"
+                />
+                <div className="absolute inset-x-2 bottom-[22%] z-20 text-center text-[#FAF3E6]">
+                  <p
+                    className="line-clamp-2 text-[11px] leading-tight"
+                    style={{
+                      fontFamily: "'Playfair Display', Georgia, serif",
+                      fontWeight: 600,
+                    }}
+                  >
+                    {cleanTitle}
+                  </p>
+                  {dateLabel && (
+                    <p className="mt-0.5 truncate text-[7px] tracking-wider text-[#E5C682]">
+                      {dateLabel}
+                    </p>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <div
+                  aria-hidden
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background: isRoyal
+                      ? 'linear-gradient(180deg, rgb(9 11 10 / 0.56) 0%, rgb(9 11 10 / 0.12) 42%, rgb(9 11 10 / 0.94) 100%)'
+                      : 'linear-gradient(180deg, rgb(20 18 16 / 0.36) 0%, rgb(20 18 16 / 0.08) 44%, rgb(15 14 12 / 0.88) 100%)',
+                  }}
+                />
+                {isRoyal && (
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute inset-1.5 border"
+                    style={{ borderColor: 'rgb(216 183 121 / 0.42)' }}
+                  />
+                )}
+                <div
+                  className={`absolute inset-x-2 z-20 text-[#F8F5F0] ${
+                    isRoyal ? 'top-5 text-center' : 'bottom-2.5 text-left'
+                  }`}
+                >
+                  <p
+                    className="text-[6px] font-bold uppercase tracking-[0.2em]"
+                    style={{ color: isRoyal ? '#D8B779' : '#E6D6B8' }}
+                  >
+                    {isRoyal ? 'The Wedding of' : 'Wedding Issue'}
+                  </p>
+                  <p
+                    className="mt-0.5 line-clamp-2 text-[11px] leading-[1.08]"
+                    style={{ fontFamily: "'Bodoni Moda', Georgia, serif" }}
+                  >
+                    {cleanTitle}
+                  </p>
+                  {dateLabel && (
+                    <p className="mt-0.5 truncate text-[6.5px] text-white/75">{dateLabel}</p>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Template Name Footer */}
+      <div className="border-t border-line bg-surface px-3 py-2.5">
+        <p className="truncate text-xs font-bold text-ink">{tpl.name}</p>
+        <p className="mt-0.5 truncate text-[10.5px] text-mute">{tpl.craftTag}</p>
+      </div>
+    </button>
+  )
+}
+
+/* ========================= MAIN STUDIO WORKBENCH ========================= */
 
 export interface InvitationStudioEditorProps {
   event: EventRecord
@@ -100,6 +399,10 @@ export interface InvitationStudioEditorProps {
   } | null
   approvedWishes?: EventWish[]
   canEdit?: boolean
+  /** Callback kembali ke Admin atau Portal Pengantin saat tombol kiri-atas ditekan. */
+  onExit?: () => void
+  /** Label tombol kembali di sudut kiri-atas (default: `Atur Tampilan`). */
+  exitLabel?: string
   /** Callback opsional saat perubahan berhasil disimpan ke server. */
   onSaved?: (saved: {
     invitationTemplate: InvitationTemplateId
@@ -113,6 +416,8 @@ export default function InvitationStudioEditor({
   sampleGuest,
   approvedWishes,
   canEdit = true,
+  onExit,
+  exitLabel = 'Atur Tampilan',
   onSaved,
 }: InvitationStudioEditorProps) {
   const toast = useToast()
@@ -149,10 +454,14 @@ export default function InvitationStudioEditor({
     }),
   )
 
-  const [viewMode, setViewMode] = useState<StudioViewMode>('canvas')
-  const [leftTab, setLeftTab] = useState<LeftInspectorTab>('gaya')
-  // Tablet & seluler (< lg): Inspektor sebagai laci geser (canvas penuh sisi penuh).
-  const [drawerOpen, setDrawerOpen] = useState(false)
+  // 3-Zone Workbench Navigation State
+  const [railTab, setRailTab] = useState<RailTab>('desain')
+  const [designSubTab, setDesignSubTab] = useState<DesignSubTab>('template')
+  const [contentGroup, setContentGroup] = useState<ContentGroupId | null>(null)
+  const [contentSubTab, setContentSubTab] = useState<StudioEditableTarget | 'album-qr'>('couple')
+  const [mobilePane, setMobilePane] = useState<MobilePane>('edit')
+
+  // Preview & Interactive Stage State
   const [canvasMode, setCanvasMode] = useState<'edit' | 'guest'>('edit')
   const [previewViewport, setPreviewViewport] = useState<PreviewViewportMode>('mobile')
   const [fullPreviewViewport, setFullPreviewViewport] = useState<'auto' | 'mobile' | 'desktop'>(
@@ -161,22 +470,24 @@ export default function InvitationStudioEditor({
   const [guestPreviewKey, setGuestPreviewKey] = useState(0)
   const [selectedTarget, setSelectedTarget] = useState<StudioEditableTarget | null>(null)
   const [fullPreviewOpen, setFullPreviewOpen] = useState(false)
+  const [copiedUrl, setCopiedUrl] = useState(false)
+
+  // Drag & Drop State for `Susunan`
+  const [draggingSectionId, setDraggingSectionId] = useState<InvitationSectionId | null>(null)
+  const [dragOverSectionId, setDragOverSectionId] = useState<InvitationSectionId | null>(null)
+
+  // Save / Reset / Upload / Purchase Modal State
   const [saving, setSaving] = useState(false)
   const [savedJustNow, setSavedJustNow] = useState(false)
   const [resetArmed, setResetArmed] = useState(false)
   const [assetUploadingKey, setAssetUploadingKey] = useState<string | null>(null)
   const [desktopBackdropUploading, setDesktopBackdropUploading] = useState(false)
-
-  // Modal pembelian tema hybrid
   const [purchaseTargetId, setPurchaseTargetId] = useState<InvitationTemplateId | null>(null)
   const [purchaseSubmitting, setPurchaseSubmitting] = useState(false)
 
-  // Penskalaan responsif panggung kanvas (ResizeObserver + GPU transform)
+  // Auto-Scale ResizeObserver for Right Stage
   const stageBoxRef = useRef<HTMLDivElement>(null)
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 })
-
-  // Observasi langsung node panggung kanvas lewat callback ref agar ResizeObserver
-  // selalu memasang ulang saat panggung dipasang (mis. setelah laci ditutup / sidebar menyempit).
   const [stageNode, setStageNode] = useState<HTMLDivElement | null>(null)
   const attachStageBox = useCallback((node: HTMLDivElement | null) => {
     stageBoxRef.current = node
@@ -197,44 +508,13 @@ export default function InvitationStudioEditor({
 
   useEffect(() => () => clearTimeout(resetTimerRef.current), [])
 
-  // Tutup laci Inspektor di tablet/seluler dengan Escape.
-  useEffect(() => {
-    if (!drawerOpen) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDrawerOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [drawerOpen])
-
-  // Tutup laci otomatis saat layar melebar ke laptop/desktop (>= 1024px).
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return
-    const mq = window.matchMedia('(min-width: 1024px)')
-    const onChange = (e: MediaQueryListEvent) => {
-      if (e.matches) setDrawerOpen(false)
-    }
-    mq.addEventListener?.('change', onChange)
-    return () => mq.removeEventListener?.('change', onChange)
-  }, [])
-
-  // Kunci gulir halaman saat laci Inspektor terbuka agar latar belakang tidak ikut bergulir.
-  useEffect(() => {
-    if (!drawerOpen) return
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.body.style.overflow = prev
-    }
-  }, [drawerOpen])
-
-  // Amati ukuran panggung kanvas secara real-time untuk penskalaan Lanskap & Ponsel.
-  // `stageNode` berubah setiap kali panggung dipasang ulang (laci ditutup, sidebar menyempit).
+  // ResizeObserver untuk penskalaan otomatis GPU Ponsel & Lanskap tanpa terpotong
   useEffect(() => {
     const node = stageNode
     if (!node || typeof ResizeObserver === 'undefined') return
     const update = () => {
       const rect = node.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return
       setStageSize((prev) =>
         Math.abs(prev.width - rect.width) < 1 && Math.abs(prev.height - rect.height) < 1
           ? prev
@@ -245,7 +525,7 @@ export default function InvitationStudioEditor({
     const observer = new ResizeObserver(update)
     observer.observe(node)
     return () => observer.disconnect()
-  }, [stageNode, viewMode, previewViewport])
+  }, [stageNode, previewViewport, mobilePane])
 
   // Sinkronkan penuh ketika berpindah acara, ATAU sinkronkan cerdas saat Admin mengubah nama/tanggal acara aktif
   useEffect(() => {
@@ -297,7 +577,15 @@ export default function InvitationStudioEditor({
       })
       prevEventRef.current = { id: event.id, name: event.name, date: event.date }
     }
-  }, [event.id, event.name, event.date, event.invitationTemplate, event.invitationConfig, event.welcomeBackdropUrls, templateId])
+  }, [
+    event.id,
+    event.name,
+    event.date,
+    event.invitationTemplate,
+    event.invitationConfig,
+    event.welcomeBackdropUrls,
+    templateId,
+  ])
 
   // Muat hak akses tema, katalog harga, nomor WA NERO, & status permintaan pembelian acara
   const loadCatalogAndAccess = useCallback(async (targetEventId: string) => {
@@ -392,6 +680,19 @@ export default function InvitationStudioEditor({
 
   const albumHref = albumSlug ? `/a/${encodeURIComponent(albumSlug)}` : '/a/album-acara'
 
+  const liveInvitePath = sampleGuest?.inviteToken
+    ? publicInvitationUrl(sampleGuest.inviteToken)
+    : null
+  const displayInviteUrl = useMemo(() => {
+    if (liveInvitePath && typeof window !== 'undefined' && window.location?.origin) {
+      return `${window.location.origin}${liveInvitePath}`
+    }
+    return `https://nero.id/i/${previewGuest.inviteToken}`
+  }, [liveInvitePath, previewGuest.inviteToken])
+
+  const liveEventDateIso = normalizeEventDateIso(event.date)
+  const liveEventDateBadge = liveEventDateIso ? formatDate(liveEventDateIso) : null
+
   const updateConfig = (updater: (prev: InvitationStudioConfig) => InvitationStudioConfig) => {
     setSavedJustNow(false)
     setConfig(updater)
@@ -427,6 +728,19 @@ export default function InvitationStudioEditor({
     })
   }
 
+  const handleReorderSectionTo = (fromId: InvitationSectionId, toId: InvitationSectionId) => {
+    if (fromId === toId) return
+    updateConfig((prev) => {
+      const fromIdx = prev.sections.findIndex((s) => s.id === fromId)
+      const toIdx = prev.sections.findIndex((s) => s.id === toId)
+      if (fromIdx < 0 || toIdx < 0) return prev
+      const next = prev.sections.slice()
+      const [moved] = next.splice(fromIdx, 1)
+      next.splice(toIdx, 0, moved)
+      return { ...prev, sections: next }
+    })
+  }
+
   const handleToggleSection = (id: InvitationSectionId) => {
     updateConfig((prev) => ({
       ...prev,
@@ -436,10 +750,32 @@ export default function InvitationStudioEditor({
 
   const handleCanvasSelectTarget = (target: StudioEditableTarget) => {
     setSelectedTarget(target)
-    setLeftTab('konten')
-    // Di tablet/seluler, ketuk seksi pada kanvas langsung membuka laci Inspektor.
-    if (typeof window !== 'undefined' && window.matchMedia && !window.matchMedia('(min-width: 1024px)').matches) {
-      setDrawerOpen(true)
+    if (target === 'cover') {
+      setRailTab('sampul')
+      setMobilePane('edit')
+      return
+    }
+    if (target === 'music') {
+      setRailTab('desain')
+      setDesignSubTab('tipografi')
+      setMobilePane('edit')
+      return
+    }
+    const mapped = targetToContentGroup(target)
+    setRailTab('konten')
+    setContentGroup(mapped.group)
+    setContentSubTab(mapped.subTab)
+    setMobilePane('edit')
+  }
+
+  const handleCopyInviteUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(displayInviteUrl)
+      setCopiedUrl(true)
+      toast('Tautan undangan disalin')
+      window.setTimeout(() => setCopiedUrl(false), 2000)
+    } catch {
+      toast('Gagal menyalin tautan undangan')
     }
   }
 
@@ -466,7 +802,7 @@ export default function InvitationStudioEditor({
       invitationTemplate: res.data.invitationTemplate,
       invitationConfig: res.data.invitationConfig,
     })
-    toast('Undangan digital disimpan & dipublikasikan')
+    toast('Perubahan undangan disimpan & diterbitkan')
   }
 
   const handleResetDefaults = () => {
@@ -493,7 +829,7 @@ export default function InvitationStudioEditor({
     setTemplateId(allowedFallback)
     setConfig(fresh)
     setSavedJustNow(false)
-    toast('Kanvas dikembalikan ke setelan bawaan (klik Simpan untuk menerbitkan)')
+    toast('Kanvas dikembalikan ke setelan bawaan (klik Simpan Perubahan untuk menerbitkan)')
   }
 
   const handleUploadDesktopBackdrop = async (file?: File) => {
@@ -567,18 +903,18 @@ export default function InvitationStudioEditor({
 
   // Hitung faktor skala GPU untuk Lanskap (1280×760) & Ponsel (404×700)
   const landscapeScale = useMemo(() => {
-    if (stageSize.width <= 0 || stageSize.height <= 0) return 0.6
-    const availW = Math.max(240, stageSize.width - 40)
-    const availH = Math.max(220, stageSize.height - 40)
-    return Math.max(0.25, Math.min(1, availW / VIRTUAL_DESKTOP_W, availH / VIRTUAL_DESKTOP_H))
+    if (stageSize.width <= 0 || stageSize.height <= 0) return 0.56
+    const availW = Math.max(220, stageSize.width - 36)
+    const availH = Math.max(200, stageSize.height - 28)
+    return Math.max(0.24, Math.min(1, availW / VIRTUAL_DESKTOP_W, availH / VIRTUAL_DESKTOP_H))
   }, [stageSize.width, stageSize.height])
 
   const phoneScale = useMemo(() => {
-    if (stageSize.width <= 0 || stageSize.height <= 0) return 1
-    const availW = Math.max(240, stageSize.width - 32)
-    const availH = Math.max(320, stageSize.height - 32)
+    if (stageSize.width <= 0 || stageSize.height <= 0) return 0.9
+    const availW = Math.max(220, stageSize.width - 28)
+    const availH = Math.max(280, stageSize.height - 24)
     const raw = Math.min(1, availW / VIRTUAL_PHONE_W, availH / VIRTUAL_PHONE_H)
-    return raw >= 0.985 ? 1 : Math.max(0.55, raw)
+    return raw >= 0.985 ? 1 : Math.max(0.5, raw)
   }, [stageSize.width, stageSize.height])
 
   const purchasePendingReq = useMemo(() => {
@@ -590,823 +926,1066 @@ export default function InvitationStudioEditor({
     )
   }, [purchaseTargetId, templateRequests])
 
-  const activeMedia = TEMPLATE_SHOWCASE_MEDIA[templateId]
-
-  // Isi tab Inspektor (Gaya | Seksi | Konten) — dipakai bersama di sidebar laptop & laci tablet.
-  const inspectorBody = (
-    <>
-        {/* 1. TAB GAYA (Ringkas, tanpa kartu poster template) */}
-        {leftTab === 'gaya' && (
-          <div className="space-y-4">
-            {/* Baris 1-baris Tema Aktif + Ganti Tema -> Katalog Tema */}
-            <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-line bg-canvas p-3">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <img
-                  src={activeMedia.thumbnail}
-                  alt={activeTemplateMeta.name}
-                  className="h-11 w-9 shrink-0 rounded-lg object-cover ring-1 ring-line"
-                />
-                <div className="min-w-0">
-                  <p className="text-[11px] font-medium text-mute">Tema aktif</p>
-                  <p className="truncate text-xs font-bold text-ink">
-                    {activeTemplateMeta.name}
-                  </p>
-                  <p className="truncate text-[10.5px] text-mute">
-                    {activeTemplateMeta.craftTag}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setViewMode('catalog')}
-                className="btn-soft !min-h-[34px] shrink-0 !px-2.5 text-xs font-bold"
-              >
-                Ganti Tema
-              </button>
-            </div>
-
-            {/* Aksen Warna Terkurasi */}
-            <div className="space-y-2.5 rounded-2xl border border-line bg-canvas p-3.5">
-              <p className="text-xs font-bold text-ink">Warna Aksen</p>
-              <div className="grid grid-cols-2 gap-1.5">
-                {activeTemplateMeta.accentPresets.map((preset) => {
-                  const active =
-                    config.style.accentColor.toLowerCase() === preset.hex.toLowerCase()
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      disabled={!canEdit}
-                      onClick={() =>
-                        updateConfig((p) => ({
-                          ...p,
-                          style: { ...p.style, accentColor: preset.hex },
-                        }))
-                      }
-                      className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl border px-2.5 text-left text-xs font-semibold transition-[border-color,background-color] duration-150 ${
-                        active
-                          ? 'border-primary-solid bg-surface text-ink shadow-soft'
-                          : 'border-line bg-surface/65 text-mute hover:text-ink'
-                      }`}
-                    >
-                      <span
-                        className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/15"
-                        style={{ backgroundColor: preset.hex }}
-                        aria-hidden
-                      />
-                      <span className="truncate">{preset.label}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {/* Karakter Tipografi */}
-            <div className="space-y-2 rounded-2xl border border-line bg-canvas p-3.5">
-              <p className="text-xs font-bold text-ink">Karakter Tipografi</p>
-              <div className="space-y-1.5">
-                {FONT_PAIRING_OPTIONS.map((opt) => {
-                  const active = config.style.fontPairing === opt.id
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={!canEdit}
-                      onClick={() =>
-                        updateConfig((p) => ({
-                          ...p,
-                          style: { ...p.style, fontPairing: opt.id },
-                        }))
-                      }
-                      className={`flex w-full flex-col rounded-xl border px-3 py-2 text-left transition-[border-color,background-color] duration-150 ${
-                        active
-                          ? 'border-primary-solid bg-primary-bg/45 text-primary-text'
-                          : 'border-line bg-surface text-ink hover:bg-subtle'
-                      }`}
-                    >
-                      <span className="text-xs font-bold">{opt.label}</span>
-                      <span className="text-[11px] opacity-80">{opt.hint}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {/* Nuansa Foto Sampul */}
-            <div className="space-y-2 rounded-2xl border border-line bg-canvas p-3.5">
-              <p className="text-xs font-bold text-ink">Nuansa Foto Sampul</p>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    { id: 'soft', label: 'Lembut' },
-                    { id: 'dramatic', label: 'Dramatis' },
-                    { id: 'light', label: 'Terang' },
-                  ] as const
-                ).map((scrim) => (
-                  <button
-                    key={scrim.id}
-                    type="button"
-                    disabled={!canEdit}
-                    onClick={() =>
-                      updateConfig((p) => ({
-                        ...p,
-                        style: { ...p.style, coverScrim: scrim.id },
-                      }))
-                    }
-                    className={`min-h-[36px] rounded-xl border text-xs font-bold transition-[border-color,background-color] duration-150 ${
-                      config.style.coverScrim === scrim.id
-                        ? 'border-primary-solid bg-primary-bg text-primary-text'
-                        : 'border-line bg-surface text-mute hover:text-ink'
-                    }`}
-                  >
-                    {scrim.label}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[11px] leading-relaxed text-mute">
-                Sesuaikan kontras teks sampul dengan pencahayaan foto utama Anda.
-              </p>
-            </div>
-
-            {/* Foto Latar Desktop / Lanskap */}
-            <div className="space-y-2.5 rounded-2xl border border-line bg-canvas p-3.5">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5 text-xs font-bold text-ink">
-                    <Monitor size={13} className="text-primary-text" aria-hidden />
-                    Foto Latar Lanskap
-                  </span>
-                  <p className="mt-0.5 text-[11px] text-mute">
-                    Opsional · memakai galeri/bawaan bila kosong
-                  </p>
-                </div>
-                <input
-                  ref={desktopBackdropInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="sr-only"
-                  disabled={!canEdit || desktopBackdropUploading}
-                  onChange={(e) => void handleUploadDesktopBackdrop(e.target.files?.[0])}
-                />
-                <div className="flex items-center gap-1.5">
-                  {config.desktopBackdropUrl && (
-                    <button
-                      type="button"
-                      disabled={!canEdit}
-                      onClick={() =>
-                        updateConfig((p) => ({ ...p, desktopBackdropUrl: '' }))
-                      }
-                      aria-label="Hapus foto latar desktop"
-                      className="btn-soft !min-h-[34px] !px-2 text-[11px] text-absent-text"
-                    >
-                      <Trash2 size={12} aria-hidden />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={!canEdit || desktopBackdropUploading}
-                    onClick={() => desktopBackdropInputRef.current?.click()}
-                    className="btn-soft !min-h-[34px] !px-2.5 text-[11px] font-bold"
-                  >
-                    {desktopBackdropUploading ? (
-                      <Loader2 size={12} className="animate-spin" aria-hidden />
-                    ) : (
-                      <Upload size={12} aria-hidden />
-                    )}
-                    <span>{config.desktopBackdropUrl ? 'Ganti' : 'Unggah'}</span>
-                  </button>
-                </div>
-              </div>
-              {config.desktopBackdropUrl && (
-                <img
-                  src={config.desktopBackdropUrl}
-                  alt="Pratinjau foto latar desktop"
-                  className="aspect-video w-full rounded-xl object-cover"
-                />
-              )}
-            </div>
-
-            {/* Musik Latar */}
-            <StudioMusicPanel
-              eventId={event.id}
-              music={config.music}
-              disabled={!canEdit}
-              onChange={updateConfig}
-              onNotify={toast}
-            />
-
-            {/* Aset Lapisan Kustom (khusus Keraton Royal) */}
-            {activeTemplateMeta.supports25dAssets && (
-              <details className="rounded-2xl border border-line bg-canvas p-3.5">
-                <summary className="cursor-pointer text-xs font-bold text-ink">
-                  Aset Lapisan Kustom (Opsional)
-                </summary>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-mute">
-                  Biarkan kosong untuk memakai arsitektur emas bawaan.
-                </p>
-                <div className="mt-3 space-y-2.5">
-                  {(
-                    [
-                      { key: 'bgTextureUrl', label: 'Latar Belakang', accept: 'image/*' },
-                      { key: 'topArchUrl', label: 'Bingkai Lengkung Atas', accept: 'image/*' },
-                      { key: 'sideLeftUrl', label: 'Ornamen Samping Kiri', accept: 'image/*' },
-                      { key: 'sideRightUrl', label: 'Ornamen Samping Kanan', accept: 'image/*' },
-                      { key: 'bottomOrnamentUrl', label: 'Ornamen Bawah', accept: 'image/*' },
-                      { key: 'motionOverlayUrl', label: 'Lapisan Gerak (WebM/MP4)', accept: 'video/webm,video/mp4' },
-                    ] as const
-                  ).map((layer) => (
-                    <div key={layer.key} className="space-y-1">
-                      <label className="block text-[11px] font-semibold text-mute">
-                        {layer.label}
-                      </label>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          className="field !min-h-[36px] flex-1 text-xs"
-                          disabled={!canEdit}
-                          value={config.customAssets[layer.key]}
-                          placeholder="https://... atau unggah"
-                          onChange={(e) =>
-                            updateConfig((p) => ({
-                              ...p,
-                              customAssets: {
-                                ...p.customAssets,
-                                [layer.key]: e.target.value,
-                              },
-                            }))
-                          }
-                        />
-                        <label className="btn-soft !min-h-[36px] cursor-pointer !px-2.5 text-xs">
-                          <input
-                            type="file"
-                            accept={layer.accept}
-                            className="sr-only"
-                            disabled={!canEdit || assetUploadingKey !== null}
-                            onChange={(e) =>
-                              void handleUploadCustomAsset(layer.key, e.target.files?.[0])
-                            }
-                          />
-                          {assetUploadingKey === layer.key ? (
-                            <Loader2 size={12} className="animate-spin" aria-hidden />
-                          ) : (
-                            <Upload size={12} aria-hidden />
-                          )}
-                        </label>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </details>
-            )}
-          </div>
-        )}
-
-        {/* 2. TAB SEKSI (Urutkan & Tampilkan/Sembunyikan) */}
-        {leftTab === 'seksi' && (
-          <div className="space-y-2">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedTarget('cover')
-                setLeftTab('konten')
-              }}
-              className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 text-left transition-colors ${
-                selectedTarget === 'cover'
-                  ? 'border-primary-solid bg-primary-bg/40'
-                  : 'border-line bg-canvas hover:bg-subtle/60'
-              }`}
-            >
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-ink">Sampul Pembuka</p>
-                <p className="truncate text-[11px] text-mute">
-                  Nama tamu personal &amp; tombol Buka Undangan
-                </p>
-              </div>
-              <span className="shrink-0 rounded-full bg-primary-bg px-2 py-0.5 text-[10px] font-bold text-primary-text">
-                Utama
-              </span>
-            </button>
-
-            {config.sections.map((sec, idx) => {
-              const meta = SECTION_LABELS[sec.id]
-              const selected = selectedTarget === sec.id
-              return (
-                <div
-                  key={sec.id}
-                  className={`flex items-center justify-between gap-1.5 rounded-2xl border px-3 py-2 ${
-                    selected
-                      ? 'border-primary-solid bg-primary-bg/30'
-                      : 'border-line bg-canvas'
-                  } ${!sec.visible ? 'opacity-65' : ''}`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedTarget(sec.id)
-                      setLeftTab('konten')
-                    }}
-                    className="min-w-0 flex-1 text-left"
-                  >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="truncate text-xs font-bold text-ink">{meta.label}</p>
-                      {sec.id === 'gallery' && (
-                        <span className="rounded-full bg-subtle px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-mute">
-                          {config.gallery.photos.length}/{entitlements.maxInvitationPhotos}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 truncate text-[10.5px] text-mute">
-                      {meta.description}
-                    </p>
-                  </button>
-
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={!canEdit || idx === 0}
-                      onClick={() => handleMoveSection(sec.id, -1)}
-                      aria-label={`Naikkan ${meta.label}`}
-                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface text-mute hover:text-ink disabled:opacity-30"
-                    >
-                      <ArrowUp size={13} aria-hidden />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canEdit || idx === config.sections.length - 1}
-                      onClick={() => handleMoveSection(sec.id, 1)}
-                      aria-label={`Turunkan ${meta.label}`}
-                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface text-mute hover:text-ink disabled:opacity-30"
-                    >
-                      <ArrowDown size={13} aria-hidden />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canEdit}
-                      onClick={() => handleToggleSection(sec.id)}
-                      aria-label={
-                        sec.visible
-                          ? `Sembunyikan ${meta.label}`
-                          : `Tampilkan ${meta.label}`
-                      }
-                      className={`flex h-7 w-7 items-center justify-center rounded-lg border ${
-                        sec.visible
-                          ? 'border-primary-solid/35 bg-primary-bg text-primary-text'
-                          : 'border-line bg-surface text-mute'
-                      }`}
-                    >
-                      {sec.visible ? (
-                        <Eye size={13} aria-hidden />
-                      ) : (
-                        <EyeOff size={13} aria-hidden />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )}
-
-        {/* 3. TAB KONTEN (Inspektor Kontekstual) */}
-        {leftTab === 'konten' && (
-          <StudioInspector
-            eventId={event.id}
-            eventName={event.name}
-            eventDate={event.date}
-            target={selectedTarget ?? 'cover'}
-            config={config}
-            entitlements={entitlements}
-            disabled={!canEdit}
-            onChange={updateConfig}
-            onSelectTarget={setSelectedTarget}
-            onNotify={toast}
-          />
-        )}
-    </>
+  const activeContentGroupMeta = useMemo(
+    () => (contentGroup ? CONTENT_GROUPS.find((g) => g.id === contentGroup) ?? null : null),
+    [contentGroup],
   )
 
-  // Isi panggung kanvas (mockup Ponsel / Lanskap + tombol pratinjau layar penuh).
-  const stageContent = (
-    <>
-        {previewViewport === 'mobile' ? (
-          /* Ponsel 390px: pas di tengah panggung, skala otomatis hanya bila layar pendek */
-          <div
-            style={{
-              width: `${Math.round(VIRTUAL_PHONE_W * phoneScale)}px`,
-              height: `${Math.round(VIRTUAL_PHONE_H * phoneScale)}px`,
-            }}
-            className="relative shrink-0"
-          >
-            <div
-              style={{
-                width: `${VIRTUAL_PHONE_W}px`,
-                height: `${VIRTUAL_PHONE_H}px`,
-                transform: phoneScale < 1 ? `scale(${phoneScale})` : undefined,
-                transformOrigin: 'top left',
-              }}
-              className="rounded-[44px] border border-white/10 bg-[#141517] p-[7px] shadow-[0_24px_56px_-16px_rgb(0_0_0/0.42)]"
-            >
-              <div className="flex h-full flex-col overflow-hidden rounded-[37px] bg-[#0B0C0C]">
-                {/* Dedicated Non-Overlapping Status Bar */}
-                <div
-                  aria-hidden
-                  className="flex h-9 shrink-0 select-none items-center justify-between border-b border-white/10 bg-[#0B0C0C] px-5"
-                >
-                  <span className="font-mono text-[10px] font-semibold tracking-wider text-white/75">
-                    09.41
-                  </span>
-                  <span className="h-[18px] w-[78px] rounded-full bg-[#191B1E] ring-1 ring-white/10" />
-                  <span className="flex items-center gap-1">
-                    <span className="h-2 w-0.5 rounded-full bg-white/55" />
-                    <span className="h-2.5 w-0.5 rounded-full bg-white/75" />
-                    <span className="h-2.5 w-4 rounded-sm border border-white/60 p-[1px]">
-                      <span className="block h-full w-full rounded-[1px] bg-white/80" />
-                    </span>
-                  </span>
-                </div>
+  const panelHeaderTitle = useMemo(() => {
+    if (railTab === 'desain') return 'Desain'
+    if (railTab === 'sampul') return 'Sampul'
+    if (railTab === 'susunan') return 'Susunan'
+    return activeContentGroupMeta ? activeContentGroupMeta.title : 'Konten'
+  }, [railTab, activeContentGroupMeta])
 
-                {/* Viewport Ponsel Bergulir */}
-                <div
-                  ref={phoneViewportRef}
-                  className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden [overscroll-behavior:contain]"
-                >
-                  <InvitationRenderer
-                    key={`mob-${templateId}-${canvasMode}-${guestPreviewKey}`}
-                    templateId={templateId}
-                    viewportMode="mobile"
-                    config={config}
-                    guest={previewGuest}
-                    eventName={event.name}
-                    albumHref={albumHref}
-                    videoMode={entitlements.videoMode}
-                    wishes={previewWishes}
-                    editMode={canvasMode === 'edit'}
-                    previewInStudio
-                    scrollContainerRef={phoneViewportRef}
-                    forceOpened={canvasMode === 'edit'}
-                    selectedTarget={selectedTarget}
-                    onSelectTarget={handleCanvasSelectTarget}
-                    onMoveSection={handleMoveSection}
-                    onToggleSection={handleToggleSection}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-        ) : (
-          /* Lanskap: Virtual Browser Desktop 1280 × 760 diskalakan presisi via ResizeObserver + GPU transform */
-          <div
-            style={{
-              width: `${Math.round(VIRTUAL_DESKTOP_W * landscapeScale)}px`,
-              height: `${Math.round(VIRTUAL_DESKTOP_H * landscapeScale)}px`,
-            }}
-            className="relative shrink-0"
-          >
-            <div
-              style={{
-                width: `${VIRTUAL_DESKTOP_W}px`,
-                height: `${VIRTUAL_DESKTOP_H}px`,
-                transform: `scale(${landscapeScale})`,
-                transformOrigin: 'top left',
-              }}
-              className="flex flex-col overflow-hidden rounded-2xl border border-line bg-[#141517] shadow-[0_26px_64px_-18px_rgb(0_0_0/0.38)]"
-            >
-              {/* Browser Chrome Top Bar (36px, non-overlapping) */}
-              <div
-                aria-hidden
-                className="flex h-9 shrink-0 select-none items-center justify-between border-b border-white/10 bg-[#141517] px-4"
-              >
-                <div className="flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-white/25" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-white/25" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-white/25" />
-                </div>
-                <span className="rounded-md bg-white/10 px-3.5 py-0.5 font-mono text-[11px] text-white/75">
-                  nero.id/i/{previewGuest.inviteToken}
-                </span>
-                <span className="w-10" />
-              </div>
-
-              <div className="min-h-0 flex-1">
-                <InvitationRenderer
-                  key={`desk-${templateId}-${canvasMode}-${guestPreviewKey}`}
-                  templateId={templateId}
-                  viewportMode="desktop"
-                  fillContainer
-                  config={config}
-                  guest={previewGuest}
-                  eventName={event.name}
-                  albumHref={albumHref}
-                  videoMode={entitlements.videoMode}
-                  wishes={previewWishes}
-                  editMode={canvasMode === 'edit'}
-                  previewInStudio
-                  forceOpened={canvasMode === 'edit'}
-                  selectedTarget={selectedTarget}
-                  onSelectTarget={handleCanvasSelectTarget}
-                  onMoveSection={handleMoveSection}
-                  onToggleSection={handleToggleSection}
-                />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Discreet Corner Icon Button: Pratinjau Layar Penuh */}
-        <button
-          type="button"
-          onClick={() => {
-            setFullPreviewViewport(previewViewport === 'landscape' ? 'desktop' : 'mobile')
-            setFullPreviewOpen(true)
-          }}
-          aria-label="Pratinjau Layar Penuh"
-          title="Pratinjau Layar Penuh"
-          className="absolute bottom-3.5 right-3.5 z-20 flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-surface text-ink shadow-soft transition-[transform,background-color] duration-150 hover:bg-subtle active:scale-[0.95]"
-        >
-          <Maximize2 size={16} aria-hidden />
-        </button>
-    </>
-  )
-
+  const handleSelectRailTab = (next: RailTab) => {
+    setRailTab(next)
+    if (next === 'konten') {
+      setContentGroup(null)
+    }
+  }
 
   return (
     <section
-      aria-label="Studio Undangan Digital"
-      className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-canvas"
+      aria-label="NERO Studio Undangan"
+      className="flex h-dvh w-full min-h-0 flex-col overflow-hidden bg-canvas text-ink"
     >
-      {/* ==================== A. UNIFIED SINGLE-ROW TOP STUDIO BAR ==================== */}
-      <div className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-line bg-surface px-2.5 py-1.5 sm:px-3.5">
-        {/* Kiri: Switcher Mode (Katalog Tema | Editor Kanvas) + Nama Tema Aktif + Status Simpan */}
-        <div className="flex min-w-0 items-center gap-2.5">
+      {/* ==================== MOBILE / TABLET (< 1024px) TOP SWITCHER BAR ==================== */}
+      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-3 lg:hidden">
+        <button
+          type="button"
+          onClick={onExit}
+          disabled={!onExit}
+          className="inline-flex min-h-[40px] min-w-0 items-center gap-2 rounded-xl px-2 text-left text-ink transition-colors hover:bg-subtle active:scale-[0.98] disabled:opacity-50"
+        >
+          <ArrowLeft size={17} className="shrink-0" aria-hidden />
+          <span className="truncate font-display text-base font-semibold">{exitLabel}</span>
+        </button>
+
+        <div className="flex shrink-0 items-center gap-1.5">
           <div
             role="tablist"
-            aria-label="Mode Studio Undangan"
-            className="inline-flex shrink-0 rounded-xl border border-line bg-subtle p-0.5"
+            aria-label="Mode layar studio"
+            className="inline-flex rounded-xl border border-line bg-subtle p-0.5"
           >
             <button
               type="button"
               role="tab"
-              aria-selected={viewMode === 'catalog'}
-              onClick={() => setViewMode('catalog')}
-              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-[10px] px-2.5 text-xs font-bold transition-[background-color,color] duration-150 ${
-                viewMode === 'catalog'
-                  ? 'bg-surface text-primary-text shadow-soft'
-                  : 'text-mute hover:text-ink'
+              aria-selected={mobilePane === 'edit'}
+              onClick={() => setMobilePane('edit')}
+              className={`min-h-[34px] rounded-[9px] px-3 text-xs font-bold transition-[background-color,color] duration-150 ${
+                mobilePane === 'edit' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute'
               }`}
             >
-              <LayoutGrid size={13} aria-hidden />
-              <span>Katalog Tema</span>
+              Sunting
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={viewMode === 'canvas'}
-              onClick={() => setViewMode('canvas')}
-              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-[10px] px-2.5 text-xs font-bold transition-[background-color,color] duration-150 ${
-                viewMode === 'canvas'
-                  ? 'bg-surface text-primary-text shadow-soft'
-                  : 'text-mute hover:text-ink'
+              aria-selected={mobilePane === 'preview'}
+              onClick={() => setMobilePane('preview')}
+              className={`min-h-[34px] rounded-[9px] px-3 text-xs font-bold transition-[background-color,color] duration-150 ${
+                mobilePane === 'preview' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute'
               }`}
             >
-              <SlidersHorizontal size={13} aria-hidden />
-              <span>Editor Kanvas</span>
+              Pratinjau
             </button>
           </div>
-
-          <div className="hidden min-w-0 items-center gap-2 lg:flex">
-            <span className="max-w-[11rem] truncate text-xs font-bold text-ink xl:max-w-[16rem]">
-              {activeTemplateMeta.name}
-            </span>
-            {dirty ? (
-              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-warn-bg px-2 py-0.5 text-[11px] font-bold text-warn-text">
-                <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-warn-text" />
-                <span>Belum disimpan</span>
-              </span>
-            ) : savedJustNow ? (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary-bg px-2 py-0.5 text-[11px] font-bold text-primary-text">
-                <Check size={11} aria-hidden />
-                <span>Terbit</span>
-              </span>
-            ) : null}
-          </div>
+          <ThemeToggleButton variant="icon" />
         </div>
+      </header>
 
-        {/* Tengah (saat Editor Kanvas): SATU grup kontrol segaris (Edit | Pratinjau | Ponsel | Lanskap) */}
-        {viewMode === 'canvas' && (
-          <div className="hidden items-center rounded-xl border border-line bg-subtle p-0.5 md:inline-flex">
-            <div role="group" aria-label="Mode interaksi kanvas" className="inline-flex items-center">
-              <button
-                type="button"
-                aria-pressed={canvasMode === 'edit'}
-                onClick={() => setCanvasMode('edit')}
-                className={`min-h-[32px] rounded-[9px] px-2.5 text-xs font-bold transition-[background-color,color] duration-150 ${
-                  canvasMode === 'edit'
-                    ? 'bg-surface text-ink shadow-soft'
-                    : 'text-mute hover:text-ink'
-                }`}
-              >
-                Edit
-              </button>
-              <button
-                type="button"
-                aria-pressed={canvasMode === 'guest'}
-                onClick={() => {
-                  setCanvasMode('guest')
-                  setGuestPreviewKey((k) => k + 1)
-                }}
-                className={`min-h-[32px] rounded-[9px] px-2.5 text-xs font-bold transition-[background-color,color] duration-150 ${
-                  canvasMode === 'guest'
-                    ? 'bg-surface text-ink shadow-soft'
-                    : 'text-mute hover:text-ink'
-                }`}
-              >
-                Pratinjau
-              </button>
-            </div>
-
-            <span aria-hidden className="mx-1 h-4 w-px bg-line" />
-
-            <div role="group" aria-label="Ukuran layar pratinjau" className="inline-flex items-center">
-              <button
-                type="button"
-                aria-pressed={previewViewport === 'mobile'}
-                onClick={() => setPreviewViewport('mobile')}
-                className={`inline-flex min-h-[32px] items-center gap-1 rounded-[9px] px-2.5 text-xs font-bold transition-[background-color,color] duration-150 ${
-                  previewViewport === 'mobile'
-                    ? 'bg-surface text-primary-text shadow-soft'
-                    : 'text-mute hover:text-ink'
-                }`}
-              >
-                <Smartphone size={12} aria-hidden />
-                <span>Ponsel</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={previewViewport === 'landscape'}
-                onClick={() => setPreviewViewport('landscape')}
-                className={`inline-flex min-h-[32px] items-center gap-1 rounded-[9px] px-2.5 text-xs font-bold transition-[background-color,color] duration-150 ${
-                  previewViewport === 'landscape'
-                    ? 'bg-surface text-primary-text shadow-soft'
-                    : 'text-mute hover:text-ink'
-                }`}
-              >
-                <Monitor size={12} aria-hidden />
-                <span>Lanskap</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Kanan: Kuota foto ringkas, Live ↗, Reset, & CTA Simpan & Publikasikan */}
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          {!entitlementsLoading && (
-            <span className="hidden rounded-full bg-subtle px-2.5 py-1 text-[11px] font-semibold tabular-nums text-mute xl:inline-flex">
-              {config.gallery.photos.length}/{entitlements.maxInvitationPhotos} foto
-            </span>
-          )}
-
-          {sampleGuest?.inviteToken && event.moduleFlags.invitation && (
-            <a
-              href={publicInvitationUrl(sampleGuest.inviteToken)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-soft !min-h-[36px] !px-2.5 text-xs font-bold"
-              title="Buka halaman undangan publik"
-            >
-              <span>Live</span>
-              <ExternalLink size={12} aria-hidden />
-            </a>
-          )}
-
-          {canEdit && (
+      {/* ==================== 3-ZONE KATSUDOTO-INSPIRED WORKBENCH ==================== */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* LEFT WORKBENCH (Desktop: Rail 72px + Editor Panel 360/410px; Mobile: full-width when Sunting) */}
+        <div
+          className={`h-full min-h-0 flex-col border-line bg-surface lg:shrink-0 lg:border-r ${
+            mobilePane === 'edit' ? 'flex w-full lg:w-auto' : 'hidden lg:flex'
+          }`}
+        >
+          {/* Desktop Top-Left Exit Header (`← Atur Tampilan` / `← Kembali`) */}
+          <div className="hidden h-14 shrink-0 items-center justify-between gap-2 border-b border-line px-3.5 lg:flex">
             <button
               type="button"
-              disabled={saving}
-              onClick={handleResetDefaults}
-              className={`!min-h-[36px] !px-2.5 text-xs font-bold ${
-                resetArmed ? 'btn-danger' : 'btn-soft'
-              }`}
-              title="Kembalikan ke setelan bawaan"
+              onClick={onExit}
+              disabled={!onExit}
+              className="inline-flex min-h-[40px] min-w-0 items-center gap-2.5 rounded-xl px-2 text-left text-ink transition-[background-color,transform] duration-150 hover:bg-subtle active:scale-[0.98] disabled:cursor-default disabled:hover:bg-transparent"
             >
-              <RotateCcw size={13} aria-hidden />
-              <span className="hidden sm:inline">{resetArmed ? 'Reset?' : 'Reset'}</span>
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-canvas text-ink">
+                <ArrowLeft size={15} aria-hidden />
+              </span>
+              <span className="truncate font-display text-[17px] font-semibold leading-tight">
+                {exitLabel}
+              </span>
             </button>
-          )}
 
-          {canEdit && (
-            <button
-              type="button"
-              disabled={!canPublish}
-              onClick={() => void handleSave()}
-              className="btn-primary !min-h-[36px] !px-3.5 text-xs font-bold"
-            >
-              {saving ? (
-                <Loader2 size={14} className="animate-spin" aria-hidden />
-              ) : isCurrentTemplateLocked ? (
-                <Lock size={13} aria-hidden />
-              ) : (
-                <Check size={14} aria-hidden />
-              )}
-              <span>{saving ? 'Menyimpan…' : 'Simpan & Publikasikan'}</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* ==================== B. VIEW 1 — KATALOG TEMA ==================== */}
-      {viewMode === 'catalog' ? (
-        <TemplateCatalogView
-          activeTemplateId={templateId}
-          allowedTemplates={entitlements.allowedTemplates}
-          catalog={catalog}
-          requests={templateRequests}
-          coupleTitle={config.cover.title}
-          dateLabel={config.cover.dateLabel}
-          canEdit={canEdit}
-          onUseTemplate={(nextId) => {
-            handleSelectTemplate(nextId)
-            setCanvasMode('edit')
-            setViewMode('canvas')
-            setDrawerOpen(false)
-          }}
-          onPreviewTemplate={(nextId) => {
-            handleSelectTemplate(nextId)
-            setCanvasMode('guest')
-            setGuestPreviewKey((k) => k + 1)
-            setViewMode('canvas')
-            setDrawerOpen(false)
-          }}
-          onRequestPurchase={(nextId) => {
-            setPurchaseTargetId(nextId)
-          }}
-        />
-      ) : (
-        /* ==================== C. VIEW 2 — EDITOR KANVAS ==================== */
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {/* Bar Peringatan Kuota / Tema Berbayar Terkunci (tetap tipis, bukan overlay di atas kanvas) */}
-          {!validation.ok && (
-            <div
-              role="status"
-              className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-warn-bg/85 px-4 py-2 text-xs font-semibold text-warn-text"
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <Lock size={13} className="shrink-0" aria-hidden />
-                <span className="truncate">
-                  {isCurrentTemplateLocked
-                    ? `Pratinjau ${activeTemplateMeta.name} (${formatIdrPrice(activeAccess.priceIdr)}) — publikasi terkunci sampai tema dibuka.`
-                    : validation.message}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!entitlementsLoading && (
+                <span className="rounded-full bg-subtle px-2.5 py-1 text-[11px] font-semibold tabular-nums text-mute">
+                  {config.gallery.photos.length}/{entitlements.maxInvitationPhotos} foto
                 </span>
-              </span>
-              {isCurrentTemplateLocked && (
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {canEdit && (
+              )}
+              <ThemeToggleButton variant="icon" />
+            </div>
+          </div>
+
+          {/* Mobile Compact Horizontal 4-Tab Bar (< sm) */}
+          <nav
+            aria-label="Navigasi studio"
+            className="grid shrink-0 grid-cols-4 gap-1 border-b border-line bg-canvas/60 px-2.5 py-2 sm:hidden"
+          >
+            {RAIL_ITEMS.map(({ id, label, Icon }) => {
+              const active = railTab === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => handleSelectRailTab(id)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
+                    active ? 'bg-primary-bg text-primary-text' : 'text-mute hover:text-ink'
+                  }`}
+                >
+                  <Icon size={16} />
+                  <span>{label}</span>
+                </button>
+              )
+            })}
+          </nav>
+
+          {/* Inner Split: A. Slim Vertical Icon Rail (72px) + B. Clean Editor Panel (360/410px) */}
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            {/* A. FAR-LEFT SLIM VERTICAL ICON RAIL */}
+            <aside
+              aria-label="Pilar Studio"
+              className="hidden w-[72px] shrink-0 flex-col items-center gap-2 border-r border-line bg-canvas/55 py-3 sm:flex"
+            >
+              {RAIL_ITEMS.map(({ id, label, Icon }) => {
+                const active = railTab === id
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => handleSelectRailTab(id)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`relative flex w-[58px] flex-col items-center justify-center gap-1 rounded-xl py-2.5 text-[11px] font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
+                      active
+                        ? 'bg-primary-bg text-primary-text shadow-soft'
+                        : 'text-mute hover:bg-subtle hover:text-ink'
+                    }`}
+                  >
+                    {active && (
+                      <span
+                        aria-hidden
+                        className="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-primary-solid"
+                      />
+                    )}
+                    <Icon size={19} />
+                    <span className="leading-none">{label}</span>
+                  </button>
+                )
+              })}
+            </aside>
+
+            {/* B. ADJACENT CLEAN EDITOR PANEL */}
+            <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-surface lg:w-[360px] lg:flex-none xl:w-[410px]">
+              {/* Panel Top Header */}
+              <div className="shrink-0 border-b border-line px-5 py-3">
+                <div className="flex items-center justify-between gap-2">
+                  {railTab === 'konten' && activeContentGroupMeta ? (
+                    <button
+                      type="button"
+                      onClick={() => setContentGroup(null)}
+                      className="inline-flex min-h-[32px] min-w-0 items-center gap-1.5 rounded-lg pr-2 text-left text-sm font-bold text-ink transition-colors hover:text-primary-text"
+                    >
+                      <ArrowLeft size={15} className="shrink-0 text-mute" aria-hidden />
+                      <span className="shrink-0 text-mute">Kembali</span>
+                      <span className="text-mute" aria-hidden>
+                        ·
+                      </span>
+                      <span className="truncate text-ink">{activeContentGroupMeta.title}</span>
+                    </button>
+                  ) : (
+                    <div className="flex min-w-0 items-center gap-2">
+                      <h2 className="truncate font-display text-[17px] font-semibold text-ink">
+                        {panelHeaderTitle}
+                      </h2>
+                      {railTab === 'sampul' && liveEventDateBadge && (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary-bg/75 px-2 py-0.5 text-[10px] font-semibold text-primary-text">
+                          <span className="h-1.5 w-1.5 rounded-full bg-primary-solid" aria-hidden />
+                          <span>Sinkron</span>
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Subtle Unsaved Dot / Saved Cue */}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {dirty ? (
+                      <span
+                        title="Ada perubahan belum disimpan"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-warn-bg px-2 py-0.5 text-[10.5px] font-semibold text-warn-text"
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full bg-warn-text" aria-hidden />
+                        <span>Draf</span>
+                      </span>
+                    ) : savedJustNow ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-primary-bg px-2 py-0.5 text-[10.5px] font-semibold text-primary-text">
+                        <Check size={11} aria-hidden />
+                        <span>Tersimpan</span>
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+
+                {/* Desain Sub-Pills: Template | Warna | Tipografi */}
+                {railTab === 'desain' && (
+                  <div
+                    role="tablist"
+                    aria-label="Sub-bagian desain"
+                    className="mt-3 grid grid-cols-3 gap-1 rounded-full border border-line bg-canvas p-1"
+                  >
+                    {(
+                      [
+                        { id: 'template', label: 'Template' },
+                        { id: 'warna', label: 'Warna' },
+                        { id: 'tipografi', label: 'Tipografi' },
+                      ] as const
+                    ).map((pill) => {
+                      const active = designSubTab === pill.id
+                      return (
+                        <button
+                          key={pill.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setDesignSubTab(pill.id)}
+                          className={`min-h-[34px] rounded-full px-2 text-xs font-bold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
+                            active
+                              ? 'bg-primary-solid text-white shadow-soft'
+                              : 'text-mute hover:text-ink'
+                          }`}
+                        >
+                          {pill.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+
+                {/* Sub-Pills for Multi-Section Content Groups */}
+                {railTab === 'konten' && activeContentGroupMeta?.subTabs && (
+                  <div
+                    role="tablist"
+                    aria-label={`Bagian ${activeContentGroupMeta.title}`}
+                    className="mt-3 flex gap-1 rounded-full border border-line bg-canvas p-1"
+                  >
+                    {activeContentGroupMeta.subTabs.map((sub) => {
+                      const active = contentSubTab === sub.id
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setContentSubTab(sub.id)}
+                          className={`min-h-[32px] flex-1 rounded-full px-2.5 text-xs font-bold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
+                            active
+                              ? 'bg-surface text-primary-text shadow-soft'
+                              : 'text-mute hover:text-ink'
+                          }`}
+                        >
+                          {sub.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Scrollable Editor Body */}
+              <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 [overscroll-behavior:contain]">
+                {/* ==================== 1. DESAIN ==================== */}
+                {railTab === 'desain' && (
+                  <>
+                    {/* 1A. DESAIN -> TEMPLATE */}
+                    {designSubTab === 'template' && (
+                      <div className="space-y-4">
+                        <p className="text-xs leading-relaxed text-mute">
+                          Ketuk tema untuk langsung melihat pratinjau undangan Anda di sisi kanan.
+                        </p>
+
+                        <div className="grid grid-cols-2 gap-3">
+                          {INVITATION_TEMPLATES.map((tpl) => {
+                            const access = resolveTemplateAccess({
+                              templateId: tpl.id,
+                              allowedTemplates: entitlements.allowedTemplates,
+                              catalog,
+                              requests: templateRequests,
+                            })
+                            return (
+                              <TemplatePhoneCard
+                                key={tpl.id}
+                                tpl={tpl}
+                                coupleTitle={config.cover.title}
+                                dateLabel={config.cover.dateLabel}
+                                isActive={templateId === tpl.id}
+                                access={access}
+                                onSelect={() => handleSelectTemplate(tpl.id)}
+                              />
+                            )
+                          })}
+                        </div>
+
+                        {/* Inline Purchase Bar when previewing a locked paid theme */}
+                        {isCurrentTemplateLocked && (
+                          <div className="space-y-3 rounded-2xl border border-primary-solid/35 bg-primary-bg/35 p-4">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-ink">
+                                  {activeTemplateMeta.name}
+                                </p>
+                                <p className="mt-0.5 text-[11px] leading-relaxed text-mute">
+                                  {activeAccess.status === 'pending'
+                                    ? 'Permintaan pembelian tercatat dan menunggu persetujuan tim NERO.'
+                                    : 'Anda sedang mencoba pratinjau langsung. Ajukan pembelian untuk menerbitkan tema ini.'}
+                                </p>
+                              </div>
+                              <span className="shrink-0 font-display text-sm font-semibold tabular-nums text-primary-text">
+                                {formatIdrPrice(activeAccess.priceIdr)}
+                              </span>
+                            </div>
+
+                            {canEdit && (
+                              <button
+                                type="button"
+                                onClick={() => setPurchaseTargetId(templateId)}
+                                className="btn-primary !min-h-[42px] w-full !rounded-full text-xs font-bold"
+                              >
+                                {activeAccess.status === 'pending' ? (
+                                  <>
+                                    <MessageCircle size={14} aria-hidden />
+                                    <span>Konfirmasi via WhatsApp</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <ShoppingBag size={14} aria-hidden />
+                                    <span>
+                                      Ajukan Pembelian ({formatIdrPrice(activeAccess.priceIdr)})
+                                    </span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 1B. DESAIN -> WARNA (+ Nuansa Foto & Latar Desktop) */}
+                    {designSubTab === 'warna' && (
+                      <div className="space-y-5">
+                        {/* Aksen Warna */}
+                        <div className="space-y-2">
+                          <p className="text-xs font-bold text-ink">Warna Aksen</p>
+                          <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-canvas">
+                            {activeTemplateMeta.accentPresets.map((preset) => {
+                              const active =
+                                config.style.accentColor.toLowerCase() === preset.hex.toLowerCase()
+                              return (
+                                <button
+                                  key={preset.id}
+                                  type="button"
+                                  disabled={!canEdit}
+                                  onClick={() =>
+                                    updateConfig((p) => ({
+                                      ...p,
+                                      style: { ...p.style, accentColor: preset.hex },
+                                    }))
+                                  }
+                                  className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 text-left transition-colors hover:bg-subtle/70"
+                                >
+                                  <span className="flex min-w-0 items-center gap-3">
+                                    <span
+                                      aria-hidden
+                                      className="h-6 w-6 shrink-0 rounded-full border border-black/15 shadow-soft"
+                                      style={{ backgroundColor: preset.hex }}
+                                    />
+                                    <span className="truncate text-xs font-semibold text-ink">
+                                      {preset.label}
+                                    </span>
+                                  </span>
+                                  <span
+                                    className={`inline-flex h-6 min-w-[24px] items-center justify-center rounded-full px-2 text-[10.5px] font-bold ${
+                                      active
+                                        ? 'bg-primary-solid text-white'
+                                        : 'border border-line bg-surface text-mute'
+                                    }`}
+                                  >
+                                    {active ? <Check size={12} aria-hidden /> : 'Pilih'}
+                                  </span>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Nuansa Foto Sampul */}
+                        <div className="space-y-2">
+                          <p className="text-xs font-bold text-ink">Nuansa Foto Sampul</p>
+                          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-line bg-canvas p-1">
+                            {(
+                              [
+                                { id: 'light', label: 'Terang' },
+                                { id: 'soft', label: 'Lembut' },
+                                { id: 'dramatic', label: 'Dramatis' },
+                              ] as const
+                            ).map((scrim) => {
+                              const active = config.style.coverScrim === scrim.id
+                              return (
+                                <button
+                                  key={scrim.id}
+                                  type="button"
+                                  disabled={!canEdit}
+                                  onClick={() =>
+                                    updateConfig((p) => ({
+                                      ...p,
+                                      style: { ...p.style, coverScrim: scrim.id },
+                                    }))
+                                  }
+                                  className={`min-h-[36px] rounded-lg text-xs font-bold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
+                                    active
+                                      ? 'bg-surface text-primary-text shadow-soft'
+                                      : 'text-mute hover:text-ink'
+                                  }`}
+                                >
+                                  {scrim.label}
+                                </button>
+                              )
+                            })}
+                          </div>
+                          <p className="text-[11px] leading-relaxed text-mute">
+                            Sesuaikan kontras teks sampul dengan pencahayaan foto utama Anda.
+                          </p>
+                        </div>
+
+                        {/* Foto Latar Desktop / Lanskap */}
+                        <div className="space-y-2.5 rounded-2xl border border-line bg-canvas p-3.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-ink">Latar Desktop / Lanskap</p>
+                              <p className="mt-0.5 text-[11px] text-mute">
+                                Opsional · otomatis memakai foto galeri bila kosong
+                              </p>
+                            </div>
+                            <input
+                              ref={desktopBackdropInputRef}
+                              type="file"
+                              accept="image/*"
+                              className="sr-only"
+                              disabled={!canEdit || desktopBackdropUploading}
+                              onChange={(e) => void handleUploadDesktopBackdrop(e.target.files?.[0])}
+                            />
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {config.desktopBackdropUrl && (
+                                <button
+                                  type="button"
+                                  disabled={!canEdit}
+                                  onClick={() =>
+                                    updateConfig((p) => ({ ...p, desktopBackdropUrl: '' }))
+                                  }
+                                  aria-label="Hapus foto latar desktop"
+                                  className="btn-soft !min-h-[34px] !px-2 text-xs text-absent-text"
+                                >
+                                  <Trash2 size={12} aria-hidden />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={!canEdit || desktopBackdropUploading}
+                                onClick={() => desktopBackdropInputRef.current?.click()}
+                                className="btn-soft !min-h-[34px] !px-2.5 text-xs font-bold"
+                              >
+                                {desktopBackdropUploading ? (
+                                  <Loader2 size={12} className="animate-spin" aria-hidden />
+                                ) : (
+                                  <Upload size={12} aria-hidden />
+                                )}
+                                <span>{config.desktopBackdropUrl ? 'Ganti' : 'Unggah'}</span>
+                              </button>
+                            </div>
+                          </div>
+                          {config.desktopBackdropUrl && (
+                            <img
+                              src={config.desktopBackdropUrl}
+                              alt="Pratinjau foto latar desktop"
+                              className="aspect-video w-full rounded-xl object-cover"
+                            />
+                          )}
+                        </div>
+
+                        {/* Aset Lapisan Kustom (khusus Keraton Royal) */}
+                        {activeTemplateMeta.supports25dAssets && (
+                          <details className="rounded-2xl border border-line bg-canvas p-3.5">
+                            <summary className="cursor-pointer text-xs font-bold text-ink">
+                              Aset Lapisan Kustom 2.5D (Opsional)
+                            </summary>
+                            <p className="mt-1.5 text-[11px] leading-relaxed text-mute">
+                              Biarkan kosong untuk memakai arsitektur emas bawaan.
+                            </p>
+                            <div className="mt-3 space-y-2.5">
+                              {(
+                                [
+                                  { key: 'bgTextureUrl', label: 'Latar Belakang', accept: 'image/*' },
+                                  { key: 'topArchUrl', label: 'Bingkai Lengkung Atas', accept: 'image/*' },
+                                  { key: 'sideLeftUrl', label: 'Ornamen Samping Kiri', accept: 'image/*' },
+                                  { key: 'sideRightUrl', label: 'Ornamen Samping Kanan', accept: 'image/*' },
+                                  { key: 'bottomOrnamentUrl', label: 'Ornamen Bawah', accept: 'image/*' },
+                                  {
+                                    key: 'motionOverlayUrl',
+                                    label: 'Lapisan Gerak (WebM/MP4)',
+                                    accept: 'video/webm,video/mp4',
+                                  },
+                                ] as const
+                              ).map((layer) => (
+                                <div key={layer.key} className="space-y-1">
+                                  <label className="block text-[11px] font-semibold text-mute">
+                                    {layer.label}
+                                  </label>
+                                  <div className="flex items-center gap-1.5">
+                                    <input
+                                      className="field !min-h-[36px] flex-1 text-xs"
+                                      disabled={!canEdit}
+                                      value={config.customAssets[layer.key]}
+                                      placeholder="https://... atau unggah"
+                                      onChange={(e) =>
+                                        updateConfig((p) => ({
+                                          ...p,
+                                          customAssets: {
+                                            ...p.customAssets,
+                                            [layer.key]: e.target.value,
+                                          },
+                                        }))
+                                      }
+                                    />
+                                    <label className="btn-soft !min-h-[36px] cursor-pointer !px-2.5 text-xs">
+                                      <input
+                                        type="file"
+                                        accept={layer.accept}
+                                        className="sr-only"
+                                        disabled={!canEdit || assetUploadingKey !== null}
+                                        onChange={(e) =>
+                                          void handleUploadCustomAsset(layer.key, e.target.files?.[0])
+                                        }
+                                      />
+                                      {assetUploadingKey === layer.key ? (
+                                        <Loader2 size={12} className="animate-spin" aria-hidden />
+                                      ) : (
+                                        <Upload size={12} aria-hidden />
+                                      )}
+                                    </label>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </details>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 1C. DESAIN -> TIPOGRAFI (+ Musik Latar) */}
+                    {designSubTab === 'tipografi' && (
+                      <div className="space-y-5">
+                        <div className="space-y-2">
+                          <p className="text-xs font-bold text-ink">Pasangan Huruf</p>
+                          <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-canvas">
+                            {FONT_PAIRING_OPTIONS.map((opt) => {
+                              const active = config.style.fontPairing === opt.id
+                              const previewFont =
+                                opt.id === 'modern-sans'
+                                  ? "'Plus Jakarta Sans Variable', system-ui, sans-serif"
+                                  : opt.id === 'romantic-soft'
+                                    ? "'Cormorant Garamond', Georgia, serif"
+                                    : "'Bodoni Moda', Georgia, serif"
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  disabled={!canEdit}
+                                  onClick={() =>
+                                    updateConfig((p) => ({
+                                      ...p,
+                                      style: { ...p.style, fontPairing: opt.id },
+                                    }))
+                                  }
+                                  className={`flex w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors ${
+                                    active ? 'bg-primary-bg/35' : 'hover:bg-subtle/70'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <p
+                                      className="truncate text-lg leading-snug text-ink"
+                                      style={{ fontFamily: previewFont }}
+                                    >
+                                      {config.cover.title.trim() || 'Adinda & Raka'}
+                                    </p>
+                                    <p className="mt-0.5 text-xs font-semibold text-ink">
+                                      {opt.label}
+                                    </p>
+                                    <p className="text-[11px] text-mute">{opt.hint}</p>
+                                  </div>
+                                  <span
+                                    className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${
+                                      active
+                                        ? 'bg-primary-solid text-white'
+                                        : 'border border-line bg-surface text-transparent'
+                                    }`}
+                                  >
+                                    <Check size={12} aria-hidden />
+                                  </span>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
+
+                        <StudioMusicPanel
+                          eventId={event.id}
+                          music={config.music}
+                          disabled={!canEdit}
+                          onChange={updateConfig}
+                          onNotify={toast}
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {/* ==================== 2. SAMPUL ==================== */}
+                {railTab === 'sampul' && (
+                  <StudioInspector
+                    eventId={event.id}
+                    eventName={event.name}
+                    eventDate={event.date}
+                    target="cover"
+                    config={config}
+                    entitlements={entitlements}
+                    disabled={!canEdit}
+                    hideSectionNav
+                    onChange={updateConfig}
+                    onSelectTarget={handleCanvasSelectTarget}
+                    onNotify={toast}
+                  />
+                )}
+
+                {/* ==================== 3. KONTEN (5-Group Drill-Down) ==================== */}
+                {railTab === 'konten' && !contentGroup && (
+                  <div className="space-y-2.5">
+                    <p className="pb-1 text-xs leading-relaxed text-mute">
+                      Pilih bagian yang ingin disunting, atau ketuk langsung area undangan pada pratinjau di sebelah kanan.
+                    </p>
+                    {CONTENT_GROUPS.map((group) => {
+                      const extraCue =
+                        group.id === 'media'
+                          ? `${config.gallery.photos.length}/${entitlements.maxInvitationPhotos} foto`
+                          : null
+                      return (
+                        <button
+                          key={group.id}
+                          type="button"
+                          onClick={() => {
+                            setContentGroup(group.id)
+                            setContentSubTab(group.defaultTarget)
+                            setSelectedTarget(group.defaultTarget)
+                          }}
+                          className="group flex min-h-[64px] w-full items-center gap-3.5 rounded-2xl border border-line bg-canvas px-3.5 py-3 text-left transition-[border-color,background-color,transform] duration-150 hover:border-[var(--border-hover)] hover:bg-subtle/60 active:scale-[0.99]"
+                        >
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-primary-text">
+                            <group.Icon size={18} />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-2">
+                              <span className="truncate text-sm font-bold text-ink">
+                                {group.title}
+                              </span>
+                              {extraCue && (
+                                <span className="shrink-0 rounded-full bg-subtle px-2 py-0.5 text-[10px] font-bold tabular-nums text-mute">
+                                  {extraCue}
+                                </span>
+                              )}
+                            </span>
+                            <span className="mt-0.5 block truncate text-[11.5px] text-mute">
+                              {group.subtitle}
+                            </span>
+                          </span>
+                          <ChevronRight
+                            size={16}
+                            aria-hidden
+                            className="shrink-0 text-mute transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-ink"
+                          />
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+
+                {railTab === 'konten' && contentGroup && (
+                  <div className="space-y-5">
+                    {contentSubTab === 'album-qr' ? (
+                      <>
+                        <div className="space-y-3">
+                          <h3 className="text-xs font-bold text-ink">Album Acara</h3>
+                          <StudioInspector
+                            eventId={event.id}
+                            eventName={event.name}
+                            eventDate={event.date}
+                            target="album"
+                            config={config}
+                            entitlements={entitlements}
+                            disabled={!canEdit}
+                            hideSectionNav
+                            onChange={updateConfig}
+                            onSelectTarget={handleCanvasSelectTarget}
+                            onNotify={toast}
+                          />
+                        </div>
+                        <div className="h-px bg-line" aria-hidden />
+                        <div className="space-y-3">
+                          <h3 className="text-xs font-bold text-ink">Kartu Akses QR Hari-H</h3>
+                          <StudioInspector
+                            eventId={event.id}
+                            eventName={event.name}
+                            eventDate={event.date}
+                            target="qr"
+                            config={config}
+                            entitlements={entitlements}
+                            disabled={!canEdit}
+                            hideSectionNav
+                            onChange={updateConfig}
+                            onSelectTarget={handleCanvasSelectTarget}
+                            onNotify={toast}
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <StudioInspector
+                        eventId={event.id}
+                        eventName={event.name}
+                        eventDate={event.date}
+                        target={contentSubTab}
+                        config={config}
+                        entitlements={entitlements}
+                        disabled={!canEdit}
+                        hideSectionNav
+                        onChange={updateConfig}
+                        onSelectTarget={handleCanvasSelectTarget}
+                        onNotify={toast}
+                      />
+                    )}
+                  </div>
+                )}
+
+                {/* ==================== 4. SUSUNAN (Drag/Reorder + Show/Hide) ==================== */}
+                {railTab === 'susunan' && (
+                  <div className="space-y-2">
+                    <p className="pb-1 text-xs leading-relaxed text-mute">
+                      Seret baris atau gunakan panah untuk mengatur urutan bagian undangan.
+                    </p>
+
+                    <button
+                      type="button"
+                      onClick={() => setRailTab('sampul')}
+                      className="flex w-full items-center justify-between gap-2 rounded-2xl border border-line bg-canvas px-3.5 py-2.5 text-left transition-colors hover:bg-subtle/60"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-ink">Sampul Pembuka</p>
+                        <p className="truncate text-[11px] text-mute">
+                          Halaman depan &amp; tombol Buka Undangan
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-primary-bg px-2.5 py-0.5 text-[10.5px] font-bold text-primary-text">
+                        Utama
+                      </span>
+                    </button>
+
+                    {config.sections.map((sec, idx) => {
+                      const meta = SECTION_LABELS[sec.id]
+                      const isDragging = draggingSectionId === sec.id
+                      const isDropTarget =
+                        dragOverSectionId === sec.id &&
+                        draggingSectionId !== null &&
+                        draggingSectionId !== sec.id
+
+                      return (
+                        <div
+                          key={sec.id}
+                          draggable={canEdit}
+                          onDragStart={(e) => {
+                            if (!canEdit) return
+                            setDraggingSectionId(sec.id)
+                            e.dataTransfer.effectAllowed = 'move'
+                            e.dataTransfer.setData('text/plain', sec.id)
+                          }}
+                          onDragOver={(e) => {
+                            if (!canEdit || !draggingSectionId) return
+                            e.preventDefault()
+                            e.dataTransfer.dropEffect = 'move'
+                            if (dragOverSectionId !== sec.id) setDragOverSectionId(sec.id)
+                          }}
+                          onDragLeave={() => {
+                            if (dragOverSectionId === sec.id) setDragOverSectionId(null)
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault()
+                            const fromId =
+                              draggingSectionId ||
+                              (e.dataTransfer.getData('text/plain') as InvitationSectionId)
+                            if (fromId) handleReorderSectionTo(fromId, sec.id)
+                            setDraggingSectionId(null)
+                            setDragOverSectionId(null)
+                          }}
+                          onDragEnd={() => {
+                            setDraggingSectionId(null)
+                            setDragOverSectionId(null)
+                          }}
+                          className={`flex items-center gap-2 rounded-2xl border px-2.5 py-2 transition-[border-color,background-color,opacity] duration-150 ${
+                            isDropTarget
+                              ? 'border-primary-solid bg-primary-bg/40'
+                              : 'border-line bg-canvas'
+                          } ${isDragging ? 'opacity-45' : !sec.visible ? 'opacity-65' : ''}`}
+                        >
+                          <span
+                            aria-hidden
+                            className={`flex h-7 w-5 shrink-0 items-center justify-center text-mute ${
+                              canEdit ? 'cursor-grab active:cursor-grabbing' : 'opacity-40'
+                            }`}
+                          >
+                            <GripVertical size={14} />
+                          </span>
+
+                          <button
+                            type="button"
+                            onClick={() => handleCanvasSelectTarget(sec.id)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <span className="flex items-center gap-1.5">
+                              <span className="truncate text-xs font-bold text-ink">
+                                {meta.label}
+                              </span>
+                              {sec.id === 'gallery' && (
+                                <span className="rounded-full bg-subtle px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-mute">
+                                  {config.gallery.photos.length}/{entitlements.maxInvitationPhotos}
+                                </span>
+                              )}
+                            </span>
+                            <span className="mt-0.5 block truncate text-[10.5px] text-mute">
+                              {meta.description}
+                            </span>
+                          </button>
+
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={!canEdit || idx === 0}
+                              onClick={() => handleMoveSection(sec.id, -1)}
+                              aria-label={`Naikkan ${meta.label}`}
+                              className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface text-mute transition-colors hover:text-ink disabled:opacity-30"
+                            >
+                              <ArrowUp size={12} aria-hidden />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!canEdit || idx === config.sections.length - 1}
+                              onClick={() => handleMoveSection(sec.id, 1)}
+                              aria-label={`Turunkan ${meta.label}`}
+                              className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface text-mute transition-colors hover:text-ink disabled:opacity-30"
+                            >
+                              <ArrowDown size={12} aria-hidden />
+                            </button>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={sec.visible}
+                              disabled={!canEdit}
+                              onClick={() => handleToggleSection(sec.id)}
+                              aria-label={
+                                sec.visible
+                                  ? `Sembunyikan ${meta.label}`
+                                  : `Tampilkan ${meta.label}`
+                              }
+                              className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full border px-0.5 transition-[background-color,border-color] duration-150 ${
+                                sec.visible
+                                  ? 'border-primary-solid bg-primary-solid'
+                                  : 'border-line bg-[var(--switch-off)]'
+                              }`}
+                            >
+                              <span
+                                aria-hidden
+                                className={`h-4 w-4 rounded-full bg-white shadow-soft transition-transform duration-150 ${
+                                  sec.visible ? 'translate-x-4' : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Sticky Bottom Action Bar */}
+              {canEdit && (
+                <div className="flex shrink-0 items-center justify-between gap-2.5 border-t border-line bg-surface px-5 py-3">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleResetDefaults}
+                    className={`!min-h-[42px] shrink-0 !rounded-full !px-3.5 text-xs font-bold ${
+                      resetArmed ? 'btn-danger' : 'btn-ghost'
+                    }`}
+                    title="Kembalikan ke setelan bawaan"
+                  >
+                    <RotateCcw size={13} aria-hidden />
+                    <span>{resetArmed ? 'Reset?' : 'Reset'}</span>
+                  </button>
+
+                  {isCurrentTemplateLocked ? (
                     <button
                       type="button"
                       onClick={() => setPurchaseTargetId(templateId)}
-                      className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-primary-solid px-2.5 text-[11px] font-bold text-white transition-transform duration-150 active:scale-[0.97]"
+                      className="btn-primary !min-h-[44px] flex-1 !rounded-full !px-5 text-xs font-bold"
                     >
-                      <ShoppingBag size={12} aria-hidden />
-                      <span>
-                        {activeAccess.status === 'pending'
-                          ? 'Konfirmasi WA'
-                          : `Ajukan Pembelian (${formatIdrPrice(activeAccess.priceIdr)})`}
-                      </span>
+                      {activeAccess.status === 'pending' ? (
+                        <>
+                          <MessageCircle size={14} aria-hidden />
+                          <span>Konfirmasi via WhatsApp</span>
+                        </>
+                      ) : (
+                        <>
+                          <ShoppingBag size={14} aria-hidden />
+                          <span>Ajukan Pembelian</span>
+                        </>
+                      )}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!canPublish}
+                      onClick={() => void handleSave()}
+                      className="btn-primary !min-h-[44px] flex-1 !rounded-full !px-5 text-xs font-bold"
+                    >
+                      {saving ? (
+                        <Loader2 size={14} className="animate-spin" aria-hidden />
+                      ) : (
+                        <Check size={14} aria-hidden />
+                      )}
+                      <span>{saving ? 'Menyimpan…' : 'Simpan Perubahan'}</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleSelectTemplate(entitlements.allowedTemplates[0] ?? 'ivory-editorial')
-                    }
-                    className="inline-flex min-h-[30px] items-center rounded-lg bg-surface px-2.5 text-[11px] font-bold text-ink ring-1 ring-line"
-                  >
-                    Kembali ke Tema Aktif
-                  </button>
                 </div>
               )}
             </div>
-          )}
+          </div>
+        </div>
 
-          {/* Bilah ringkas tablet/seluler (< lg): buka laci Inspektor + quick Edit/Pratinjau */}
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-3 py-2 lg:hidden">
-            <button
-              type="button"
-              onClick={() => setDrawerOpen(true)}
-              aria-expanded={drawerOpen}
-              aria-controls="studio-inspector-drawer"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-line bg-canvas px-3 text-xs font-bold text-ink transition-transform duration-150 active:scale-[0.97]"
-            >
-              <SlidersHorizontal size={14} aria-hidden />
-              <span>Sunting</span>
-            </button>
+        {/* ==================== C. RIGHT EXPANSIVE PREVIEW STAGE ==================== */}
+        <div
+          className={`studio-canvas-stage min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
+            mobilePane === 'preview' ? 'flex' : 'hidden lg:flex'
+          }`}
+        >
+          {/* Floating Top Preview URL Bar */}
+          <div className="flex shrink-0 justify-center px-4 pb-1.5 pt-3.5">
+            <div className="flex w-full max-w-[540px] items-center gap-1.5 rounded-full border border-line bg-surface py-1 pl-2 pr-1.5 shadow-soft">
+              <span className="hidden shrink-0 rounded-full bg-subtle px-2.5 py-1 text-[11px] font-semibold text-ink sm:inline-flex">
+                Undangan
+              </span>
+              <span
+                title={displayInviteUrl}
+                className="min-w-0 flex-1 truncate px-2 font-mono text-xs text-mute"
+              >
+                {displayInviteUrl}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleCopyInviteUrl()}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-line bg-canvas px-3 text-[11px] font-semibold text-ink transition-[background-color,transform] duration-150 hover:bg-subtle active:scale-[0.97]"
+              >
+                {copiedUrl ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
+                <span>{copiedUrl ? 'Tersalin' : 'Salin'}</span>
+              </button>
+              {liveInvitePath && event.moduleFlags.invitation ? (
+                <a
+                  href={liveInvitePath}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-primary-bg px-3 text-[11px] font-bold text-primary-text transition-[filter,transform] duration-150 hover:brightness-95 active:scale-[0.97]"
+                >
+                  <span>Buka</span>
+                  <ExternalLink size={11} aria-hidden />
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFullPreviewViewport(previewViewport === 'landscape' ? 'desktop' : 'mobile')
+                    setFullPreviewOpen(true)
+                  }}
+                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-primary-bg px-3 text-[11px] font-bold text-primary-text transition-[filter,transform] duration-150 hover:brightness-95 active:scale-[0.97]"
+                >
+                  <span>Buka</span>
+                  <ExternalLink size={11} aria-hidden />
+                </button>
+              )}
+            </div>
+          </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              <div className="inline-flex rounded-xl bg-subtle p-0.5">
+          {/* Centered Minimal Device & Mode Switcher Row */}
+          <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 px-4 py-1.5">
+            <div className="inline-flex items-center rounded-xl border border-line bg-surface p-1 shadow-soft">
+              <div role="group" aria-label="Ukuran layar pratinjau" className="inline-flex items-center gap-0.5">
+                <button
+                  type="button"
+                  aria-pressed={previewViewport === 'mobile'}
+                  onClick={() => setPreviewViewport('mobile')}
+                  title="Tampilan Ponsel"
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
+                    previewViewport === 'mobile'
+                      ? 'bg-primary-bg text-primary-text'
+                      : 'text-mute hover:bg-subtle hover:text-ink'
+                  }`}
+                >
+                  <Smartphone size={14} aria-hidden />
+                  <span>Ponsel</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={previewViewport === 'landscape'}
+                  onClick={() => setPreviewViewport('landscape')}
+                  title="Tampilan Lanskap"
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
+                    previewViewport === 'landscape'
+                      ? 'bg-primary-bg text-primary-text'
+                      : 'text-mute hover:bg-subtle hover:text-ink'
+                  }`}
+                >
+                  <Monitor size={14} aria-hidden />
+                  <span>Lanskap</span>
+                </button>
+              </div>
+
+              <span aria-hidden className="mx-1.5 h-4 w-px bg-line" />
+
+              <div role="group" aria-label="Mode interaksi pratinjau" className="inline-flex items-center gap-0.5">
                 <button
                   type="button"
                   aria-pressed={canvasMode === 'edit'}
                   onClick={() => setCanvasMode('edit')}
-                  className={`min-h-[32px] rounded-[9px] px-3 text-xs font-bold transition-[background-color,color] duration-150 ${
-                    canvasMode === 'edit' ? 'bg-surface text-ink shadow-soft' : 'text-mute'
+                  className={`h-8 rounded-lg px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
+                    canvasMode === 'edit'
+                      ? 'bg-subtle text-ink'
+                      : 'text-mute hover:text-ink'
                   }`}
                 >
                   Edit
@@ -1418,175 +1997,188 @@ export default function InvitationStudioEditor({
                     setCanvasMode('guest')
                     setGuestPreviewKey((k) => k + 1)
                   }}
-                  className={`min-h-[32px] rounded-[9px] px-3 text-xs font-bold transition-[background-color,color] duration-150 ${
-                    canvasMode === 'guest' ? 'bg-surface text-ink shadow-soft' : 'text-mute'
+                  className={`h-8 rounded-lg px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
+                    canvasMode === 'guest'
+                      ? 'bg-subtle text-ink'
+                      : 'text-mute hover:text-ink'
                   }`}
                 >
                   Pratinjau
                 </button>
               </div>
 
-              <div className="inline-flex rounded-xl bg-subtle p-0.5 md:hidden">
-                <button
-                  type="button"
-                  aria-pressed={previewViewport === 'mobile'}
-                  onClick={() => setPreviewViewport('mobile')}
-                  className={`inline-flex min-h-[32px] items-center gap-1 rounded-[9px] px-2.5 text-xs font-bold transition-[background-color,color] duration-150 ${
-                    previewViewport === 'mobile'
-                      ? 'bg-surface text-primary-text shadow-soft'
-                      : 'text-mute'
-                  }`}
-                >
-                  <Smartphone size={12} aria-hidden />
-                  <span>Ponsel</span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={previewViewport === 'landscape'}
-                  onClick={() => setPreviewViewport('landscape')}
-                  className={`inline-flex min-h-[32px] items-center gap-1 rounded-[9px] px-2.5 text-xs font-bold transition-[background-color,color] duration-150 ${
-                    previewViewport === 'landscape'
-                      ? 'bg-surface text-primary-text shadow-soft'
-                      : 'text-mute'
-                  }`}
-                >
-                  <Monitor size={12} aria-hidden />
-                  <span>Lanskap</span>
-                </button>
-              </div>
-            </div>
-          </div>
+              <span aria-hidden className="mx-1.5 h-4 w-px bg-line" />
 
-          {/* SPLIT WORKBENCH — Laptop/Desktop: Inspektor fluid + panggung kanvas.
-              Tablet/seluler (< lg): kanvas penuh + laci geser Inspektor. */}
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
-            {/* LEFT INSPECTOR SIDEBAR (laptop/desktop >= lg, fluid width) */}
-            <aside
-              aria-label="Inspektor Studio Undangan"
-              className="hidden h-full min-h-0 w-[300px] shrink-0 flex-col border-r border-line bg-surface lg:flex lg:w-[300px] xl:w-[320px] 2xl:w-[360px]"
-            >
-              {/* Sticky 3-Tab Bar: Gaya | Seksi | Konten */}
-              <div className="shrink-0 border-b border-line px-3 py-2.5">
-                <div
-                  role="tablist"
-                  aria-label="Tab inspektor"
-                  className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-subtle p-0.5"
-                >
-                  {(
-                    [
-                      { id: 'gaya', label: 'Gaya', Icon: Palette },
-                      { id: 'seksi', label: 'Seksi', Icon: Layers },
-                      { id: 'konten', label: 'Konten', Icon: SlidersHorizontal },
-                    ] as const
-                  ).map(({ id, label, Icon }) => {
-                    const active = leftTab === id
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => setLeftTab(id)}
-                        className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-[10px] px-2 text-xs font-bold transition-[background-color,color] duration-150 ${
-                          active
-                            ? 'bg-surface text-primary-text shadow-soft'
-                            : 'text-mute hover:text-ink'
-                        }`}
-                      >
-                        <Icon size={13} aria-hidden />
-                        <span>{label}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              {/* Scrollable Inspector Content (hanya panel ini yang bergulir) */}
-              <div className="min-h-0 flex-1 overflow-y-auto p-4 [overscroll-behavior:contain]">
-                {inspectorBody}
-              </div>
-            </aside>
-
-            {/* RIGHT EXPANSIVE DOT-GRID CANVAS STAGE — penuh di semua ukuran layar */}
-            <div
-              ref={attachStageBox}
-              className="studio-canvas-stage relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden p-4"
-            >
-              {stageContent}
-            </div>
-          </div>
-
-          {/* LACI INSPEKTOR (tablet & seluler < lg): slide-over kanan, kanvas tetap penuh */}
-          {drawerOpen && (
-            <div
-              id="studio-inspector-drawer"
-              className="fixed inset-0 z-[70] flex lg:hidden"
-              role="dialog"
-              aria-modal="true"
-              aria-label="Laci Inspektor Studio"
-            >
-              <div
-                className="animate-fade absolute inset-0 bg-[var(--scrim-backdrop)]"
-                onClick={() => setDrawerOpen(false)}
-                aria-hidden
-              />
-              <aside
-                aria-label="Inspektor Studio Undangan"
-                className="relative ml-auto flex h-full w-[min(24rem,92vw)] flex-col border-l border-line bg-surface shadow-soft"
+              <button
+                type="button"
+                onClick={() => {
+                  setFullPreviewViewport(previewViewport === 'landscape' ? 'desktop' : 'mobile')
+                  setFullPreviewOpen(true)
+                }}
+                aria-label="Layar Penuh"
+                title="Layar Penuh"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.97]"
               >
-                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2">
-                  <span className="text-sm font-bold text-ink">Inspektor</span>
+                <Maximize2 size={13} aria-hidden />
+                <span className="hidden xl:inline">Layar Penuh</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Subtle Non-Overlapping Notice when Quota Exceeded or Paid Theme Previewed */}
+          {!validation.ok && (
+            <div className="flex shrink-0 justify-center px-4 pb-1">
+              <div
+                role="status"
+                className="inline-flex max-w-full items-center gap-2 rounded-full border border-line bg-warn-bg px-3.5 py-1 text-[11px] font-semibold text-warn-text shadow-soft"
+              >
+                <Lock size={12} className="shrink-0" aria-hidden />
+                <span className="truncate">
+                  {isCurrentTemplateLocked
+                    ? `Pratinjau ${activeTemplateMeta.name} (${formatIdrPrice(activeAccess.priceIdr)})`
+                    : validation.message}
+                </span>
+                {isCurrentTemplateLocked && (
                   <button
                     type="button"
-                    onClick={() => setDrawerOpen(false)}
-                    aria-label="Tutup laci Inspektor"
-                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-canvas text-mute transition-colors hover:bg-subtle hover:text-ink"
+                    onClick={() =>
+                      handleSelectTemplate(entitlements.allowedTemplates[0] ?? 'ivory-editorial')
+                    }
+                    className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-[10.5px] font-bold text-ink ring-1 ring-line"
                   >
-                    <X size={17} aria-hidden />
+                    Batal
                   </button>
-                </div>
-                <div className="shrink-0 border-b border-line px-3 py-2.5">
-                  <div
-                    role="tablist"
-                    aria-label="Tab inspektor"
-                    className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-subtle p-0.5"
-                  >
-                    {(
-                      [
-                        { id: 'gaya', label: 'Gaya', Icon: Palette },
-                        { id: 'seksi', label: 'Seksi', Icon: Layers },
-                        { id: 'konten', label: 'Konten', Icon: SlidersHorizontal },
-                      ] as const
-                    ).map(({ id, label, Icon }) => {
-                      const active = leftTab === id
-                      return (
-                        <button
-                          key={id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setLeftTab(id)}
-                          className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-[10px] px-2 text-xs font-bold transition-[background-color,color] duration-150 ${
-                            active
-                              ? 'bg-surface text-primary-text shadow-soft'
-                              : 'text-mute hover:text-ink'
-                          }`}
-                        >
-                          <Icon size={13} aria-hidden />
-                          <span>{label}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-                <div className="min-h-0 flex-1 overflow-y-auto p-4 [overscroll-behavior:contain]">
-                  {inspectorBody}
-                </div>
-              </aside>
+                )}
+              </div>
             </div>
           )}
+
+          {/* Auto-Scaled Mockup Stage */}
+          <div
+            ref={attachStageBox}
+            className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-4"
+          >
+            {previewViewport === 'mobile' ? (
+              <div
+                style={{
+                  width: `${Math.round(VIRTUAL_PHONE_W * phoneScale)}px`,
+                  height: `${Math.round(VIRTUAL_PHONE_H * phoneScale)}px`,
+                }}
+                className="relative shrink-0"
+              >
+                <div
+                  style={{
+                    width: `${VIRTUAL_PHONE_W}px`,
+                    height: `${VIRTUAL_PHONE_H}px`,
+                    transform: phoneScale < 1 ? `scale(${phoneScale})` : undefined,
+                    transformOrigin: 'top left',
+                  }}
+                  className="rounded-[44px] border border-white/10 bg-[#141517] p-[7px] shadow-[0_24px_56px_-16px_rgb(0_0_0/0.42)]"
+                >
+                  <div className="flex h-full flex-col overflow-hidden rounded-[37px] bg-[#0B0C0C]">
+                    <div
+                      aria-hidden
+                      className="flex h-9 shrink-0 select-none items-center justify-between border-b border-white/10 bg-[#0B0C0C] px-5"
+                    >
+                      <span className="font-mono text-[10px] font-semibold tracking-wider text-white/75">
+                        09.41
+                      </span>
+                      <span className="h-[18px] w-[78px] rounded-full bg-[#191B1E] ring-1 ring-white/10" />
+                      <span className="flex items-center gap-1">
+                        <span className="h-2 w-0.5 rounded-full bg-white/55" />
+                        <span className="h-2.5 w-0.5 rounded-full bg-white/75" />
+                        <span className="h-2.5 w-4 rounded-sm border border-white/60 p-[1px]">
+                          <span className="block h-full w-full rounded-[1px] bg-white/80" />
+                        </span>
+                      </span>
+                    </div>
+
+                    <div
+                      ref={phoneViewportRef}
+                      className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden [overscroll-behavior:contain]"
+                    >
+                      <InvitationRenderer
+                        key={`mob-${templateId}-${canvasMode}-${guestPreviewKey}`}
+                        templateId={templateId}
+                        viewportMode="mobile"
+                        config={config}
+                        guest={previewGuest}
+                        eventName={event.name}
+                        albumHref={albumHref}
+                        videoMode={entitlements.videoMode}
+                        wishes={previewWishes}
+                        editMode={canvasMode === 'edit'}
+                        previewInStudio
+                        scrollContainerRef={phoneViewportRef}
+                        forceOpened={canvasMode === 'edit'}
+                        selectedTarget={selectedTarget}
+                        onSelectTarget={handleCanvasSelectTarget}
+                        onMoveSection={handleMoveSection}
+                        onToggleSection={handleToggleSection}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div
+                style={{
+                  width: `${Math.round(VIRTUAL_DESKTOP_W * landscapeScale)}px`,
+                  height: `${Math.round(VIRTUAL_DESKTOP_H * landscapeScale)}px`,
+                }}
+                className="relative shrink-0"
+              >
+                <div
+                  style={{
+                    width: `${VIRTUAL_DESKTOP_W}px`,
+                    height: `${VIRTUAL_DESKTOP_H}px`,
+                    transform: `scale(${landscapeScale})`,
+                    transformOrigin: 'top left',
+                  }}
+                  className="flex flex-col overflow-hidden rounded-2xl border border-line bg-[#141517] shadow-[0_26px_64px_-18px_rgb(0_0_0/0.38)]"
+                >
+                  <div
+                    aria-hidden
+                    className="flex h-9 shrink-0 select-none items-center justify-between border-b border-white/10 bg-[#141517] px-4"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-full bg-white/25" />
+                      <span className="h-2.5 w-2.5 rounded-full bg-white/25" />
+                      <span className="h-2.5 w-2.5 rounded-full bg-white/25" />
+                    </div>
+                    <span className="rounded-md bg-white/10 px-3.5 py-0.5 font-mono text-[11px] text-white/75">
+                      nero.id/i/{previewGuest.inviteToken}
+                    </span>
+                    <span className="w-10" />
+                  </div>
+
+                  <div className="min-h-0 flex-1">
+                    <InvitationRenderer
+                      key={`desk-${templateId}-${canvasMode}-${guestPreviewKey}`}
+                      templateId={templateId}
+                      viewportMode="desktop"
+                      fillContainer
+                      config={config}
+                      guest={previewGuest}
+                      eventName={event.name}
+                      albumHref={albumHref}
+                      videoMode={entitlements.videoMode}
+                      wishes={previewWishes}
+                      editMode={canvasMode === 'edit'}
+                      previewInStudio
+                      forceOpened={canvasMode === 'edit'}
+                      selectedTarget={selectedTarget}
+                      onSelectTarget={handleCanvasSelectTarget}
+                      onMoveSection={handleMoveSection}
+                      onToggleSection={handleToggleSection}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
-      )}
+      </div>
 
       {/* ==================== MODAL PRATINJAU LAYAR PENUH ==================== */}
       {fullPreviewOpen && (

@@ -1,17 +1,17 @@
 /**
  * Shell Panel Admin NERO yang ramping dan modular.
  *
- * 8 seksi terfokus di sidebar:
+ * Menu operasional utama di sidebar (ramping & terfokus):
  * 1. Acara            -> Kelola acara, Identitas acara, & Akses Portal Pengantin
  * 2. Kru              -> Akses Kru Hari-H, PIN Admin, Tambah/Daftar Staf, Tangga Peran, & Pengaturan Tambahan
  * 3. Daftar Tamu      -> Tabel Tamu & Ekspor (Notion) + Pengajuan Tamu dari Pengantin (+ lencana live)
  * 4. Moderasi         -> Antrean 2-langkah Foto Album & Ucapan / Wish (+ lencana live)
- * 5. Studio Undangan  -> Katalog tema & editor kanvas penuh layar (edge-to-edge workbench)
- * 6. Undangan & WA    -> Template WA, Kuota Blast WA, Status Undangan & Cetak Kartu QR
- * 7. Album & Layar TV -> Album Acara, Latar Layar Sapa TV, 1-ketuk TV & Proyektor
- * 8. Akun & Tampilan  -> Akun Login Nomor HP & Tema (Terang | Gelap)
+ * 5. Undangan & WA    -> Template WA, Kuota Blast WA, Status Undangan & Cetak Kartu QR
+ * 6. Album & Layar TV -> Album Acara, Latar Layar Sapa TV, 1-ketuk TV & Proyektor
+ * 7. Akun & Tampilan  -> Akun Login Nomor HP & Tema (Terang | Gelap)
  *
- * Footer sidebar bersih: HANYA `← Ke Layar Petugas` dan `Keluar dari akun`.
+ * Footer sidebar bersih: tombol peluncur `Studio Undangan` (halaman penuh mandiri
+ * `100vw × 100dvh`), tepat di atas `← Ke Layar Petugas` dan `Keluar dari akun`.
  */
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -19,8 +19,6 @@ import {
   Building2,
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   LogOut,
   Menu,
   MessageSquareText,
@@ -56,7 +54,6 @@ type AdminSectionId =
   | 'kru'
   | 'tamu'
   | 'moderasi'
-  | 'studio'
   | 'undangan'
   | 'layar'
   | 'akun'
@@ -71,7 +68,6 @@ const ADMIN_SECTIONS: {
   { id: 'kru', label: 'Kru', hint: 'Akses kru, PIN, staf & tambahan', Icon: Users },
   { id: 'tamu', label: 'Daftar Tamu', hint: 'Tabel tamu, ekspor & pengajuan', Icon: Table2 },
   { id: 'moderasi', label: 'Moderasi', hint: 'Foto album & ucapan tamu', Icon: Sparkles },
-  { id: 'studio', label: 'Studio Undangan', hint: 'Katalog tema & editor kanvas', Icon: Palette },
   { id: 'undangan', label: 'Undangan & WA', hint: 'Template WA, kuota & kartu QR', Icon: MessageSquareText },
   { id: 'layar', label: 'Album & Layar TV', hint: 'Album, latar TV & proyektor', Icon: Monitor },
   { id: 'akun', label: 'Akun & Tampilan', hint: 'Login nomor HP & tema', Icon: UserCircle2 },
@@ -85,17 +81,8 @@ export default function AdminScreen() {
   const adminEvents = useAdminEvents()
 
   const [section, setSection] = useState<AdminSectionId>('acara')
+  const [studioOpen, setStudioOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
-  // Bilah samping ringkas khusus saat Studio Undangan aktif (laptop 1280–1366px): ikon saja,
-  // dengan 1 klik untuk membuka label penuh kembali.
-  const [railExpanded, setRailExpanded] = useState(false)
-  const isStudio = section === 'studio'
-  const railCollapsed = isStudio && !railExpanded
-
-  // Setiap masuk ke Studio Undangan, bilah samping kembali ringkas otomatis.
-  useEffect(() => {
-    if (isStudio) setRailExpanded(false)
-  }, [isStudio])
 
   // Langganan Realtime untuk potret acara (staf, kategori, identitas acara, dsb.)
   useEventRealtime(eventId, queryClient)
@@ -123,6 +110,11 @@ export default function AdminScreen() {
   const handleSelectSection = (next: AdminSectionId) => {
     setSection(next)
     setDrawerOpen(false)
+  }
+
+  const handleOpenStudio = () => {
+    setDrawerOpen(false)
+    setStudioOpen(true)
   }
 
   if (!ready) {
@@ -155,6 +147,14 @@ export default function AdminScreen() {
     )
   }
 
+  if (studioOpen) {
+    return (
+      <div className="app-shell-guarded flex h-dvh w-full min-h-0 flex-col overflow-hidden bg-canvas">
+        <AdminStudioSection onExit={() => setStudioOpen(false)} />
+      </div>
+    )
+  }
+
   const activeEventName =
     event?.name ??
     adminEvents.events.find((e) => e.id === adminEvents.selectedEventId)?.name ??
@@ -168,12 +168,10 @@ export default function AdminScreen() {
     return 0
   }
 
-  const renderSidebarNav = (collapsed = railCollapsed) => (
+  const renderSidebarNav = () => (
     <nav
       aria-label="Bagian Panel Admin"
-      className={`min-h-0 flex-1 space-y-1 overflow-y-auto py-3 [overscroll-behavior:contain] ${
-        collapsed ? 'px-2' : 'px-2'
-      }`}
+      className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 py-3 [overscroll-behavior:contain]"
     >
       {ADMIN_SECTIONS.map((item) => {
         const isCurrent = section === item.id
@@ -185,13 +183,7 @@ export default function AdminScreen() {
             type="button"
             onClick={() => handleSelectSection(item.id)}
             aria-current={isCurrent ? 'page' : undefined}
-            aria-label={collapsed ? `${item.label}: ${item.hint}` : undefined}
-            title={collapsed ? `${item.label} — ${item.hint}` : undefined}
-            className={`relative flex w-full items-center rounded-xl text-left transition-[transform,background-color,color] duration-150 active:scale-[0.985] ${
-              collapsed
-                ? 'min-h-[46px] justify-center px-0'
-                : 'min-h-[52px] gap-3 px-2.5'
-            } ${
+            className={`relative flex min-h-[52px] w-full items-center gap-3 rounded-xl px-2.5 text-left transition-[transform,background-color,color] duration-150 active:scale-[0.985] ${
               isCurrent
                 ? 'bg-surface text-primary-text shadow-soft'
                 : 'text-mute hover:bg-subtle hover:text-ink'
@@ -201,131 +193,84 @@ export default function AdminScreen() {
               <span aria-hidden className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-primary-solid" />
             )}
             <span className="relative flex shrink-0 items-center justify-center">
-              <item.Icon size={collapsed ? 20 : 19} />
-              {collapsed && showBadge && (
-                <span
-                  aria-hidden
-                  className="absolute -right-1.5 -top-1.5 h-2 w-2 rounded-full bg-warn-text ring-2 ring-surface"
-                />
-              )}
+              <item.Icon size={19} />
             </span>
-            {!collapsed && (
-              <span className="min-w-0 flex-1">
-                <span className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-semibold">{item.label}</span>
-                  {showBadge && (
-                    <span
-                      className="inline-flex min-w-[22px] shrink-0 items-center justify-center rounded-full bg-warn-bg px-1.5 py-0.5 text-[11px] font-bold tabular-nums leading-none text-warn-text"
-                      aria-label={`${badgeCount} menunggu konfirmasi`}
-                    >
-                      {badgeCount > 99 ? '99+' : badgeCount}
-                    </span>
-                  )}
-                </span>
-                <span className="block truncate text-[11px] font-medium text-mute">{item.hint}</span>
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center justify-between gap-2">
+                <span className="truncate text-sm font-semibold">{item.label}</span>
+                {showBadge && (
+                  <span
+                    className="inline-flex min-w-[22px] shrink-0 items-center justify-center rounded-full bg-warn-bg px-1.5 py-0.5 text-[11px] font-bold tabular-nums leading-none text-warn-text"
+                    aria-label={`${badgeCount} menunggu konfirmasi`}
+                  >
+                    {badgeCount > 99 ? '99+' : badgeCount}
+                  </span>
+                )}
               </span>
-            )}
+              <span className="block truncate text-[11px] font-medium text-mute">{item.hint}</span>
+            </span>
           </button>
         )
       })}
     </nav>
   )
 
-  const renderSidebarFooter = (collapsed = railCollapsed) => (
-    <div
-      className={`shrink-0 space-y-1.5 border-t border-line pb-[max(0.625rem,env(safe-area-inset-bottom))] ${
-        collapsed ? 'p-2' : 'p-2.5'
-      }`}
-    >
+  const renderSidebarFooter = () => (
+    <div className="shrink-0 space-y-1.5 border-t border-line p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+      <button
+        type="button"
+        onClick={handleOpenStudio}
+        className="flex min-h-[48px] w-full items-center gap-2.5 rounded-xl border border-line bg-surface px-2.5 text-sm font-bold text-ink shadow-soft transition-[transform,background-color,border-color] duration-150 hover:border-[var(--border-hover)] hover:bg-subtle active:scale-[0.985]"
+      >
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary-bg text-primary-text">
+          <Palette size={15} aria-hidden />
+        </span>
+        <span className="flex-1 text-left">Studio Undangan</span>
+      </button>
       <button
         type="button"
         onClick={goToStaffScreen}
-        aria-label={collapsed ? 'Ke Layar Petugas' : undefined}
-        title={collapsed ? 'Ke Layar Petugas' : undefined}
-        className={`flex w-full items-center rounded-xl bg-primary-bg text-primary-text transition-transform duration-150 active:scale-[0.985] ${
-          collapsed
-            ? 'min-h-[46px] justify-center px-0'
-            : 'min-h-[48px] gap-2.5 px-2.5 text-sm font-bold'
-        }`}
+        className="flex min-h-[48px] w-full items-center gap-2.5 rounded-xl bg-primary-bg px-2.5 text-sm font-bold text-primary-text transition-transform duration-150 active:scale-[0.985]"
       >
         <ArrowLeft size={18} aria-hidden />
-        {!collapsed && <span className="flex-1 text-left">Ke Layar Petugas</span>}
+        <span className="flex-1 text-left">Ke Layar Petugas</span>
       </button>
       <button
         type="button"
         onClick={() => void leaveAdmin()}
-        aria-label={collapsed ? 'Keluar dari akun' : undefined}
-        title={collapsed ? 'Keluar dari akun' : undefined}
-        className={`flex w-full items-center rounded-xl text-mute transition-colors duration-150 hover:bg-subtle hover:text-ink ${
-          collapsed
-            ? 'min-h-[42px] justify-center px-0'
-            : 'min-h-[44px] gap-2.5 px-2.5 text-xs font-semibold'
-        }`}
+        className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-mute transition-colors duration-150 hover:bg-subtle hover:text-ink"
       >
         <LogOut size={17} aria-hidden />
-        {!collapsed && <span className="flex-1 text-left">Keluar dari akun</span>}
+        <span className="flex-1 text-left">Keluar dari akun</span>
       </button>
     </div>
   )
 
   return (
     <div className="app-shell-guarded flex h-dvh w-full min-h-0 flex-col overflow-hidden lg:flex-row">
-      {/* Sidebar Desktop / Tablet Lanskap — menyempit jadi rel ikon saat Studio Undangan aktif */}
+      {/* Sidebar Desktop / Tablet Lanskap */}
       <aside
         aria-label="Navigasi Panel Admin"
-        className={`no-print hidden shrink-0 flex-col overflow-hidden border-r border-line bg-canvas transition-[width] duration-200 ease-out lg:flex ${
-          railCollapsed ? 'lg:w-16' : 'lg:w-[272px]'
-        }`}
+        className="no-print hidden shrink-0 flex-col overflow-hidden border-r border-line bg-canvas lg:flex lg:w-[272px]"
       >
-        {railCollapsed ? (
-          <div className="flex shrink-0 flex-col items-center gap-2 pb-2 pt-[max(0.85rem,env(safe-area-inset-top))]">
-            <span
-              className="flex h-10 w-10 items-center justify-center rounded-2xl bg-primary-bg text-primary-text"
-              title={`NERO · Panel Admin · ${activeEventName}`}
-            >
-              <ShieldCheck size={20} aria-hidden />
+        <div className="shrink-0 px-3 pb-3 pt-[max(0.85rem,env(safe-area-inset-top))]">
+          <div className="flex items-start gap-2.5">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
+              <ShieldCheck size={22} aria-hidden />
             </span>
-            <button
-              type="button"
-              onClick={() => setRailExpanded(true)}
-              aria-label="Buka label navigasi lengkap"
-              title="Buka navigasi"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface text-mute transition-colors hover:bg-subtle hover:text-ink"
-            >
-              <ChevronRight size={15} aria-hidden />
-            </button>
-          </div>
-        ) : (
-          <div className="shrink-0 px-3 pb-3 pt-[max(0.85rem,env(safe-area-inset-top))]">
-            <div className="flex items-start gap-2.5">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-                <ShieldCheck size={22} aria-hidden />
-              </span>
-              <div className="min-w-0 flex-1 pt-0.5">
-                <p className="text-[11px] font-semibold text-mute">NERO · Panel Admin</p>
-                <h1 className="line-clamp-2 text-[15px] font-bold leading-snug text-ink">
-                  {activeEventName}
-                </h1>
-              </div>
-              {isStudio && (
-                <button
-                  type="button"
-                  onClick={() => setRailExpanded(false)}
-                  aria-label="Ringkas navigasi menjadi ikon"
-                  title="Ringkas navigasi"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-mute transition-colors hover:bg-subtle hover:text-ink"
-                >
-                  <ChevronLeft size={15} aria-hidden />
-                </button>
-              )}
+            <div className="min-w-0 flex-1 pt-0.5">
+              <p className="text-[11px] font-semibold text-mute">NERO · Panel Admin</p>
+              <h1 className="line-clamp-2 text-[15px] font-bold leading-snug text-ink">
+                {activeEventName}
+              </h1>
             </div>
-            <p className="mt-2 truncate text-[11px] font-semibold text-mute">{accountLabel(session)}</p>
           </div>
-        )}
+          <p className="mt-2 truncate text-[11px] font-semibold text-mute">{accountLabel(session)}</p>
+        </div>
 
-        <div className={`h-px shrink-0 bg-line ${railCollapsed ? 'mx-2' : 'mx-3'}`} />
-        {renderSidebarNav(railCollapsed)}
-        {renderSidebarFooter(railCollapsed)}
+        <div className="mx-3 h-px shrink-0 bg-line" />
+        {renderSidebarNav()}
+        {renderSidebarFooter()}
       </aside>
 
       {/* Laci Navigasi Tablet Potret / Layar Sempit */}
@@ -404,6 +349,13 @@ export default function AdminScreen() {
               <EventSwitcher currentName={activeEventName} />
               <button
                 type="button"
+                onClick={handleOpenStudio}
+                className="btn-tint !min-h-[44px] !px-3 text-xs lg:hidden"
+              >
+                <Palette size={15} aria-hidden /> Studio
+              </button>
+              <button
+                type="button"
                 onClick={goToStaffScreen}
                 className="btn-soft !min-h-[44px] !px-3 text-xs lg:hidden"
               >
@@ -444,13 +396,7 @@ export default function AdminScreen() {
           </nav>
         </header>
 
-        <main
-          className={
-            section === 'studio'
-              ? 'flex min-h-0 w-full flex-1 flex-col overflow-hidden p-0'
-              : 'min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 lg:p-5 [overscroll-behavior:contain]'
-          }
-        >
+        <main className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 lg:p-5 [overscroll-behavior:contain]">
           {section === 'acara' && <AdminEventCrewSection />}
           {section === 'kru' && <AdminCrewSection />}
           {section === 'tamu' && (
@@ -459,9 +405,8 @@ export default function AdminScreen() {
           {section === 'moderasi' && (
             <AdminModerationSection onPendingCountsChange={moderationBadge.setModerationCounts} />
           )}
-          {section === 'studio' && <AdminStudioSection />}
           {section === 'undangan' && (
-            <AdminInvitationWaSection onOpenStudio={() => handleSelectSection('studio')} />
+            <AdminInvitationWaSection onOpenStudio={handleOpenStudio} />
           )}
           {section === 'layar' && <AdminDisplayAlbumSection />}
           {section === 'akun' && <AdminAccountSection />}

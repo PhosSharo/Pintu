@@ -26,10 +26,10 @@ import {
 } from './schema'
 import {
   AmbientHeroMedia,
-  LUXURY_EASE,
   MusicEqualizerBars,
   type InvitationAudioController,
 } from './widgets'
+import { CEREMONIAL_EASE, COVER_ENTRANCE_DURATION, REDUCED_MOTION_DURATION } from './motion'
 
 export interface InvitationDesktopStageProps {
   templateId: InvitationTemplateId
@@ -122,7 +122,10 @@ export default function InvitationDesktopStage({
               key="desktop-hero-video"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              transition={{ duration: reducedMotion ? 0.25 : 1.1, ease: LUXURY_EASE }}
+              transition={{
+                duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION,
+                ease: CEREMONIAL_EASE,
+              }}
               className="absolute inset-0"
             >
               <AmbientHeroMedia
@@ -143,9 +146,16 @@ export default function InvitationDesktopStage({
                 initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.04 }}
                 animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: reducedMotion ? 0.3 : 1.15, ease: LUXURY_EASE }}
+                transition={{
+                  duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION,
+                  ease: CEREMONIAL_EASE,
+                }}
                 className={`absolute inset-0 h-full w-full object-cover object-center ${
-                  isPalembang && !reducedMotion ? 'inv-palembang-ken-burns' : ''
+                  !reducedMotion
+                    ? isPalembang
+                      ? 'inv-palembang-ken-burns'
+                      : 'inv-ken-burns'
+                    : ''
                 }`}
               />
             </AnimatePresence>

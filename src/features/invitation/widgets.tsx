@@ -71,6 +71,12 @@ import {
   type InvitationStudioConfig,
   type StudioEditableTarget,
 } from './schema'
+import {
+  CEREMONIAL_EASE,
+  SECTION_REVEAL_DURATION,
+  SECTION_REVEAL_OFFSET_Y,
+  SECTION_VIEWPORT,
+} from './motion'
 
 /* ------------------------------ Tipe Tema Visual ------------------------------ */
 
@@ -148,7 +154,7 @@ export interface InvitationTemplateProps {
   onToggleSection?: (id: InvitationSectionId) => void
 }
 
-export const LUXURY_EASE = [0.22, 1, 0.36, 1] as const
+export const LUXURY_EASE = CEREMONIAL_EASE
 
 /* ------------------------------ Util Clipboard ------------------------------ */
 
@@ -188,7 +194,7 @@ export function SpringReveal({
   className = '',
   instant = false,
   delay = 0,
-  y = 24,
+  y = SECTION_REVEAL_OFFSET_Y,
   mode = 'editorial',
 }: {
   children: ReactNode
@@ -206,11 +212,11 @@ export function SpringReveal({
       className={className}
       initial={{ opacity: 0, y }}
       whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.16 }}
+      viewport={SECTION_VIEWPORT}
       transition={
         mode === 'spring'
-          ? { type: 'spring', stiffness: 120, damping: 20, mass: 0.9, delay }
-          : { duration: 0.72, ease: LUXURY_EASE, delay }
+          ? { type: 'spring', stiffness: 92, damping: 22, mass: 1.05, delay }
+          : { duration: SECTION_REVEAL_DURATION, ease: CEREMONIAL_EASE, delay }
       }
     >
       {children}
@@ -233,10 +239,10 @@ export function MaskedTextReveal({
   return (
     <div className={`overflow-hidden ${className}`}>
       <motion.div
-        initial={{ y: 28, opacity: 0 }}
+        initial={{ y: SECTION_REVEAL_OFFSET_Y, opacity: 0 }}
         whileInView={{ y: 0, opacity: 1 }}
-        viewport={{ once: true, amount: 0.2 }}
-        transition={{ duration: 0.72, ease: LUXURY_EASE, delay }}
+        viewport={SECTION_VIEWPORT}
+        transition={{ duration: SECTION_REVEAL_DURATION, ease: CEREMONIAL_EASE, delay }}
       >
         {children}
       </motion.div>
@@ -2063,11 +2069,11 @@ export function StylizedVenueMap({
           aria-hidden
           initial={editMode ? false : reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
           whileInView={editMode ? undefined : { opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.25 }}
+          viewport={SECTION_VIEWPORT}
           transition={
             reducedMotion
               ? { duration: 0.28, ease: 'easeOut' }
-              : { duration: 0.9, ease: LUXURY_EASE }
+              : { duration: SECTION_REVEAL_DURATION, ease: CEREMONIAL_EASE }
           }
           className="pointer-events-none relative z-20 -mb-[14px] flex justify-center select-none"
         >

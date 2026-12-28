@@ -571,6 +571,33 @@ export function resolveSpouseNickName(person: SpouseNameLike | null | undefined)
   return full.split(/\s+/)[0] ?? full
 }
 
+export interface OrderedCoupleSpouse {
+  role: 'bride' | 'groom'
+  defaultRoleLabel: string
+  person: InvitationCouplePerson
+}
+
+/**
+ * Mengembalikan urutan tampilan kedua mempelai berdasarkan `couple.brideFirst`:
+ * - `true`  -> `[Mempelai Wanita, Mempelai Pria]`
+ * - `false` -> `[Mempelai Pria, Mempelai Wanita]` (bawaan)
+ */
+export function getOrderedCouple(
+  couple: Pick<InvitationStudioConfig['couple'], 'bride' | 'groom' | 'brideFirst'>,
+): [OrderedCoupleSpouse, OrderedCoupleSpouse] {
+  const brideEntry: OrderedCoupleSpouse = {
+    role: 'bride',
+    defaultRoleLabel: 'Mempelai Wanita',
+    person: couple.bride,
+  }
+  const groomEntry: OrderedCoupleSpouse = {
+    role: 'groom',
+    defaultRoleLabel: 'Mempelai Pria',
+    person: couple.groom,
+  }
+  return couple.brideFirst === true ? [brideEntry, groomEntry] : [groomEntry, brideEntry]
+}
+
 export interface InvitationScheduleItem {
   enabled: boolean
   title: string
@@ -660,6 +687,10 @@ export interface InvitationStudioConfig {
   }
   couple: {
     introNote: string
+    /** Jika true, mempelai wanita ditampilkan duluan sebelum mempelai pria. Default false. */
+    brideFirst?: boolean
+    /** Tampilkan foto profil kedua mempelai di undangan. Default true. */
+    showPhotos?: boolean
     bride: InvitationCouplePerson
     groom: InvitationCouplePerson
   }
@@ -1661,6 +1692,8 @@ export function hydrateInvitationConfig(
       introNote:
         cleanStr(rawCouple.introNote) ||
         'Merupakan suatu kehormatan dan kebahagiaan bagi kami apabila Bapak/Ibu/Saudara/i berkenan hadir serta memberikan doa restu.',
+      brideFirst: rawCouple.brideFirst === true,
+      showPhotos: rawCouple.showPhotos !== false,
       bride: hydrateSpouse(
         rawBride,
         firstName,

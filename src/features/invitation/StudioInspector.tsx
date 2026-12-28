@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import {
+  AtSign,
   CalendarClock,
   Check,
   ChevronLeft,
@@ -21,7 +22,6 @@ import {
   Lock,
   MapPin,
   MessageSquareHeart,
-  Monitor,
   Music,
   Play,
   Plus,
@@ -452,6 +452,172 @@ function SyncStatusCue({
   )
 }
 
+function SquarePhotoUploader({
+  eventId,
+  photoUrl,
+  label,
+  dimmed = false,
+  disabled,
+  onUploaded,
+  onRemove,
+  onError,
+}: {
+  eventId: string
+  photoUrl: string
+  label: string
+  dimmed?: boolean
+  disabled?: boolean
+  onUploaded: (url: string) => void
+  onRemove: () => void
+  onError: (msg: string) => void
+}) {
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState(0)
+
+  const handleFile = async (file?: File) => {
+    if (!file || busy) return
+    setBusy(true)
+    setProgress(8)
+    try {
+      const res = await uploadStudioMedia({
+        eventId,
+        purpose: 'invitation_couple',
+        file,
+        onProgress: setProgress,
+      })
+      onUploaded(res.publicUrl)
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Gagal mengunggah foto mempelai.')
+    } finally {
+      setBusy(false)
+      setProgress(0)
+      if (inputRef.current) inputRef.current.value = ''
+    }
+  }
+
+  return (
+    <div className={dimmed ? 'opacity-55 transition-opacity duration-150' : ''}>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/*"
+        className="sr-only"
+        disabled={disabled || busy}
+        onChange={(e) => void handleFile(e.target.files?.[0])}
+      />
+      {photoUrl ? (
+        <div className="group relative aspect-square w-full max-w-[108px] overflow-hidden rounded-xl border border-line bg-canvas">
+          <button
+            type="button"
+            disabled={disabled || busy}
+            onClick={() => inputRef.current?.click()}
+            aria-label={`Ganti foto ${label}`}
+            className="block h-full w-full"
+          >
+            <img
+              src={photoUrl}
+              alt={`Foto ${label}`}
+              className="h-full w-full object-cover object-top"
+            />
+          </button>
+          {busy && (
+            <div className="absolute inset-0 flex items-center justify-center bg-canvas/85 text-[11px] font-bold tabular-nums text-ink">
+              {progress}%
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={disabled || busy}
+            onClick={onRemove}
+            aria-label={`Hapus foto ${label}`}
+            className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full border border-line bg-surface text-absent-text shadow-soft transition-transform duration-150 active:scale-95"
+          >
+            <X size={12} aria-hidden />
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          disabled={disabled || busy}
+          onClick={() => inputRef.current?.click()}
+          aria-label={`Unggah foto ${label}`}
+          className="flex aspect-square w-full max-w-[108px] flex-col items-center justify-center gap-1 rounded-xl border-[1.5px] border-dashed border-line bg-canvas text-mute transition-[border-color,color,transform] duration-150 hover:border-primary-solid hover:text-primary-text active:scale-[0.97] disabled:opacity-45"
+        >
+          {busy ? (
+            <>
+              <Loader2 size={18} className="animate-spin text-primary-text" aria-hidden />
+              <span className="text-[10px] font-bold tabular-nums">{progress}%</span>
+            </>
+          ) : (
+            <>
+              <Plus size={20} aria-hidden />
+              <span className="text-[10.5px] font-semibold">Foto</span>
+            </>
+          )}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function SegmentedOffOn({
+  id,
+  label,
+  checked,
+  disabled,
+  onChange,
+}: {
+  id: string
+  label: string
+  checked: boolean
+  disabled?: boolean
+  onChange: (next: boolean) => void
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3 py-1">
+      <label htmlFor={id} className="min-w-0 text-xs font-semibold leading-snug text-ink">
+        {label}
+      </label>
+      <div
+        id={id}
+        role="radiogroup"
+        aria-label={label}
+        className="inline-flex shrink-0 items-center rounded-lg border border-line bg-subtle p-0.5"
+      >
+        <button
+          type="button"
+          role="radio"
+          aria-checked={!checked}
+          disabled={disabled}
+          onClick={() => onChange(false)}
+          className={`min-h-[28px] min-w-[44px] rounded-[6px] px-2.5 text-[11px] font-bold tracking-wide transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
+            !checked
+              ? 'bg-ink text-canvas shadow-soft'
+              : 'text-mute hover:text-ink'
+          }`}
+        >
+          OFF
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={checked}
+          disabled={disabled}
+          onClick={() => onChange(true)}
+          className={`min-h-[28px] min-w-[44px] rounded-[6px] px-2.5 text-[11px] font-bold tracking-wide transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
+            checked
+              ? 'bg-primary-solid text-white shadow-soft'
+              : 'text-mute hover:text-ink'
+          }`}
+        >
+          ON
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export interface StudioInspectorProps {
   eventId: string
   eventName?: string
@@ -460,6 +626,8 @@ export interface StudioInspectorProps {
   config: InvitationStudioConfig
   entitlements: InvitationEntitlements
   disabled?: boolean
+  /** Sembunyikan dropdown navigasi 13-bagian ketika Inspektor dipakai di dalam alur drill-down Workbench. */
+  hideSectionNav?: boolean
   onChange: (updater: (prev: InvitationStudioConfig) => InvitationStudioConfig) => void
   onSelectTarget: (target: StudioEditableTarget) => void
   onNotify: (msg: string) => void
@@ -473,6 +641,7 @@ export default function StudioInspector({
   config,
   entitlements,
   disabled = false,
+  hideSectionNav = false,
   onChange,
   onSelectTarget,
   onNotify,
@@ -600,69 +769,73 @@ export default function StudioInspector({
 
   return (
     <div className="space-y-4">
-      {/* Navigasi seksi satu baris: ‹ | 4/13 · Mempelai ▾ | › */}
-      <div
-        role="group"
-        aria-label="Navigasi bagian undangan"
-        className="flex h-10 items-center gap-1.5 rounded-xl border border-line bg-canvas p-1"
-      >
-        <button
-          type="button"
-          onClick={() => goToNavIndex(activeNavIndex - 1)}
-          disabled={activeNavIndex <= 0}
-          aria-label="Bagian sebelumnya"
-          title="Bagian sebelumnya"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.95] disabled:opacity-35 disabled:hover:bg-surface"
-        >
-          <ChevronLeft size={15} aria-hidden />
-        </button>
-
-        <label className="relative flex min-w-0 flex-1 items-center">
-          <span className="sr-only">Pilih bagian</span>
-          <ActiveNavIcon
-            size={14}
-            aria-hidden
-            className="pointer-events-none absolute left-2.5 text-primary-text"
-          />
-          <select
-            aria-label="Pilih bagian yang diedit"
-            value={target}
-            onChange={(e) => {
-              const nextId = e.target.value as StudioEditableTarget
-              const idx = sectionNavItems.findIndex((item) => item.id === nextId)
-              if (idx >= 0) goToNavIndex(idx)
-            }}
-            className="h-8 w-full min-w-0 appearance-none truncate rounded-lg border border-line bg-surface pl-8 pr-7 text-xs font-bold text-ink"
+      {/* Navigasi seksi satu baris (hanya tampil bila hideSectionNav false) */}
+      {!hideSectionNav && (
+        <>
+          <div
+            role="group"
+            aria-label="Navigasi bagian undangan"
+            className="flex h-10 items-center gap-1.5 rounded-xl border border-line bg-canvas p-1"
           >
-            {sectionNavItems.map((item, idx) => (
-              <option key={item.id} value={item.id}>
-                {`${idx + 1}/${sectionNavItems.length} · ${item.label}`}
-              </option>
-            ))}
-          </select>
-          <span
-            aria-hidden
-            className="pointer-events-none absolute right-2.5 text-mute"
-          >
-            <span className="block h-0 w-0 border-x-[4px] border-t-[5px] border-x-transparent border-t-current" />
-          </span>
-        </label>
+            <button
+              type="button"
+              onClick={() => goToNavIndex(activeNavIndex - 1)}
+              disabled={activeNavIndex <= 0}
+              aria-label="Bagian sebelumnya"
+              title="Bagian sebelumnya"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.95] disabled:opacity-35 disabled:hover:bg-surface"
+            >
+              <ChevronLeft size={15} aria-hidden />
+            </button>
 
-        <button
-          type="button"
-          onClick={() => goToNavIndex(activeNavIndex + 1)}
-          disabled={activeNavIndex >= sectionNavItems.length - 1}
-          aria-label="Bagian berikutnya"
-          title="Bagian berikutnya"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.95] disabled:opacity-35 disabled:hover:bg-surface"
-        >
-          <ChevronRight size={15} aria-hidden />
-        </button>
-      </div>
+            <label className="relative flex min-w-0 flex-1 items-center">
+              <span className="sr-only">Pilih bagian</span>
+              <ActiveNavIcon
+                size={14}
+                aria-hidden
+                className="pointer-events-none absolute left-2.5 text-primary-text"
+              />
+              <select
+                aria-label="Pilih bagian yang diedit"
+                value={target}
+                onChange={(e) => {
+                  const nextId = e.target.value as StudioEditableTarget
+                  const idx = sectionNavItems.findIndex((item) => item.id === nextId)
+                  if (idx >= 0) goToNavIndex(idx)
+                }}
+                className="h-8 w-full min-w-0 appearance-none truncate rounded-lg border border-line bg-surface pl-8 pr-7 text-xs font-bold text-ink"
+              >
+                {sectionNavItems.map((item, idx) => (
+                  <option key={item.id} value={item.id}>
+                    {`${idx + 1}/${sectionNavItems.length} · ${item.label}`}
+                  </option>
+                ))}
+              </select>
+              <span
+                aria-hidden
+                className="pointer-events-none absolute right-2.5 text-mute"
+              >
+                <span className="block h-0 w-0 border-x-[4px] border-t-[5px] border-x-transparent border-t-current" />
+              </span>
+            </label>
 
-      <p className="sr-only" aria-live="polite">
-        {activeNavItem.fullLabel}
-      </p>
+            <button
+              type="button"
+              onClick={() => goToNavIndex(activeNavIndex + 1)}
+              disabled={activeNavIndex >= sectionNavItems.length - 1}
+              aria-label="Bagian berikutnya"
+              title="Bagian berikutnya"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.95] disabled:opacity-35 disabled:hover:bg-surface"
+            >
+              <ChevronRight size={15} aria-hidden />
+            </button>
+          </div>
+
+          <p className="sr-only" aria-live="polite">
+            {activeNavItem.fullLabel}
+          </p>
+        </>
+      )}
 
       {uploadError && (
         <div
@@ -1015,88 +1188,6 @@ export default function StudioInspector({
               />
             )}
           </div>
-
-          <div className="rounded-2xl border border-line bg-canvas p-3.5 space-y-2">
-            <p className="text-xs font-bold text-ink">Nuansa Foto Sampul</p>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(
-                [
-                  { id: 'light', label: 'Terang' },
-                  { id: 'soft', label: 'Lembut' },
-                  { id: 'dramatic', label: 'Dramatis' },
-                ] as const
-              ).map((scrim) => (
-                <button
-                  key={scrim.id}
-                  type="button"
-                  disabled={disabled}
-                  onClick={() =>
-                    onChange((p) => ({
-                      ...p,
-                      style: { ...p.style, coverScrim: scrim.id },
-                    }))
-                  }
-                  className={`min-h-[36px] rounded-xl border text-xs font-bold transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.97] ${
-                    config.style.coverScrim === scrim.id
-                      ? 'border-primary-solid bg-primary-bg text-primary-text'
-                      : 'border-line bg-surface text-mute hover:text-ink'
-                  }`}
-                >
-                  {scrim.label}
-                </button>
-              ))}
-            </div>
-            <p className="text-[11px] leading-relaxed text-mute">
-              Pilih Terang untuk foto berlatar putih/cerah, atau Dramatis untuk foto bernuansa gelap.
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-line bg-canvas p-3.5 space-y-2.5">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0">
-                <span className="flex items-center gap-1.5 text-xs font-bold text-ink">
-                  <Monitor size={13} className="text-primary-text" aria-hidden />
-                  Foto Latar Desktop / Lanskap
-                </span>
-                <p className="mt-0.5 text-[11px] text-mute">
-                  Opsional · otomatis memakai foto galeri/bawaan bila kosong
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                {config.desktopBackdropUrl && (
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() =>
-                      onChange((p) => ({ ...p, desktopBackdropUrl: '' }))
-                    }
-                    className="btn-soft !min-h-[36px] !px-2.5 text-xs text-absent-text"
-                  >
-                    <Trash2 size={13} aria-hidden /> Hapus
-                  </button>
-                )}
-                <MediaUploadButton
-                  eventId={eventId}
-                  purpose="invitation_cover"
-                  accept="image/*"
-                  label={config.desktopBackdropUrl ? 'Ganti Foto' : 'Unggah Foto'}
-                  disabled={disabled}
-                  onUploaded={(url) => {
-                    onChange((p) => ({ ...p, desktopBackdropUrl: url }))
-                    onNotify('Foto latar desktop/lanskap diperbarui')
-                  }}
-                  onError={handleUploadError}
-                />
-              </div>
-            </div>
-            {config.desktopBackdropUrl && (
-              <img
-                src={config.desktopBackdropUrl}
-                alt="Pratinjau foto latar desktop"
-                className="aspect-video w-full rounded-xl object-cover"
-              />
-            )}
-          </div>
         </div>
       )}
 
@@ -1136,9 +1227,57 @@ export default function StudioInspector({
         </div>
       )}
 
-      {/* ==================== PROFIL MEMPELAI ==================== */}
+      {/* ==================== INFORMASI MEMPELAI (Katsudoto-Grade Clean Form) ==================== */}
       {target === 'couple' && (
         <div className="space-y-4">
+          {/* Segmented OFF | ON Toggles */}
+          <div className="divide-y divide-line rounded-2xl border border-line bg-canvas px-3.5 py-2">
+            <SegmentedOffOn
+              id="st-couple-bride-first"
+              label="Nama mempelai wanita duluan"
+              checked={config.couple.brideFirst === true}
+              disabled={disabled}
+              onChange={(nextBrideFirst) => {
+                onChange((p) => {
+                  const brideShort = p.couple.bride.shortName.trim()
+                  const groomShort = p.couple.groom.shortName.trim()
+                  const prevPair = p.couple.brideFirst
+                    ? `${brideShort} & ${groomShort}`
+                    : `${groomShort} & ${brideShort}`
+                  const altPair = p.couple.brideFirst
+                    ? `${groomShort} & ${brideShort}`
+                    : `${brideShort} & ${groomShort}`
+                  const nextPair = nextBrideFirst
+                    ? `${brideShort} & ${groomShort}`
+                    : `${groomShort} & ${brideShort}`
+                  const curTitle = p.cover.title.trim().toLowerCase()
+                  const shouldSyncCover =
+                    Boolean(brideShort && groomShort) &&
+                    (curTitle === prevPair.toLowerCase() || curTitle === altPair.toLowerCase())
+
+                  return {
+                    ...p,
+                    cover: shouldSyncCover ? { ...p.cover, title: nextPair } : p.cover,
+                    couple: { ...p.couple, brideFirst: nextBrideFirst },
+                  }
+                })
+              }}
+            />
+            <SegmentedOffOn
+              id="st-couple-show-photos"
+              label="Tampilkan foto profil di undangan"
+              checked={config.couple.showPhotos !== false}
+              disabled={disabled}
+              onChange={(nextShowPhotos) =>
+                onChange((p) => ({
+                  ...p,
+                  couple: { ...p.couple, showPhotos: nextShowPhotos },
+                }))
+              }
+            />
+          </div>
+
+          {/* Pengantar Singkat */}
           <div>
             <label className="label text-xs" htmlFor="st-couple-intro">
               Kalimat Pengantar
@@ -1146,7 +1285,7 @@ export default function StudioInspector({
             <textarea
               id="st-couple-intro"
               rows={2}
-              className="field min-h-[72px] resize-y py-2 text-sm"
+              className="field min-h-[68px] resize-y py-2 text-xs leading-relaxed"
               disabled={disabled}
               value={config.couple.introNote}
               onChange={(e) =>
@@ -1155,74 +1294,87 @@ export default function StudioInspector({
             />
           </div>
 
-          {(['bride', 'groom'] as const).map((side) => {
-            const person = config.couple[side]
-            const heading = side === 'bride' ? 'Mempelai Pertama / Wanita' : 'Mempelai Kedua / Pria'
-            return (
-              <div key={side} className="space-y-3 rounded-2xl border border-line bg-canvas p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-bold text-ink">{heading}</p>
-                  <div className="flex items-center gap-1.5">
-                    {person.photoUrl && (
-                      <button
-                        type="button"
-                        disabled={disabled}
-                        onClick={() =>
-                          onChange((p) => ({
-                            ...p,
-                            couple: { ...p.couple, [side]: { ...p.couple[side], photoUrl: '' } },
-                          }))
-                        }
-                        className="btn-soft !min-h-[36px] !px-2.5 text-xs text-absent-text"
-                      >
-                        <Trash2 size={13} aria-hidden />
-                      </button>
-                    )}
-                    <MediaUploadButton
+          <div className="h-px bg-line" aria-hidden />
+
+          {/* Side-by-side 2-Column Grid: Calon Mempelai Pria & Calon Mempelai Wanita */}
+          <div className="grid grid-cols-2 gap-3">
+            {(
+              [
+                { side: 'groom', heading: 'Calon Mempelai Pria', nickPlaceholder: 'Raka', fullPlaceholder: 'Raka Pratama, S.T.', parentPlaceholder: 'Putra dari Bapak … & Ibu …' },
+                { side: 'bride', heading: 'Calon Mempelai Wanita', nickPlaceholder: 'Adinda', fullPlaceholder: 'Adinda Putri, S.E.', parentPlaceholder: 'Putri dari Bapak … & Ibu …' },
+              ] as const
+            ).map(({ side, heading, nickPlaceholder, fullPlaceholder, parentPlaceholder }) => {
+              const person = config.couple[side]
+              const showPhotos = config.couple.showPhotos !== false
+              return (
+                <div key={side} className="min-w-0 space-y-2.5">
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-bold text-ink">{heading}</p>
+                    <SquarePhotoUploader
                       eventId={eventId}
-                      purpose="invitation_couple"
-                      accept="image/*"
-                      label={person.photoUrl ? 'Ganti Foto' : 'Unggah Foto'}
+                      photoUrl={person.photoUrl}
+                      label={heading}
+                      dimmed={!showPhotos}
                       disabled={disabled}
                       onUploaded={(url) => {
                         onChange((p) => ({
                           ...p,
                           couple: { ...p.couple, [side]: { ...p.couple[side], photoUrl: url } },
                         }))
-                        onNotify('Foto mempelai diperbarui')
+                        onNotify(`Foto ${heading.toLowerCase()} diperbarui`)
                       }}
+                      onRemove={() =>
+                        onChange((p) => ({
+                          ...p,
+                          couple: { ...p.couple, [side]: { ...p.couple[side], photoUrl: '' } },
+                        }))
+                      }
                       onError={handleUploadError}
                     />
+                    {!showPhotos && (
+                      <p className="text-[10px] text-mute">Foto disembunyikan di undangan</p>
+                    )}
                   </div>
-                </div>
 
-                <div className="space-y-2.5">
                   <div>
-                    <label className="label text-xs" htmlFor={`st-${side}-short`}>
-                      Nama Panggilan (Sampul &amp; Hero)
+                    <label
+                      className="mb-1 block text-[11px] font-semibold text-mute"
+                      htmlFor={`st-${side}-short`}
+                    >
+                      Nama Panggilan
                     </label>
                     <input
                       id={`st-${side}-short`}
-                      className="field !min-h-[42px] text-sm"
+                      className="field !min-h-[38px] !rounded-lg !px-2.5 text-xs"
                       disabled={disabled}
                       value={person.shortName}
-                      placeholder={side === 'bride' ? 'Adinda' : 'Raka'}
+                      placeholder={nickPlaceholder}
                       onChange={(e) => {
                         const nextShort = e.target.value
                         onChange((p) => {
-                          const prevPair = `${p.couple.bride.shortName.trim()} & ${p.couple.groom.shortName.trim()}`
+                          const prevFirst = p.couple.brideFirst
+                            ? p.couple.bride.shortName.trim()
+                            : p.couple.groom.shortName.trim()
+                          const prevSecond = p.couple.brideFirst
+                            ? p.couple.groom.shortName.trim()
+                            : p.couple.bride.shortName.trim()
+                          const prevPair = `${prevFirst} & ${prevSecond}`
+
                           const nextBrideShort =
                             side === 'bride' ? nextShort.trim() : p.couple.bride.shortName.trim()
                           const nextGroomShort =
                             side === 'groom' ? nextShort.trim() : p.couple.groom.shortName.trim()
+                          const nextPair = p.couple.brideFirst
+                            ? `${nextBrideShort} & ${nextGroomShort}`
+                            : `${nextGroomShort} & ${nextBrideShort}`
+
                           const shouldSyncCover =
                             Boolean(nextBrideShort && nextGroomShort) &&
                             p.cover.title.trim().toLowerCase() === prevPair.toLowerCase()
+
                           return {
                             ...p,
-                            cover: shouldSyncCover
-                              ? { ...p.cover, title: `${nextBrideShort} & ${nextGroomShort}` }
-                              : p.cover,
+                            cover: shouldSyncCover ? { ...p.cover, title: nextPair } : p.cover,
                             couple: {
                               ...p.couple,
                               [side]: { ...p.couple[side], shortName: nextShort },
@@ -1232,20 +1384,20 @@ export default function StudioInspector({
                       }}
                     />
                   </div>
+
                   <div>
-                    <label className="label text-xs" htmlFor={`st-${side}-full`}>
+                    <label
+                      className="mb-1 block text-[11px] font-semibold text-mute"
+                      htmlFor={`st-${side}-full`}
+                    >
                       Nama Lengkap &amp; Gelar
                     </label>
                     <input
                       id={`st-${side}-full`}
-                      className="field !min-h-[42px] text-sm"
+                      className="field !min-h-[38px] !rounded-lg !px-2.5 text-xs"
                       disabled={disabled}
                       value={person.fullName}
-                      placeholder={
-                        side === 'bride'
-                          ? 'Adinda Putri Maharani, S.E.'
-                          : 'Raka Pratama Wijaya, S.T.'
-                      }
+                      placeholder={fullPlaceholder}
                       onChange={(e) =>
                         onChange((p) => ({
                           ...p,
@@ -1257,23 +1409,21 @@ export default function StudioInspector({
                       }
                     />
                   </div>
-                </div>
 
-                <div className="space-y-2.5">
                   <div>
-                    <label className="label text-xs" htmlFor={`st-${side}-parent`}>
-                      Keterangan Putra/Putri dari Orang Tua
+                    <label
+                      className="mb-1 block text-[11px] font-semibold text-mute"
+                      htmlFor={`st-${side}-parent`}
+                    >
+                      Orang Tua
                     </label>
-                    <input
+                    <textarea
                       id={`st-${side}-parent`}
-                      className="field !min-h-[42px] text-sm"
+                      rows={2}
+                      className="field min-h-[60px] resize-y !rounded-lg !px-2.5 py-1.5 text-xs leading-snug"
                       disabled={disabled}
                       value={person.parentNote}
-                      placeholder={
-                        side === 'bride'
-                          ? 'Putri pertama dari Bapak ... & Ibu ...'
-                          : 'Putra kedua dari Bapak ... & Ibu ...'
-                      }
+                      placeholder={parentPlaceholder}
                       onChange={(e) =>
                         onChange((p) => ({
                           ...p,
@@ -1285,31 +1435,42 @@ export default function StudioInspector({
                       }
                     />
                   </div>
+
                   <div>
-                    <label className="label text-xs" htmlFor={`st-${side}-ig`}>
-                      Instagram (opsional)
+                    <label
+                      className="mb-1 block text-[11px] font-semibold text-mute"
+                      htmlFor={`st-${side}-ig`}
+                    >
+                      Instagram
                     </label>
-                    <input
-                      id={`st-${side}-ig`}
-                      className="field !min-h-[42px] text-sm"
-                      disabled={disabled}
-                      value={person.instagram}
-                      placeholder="@namapengantin"
-                      onChange={(e) =>
-                        onChange((p) => ({
-                          ...p,
-                          couple: {
-                            ...p.couple,
-                            [side]: { ...p.couple[side], instagram: e.target.value },
-                          },
-                        }))
-                      }
-                    />
+                    <div className="relative">
+                      <AtSign
+                        size={12}
+                        aria-hidden
+                        className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-mute"
+                      />
+                      <input
+                        id={`st-${side}-ig`}
+                        className="field !min-h-[38px] !rounded-lg !pl-7 !pr-2.5 text-xs"
+                        disabled={disabled}
+                        value={person.instagram}
+                        placeholder="namapengantin"
+                        onChange={(e) =>
+                          onChange((p) => ({
+                            ...p,
+                            couple: {
+                              ...p.couple,
+                              [side]: { ...p.couple[side], instagram: e.target.value },
+                            },
+                          }))
+                        }
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
-            )
-          })}
+              )
+            })}
+          </div>
         </div>
       )}
 

@@ -9,12 +9,22 @@ import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import { ArrowDown, AtSign } from 'lucide-react'
 import { fullName } from '../../../lib/guests'
 import {
+  getOrderedCouple,
   resolveSpouseFullName,
+  resolveSpouseNickName,
   sanitizeAssetUrl,
   sanitizeExternalHttpUrl,
   TEMPLATE_SHOWCASE_MEDIA,
   type InvitationSectionId,
 } from '../schema'
+import {
+  CEREMONIAL_EASE,
+  COVER_ENTRANCE_DURATION,
+  COVER_ITEM_DURATION,
+  COVER_STAGGER,
+  CURTAIN_OPEN_DURATION,
+  REDUCED_MOTION_DURATION,
+} from '../motion'
 import {
   AlbumAcaraBlock,
   AmbientHeroMedia,
@@ -24,7 +34,6 @@ import {
   FloatingMusicPill,
   GiftBlock,
   InvitationGalleryGrid,
-  LUXURY_EASE,
   MaskedTextReveal,
   QrAccessCardBlock,
   ScheduleCard,
@@ -90,10 +99,19 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
     [accent],
   )
 
+  const orderedCouple = useMemo(() => getOrderedCouple(config.couple), [config.couple])
+  const showCouplePhotos = config.couple.showPhotos !== false
+
   const fontClass = `inv-font-${config.style.fontPairing}`
   const heroUrl = sanitizeAssetUrl(config.cover.heroPhotoUrl) || SHOWCASE.hero
   const guestLabel = fullName(guest)
-  const couplePair = splitCouplePair(config.cover.title)
+  const couplePair = useMemo<[string, string] | null>(() => {
+    const parsed = splitCouplePair(config.cover.title)
+    if (parsed) return parsed
+    const n1 = resolveSpouseNickName(orderedCouple[0].person)
+    const n2 = resolveSpouseNickName(orderedCouple[1].person)
+    return n1 && n2 ? [n1, n2] : null
+  }, [config.cover.title, orderedCouple])
   const issueYear =
     config.cover.dateLabel.match(/\b(20\d{2})\b/)?.[1] ??
     config.countdown.targetIso.slice(0, 4) ??
@@ -181,16 +199,21 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
 
       /* ---------------- COUPLE: Asymmetric Staggered Magazine Spread ---------------- */
       case 'couple': {
-        const bridePhoto = sanitizeAssetUrl(config.couple.bride.photoUrl) || SHOWCASE.bride
-        const groomPhoto = sanitizeAssetUrl(config.couple.groom.photoUrl) || SHOWCASE.groom
-        const brideInitial = (
-          config.couple.bride.shortName ||
-          config.couple.bride.fullName ||
+        const [firstSpouse, secondSpouse] = orderedCouple
+        const firstPhoto =
+          sanitizeAssetUrl(firstSpouse.person.photoUrl) ||
+          (firstSpouse.role === 'bride' ? SHOWCASE.bride : SHOWCASE.groom)
+        const secondPhoto =
+          sanitizeAssetUrl(secondSpouse.person.photoUrl) ||
+          (secondSpouse.role === 'bride' ? SHOWCASE.bride : SHOWCASE.groom)
+        const firstInitial = (
+          firstSpouse.person.shortName ||
+          firstSpouse.person.fullName ||
           'A'
         )[0]?.toUpperCase()
-        const groomInitial = (
-          config.couple.groom.shortName ||
-          config.couple.groom.fullName ||
+        const secondInitial = (
+          secondSpouse.person.shortName ||
+          secondSpouse.person.fullName ||
           'R'
         )[0]?.toUpperCase()
 
@@ -200,19 +223,19 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
             .replace(/^https?:\/\/(www\.)?instagram\.com\//i, '')
             .replace(/\/$/, '')
 
-        const brideIg = config.couple.bride.instagram
+        const firstIg = firstSpouse.person.instagram
           ? sanitizeExternalHttpUrl(
-              config.couple.bride.instagram.startsWith('http')
-                ? config.couple.bride.instagram
-                : `https://instagram.com/${formatIg(config.couple.bride.instagram)}`,
+              firstSpouse.person.instagram.startsWith('http')
+                ? firstSpouse.person.instagram
+                : `https://instagram.com/${formatIg(firstSpouse.person.instagram)}`,
             )
           : null
 
-        const groomIg = config.couple.groom.instagram
+        const secondIg = secondSpouse.person.instagram
           ? sanitizeExternalHttpUrl(
-              config.couple.groom.instagram.startsWith('http')
-                ? config.couple.groom.instagram
-                : `https://instagram.com/${formatIg(config.couple.groom.instagram)}`,
+              secondSpouse.person.instagram.startsWith('http')
+                ? secondSpouse.person.instagram
+                : `https://instagram.com/${formatIg(secondSpouse.person.instagram)}`,
             )
           : null
 
@@ -245,51 +268,55 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
               {config.couple.introNote}
             </p>
 
-            {/* Bride: Left-anchored tall 3:4 portrait with right serif watermark */}
+            {/* First spouse: left-anchored editorial spread (or centered typography-only when photos hidden) */}
             <SpringReveal instant={editMode} className="relative">
               <span
                 aria-hidden
-                className="inv-display pointer-events-none absolute -top-6 right-0 select-none text-[6.5rem] font-light leading-none"
+                className={`inv-display pointer-events-none absolute -top-6 select-none text-[6.5rem] font-light leading-none ${
+                  showCouplePhotos ? 'right-0' : 'left-1/2 -translate-x-1/2'
+                }`}
                 style={{ color: tokens.accentColor, opacity: 0.14 }}
               >
-                {brideInitial}
+                {firstInitial}
               </span>
-              <div className="w-[82%]">
-                <div
-                  className="aspect-[3/4] w-full overflow-hidden border"
-                  style={{ borderColor: tokens.borderColor, backgroundColor: tokens.elevatedBg }}
-                >
-                  <img
-                    src={bridePhoto}
-                    alt={config.couple.bride.fullName || config.couple.bride.shortName}
-                    loading="lazy"
-                    className="h-full w-full object-cover object-[58%_35%]"
-                  />
-                </div>
-                <div className="mt-4 pr-2">
+              <div className={showCouplePhotos ? 'w-[82%]' : 'relative mx-auto max-w-[310px] py-3 text-center'}>
+                {showCouplePhotos && (
+                  <div
+                    className="aspect-[3/4] w-full overflow-hidden border"
+                    style={{ borderColor: tokens.borderColor, backgroundColor: tokens.elevatedBg }}
+                  >
+                    <img
+                      src={firstPhoto}
+                      alt={firstSpouse.person.fullName || firstSpouse.person.shortName}
+                      loading="lazy"
+                      className="h-full w-full object-cover object-[58%_35%]"
+                    />
+                  </div>
+                )}
+                <div className={showCouplePhotos ? 'mt-4 pr-2' : 'pt-2'}>
                   <p
                     className="text-[10px] font-bold uppercase tracking-[0.22em]"
                     style={{ color: tokens.accentColor }}
                   >
-                    Mempelai Wanita
+                    {firstSpouse.defaultRoleLabel}
                   </p>
                   <h3
                     className="inv-display mt-1 text-3xl font-normal leading-tight"
                     style={{ color: tokens.inkColor }}
                   >
-                    {resolveSpouseFullName(config.couple.bride)}
+                    {resolveSpouseFullName(firstSpouse.person)}
                   </h3>
-                  {config.couple.bride.parentNote && (
+                  {firstSpouse.person.parentNote && (
                     <p
                       className="mt-1.5 text-xs leading-relaxed"
                       style={{ color: tokens.mutedColor }}
                     >
-                      {config.couple.bride.parentNote}
+                      {firstSpouse.person.parentNote}
                     </p>
                   )}
-                  {brideIg && (
+                  {firstIg && (
                     <a
-                      href={editMode ? undefined : brideIg}
+                      href={editMode ? undefined : firstIg}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={(e) => editMode && e.preventDefault()}
@@ -297,7 +324,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                       style={{ color: tokens.inkColor }}
                     >
                       <AtSign size={11} aria-hidden />
-                      <span>{formatIg(config.couple.bride.instagram)}</span>
+                      <span>{formatIg(firstSpouse.person.instagram)}</span>
                     </a>
                   )}
                 </div>
@@ -313,51 +340,61 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
               <span className="h-px flex-1" style={{ backgroundColor: tokens.borderColor }} />
             </div>
 
-            {/* Groom: Right-anchored tall 3:4 portrait with left serif watermark */}
-            <SpringReveal instant={editMode} delay={0.08} className="relative">
+            {/* Second spouse: right-anchored editorial spread (or centered typography-only when photos hidden) */}
+            <SpringReveal instant={editMode} delay={0.14} className="relative">
               <span
                 aria-hidden
-                className="inv-display pointer-events-none absolute -top-6 left-0 select-none text-[6.5rem] font-light leading-none"
+                className={`inv-display pointer-events-none absolute -top-6 select-none text-[6.5rem] font-light leading-none ${
+                  showCouplePhotos ? 'left-0' : 'left-1/2 -translate-x-1/2'
+                }`}
                 style={{ color: tokens.accentColor, opacity: 0.14 }}
               >
-                {groomInitial}
+                {secondInitial}
               </span>
-              <div className="ml-auto w-[82%] text-right">
-                <div
-                  className="aspect-[3/4] w-full overflow-hidden border"
-                  style={{ borderColor: tokens.borderColor, backgroundColor: tokens.elevatedBg }}
-                >
-                  <img
-                    src={groomPhoto}
-                    alt={config.couple.groom.fullName || config.couple.groom.shortName}
-                    loading="lazy"
-                    className="h-full w-full object-cover object-[62%_25%]"
-                  />
-                </div>
-                <div className="mt-4 pl-2">
+              <div
+                className={
+                  showCouplePhotos
+                    ? 'ml-auto w-[82%] text-right'
+                    : 'relative mx-auto max-w-[310px] py-3 text-center'
+                }
+              >
+                {showCouplePhotos && (
+                  <div
+                    className="aspect-[3/4] w-full overflow-hidden border"
+                    style={{ borderColor: tokens.borderColor, backgroundColor: tokens.elevatedBg }}
+                  >
+                    <img
+                      src={secondPhoto}
+                      alt={secondSpouse.person.fullName || secondSpouse.person.shortName}
+                      loading="lazy"
+                      className="h-full w-full object-cover object-[62%_25%]"
+                    />
+                  </div>
+                )}
+                <div className={showCouplePhotos ? 'mt-4 pl-2' : 'pt-2'}>
                   <p
                     className="text-[10px] font-bold uppercase tracking-[0.22em]"
                     style={{ color: tokens.accentColor }}
                   >
-                    Mempelai Pria
+                    {secondSpouse.defaultRoleLabel}
                   </p>
                   <h3
                     className="inv-display mt-1 text-3xl font-normal leading-tight"
                     style={{ color: tokens.inkColor }}
                   >
-                    {resolveSpouseFullName(config.couple.groom)}
+                    {resolveSpouseFullName(secondSpouse.person)}
                   </h3>
-                  {config.couple.groom.parentNote && (
+                  {secondSpouse.person.parentNote && (
                     <p
                       className="mt-1.5 text-xs leading-relaxed"
                       style={{ color: tokens.mutedColor }}
                     >
-                      {config.couple.groom.parentNote}
+                      {secondSpouse.person.parentNote}
                     </p>
                   )}
-                  {groomIg && (
+                  {secondIg && (
                     <a
-                      href={editMode ? undefined : groomIg}
+                      href={editMode ? undefined : secondIg}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={(e) => editMode && e.preventDefault()}
@@ -365,7 +402,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                       style={{ color: tokens.inkColor }}
                     >
                       <AtSign size={11} aria-hidden />
-                      <span>{formatIg(config.couple.groom.instagram)}</span>
+                      <span>{formatIg(secondSpouse.person.instagram)}</span>
                     </a>
                   )}
                 </div>
@@ -749,19 +786,25 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
               <motion.div
                 key="ivory-cover"
                 initial={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: '-100%' }}
-                transition={{ duration: 0.72, ease: LUXURY_EASE }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: '-100%' }}
+                transition={{
+                  duration: reducedMotion ? REDUCED_MOTION_DURATION : CURTAIN_OPEN_DURATION,
+                  ease: CEREMONIAL_EASE,
+                }}
                 className={`${
                   containedInStage
                     ? 'absolute inset-0 h-full w-full'
                     : 'fixed inset-0 mx-auto h-[100svh] w-full max-w-[460px]'
                 } z-50 flex flex-col justify-between overflow-hidden bg-[#161513] text-[#F8F5F0]`}
               >
-                {/* Edge-to-edge editorial photograph with slow Ken Burns drift (atau Video Latar sinematik) */}
+                {/* Edge-to-edge editorial photograph with unhurried 28s breathing drift (atau Video Latar sinematik) */}
                 <motion.div
-                  initial={{ scale: 1.09 }}
-                  animate={{ scale: 1.0 }}
-                  transition={{ duration: 13, ease: 'easeOut' }}
+                  initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.08 }}
+                  animate={{ opacity: 1, scale: 1.0 }}
+                  transition={{
+                    duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION,
+                    ease: CEREMONIAL_EASE,
+                  }}
                   className="absolute inset-0"
                 >
                   <AmbientHeroMedia
@@ -771,6 +814,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                     alt={config.cover.title}
                     reducedMotion={reducedMotion}
                     eager={previewInStudio}
+                    className={reducedMotion ? '' : 'inv-ken-burns'}
                   />
                 </motion.div>
                 <div
@@ -796,20 +840,31 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                   </div>
                 </div>
 
-                {/* Bottom Stacked Editorial Typography + Guest Nameplate + Hairline Pill CTA */}
+                {/* Bottom Stacked Editorial Typography + Guest Nameplate + Hairline Pill CTA (~2.2s bloom) */}
                 <div className="relative z-10 px-6 pb-[max(2rem,env(safe-area-inset-bottom))]">
-                  <motion.div
-                    initial={{ opacity: 0, y: 18 }}
+                  <motion.p
+                    initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 18 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.7, ease: LUXURY_EASE, delay: 0.12 }}
+                    transition={{
+                      duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
+                      ease: CEREMONIAL_EASE,
+                      delay: reducedMotion ? 0 : COVER_STAGGER.eyebrow,
+                    }}
+                    className="text-[10px] font-bold uppercase tracking-[0.28em]"
+                    style={{ color: '#E6D6B8' }}
                   >
-                    <p
-                      className="text-[10px] font-bold uppercase tracking-[0.28em]"
-                      style={{ color: '#E6D6B8' }}
-                    >
-                      {config.cover.eyebrow}
-                    </p>
+                    {config.cover.eyebrow}
+                  </motion.p>
 
+                  <motion.div
+                    initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
+                      ease: CEREMONIAL_EASE,
+                      delay: reducedMotion ? 0 : COVER_STAGGER.title,
+                    }}
+                  >
                     {couplePair ? (
                       <h1 className="inv-display mt-2 text-[3.1rem] font-normal leading-[0.94] text-[#F8F5F0]">
                         <span className="block">{couplePair[0]}</span>
@@ -823,35 +878,55 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                         {config.cover.title}
                       </h1>
                     )}
-
-                    <p className="mt-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-white/75">
-                      {config.cover.dateLabel}
-                    </p>
                   </motion.div>
 
-                  <motion.div
-                    initial={{ opacity: 0, y: 16 }}
+                  <motion.p
+                    initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 16 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.7, ease: LUXURY_EASE, delay: 0.26 }}
-                    className="mt-6 flex items-end justify-between gap-3 border-t border-white/25 pt-4"
+                    transition={{
+                      duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
+                      ease: CEREMONIAL_EASE,
+                      delay: reducedMotion ? 0 : COVER_STAGGER.date,
+                    }}
+                    className="mt-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-white/75"
                   >
-                    <div className="min-w-0">
+                    {config.cover.dateLabel}
+                  </motion.p>
+
+                  <div className="mt-6 flex items-end justify-between gap-3 border-t border-white/25 pt-4">
+                    <motion.div
+                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 16 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
+                        ease: CEREMONIAL_EASE,
+                        delay: reducedMotion ? 0 : COVER_STAGGER.guestCard,
+                      }}
+                      className="min-w-0"
+                    >
                       <p className="text-[10px] uppercase tracking-[0.2em] text-white/65">
                         Kepada Yth.
                       </p>
                       <p className="mt-0.5 truncate text-sm font-semibold text-white">
                         {guestLabel}
                       </p>
-                    </div>
+                    </motion.div>
 
-                    <button
+                    <motion.button
                       type="button"
                       onClick={handleOpen}
+                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 16 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ITEM_DURATION,
+                        ease: CEREMONIAL_EASE,
+                        delay: reducedMotion ? 0 : COVER_STAGGER.cta,
+                      }}
                       className="inv-press inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full border border-white/80 bg-white px-5 text-[11px] font-bold uppercase tracking-[0.16em] text-[#161513]"
                     >
                       {config.cover.openButtonLabel}
-                    </button>
-                  </motion.div>
+                    </motion.button>
+                  </div>
                 </div>
               </motion.div>
             )}
@@ -886,7 +961,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                 alt={config.cover.title}
                 reducedMotion={reducedMotion}
                 eager={previewInStudio}
-                className="absolute inset-0"
+                className={`absolute inset-0 ${reducedMotion ? '' : 'inv-ken-burns'}`}
               />
               <div
                 aria-hidden

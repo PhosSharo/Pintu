@@ -11,6 +11,7 @@ import {
   formatIdrPrice,
   formatTableBadgeLabel,
   getEffectiveTemplateId,
+  getOrderedCouple,
   getTemplateMeta,
   hydrateInvitationConfig,
   INVITATION_TEMPLATES,
@@ -35,6 +36,16 @@ import {
   type InvitationEntitlements,
   type InvitationTemplateRequest,
 } from './schema'
+import {
+  AMBIENT_KEN_BURNS_DURATION,
+  CEREMONIAL_EASE,
+  COVER_ENTRANCE_DURATION,
+  COVER_STAGGER,
+  CURTAIN_OPEN_DURATION,
+  SECTION_REVEAL_DURATION,
+  SECTION_REVEAL_OFFSET_Y,
+  SECTION_VIEWPORT,
+} from './motion'
 
 describe('hydrateInvitationConfig & backward compatibility', () => {
   it('menghidrasi objek kosong {} menjadi undangan pernikahan Indonesia yang lengkap', () => {
@@ -171,6 +182,65 @@ describe('hydrateInvitationConfig & backward compatibility', () => {
     expect(rehydrated.schedules.showMap).toBe(false)
     expect(rehydrated.couple.groom.fullName).toBe('Adi Pratama, S.T.')
     expect(rehydrated.couple.groom.shortName).toBe('Adi')
+  })
+
+  it('menghidrasi couple.brideFirst (default false) & couple.showPhotos (default true) secara backward-compatible', () => {
+    // Default untuk data kosong / lama (pre-Phase 5.2)
+    const defaults = hydrateInvitationConfig({})
+    expect(defaults.couple.brideFirst).toBe(false)
+    expect(defaults.couple.showPhotos).toBe(true)
+
+    const defaultOrder = getOrderedCouple(defaults.couple)
+    expect(defaultOrder[0].role).toBe('groom')
+    expect(defaultOrder[0].defaultRoleLabel).toBe('Mempelai Pria')
+    expect(defaultOrder[1].role).toBe('bride')
+    expect(defaultOrder[1].defaultRoleLabel).toBe('Mempelai Wanita')
+
+    // Eksplisit wanita duluan & sembunyikan foto profil
+    const custom = hydrateInvitationConfig({
+      version: 2,
+      couple: {
+        brideFirst: true,
+        showPhotos: false,
+        bride: { shortName: 'Tasya', fullName: 'Tasya Amalia, S.E.' },
+        groom: { shortName: 'Bambang', fullName: 'Bambang Santoso, S.T.' },
+      },
+    })
+    expect(custom.couple.brideFirst).toBe(true)
+    expect(custom.couple.showPhotos).toBe(false)
+
+    const brideFirstOrder = getOrderedCouple(custom.couple)
+    expect(brideFirstOrder[0].role).toBe('bride')
+    expect(brideFirstOrder[0].person.shortName).toBe('Tasya')
+    expect(brideFirstOrder[1].role).toBe('groom')
+    expect(brideFirstOrder[1].person.shortName).toBe('Bambang')
+
+    // Round-trip serialisasi menjaga kedua flag tetap utuh
+    const rehydrated = hydrateInvitationConfig(serializeInvitationConfig(custom))
+    expect(rehydrated.couple.brideFirst).toBe(true)
+    expect(rehydrated.couple.showPhotos).toBe(false)
+  })
+})
+
+describe('Token Gerak Seremonial Bersama (motion.ts)', () => {
+  it('menyediakan kurva dan durasi seremonial yang lambat, terukur, dan konsisten', () => {
+    expect(CEREMONIAL_EASE).toEqual([0.16, 1, 0.3, 1])
+    expect(COVER_ENTRANCE_DURATION).toBe(1.65)
+    expect(CURTAIN_OPEN_DURATION).toBe(1.25)
+    expect(SECTION_REVEAL_DURATION).toBe(1.25)
+    expect(SECTION_REVEAL_OFFSET_Y).toBe(28)
+    expect(SECTION_VIEWPORT).toEqual({ once: true, amount: 0.15 })
+    expect(AMBIENT_KEN_BURNS_DURATION).toBe(28)
+
+    // Verifikasi urutan stagger sampul 0.22s–0.28s
+    expect(COVER_STAGGER.title - COVER_STAGGER.eyebrow).toBeGreaterThanOrEqual(0.22)
+    expect(COVER_STAGGER.title - COVER_STAGGER.eyebrow).toBeLessThanOrEqual(0.28)
+    expect(COVER_STAGGER.date - COVER_STAGGER.title).toBeGreaterThanOrEqual(0.22)
+    expect(COVER_STAGGER.date - COVER_STAGGER.title).toBeLessThanOrEqual(0.28)
+    expect(COVER_STAGGER.guestCard - COVER_STAGGER.date).toBeGreaterThanOrEqual(0.22)
+    expect(COVER_STAGGER.guestCard - COVER_STAGGER.date).toBeLessThanOrEqual(0.28)
+    expect(COVER_STAGGER.cta - COVER_STAGGER.guestCard).toBeGreaterThanOrEqual(0.22)
+    expect(COVER_STAGGER.cta - COVER_STAGGER.guestCard).toBeLessThanOrEqual(0.28)
   })
 })
 

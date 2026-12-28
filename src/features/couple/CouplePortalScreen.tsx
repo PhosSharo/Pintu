@@ -152,6 +152,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
   const toast = useToast()
 
   const [tab, setTab] = useState<CoupleTab>('tamu')
+  const [studioOpen, setStudioOpen] = useState(false)
   const [workspace, setWorkspace] = useState<CoupleWorkspaceData | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -850,21 +851,53 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         : 'text-absent-text'
 
   const hasMobileDockedMergeBar = tab === 'tamu' && stagedPayload.length > 0
-  const isStudioTab = tab === 'studio'
+
+  if (studioOpen) {
+    return (
+      <div className="flex h-dvh w-full min-h-0 flex-col overflow-hidden bg-canvas text-ink">
+        <InvitationStudioEditor
+          event={workspace.event}
+          albumSlug={workspace.albumConfig?.slug ?? null}
+          canEdit
+          onExit={() => setStudioOpen(false)}
+          exitLabel="Kembali"
+          approvedWishes={workspace.wishes}
+          sampleGuest={
+            sampleGuestWithToken
+              ? {
+                  id: sampleGuestWithToken.id,
+                  title: sampleGuestWithToken.title,
+                  name: sampleGuestWithToken.name,
+                  peopleInvited: sampleGuestWithToken.peopleInvited,
+                  inviteToken: sampleGuestWithToken.inviteToken,
+                  tableName: null,
+                }
+              : null
+          }
+          onSaved={({ invitationTemplate, invitationConfig }) => {
+            setWorkspace((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    event: {
+                      ...prev.event,
+                      invitationTemplate,
+                      invitationConfig,
+                    },
+                  }
+                : prev,
+            )
+          }}
+        />
+      </div>
+    )
+  }
 
   return (
-    <div
-      className={`flex flex-col overflow-x-clip bg-canvas text-ink ${
-        isStudioTab ? 'h-dvh min-h-0 overflow-hidden' : 'min-h-[100dvh]'
-      }`}
-    >
+    <div className="flex min-h-[100dvh] flex-col overflow-x-clip bg-canvas text-ink">
       {/* ======================== HEADER EDITORIAL NERO ======================== */}
       <header className="sticky top-0 z-30 shrink-0 border-b border-line bg-surface">
-        <div
-          className={`mx-auto px-3.5 pt-[max(0.6rem,env(safe-area-inset-top))] sm:px-6 md:pt-[max(0.75rem,env(safe-area-inset-top))] ${
-            isStudioTab ? 'max-w-none' : 'max-w-6xl'
-          }`}
-        >
+        <div className="mx-auto max-w-6xl px-3.5 pt-[max(0.6rem,env(safe-area-inset-top))] sm:px-6 md:pt-[max(0.75rem,env(safe-area-inset-top))]">
           <div className="flex items-center justify-between gap-2 pb-2.5 md:gap-3 md:pb-3">
             <div className="flex min-w-0 flex-1 items-center gap-2.5 md:gap-3">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-bg text-primary-text md:h-11 md:w-11 md:rounded-2xl">
@@ -937,7 +970,13 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setTab(item.id)}
+                  onClick={() => {
+                    if (item.id === 'studio') {
+                      setStudioOpen(true)
+                    } else {
+                      setTab(item.id)
+                    }
+                  }}
                   aria-current={active ? 'page' : undefined}
                   className={`relative flex min-h-[46px] shrink-0 items-center gap-2 border-b-2 px-3.5 text-sm font-bold transition-[color,border-color] duration-150 ${
                     active
@@ -969,15 +1008,11 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
 
       {/* ======================== KONTEN TAB AKTIF ======================== */}
       <main
-        className={
-          isStudioTab
-            ? 'flex min-h-0 w-full max-w-none flex-1 flex-col overflow-hidden p-0 md:pb-0'
-            : `mx-auto w-full max-w-6xl flex-1 px-3.5 py-4 sm:px-6 md:py-5 md:pb-12 ${
-                hasMobileDockedMergeBar
-                  ? 'pb-[calc(9.5rem+env(safe-area-inset-bottom))]'
-                  : 'pb-[calc(5.25rem+env(safe-area-inset-bottom))]'
-              }`
-        }
+        className={`mx-auto w-full max-w-6xl flex-1 px-3.5 py-4 sm:px-6 md:py-5 md:pb-12 ${
+          hasMobileDockedMergeBar
+            ? 'pb-[calc(9.5rem+env(safe-area-inset-bottom))]'
+            : 'pb-[calc(5.25rem+env(safe-area-inset-bottom))]'
+        }`}
       >
         {/* ======================== TAB 1: UNDANG TAMU ======================== */}
         {tab === 'tamu' && (
@@ -1460,44 +1495,6 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
           </div>
         )}
 
-        {/* ======================== TAB 4: STUDIO UNDANGAN (FULL-BLEED WORKBENCH) ======================== */}
-        {tab === 'studio' && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <InvitationStudioEditor
-              event={workspace.event}
-              albumSlug={workspace.albumConfig?.slug ?? null}
-              canEdit
-              approvedWishes={workspace.wishes}
-              sampleGuest={
-                sampleGuestWithToken
-                  ? {
-                      id: sampleGuestWithToken.id,
-                      title: sampleGuestWithToken.title,
-                      name: sampleGuestWithToken.name,
-                      peopleInvited: sampleGuestWithToken.peopleInvited,
-                      inviteToken: sampleGuestWithToken.inviteToken,
-                      tableName: null,
-                    }
-                  : null
-              }
-              onSaved={({ invitationTemplate, invitationConfig }) => {
-                setWorkspace((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        event: {
-                          ...prev.event,
-                          invitationTemplate,
-                          invitationConfig,
-                        },
-                      }
-                    : prev,
-                )
-              }}
-            />
-          </div>
-        )}
-
         {/* ======================== TAB 5: ALBUM & FOTO ======================== */}
         {tab === 'foto' && (
           <div className="screen-in mx-auto max-w-6xl space-y-5">
@@ -1785,7 +1782,13 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setTab(item.id)}
+                onClick={() => {
+                  if (item.id === 'studio') {
+                    setStudioOpen(true)
+                  } else {
+                    setTab(item.id)
+                  }
+                }}
                 aria-current={active ? 'page' : undefined}
                 className={`relative flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 pt-1.5 text-[11px] font-bold transition-[transform,color] duration-150 active:scale-[0.96] ${
                   active ? 'text-primary-text' : 'text-mute'
