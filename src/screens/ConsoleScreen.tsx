@@ -18,7 +18,6 @@ import {
   ClipboardList,
   Clock,
   Copy,
-  Crown,
   Eye,
   EyeOff,
   KeyRound,
@@ -75,16 +74,17 @@ import {
 import { buildCrewAccessUrl, normalizeEventCode } from '../lib/eventPass'
 import {
   ALL_TEMPLATE_IDS,
-  BASIC_TEMPLATE_IDS,
+  DEFAULT_INCLUDED_TEMPLATE_IDS,
   INVITATION_TEMPLATES,
   type InvitationTemplateId,
 } from '../features/invitation/schema'
+import ConsoleTemplateCatalogAndRequests from '../features/console/ConsoleTemplateCatalogAndRequests'
 import { isSupabaseConfigured } from '../lib/supabase'
 import { ThemeToggleButton } from '../components/ThemeToggle'
 import { SelectDropdown, useToast } from '../components/ui'
 import { RingsIcon } from '../icons'
 
-type ConsoleTab = 'instansi' | 'akun' | 'dukungan'
+type ConsoleTab = 'instansi' | 'katalog' | 'akun' | 'dukungan'
 
 async function copyToClipboard(text: string): Promise<boolean> {
   try {
@@ -415,9 +415,16 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<ConsoleTenantStatusFilter>('semua')
   const [rowBusyKey, setRowBusyKey] = useState<string | null>(null)
+  const [pendingTemplateRequests, setPendingTemplateRequests] = useState(0)
 
   const toast = useToast()
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
+
+  const loadPendingRequestCount = useCallback(async () => {
+    const res = await consoleApi.listTemplateRequests()
+    if (!res.ok) return
+    setPendingTemplateRequests(res.data.filter((r) => r.status === 'pending').length)
+  }, [])
 
   const loadTenants = useCallback(async (showSpinner = false) => {
     if (showSpinner) setRefreshing(true)
@@ -434,7 +441,8 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
 
   useEffect(() => {
     void loadTenants()
-  }, [loadTenants])
+    void loadPendingRequestCount()
+  }, [loadTenants, loadPendingRequestCount])
 
   const counts = useMemo(() => {
     let aktif = 0
@@ -544,9 +552,10 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
           <nav className="flex items-center gap-1 rounded-2xl bg-subtle p-1" aria-label="Menu konsol">
             {(
               [
-                { id: 'instansi', label: 'Instansi' },
-                { id: 'akun', label: 'Akun Admin EO' },
-                { id: 'dukungan', label: 'Dukungan & Jejak' },
+                { id: 'instansi', label: 'Instansi', badge: 0 },
+                { id: 'katalog', label: 'Katalog & Permintaan', badge: pendingTemplateRequests },
+                { id: 'akun', label: 'Akun Admin EO', badge: 0 },
+                { id: 'dukungan', label: 'Dukungan & Jejak', badge: 0 },
               ] as const
             ).map((item) => (
               <button
@@ -558,7 +567,12 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
                   tab === item.id ? 'bg-surface text-primary-text shadow-soft' : 'text-mute hover:text-ink'
                 }`}
               >
-                {item.label}
+                <span>{item.label}</span>
+                {item.badge > 0 && (
+                  <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-warn-bg px-1.5 py-0.5 text-[11px] font-bold tabular-nums leading-none text-warn-text">
+                    {item.badge > 99 ? '99+' : item.badge}
+                  </span>
+                )}
               </button>
             ))}
           </nav>
@@ -574,6 +588,21 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
     >
       {tab === 'instansi' ? (
         <div className="mx-auto max-w-6xl space-y-4">
+          {pendingTemplateRequests > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-warn-text/25 bg-warn-bg/75 px-4 py-3 text-xs font-semibold text-warn-text">
+              <span>
+                Ada <strong className="tabular-nums">{pendingTemplateRequests}</strong> permintaan pembelian tema menunggu persetujuan.
+              </span>
+              <button
+                type="button"
+                onClick={() => setTab('katalog')}
+                className="inline-flex min-h-[32px] items-center rounded-lg bg-surface px-3 text-xs font-bold text-ink ring-1 ring-line transition-colors hover:bg-subtle"
+              >
+                Buka Antrean Permintaan
+              </button>
+            </div>
+          )}
+
           {/* Bilah KPI ringkas satu baris */}
           <div
             className="card grid grid-cols-2 divide-y divide-line overflow-hidden sm:grid-cols-4 sm:divide-x sm:divide-y-0"
@@ -910,6 +939,13 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
             )}
           </section>
         </div>
+      ) : tab === 'katalog' ? (
+        <ConsoleTemplateCatalogAndRequests
+          onRequestsChanged={(pending) => {
+            setPendingTemplateRequests(pending)
+            void loadTenants()
+          }}
+        />
       ) : tab === 'akun' ? (
         <EoAdminSection tenants={tenants} onChanged={() => loadTenants()} />
       ) : (
@@ -2016,7 +2052,9 @@ function normalizeTemplateArray(raw: string[] | null | undefined): InvitationTem
   const valid = (raw ?? []).filter((id): id is InvitationTemplateId =>
     ALL_TEMPLATE_IDS.includes(id as InvitationTemplateId),
   )
-  return valid.length > 0 ? Array.from(new Set(valid)).sort() : [...BASIC_TEMPLATE_IDS].sort()
+  return valid.length > 0
+    ? Array.from(new Set(valid)).sort()
+    : [...DEFAULT_INCLUDED_TEMPLATE_IDS].sort()
 }
 
 function sameTemplateArrays(a: readonly string[], b: readonly string[]): boolean {
@@ -2079,20 +2117,6 @@ function TenantInvitationPlanSection({
     })
   }
 
-  const applyPreset = (preset: 'basic' | 'premium') => {
-    if (preset === 'basic') {
-      setTemplates([...BASIC_TEMPLATE_IDS])
-      setMaxInv(8)
-      setMaxAlb(150)
-      setVideoMode('embed')
-    } else {
-      setTemplates([...ALL_TEMPLATE_IDS])
-      setMaxInv(24)
-      setMaxAlb(500)
-      setVideoMode('embed_and_upload')
-    }
-  }
-
   const savePlan = async () => {
     if (saving || !dirty || templates.length === 0) return
     setSaving(true)
@@ -2117,70 +2141,30 @@ function TenantInvitationPlanSection({
     })
   }
 
-  const isBasicPreset =
-    sameTemplateArrays(templates, BASIC_TEMPLATE_IDS) &&
-    maxInv === 8 &&
-    maxAlb === 150 &&
-    videoMode === 'embed'
-  const isPremiumPreset =
-    sameTemplateArrays(templates, ALL_TEMPLATE_IDS) &&
-    maxInv === 24 &&
-    maxAlb === 500 &&
-    videoMode === 'embed_and_upload'
-
   return (
     <section className="rounded-2xl border border-line p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="flex items-center gap-2 font-display text-lg font-semibold text-ink">
             <Sparkles size={18} className="text-primary-text" aria-hidden />
-            Undangan Digital &amp; Kuota Media (Bawaan Instansi)
+            Akses Tema Undangan &amp; Kuota Media (Bawaan Instansi)
           </h3>
           <p className="mt-0.5 text-xs text-mute">
             Diwarisi otomatis oleh seluruh acara instansi ini kecuali ada override per acara di bawah.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => applyPreset('basic')}
-            className={`min-h-[32px] rounded-lg border px-2.5 text-xs font-bold ${
-              isBasicPreset
-                ? 'border-primary-solid bg-primary-bg text-primary-text'
-                : 'border-line bg-canvas text-ink hover:bg-subtle'
-            }`}
-          >
-            Paket Basic
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => applyPreset('premium')}
-            className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg border px-2.5 text-xs font-bold ${
-              isPremiumPreset
-                ? 'border-primary-solid bg-vip-bg text-vip-text'
-                : 'border-line bg-canvas text-ink hover:bg-subtle'
-            }`}
-          >
-            <Crown size={12} aria-hidden /> Paket Premium
-          </button>
-        </div>
       </div>
 
-      {/* Checklist Template (2 Basic Aktif + Flagship Premium 2.5D) */}
+      {/* Checklist Tema Undangan */}
       <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
         {INVITATION_TEMPLATES.map((tpl) => {
           const checked = templates.includes(tpl.id)
-          const isPremium = tpl.tier === 'premium'
           return (
             <label
               key={tpl.id}
               className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 text-xs ${
                 checked
-                  ? isPremium
-                    ? 'border-primary-solid/55 bg-vip-bg/35 text-ink'
-                    : 'border-primary-solid/55 bg-primary-bg/30 text-ink'
+                  ? 'border-primary-solid/55 bg-primary-bg/30 text-ink'
                   : 'border-line bg-canvas text-mute'
               }`}
             >
@@ -2194,15 +2178,8 @@ function TenantInvitationPlanSection({
               <span className="min-w-0">
                 <span className="flex flex-wrap items-center gap-1.5 font-bold text-ink">
                   {tpl.name}
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                      isPremium
-                        ? 'bg-vip-bg text-vip-text'
-                        : 'bg-subtle text-mute'
-                    }`}
-                  >
-                    {isPremium && <Crown size={9} aria-hidden />}
-                    {isPremium ? 'Premium 2.5D' : 'Basic'}
+                  <span className="inline-flex items-center rounded-full bg-subtle px-1.5 py-0.5 text-[10px] font-semibold text-mute">
+                    {tpl.craftTag}
                   </span>
                 </span>
                 <span className="mt-0.5 block text-[11px] text-mute">{tpl.tagline}</span>
@@ -2283,7 +2260,7 @@ function TenantInvitationPlanSection({
           onClick={() => void savePlan()}
         >
           {saving ? <Loader2 size={13} className="animate-spin" aria-hidden /> : <Check size={13} aria-hidden />}
-          <span>{saving ? 'Menyimpan…' : 'Simpan Paket Instansi'}</span>
+          <span>{saving ? 'Menyimpan…' : 'Simpan Akses Instansi'}</span>
         </button>
       </div>
     </section>
@@ -2385,20 +2362,6 @@ function EventInvitationPlanControl({
     })
   }
 
-  const applyPreset = (preset: 'basic' | 'premium') => {
-    if (preset === 'basic') {
-      setTemplates([...BASIC_TEMPLATE_IDS])
-      setMaxInv(8)
-      setMaxAlb(150)
-      setVideoMode('embed')
-    } else {
-      setTemplates([...ALL_TEMPLATE_IDS])
-      setMaxInv(24)
-      setMaxAlb(500)
-      setVideoMode('embed_and_upload')
-    }
-  }
-
   const saveOverride = async () => {
     if (saving || templates.length === 0) return
     setSaving(true)
@@ -2484,26 +2447,8 @@ function EventInvitationPlanControl({
 
       {open && (
         <div className="mt-3 space-y-3 border-t border-line pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => applyPreset('basic')}
-                className="min-h-[30px] rounded-lg border border-line bg-canvas px-2.5 text-[11px] font-bold text-ink hover:bg-subtle"
-              >
-                Paket Basic
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => applyPreset('premium')}
-                className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-line bg-canvas px-2.5 text-[11px] font-bold text-ink hover:bg-subtle"
-              >
-                <Crown size={11} aria-hidden /> Paket Premium
-              </button>
-            </div>
-            {hasOverride && (
+          {hasOverride && (
+            <div className="flex justify-end">
               <button
                 type="button"
                 disabled={saving}
@@ -2512,21 +2457,18 @@ function EventInvitationPlanControl({
               >
                 <RotateCcw size={11} aria-hidden /> Ikuti Bawaan Instansi
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           <div className="flex flex-wrap gap-2">
             {INVITATION_TEMPLATES.map((tpl) => {
               const checked = templates.includes(tpl.id)
-              const isPremium = tpl.tier === 'premium'
               return (
                 <label
                   key={tpl.id}
                   className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
                     checked
-                      ? isPremium
-                        ? 'border-primary-solid/55 bg-vip-bg/35 text-ink'
-                        : 'border-primary-solid/55 bg-primary-bg/30 text-ink'
+                      ? 'border-primary-solid/55 bg-primary-bg/30 text-ink'
                       : 'border-line bg-canvas text-mute'
                   }`}
                 >
@@ -2538,9 +2480,7 @@ function EventInvitationPlanControl({
                     className="h-3.5 w-3.5 accent-[#4E8A6E]"
                   />
                   <span>{tpl.name}</span>
-                  <span className="text-[10px] opacity-80">
-                    ({isPremium ? 'Premium 2.5D' : 'Basic'})
-                  </span>
+                  <span className="text-[10px] opacity-80">({tpl.craftTag})</span>
                 </label>
               )
             })}

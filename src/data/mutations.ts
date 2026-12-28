@@ -16,6 +16,7 @@ import { planTableSeating, slotsOfGuest } from './seating'
 import { mapEvent, type EventSnapshot } from './queries'
 import { buildZeroConfigEventDefaults, normalizeEventCode } from '../lib/eventPass'
 import { normalizePortalSlug } from '../lib/coupleRouting'
+import { syncInvitationConfigWithEvent } from '../features/invitation/schema'
 import type {
   AttendanceStatus,
   Chair,
@@ -163,7 +164,71 @@ export async function updateEvent(
   if (patch.seatedTrackingEnabled !== undefined) body.seated_tracking_enabled = patch.seatedTrackingEnabled
   if (patch.moduleFlags !== undefined) body.module_flags = patch.moduleFlags
   if (patch.invitationTemplate !== undefined) body.invitation_template = patch.invitationTemplate.trim()
-  if (patch.invitationConfig !== undefined) body.invitation_config = patch.invitationConfig
+  let syncedInvitationConfig = patch.invitationConfig
+  if (
+    syncedInvitationConfig === undefined &&
+    (patch.name !== undefined || patch.date !== undefined)
+  ) {
+    const snapEvent = readSnapshot()?.event
+    let prevEvent:
+      | {
+          name: string
+          date: string | null
+          invitationTemplate: string
+          invitationConfig: InvitationConfig
+          welcomeBackdropUrls: string[]
+        }
+      | null =
+      snapEvent && snapEvent.id === eventId
+        ? {
+            name: snapEvent.name,
+            date: snapEvent.date,
+            invitationTemplate: snapEvent.invitationTemplate,
+            invitationConfig: snapEvent.invitationConfig,
+            welcomeBackdropUrls: snapEvent.welcomeBackdropUrls,
+          }
+        : null
+
+    if (!prevEvent) {
+      const { data: row } = await getSupabase()
+        .from('events')
+        .select('name, date, invitation_template, invitation_config, welcome_backdrop_urls')
+        .eq('id', eventId)
+        .maybeSingle()
+      if (row) {
+        const mapped = mapEvent({
+          ...row,
+          id: eventId,
+          tenant_id: '',
+          created_at: '',
+          updated_at: '',
+        })
+        prevEvent = {
+          name: mapped.name,
+          date: mapped.date,
+          invitationTemplate: mapped.invitationTemplate,
+          invitationConfig: mapped.invitationConfig,
+          welcomeBackdropUrls: mapped.welcomeBackdropUrls,
+        }
+      }
+    }
+
+    if (prevEvent) {
+      const nextName = patch.name !== undefined ? patch.name.trim() : prevEvent.name
+      const nextDate = patch.date !== undefined ? patch.date || null : prevEvent.date
+      if (nextName !== prevEvent.name || nextDate !== prevEvent.date) {
+        syncedInvitationConfig = syncInvitationConfigWithEvent(prevEvent.invitationConfig, {
+          prevEventName: prevEvent.name,
+          prevEventDate: prevEvent.date,
+          nextEventName: nextName,
+          nextEventDate: nextDate,
+          welcomeBackdropUrls: prevEvent.welcomeBackdropUrls,
+          templateId: prevEvent.invitationTemplate,
+        })
+      }
+    }
+  }
+  if (syncedInvitationConfig !== undefined) body.invitation_config = syncedInvitationConfig
   const normalizedWaTemplate =
     patch.waInviteTemplate === undefined
       ? undefined
@@ -205,7 +270,9 @@ export async function updateEvent(
       ...(patch.invitationTemplate !== undefined
         ? { invitationTemplate: patch.invitationTemplate.trim() }
         : {}),
-      ...(patch.invitationConfig !== undefined ? { invitationConfig: patch.invitationConfig } : {}),
+      ...(syncedInvitationConfig !== undefined
+        ? { invitationConfig: syncedInvitationConfig }
+        : {}),
       ...(normalizedWaTemplate !== undefined ? { waInviteTemplate: normalizedWaTemplate } : {}),
       ...(normalizedBackdrops !== undefined ? { welcomeBackdropUrls: normalizedBackdrops } : {}),
       ...(normalizedSlideshowSeconds !== undefined

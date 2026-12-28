@@ -1,14 +1,15 @@
 /**
  * Shell Panel Admin NERO yang ramping dan modular.
  *
- * 7 seksi terfokus di sidebar:
+ * 8 seksi terfokus di sidebar:
  * 1. Acara            -> Kelola acara, Identitas acara, & Akses Portal Pengantin
  * 2. Kru              -> Akses Kru Hari-H, PIN Admin, Tambah/Daftar Staf, Tangga Peran, & Pengaturan Tambahan
  * 3. Daftar Tamu      -> Tabel Tamu & Ekspor (Notion) + Pengajuan Tamu dari Pengantin (+ lencana live)
  * 4. Moderasi         -> Antrean 2-langkah Foto Album & Ucapan / Wish (+ lencana live)
- * 5. Undangan & WA    -> Template WA, Kuota Blast WA, Undangan Digital & Kartu QR
- * 6. Album & Layar TV -> Album Acara, Latar Layar Sapa TV, 1-ketuk TV & Proyektor
- * 7. Akun & Tampilan  -> Akun Login Nomor HP & Tema (Terang | Gelap)
+ * 5. Studio Undangan  -> Katalog tema & editor kanvas penuh layar (edge-to-edge workbench)
+ * 6. Undangan & WA    -> Template WA, Kuota Blast WA, Status Undangan & Cetak Kartu QR
+ * 7. Album & Layar TV -> Album Acara, Latar Layar Sapa TV, 1-ketuk TV & Proyektor
+ * 8. Akun & Tampilan  -> Akun Login Nomor HP & Tema (Terang | Gelap)
  *
  * Footer sidebar bersih: HANYA `← Ke Layar Petugas` dan `Keluar dari akun`.
  */
@@ -22,6 +23,7 @@ import {
   Menu,
   MessageSquareText,
   Monitor,
+  Palette,
   ShieldCheck,
   Sparkles,
   Table2,
@@ -41,12 +43,21 @@ import AdminEventCrewSection from '../features/admin/AdminEventCrewSection'
 import AdminCrewSection from '../features/admin/AdminCrewSection'
 import AdminGuestsTabSection from '../features/admin/AdminGuestsTabSection'
 import AdminModerationSection from '../features/admin/AdminModerationSection'
+import AdminStudioSection from '../features/admin/AdminStudioSection'
 import AdminInvitationWaSection from '../features/admin/AdminInvitationWaSection'
 import AdminDisplayAlbumSection from '../features/admin/AdminDisplayAlbumSection'
 import AdminAccountSection from '../features/admin/AdminAccountSection'
 import { useModerationPendingCounts } from '../features/admin/useModerationBadge'
 
-type AdminSectionId = 'acara' | 'kru' | 'tamu' | 'moderasi' | 'undangan' | 'layar' | 'akun'
+type AdminSectionId =
+  | 'acara'
+  | 'kru'
+  | 'tamu'
+  | 'moderasi'
+  | 'studio'
+  | 'undangan'
+  | 'layar'
+  | 'akun'
 
 const ADMIN_SECTIONS: {
   id: AdminSectionId
@@ -58,6 +69,7 @@ const ADMIN_SECTIONS: {
   { id: 'kru', label: 'Kru', hint: 'Akses kru, PIN, staf & tambahan', Icon: Users },
   { id: 'tamu', label: 'Daftar Tamu', hint: 'Tabel tamu, ekspor & pengajuan', Icon: Table2 },
   { id: 'moderasi', label: 'Moderasi', hint: 'Foto album & ucapan tamu', Icon: Sparkles },
+  { id: 'studio', label: 'Studio Undangan', hint: 'Katalog tema & editor kanvas', Icon: Palette },
   { id: 'undangan', label: 'Undangan & WA', hint: 'Template WA, kuota & kartu QR', Icon: MessageSquareText },
   { id: 'layar', label: 'Album & Layar TV', hint: 'Album, latar TV & proyektor', Icon: Monitor },
   { id: 'akun', label: 'Akun & Tampilan', hint: 'Login nomor HP & tema', Icon: UserCircle2 },
@@ -350,7 +362,13 @@ export default function AdminScreen() {
           </nav>
         </header>
 
-        <main className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 lg:p-5 [overscroll-behavior:contain]">
+        <main
+          className={
+            section === 'studio'
+              ? 'flex min-h-0 flex-1 flex-col overflow-hidden p-0'
+              : 'min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 lg:p-5 [overscroll-behavior:contain]'
+          }
+        >
           {section === 'acara' && <AdminEventCrewSection />}
           {section === 'kru' && <AdminCrewSection />}
           {section === 'tamu' && (
@@ -359,7 +377,10 @@ export default function AdminScreen() {
           {section === 'moderasi' && (
             <AdminModerationSection onPendingCountsChange={moderationBadge.setModerationCounts} />
           )}
-          {section === 'undangan' && <AdminInvitationWaSection />}
+          {section === 'studio' && <AdminStudioSection />}
+          {section === 'undangan' && (
+            <AdminInvitationWaSection onOpenStudio={() => handleSelectSection('studio')} />
+          )}
           {section === 'layar' && <AdminDisplayAlbumSection />}
           {section === 'akun' && <AdminAccountSection />}
         </main>

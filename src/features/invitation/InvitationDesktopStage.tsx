@@ -91,7 +91,7 @@ export default function InvitationDesktopStage({
   return (
     <div
       className={`${fontClass} ${isPalembang ? 'inv-palembang' : ''} inv-body flex w-full flex-col overflow-hidden ${
-        previewInStudio ? 'h-[640px]' : fillContainer ? 'h-full' : 'h-[100dvh]'
+        fillContainer ? 'h-full' : previewInStudio ? 'h-[640px]' : 'h-[100dvh]'
       }`}
       style={{ backgroundColor: isPalembang ? '#2B1012' : isRoyal ? '#070908' : '#151412' }}
     >
@@ -242,7 +242,11 @@ export default function InvitationDesktopStage({
         {/* RIGHT INVITATION COLUMN (Fixed 430px / xl:460px, independent scroll) */}
         <div
           className={`relative h-full shrink-0 overflow-hidden border-l ${
-            previewInStudio ? 'w-[344px] 2xl:w-[390px]' : 'w-[430px] xl:w-[460px]'
+            fillContainer
+              ? 'w-[430px]'
+              : previewInStudio
+                ? 'w-[344px] 2xl:w-[390px]'
+                : 'w-[430px] xl:w-[460px]'
           }`}
           style={{
             backgroundColor: isPalembang ? '#F2EBD9' : isRoyal ? '#090B0A' : '#F8F5F0',

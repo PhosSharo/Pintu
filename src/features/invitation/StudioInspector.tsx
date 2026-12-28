@@ -17,13 +17,17 @@ import {
   Music,
   Play,
   Plus,
+  RotateCcw,
   Square,
   Trash2,
   Upload,
   X,
 } from 'lucide-react'
+import { formatDate } from '../../lib/format'
 import { uploadStudioMedia, type MediaPurpose } from '../../lib/mediaStorage'
 import {
+  applyEventDateToTargetIso,
+  normalizeEventDateIso,
   parseVideoEmbedUrl,
   sanitizeAssetUrl,
   SECTION_LABELS,
@@ -393,8 +397,48 @@ export function StudioMusicPanel({
   )
 }
 
+function SyncStatusCue({
+  hasSource,
+  isCustom,
+  syncedLabel = 'Tersinkron dengan Jadwal Acara',
+  disabled,
+  onReset,
+}: {
+  hasSource: boolean
+  isCustom: boolean
+  syncedLabel?: string
+  disabled?: boolean
+  onReset: () => void
+}) {
+  if (!hasSource) return null
+  if (!isCustom) {
+    return (
+      <span className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-primary-bg/75 px-2 py-0.5 text-[10.5px] font-semibold text-primary-text">
+        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-primary-solid" />
+        <span>{syncedLabel}</span>
+      </span>
+    )
+  }
+  return (
+    <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+      <span className="font-medium text-mute">Diubah manual untuk undangan ini</span>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onReset}
+        className="inline-flex items-center gap-1 font-bold text-primary-text transition-colors hover:underline disabled:opacity-45"
+      >
+        <RotateCcw size={11} aria-hidden />
+        <span>Reset ke Data Acara</span>
+      </button>
+    </div>
+  )
+}
+
 export interface StudioInspectorProps {
   eventId: string
+  eventName?: string
+  eventDate?: string | null
   target: StudioEditableTarget
   config: InvitationStudioConfig
   entitlements: InvitationEntitlements
@@ -406,6 +450,8 @@ export interface StudioInspectorProps {
 
 export default function StudioInspector({
   eventId,
+  eventName,
+  eventDate,
   target,
   config,
   entitlements,
@@ -496,6 +542,9 @@ export default function StudioInspector({
   ]
 
   const parsedEmbed = parseVideoEmbedUrl(config.video.embedUrl)
+  const liveEventDateIso = normalizeEventDateIso(eventDate)
+  const liveEventDateLabel = liveEventDateIso ? formatDate(liveEventDateIso) : ''
+  const liveEventName = eventName?.trim() || ''
 
   return (
     <div className="space-y-4">
@@ -545,37 +594,20 @@ export default function StudioInspector({
       {/* ==================== SAMPUL ==================== */}
       {target === 'cover' && (
         <div className="space-y-3.5">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="label text-xs" htmlFor="st-cover-eyebrow">
-                Label Pembuka
-              </label>
-              <input
-                id="st-cover-eyebrow"
-                className="field !min-h-[44px] text-sm"
-                disabled={disabled}
-                value={config.cover.eyebrow}
-                onChange={(e) =>
-                  onChange((p) => ({ ...p, cover: { ...p.cover, eyebrow: e.target.value } }))
-                }
-                placeholder="The Wedding of"
-              />
-            </div>
-            <div>
-              <label className="label text-xs" htmlFor="st-cover-date">
-                Tanggal Tampilan
-              </label>
-              <input
-                id="st-cover-date"
-                className="field !min-h-[44px] text-sm"
-                disabled={disabled}
-                value={config.cover.dateLabel}
-                onChange={(e) =>
-                  onChange((p) => ({ ...p, cover: { ...p.cover, dateLabel: e.target.value } }))
-                }
-                placeholder="Sabtu, 24 Mei 2026"
-              />
-            </div>
+          <div>
+            <label className="label text-xs" htmlFor="st-cover-eyebrow">
+              Label Pembuka
+            </label>
+            <input
+              id="st-cover-eyebrow"
+              className="field !min-h-[42px] text-sm"
+              disabled={disabled}
+              value={config.cover.eyebrow}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, cover: { ...p.cover, eyebrow: e.target.value } }))
+              }
+              placeholder="The Wedding of"
+            />
           </div>
 
           <div>
@@ -584,13 +616,82 @@ export default function StudioInspector({
             </label>
             <input
               id="st-cover-title"
-              className="field !min-h-[44px] text-sm"
+              className="field !min-h-[42px] text-sm"
               disabled={disabled}
               value={config.cover.title}
-              onChange={(e) =>
-                onChange((p) => ({ ...p, cover: { ...p.cover, title: e.target.value } }))
-              }
+              onChange={(e) => {
+                const nextTitle = e.target.value
+                onChange((p) => ({
+                  ...p,
+                  cover: { ...p.cover, title: nextTitle },
+                  sync: {
+                    ...p.sync,
+                    customCoverTitle: Boolean(
+                      liveEventName && nextTitle.trim().toLowerCase() !== liveEventName.toLowerCase(),
+                    ),
+                  },
+                }))
+              }}
               placeholder="Adinda & Raka"
+            />
+            <SyncStatusCue
+              hasSource={Boolean(liveEventName)}
+              isCustom={config.sync.customCoverTitle}
+              syncedLabel="Tersinkron dengan Nama Acara"
+              disabled={disabled}
+              onReset={() => {
+                if (!liveEventName) return
+                onChange((p) => ({
+                  ...p,
+                  cover: { ...p.cover, title: liveEventName },
+                  sync: { ...p.sync, syncedEventName: liveEventName, customCoverTitle: false },
+                }))
+                onNotify('Judul sampul disinkronkan dengan Nama Acara')
+              }}
+            />
+          </div>
+
+          <div>
+            <label className="label text-xs" htmlFor="st-cover-date">
+              Tanggal Tampilan
+            </label>
+            <input
+              id="st-cover-date"
+              className="field !min-h-[42px] text-sm"
+              disabled={disabled}
+              value={config.cover.dateLabel}
+              onChange={(e) => {
+                const nextDateLabel = e.target.value
+                onChange((p) => ({
+                  ...p,
+                  cover: { ...p.cover, dateLabel: nextDateLabel },
+                  sync: {
+                    ...p.sync,
+                    customCoverDate: Boolean(
+                      liveEventDateLabel && nextDateLabel.trim() !== liveEventDateLabel,
+                    ),
+                  },
+                }))
+              }}
+              placeholder="Sabtu, 24 Mei 2026"
+            />
+            <SyncStatusCue
+              hasSource={Boolean(liveEventDateLabel)}
+              isCustom={config.sync.customCoverDate}
+              disabled={disabled}
+              onReset={() => {
+                if (!liveEventDateLabel) return
+                onChange((p) => ({
+                  ...p,
+                  cover: { ...p.cover, dateLabel: liveEventDateLabel },
+                  sync: {
+                    ...p.sync,
+                    syncedEventDate: liveEventDateIso,
+                    customCoverDate: false,
+                  },
+                }))
+                onNotify('Tanggal sampul disinkronkan dengan Jadwal Acara')
+              }}
             />
           </div>
 
@@ -845,7 +946,7 @@ export default function StudioInspector({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="space-y-2.5">
                   <div>
                     <label className="label text-xs" htmlFor={`st-${side}-short`}>
                       Nama Panggilan (Sampul &amp; Hero)
@@ -908,7 +1009,7 @@ export default function StudioInspector({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="space-y-2.5">
                   <div>
                     <label className="label text-xs" htmlFor={`st-${side}-parent`}>
                       Keterangan Putra/Putri dari Orang Tua
@@ -986,18 +1087,46 @@ export default function StudioInspector({
             <input
               id="st-cd-iso"
               type="datetime-local"
-              className="field !min-h-[44px] text-sm"
+              className="field !min-h-[42px] text-sm"
               disabled={disabled}
               value={config.countdown.targetIso.slice(0, 16)}
               onChange={(e) => {
                 const raw = e.target.value
+                const nextIso = raw ? `${raw}:00+07:00` : ''
                 onChange((p) => ({
                   ...p,
                   countdown: {
                     ...p.countdown,
-                    targetIso: raw ? `${raw}:00+07:00` : '',
+                    targetIso: nextIso,
+                  },
+                  sync: {
+                    ...p.sync,
+                    customCountdownTarget: Boolean(
+                      liveEventDateIso && nextIso && nextIso.slice(0, 10) !== liveEventDateIso,
+                    ),
                   },
                 }))
+              }}
+            />
+            <SyncStatusCue
+              hasSource={Boolean(liveEventDateIso)}
+              isCustom={config.sync.customCountdownTarget}
+              disabled={disabled}
+              onReset={() => {
+                if (!liveEventDateIso) return
+                onChange((p) => ({
+                  ...p,
+                  countdown: {
+                    ...p.countdown,
+                    targetIso: applyEventDateToTargetIso(liveEventDateIso, p.countdown.targetIso),
+                  },
+                  sync: {
+                    ...p.sync,
+                    syncedEventDate: liveEventDateIso,
+                    customCountdownTarget: false,
+                  },
+                }))
+                onNotify('Target hitung mundur disinkronkan dengan Jadwal Acara')
               }}
             />
           </div>
@@ -1109,8 +1238,8 @@ export default function StudioInspector({
                 </div>
 
                 {item.enabled && (
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <div className="sm:col-span-2">
+                  <div className="space-y-2.5">
+                    <div>
                       <label className="label text-xs" htmlFor={`st-${slot}-title`}>
                         Nama Sesi
                       </label>
@@ -1139,15 +1268,49 @@ export default function StudioInspector({
                         className="field !min-h-[42px] text-sm"
                         disabled={disabled}
                         value={item.dateLabel}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const nextVal = e.target.value
+                          const syncKey = slot === 'akad' ? 'customAkadDate' : 'customResepsiDate'
                           onChange((p) => ({
                             ...p,
                             schedules: {
                               ...p.schedules,
-                              [slot]: { ...p.schedules[slot], dateLabel: e.target.value },
+                              [slot]: { ...p.schedules[slot], dateLabel: nextVal },
+                            },
+                            sync: {
+                              ...p.sync,
+                              [syncKey]: Boolean(
+                                liveEventDateLabel && nextVal.trim() !== liveEventDateLabel,
+                              ),
                             },
                           }))
+                        }}
+                      />
+                      <SyncStatusCue
+                        hasSource={Boolean(liveEventDateLabel)}
+                        isCustom={
+                          slot === 'akad'
+                            ? config.sync.customAkadDate
+                            : config.sync.customResepsiDate
                         }
+                        disabled={disabled}
+                        onReset={() => {
+                          if (!liveEventDateLabel) return
+                          const syncKey = slot === 'akad' ? 'customAkadDate' : 'customResepsiDate'
+                          onChange((p) => ({
+                            ...p,
+                            schedules: {
+                              ...p.schedules,
+                              [slot]: { ...p.schedules[slot], dateLabel: liveEventDateLabel },
+                            },
+                            sync: {
+                              ...p.sync,
+                              syncedEventDate: liveEventDateIso,
+                              [syncKey]: false,
+                            },
+                          }))
+                          onNotify('Tanggal sesi disinkronkan dengan Jadwal Acara')
+                        }}
                       />
                     </div>
                     <div>
@@ -1170,7 +1333,7 @@ export default function StudioInspector({
                         }
                       />
                     </div>
-                    <div className="sm:col-span-2">
+                    <div>
                       <label className="label text-xs" htmlFor={`st-${slot}-venue`}>
                         Nama Tempat / Venue
                       </label>
@@ -1190,7 +1353,7 @@ export default function StudioInspector({
                         }
                       />
                     </div>
-                    <div className="sm:col-span-2">
+                    <div>
                       <label className="label text-xs" htmlFor={`st-${slot}-addr`}>
                         Alamat Lengkap
                       </label>
@@ -1211,7 +1374,7 @@ export default function StudioInspector({
                         }
                       />
                     </div>
-                    <div className="sm:col-span-2">
+                    <div>
                       <label className="label text-xs" htmlFor={`st-${slot}-maps`}>
                         Tautan Google Maps / Koordinat
                       </label>
@@ -1585,7 +1748,7 @@ export default function StudioInspector({
             </p>
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <div className="space-y-2.5">
             <div>
               <label className="label text-xs" htmlFor="st-gal-heading">
                 Judul Galeri
@@ -1846,7 +2009,7 @@ export default function StudioInspector({
                     <Trash2 size={14} aria-hidden />
                   </button>
                 </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="space-y-2">
                   <input
                     className="field !min-h-[40px] text-xs"
                     disabled={disabled}
@@ -1882,7 +2045,7 @@ export default function StudioInspector({
                     }
                   />
                   <input
-                    className="field !min-h-[40px] text-xs sm:col-span-2"
+                    className="field !min-h-[40px] text-xs"
                     disabled={disabled}
                     value={acc.accountHolder}
                     placeholder="Atas Nama (mis. Adinda Putri)"

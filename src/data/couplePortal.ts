@@ -25,9 +25,13 @@ import type {
 } from './types'
 import {
   DEFAULT_INVITATION_ENTITLEMENTS,
+  DEFAULT_TEMPLATE_CATALOG,
   isValidTemplateId,
   type InvitationEntitlements,
+  type InvitationTemplateCatalogEntry,
   type InvitationTemplateId,
+  type InvitationTemplateRequest,
+  type InvitationTemplateRequestStatus,
 } from '../features/invitation/schema'
 import type { AlbumConfig, AlbumPhoto } from '../features/album/types'
 
@@ -567,6 +571,155 @@ export async function saveInvitationStudio(params: {
     }
   } catch {
     return { ok: false, message: 'Koneksi terganggu saat menyimpan undangan digital.' }
+  }
+}
+
+// =============================================================================
+//  KATALOG HARGA TEMA & PERMINTAAN PEMBELIAN TEMA (ADMIN + COUPLE)
+// =============================================================================
+
+export interface InvitationTemplateCatalogPayload {
+  catalog: Record<InvitationTemplateId, InvitationTemplateCatalogEntry>
+  purchaseWhatsappNumber: string
+}
+
+function mapTemplateRequestRow(raw: Raw): InvitationTemplateRequest | null {
+  const rawTpl = str(raw.template_id)
+  if (!isValidTemplateId(rawTpl)) return null
+  const rawStatus = str(raw.status)
+  const status: InvitationTemplateRequestStatus =
+    rawStatus === 'approved' || rawStatus === 'rejected' ? rawStatus : 'pending'
+  return {
+    id: str(raw.id),
+    tenantId: str(raw.tenant_id),
+    eventId: str(raw.event_id),
+    templateId: rawTpl,
+    requestedPriceIdr: Math.max(0, Math.round(num(raw.requested_price_idr, 0))),
+    requesterRole: raw.requester_role === 'couple' ? 'couple' : 'admin',
+    requesterNote:
+      typeof raw.requester_note === 'string' && raw.requester_note.trim()
+        ? raw.requester_note.trim()
+        : null,
+    status,
+    reviewedAt:
+      typeof raw.reviewed_at === 'string' && raw.reviewed_at.trim() ? raw.reviewed_at : null,
+    createdAt: str(raw.created_at),
+  }
+}
+
+export async function fetchInvitationTemplateCatalog(): Promise<
+  PortalApiResult<InvitationTemplateCatalogPayload>
+> {
+  const fallback: InvitationTemplateCatalogPayload = {
+    catalog: { ...DEFAULT_TEMPLATE_CATALOG },
+    purchaseWhatsappNumber: '',
+  }
+  try {
+    const { data, error } = await getSupabase().rpc('get_invitation_template_catalog')
+    if (error || !data || typeof data !== 'object') {
+      return { ok: true, data: fallback }
+    }
+    const root = data as Raw
+    const catalog: Record<InvitationTemplateId, InvitationTemplateCatalogEntry> = {
+      ...DEFAULT_TEMPLATE_CATALOG,
+    }
+    const rawList = Array.isArray(root.templates) ? (root.templates as Raw[]) : []
+    for (const item of rawList) {
+      const tpl = str(item.template_id)
+      if (!isValidTemplateId(tpl)) continue
+      catalog[tpl] = {
+        templateId: tpl,
+        priceIdr: Math.max(0, Math.round(num(item.price_idr, catalog[tpl].priceIdr))),
+        isDefaultIncluded:
+          typeof item.is_default_included === 'boolean'
+            ? item.is_default_included
+            : catalog[tpl].isDefaultIncluded,
+        updatedAt: typeof item.updated_at === 'string' ? item.updated_at : undefined,
+      }
+    }
+    const wa =
+      typeof root.purchase_whatsapp_number === 'string'
+        ? root.purchase_whatsapp_number.trim()
+        : ''
+    return {
+      ok: true,
+      data: {
+        catalog,
+        purchaseWhatsappNumber: wa,
+      },
+    }
+  } catch {
+    return { ok: true, data: fallback }
+  }
+}
+
+export async function fetchEventTemplateRequests(
+  eventId: string,
+): Promise<PortalApiResult<InvitationTemplateRequest[]>> {
+  try {
+    const { data, error } = await getSupabase().rpc('get_event_template_requests', {
+      p_event_id: eventId,
+    })
+    if (error || !data || typeof data !== 'object') {
+      return { ok: true, data: [] }
+    }
+    const root = data as Raw
+    if (!root.ok) return { ok: true, data: [] }
+    const rawList = Array.isArray(root.requests) ? (root.requests as Raw[]) : []
+    const parsed = rawList
+      .map((item) => mapTemplateRequestRow(item))
+      .filter((r): r is InvitationTemplateRequest => r !== null)
+    return { ok: true, data: parsed }
+  } catch {
+    return { ok: true, data: [] }
+  }
+}
+
+export async function requestInvitationTemplatePurchase(params: {
+  eventId: string
+  templateId: InvitationTemplateId
+  note?: string
+}): Promise<
+  PortalApiResult<{
+    request: InvitationTemplateRequest
+    alreadyPending: boolean
+  }>
+> {
+  try {
+    const { data, error } = await getSupabase().rpc('request_invitation_template_purchase', {
+      p_event_id: params.eventId,
+      p_template_id: params.templateId,
+      p_note: params.note?.trim() || null,
+    })
+    if (error) {
+      return {
+        ok: false,
+        message: error.message || 'Gagal mengirim permintaan pembelian tema.',
+      }
+    }
+    const root = (data ?? {}) as Raw
+    if (!root.ok) {
+      return {
+        ok: false,
+        message: str(root.message) || 'Tidak dapat mengajukan pembelian tema saat ini.',
+      }
+    }
+    const mapped =
+      root.request && typeof root.request === 'object'
+        ? mapTemplateRequestRow(root.request as Raw)
+        : null
+    if (!mapped) {
+      return { ok: false, message: 'Respons permintaan pembelian tema tidak lengkap.' }
+    }
+    return {
+      ok: true,
+      data: {
+        request: mapped,
+        alreadyPending: Boolean(root.already_pending),
+      },
+    }
+  } catch {
+    return { ok: false, message: 'Koneksi terganggu saat mengirim permintaan pembelian tema.' }
   }
 }
 

@@ -454,6 +454,13 @@
   }
 }
 
+/* Panggung Kanvas Studio: latar titik arsitektural halus (Terang & Gelap mengikuti token NERO) */
+.studio-canvas-stage {
+  background-color: var(--floor-viewport-bg);
+  background-image: radial-gradient(var(--floor-grid-dot) 1.15px, transparent 1.15px);
+  background-size: 20px 20px;
+}
+
 /* Live-Canvas Studio: tenang & presisi — tidak menampilkan kotak hijau mencolok kecuali saat dipilih atau disorot kursor */
 .inv-edit-section {
   position: relative;

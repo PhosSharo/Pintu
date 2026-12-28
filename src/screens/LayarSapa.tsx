@@ -25,6 +25,7 @@ import {
   mapWelcomeBackdropUrls,
   mapWelcomeSlideshowSeconds,
 } from '../data/queries'
+import { resolveLiveEventDisplay } from '../features/invitation/schema'
 import { resolveWelcomeBackdropUrl } from '../data/albumStorage'
 import {
   useLiveApprovedWishes,
@@ -32,7 +33,6 @@ import {
 } from '../data/wishes'
 import type { InvitationConfig } from '../data/types'
 import { fullName } from '../lib/guests'
-import { formatDate } from '../lib/format'
 import { useWelcomeQueue, type WelcomeGreetingItem } from '../lib/welcomeQueue'
 import { storage } from '../services/storage'
 import BubbleWishesOverlay from '../components/BubbleWishesOverlay'
@@ -211,9 +211,14 @@ export default function LayarSapa({ eventId: eventIdProp }: { eventId: string | 
 
     const applyEventData = (raw: Record<string, unknown>) => {
       const cfg = mapInvitationConfig(raw.invitation_config) as InvitationConfig
-      setCouple(cfg.coupleNames?.trim() || String(raw.name ?? '').trim())
-      setEventDate(cfg.eventDate?.trim() || (raw.date ? formatDate(String(raw.date)) : ''))
-      setVenueName(cfg.venueName?.trim() || '')
+      const live = resolveLiveEventDisplay({
+        eventName: String(raw.name ?? ''),
+        eventDate: raw.date ? String(raw.date) : null,
+        invitationConfig: cfg,
+      })
+      setCouple(live.coupleNames)
+      setEventDate(live.eventDateLabel)
+      setVenueName(live.venueName)
       setBackdropUrls(mapWelcomeBackdropUrls(raw.welcome_backdrop_urls))
       setSlideshowSeconds(mapWelcomeSlideshowSeconds(raw.welcome_slideshow_seconds))
       if (typeof raw.album_cover_path === 'string' && raw.album_cover_path.trim()) {

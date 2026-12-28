@@ -16,13 +16,14 @@ import { fetchPublicWishes, submitEventWish } from '../data/wishes'
 import { buildInvitationAlbumUrl } from '../features/album/inviteMeta'
 import {
   hydrateInvitationConfig,
+  resolveLiveEventDisplay,
   resolveTemplateId,
   type InvitationTemplateId,
 } from '../features/invitation/schema'
 import { downloadQrPassCard, drawQrToCanvas } from '../lib/qrPassCard'
 import { publicInvitationPath, qrPassPayload } from '../lib/inviteToken'
 import { fullName } from '../lib/guests'
-import { formatDate, formatTableBadgeLabel } from '../lib/format'
+import { formatTableBadgeLabel } from '../lib/format'
 
 const InvitationRenderer = lazy(() => import('../features/invitation/InvitationRenderer'))
 
@@ -167,11 +168,14 @@ export default function PublicInvitation({ token }: { token: string }) {
     )
   }
 
-  const cfg = data?.event.invitationConfig ?? {}
-  const couple = cfg.coupleNames?.trim() || data?.event.name?.trim() || 'Kartu Akses Tamu'
-  const displayDate =
-    cfg.eventDate?.trim() || (data?.event.date ? formatDate(data.event.date) : '')
-  const venueName = cfg.venueName?.trim() || ''
+  const liveDisplay = resolveLiveEventDisplay({
+    eventName: data?.event.name,
+    eventDate: data?.event.date,
+    invitationConfig: data?.event.invitationConfig,
+  })
+  const couple = liveDisplay.coupleNames || 'Kartu Akses Tamu'
+  const displayDate = liveDisplay.eventDateLabel
+  const venueName = liveDisplay.venueName
   const guestLine = guest ? fullName(guest) : ''
   const tableBadge = formatTableBadgeLabel(guest?.tableName)
   const albumHref =

@@ -2,10 +2,10 @@
  * Skema Undangan Digital NERO (v2) — kompatibel mundur 100% dengan `invitation_config` lama.
  *
  * Mencakup:
- * - Katalog template terkurasi (2 Basic aktif: Ivory Editorial & Keraton Royal + 1 Premium 2.5D: Palembang Royal Papercut)
+ * - Katalog tema terkurasi dengan harga per tema & penanda estetika (Editorial, Obsidian Sinematik, Adat Palembang 2.5D)
  * - Fallback aman untuk ID template legacy (`sage-botanika` -> `ivory-editorial`)
- * - Hidrasi cerdas dari JSON kosong `{}` maupun field v1 (`coupleNames`, `venueName`, dll.)
- * - Validasi hak akses template, kuota foto galeri, & mode video
+ * - Hidrasi & sinkronisasi cerdas dengan data acara (`events.name`, `events.date`) tanpa menimpa override manual
+ * - Validasi hak akses tema, resolusi katalog/permintaan pembelian, tautan konfirmasi WhatsApp, kuota foto, & mode video
  * - Resolusi latar desktop/lanskap (`desktopBackdropUrl` -> galeri pasangan -> lanskap bawaan template)
  * - Sanitasi tautan YouTube/Vimeo ramah privasi (`youtube-nocookie.com` & `player.vimeo.com?dnt=1`)
  * - Generator berkas kalender `.ics` (RFC 5545) untuk tombol "Simpan ke Kalender"
@@ -19,8 +19,6 @@ export type InvitationTemplateId =
   | 'ivory-editorial'
   | 'keraton-noir-25d'
   | 'palembang-papercut'
-
-export type InvitationTemplateTier = 'basic' | 'premium'
 
 export type InvitationFontPairing = 'editorial-serif' | 'romantic-soft' | 'modern-sans'
 
@@ -50,9 +48,12 @@ export interface AccentPreset {
 export interface InvitationTemplateMeta {
   id: InvitationTemplateId
   name: string
-  tier: InvitationTemplateTier
+  craftTag: string
+  craftTags: readonly string[]
   tagline: string
   description: string
+  defaultPriceIdr: number
+  defaultIncluded: boolean
   defaultAccent: string
   swatches: {
     canvas: string
@@ -64,7 +65,7 @@ export interface InvitationTemplateMeta {
   supports25dAssets?: boolean
 }
 
-export const BASIC_TEMPLATE_IDS: readonly InvitationTemplateId[] = [
+export const DEFAULT_INCLUDED_TEMPLATE_IDS: readonly InvitationTemplateId[] = [
   'ivory-editorial',
   'keraton-noir-25d',
 ]
@@ -74,6 +75,152 @@ export const ALL_TEMPLATE_IDS: readonly InvitationTemplateId[] = [
   'keraton-noir-25d',
   'palembang-papercut',
 ]
+
+export interface InvitationTemplateCatalogEntry {
+  templateId: InvitationTemplateId
+  priceIdr: number
+  isDefaultIncluded: boolean
+  updatedAt?: string
+}
+
+export type InvitationTemplateRequestStatus = 'pending' | 'approved' | 'rejected'
+
+export interface InvitationTemplateRequest {
+  id: string
+  tenantId: string
+  eventId: string
+  templateId: InvitationTemplateId
+  requestedPriceIdr: number
+  requesterRole: 'admin' | 'couple'
+  requesterNote: string | null
+  status: InvitationTemplateRequestStatus
+  reviewedAt: string | null
+  createdAt: string
+}
+
+export const DEFAULT_TEMPLATE_CATALOG: Record<
+  InvitationTemplateId,
+  InvitationTemplateCatalogEntry
+> = {
+  'ivory-editorial': {
+    templateId: 'ivory-editorial',
+    priceIdr: 0,
+    isDefaultIncluded: true,
+  },
+  'keraton-noir-25d': {
+    templateId: 'keraton-noir-25d',
+    priceIdr: 0,
+    isDefaultIncluded: true,
+  },
+  'palembang-papercut': {
+    templateId: 'palembang-papercut',
+    priceIdr: 250000,
+    isDefaultIncluded: false,
+  },
+}
+
+/** Format nominal harga Rupiah yang konsisten di seluruh lingkungan (mis. `250000` -> `Rp 250.000`). */
+export function formatIdrPrice(priceIdr: number): string {
+  const safe = Number.isFinite(priceIdr) ? Math.max(0, Math.round(priceIdr)) : 0
+  if (safe === 0) return 'Termasuk'
+  const grouped = String(safe).replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+  return `Rp ${grouped}`
+}
+
+export function normalizeWhatsappNumber(raw: string | null | undefined): string {
+  if (!raw) return ''
+  let digits = raw.replace(/\D+/g, '')
+  if (!digits) return ''
+  if (digits.startsWith('0')) {
+    digits = `62${digits.slice(1)}`
+  }
+  if (digits.length < 9 || digits.length > 16) return ''
+  return digits
+}
+
+export function buildTemplatePurchaseWaUrl(params: {
+  whatsappNumber?: string | null
+  eventName: string
+  templateName: string
+  priceIdr: number
+  note?: string | null
+}): string | null {
+  const digits = normalizeWhatsappNumber(params.whatsappNumber)
+  if (!digits) return null
+
+  const priceText = params.priceIdr > 0 ? formatIdrPrice(params.priceIdr) : 'Termasuk'
+  const lines = [
+    'Halo Tim NERO, saya ingin mengonfirmasi pembelian tema undangan digital:',
+    `• Acara: ${params.eventName.trim() || 'Acara NERO'}`,
+    `• Tema: ${params.templateName.trim()}`,
+    `• Harga: ${priceText}`,
+  ]
+  const cleanNote = params.note?.trim()
+  if (cleanNote) {
+    lines.push(`• Catatan: ${cleanNote}`)
+  }
+  lines.push('', 'Mohon bantuannya untuk aktivasi tema ini. Terima kasih!')
+
+  return `https://wa.me/${digits}?text=${encodeURIComponent(lines.join('\n'))}`
+}
+
+export type TemplateAccessStatus = 'included' | 'owned' | 'pending' | 'locked'
+
+export interface ResolvedTemplateAccess {
+  status: TemplateAccessStatus
+  unlocked: boolean
+  priceIdr: number
+  formattedPrice: string
+  isDefaultIncluded: boolean
+  latestRequest: InvitationTemplateRequest | null
+}
+
+/**
+ * Menyelesaikan status akses tema untuk satu acara:
+ * - `'included'` : terbuka & termasuk bawaan (`priceIdr === 0` dan `isDefaultIncluded`)
+ * - `'owned'`    : terbuka lewat pembelian/pemberian akses pada acara atau instansi
+ * - `'pending'`  : terkunci namun sudah ada pengajuan pembelian yang menunggu persetujuan
+ * - `'locked'`   : terkunci berbayar dan siap diajukan pembelian
+ */
+export function resolveTemplateAccess(params: {
+  templateId: InvitationTemplateId
+  allowedTemplates: readonly InvitationTemplateId[]
+  catalog?: Partial<Record<InvitationTemplateId, InvitationTemplateCatalogEntry>> | null
+  requests?: readonly InvitationTemplateRequest[] | null
+}): ResolvedTemplateAccess {
+  const entry = params.catalog?.[params.templateId] ?? DEFAULT_TEMPLATE_CATALOG[params.templateId]
+  const priceIdr = Math.max(0, Math.round(entry.priceIdr))
+  const isDefaultIncluded = Boolean(entry.isDefaultIncluded)
+  const unlocked = isTemplateAllowed(params.templateId, params.allowedTemplates)
+
+  let latestRequest: InvitationTemplateRequest | null = null
+  if (params.requests && params.requests.length > 0) {
+    for (const req of params.requests) {
+      if (req.templateId !== params.templateId) continue
+      if (!latestRequest || req.createdAt > latestRequest.createdAt) {
+        latestRequest = req
+      }
+    }
+  }
+
+  let status: TemplateAccessStatus
+  if (unlocked) {
+    status = isDefaultIncluded && priceIdr === 0 ? 'included' : 'owned'
+  } else if (latestRequest?.status === 'pending') {
+    status = 'pending'
+  } else {
+    status = 'locked'
+  }
+
+  return {
+    status,
+    unlocked,
+    priceIdr,
+    formattedPrice: priceIdr > 0 ? formatIdrPrice(priceIdr) : 'Termasuk',
+    isDefaultIncluded,
+    latestRequest,
+  }
+}
 
 export interface TemplateShowcaseMedia {
   thumbnail: string
@@ -215,10 +362,13 @@ export const INVITATION_TEMPLATES: readonly InvitationTemplateMeta[] = [
   {
     id: 'ivory-editorial',
     name: 'Ivory Editorial',
-    tier: 'basic',
+    craftTag: 'Editorial',
+    craftTags: ['Editorial', 'Tipografi Tajam'],
     tagline: 'Editorial majalah Vogue & Kinfolk yang abadi',
     description:
       'Fotografi editorial penuh layar dengan tipografi Bodoni Moda tajam, tata letak asimetris berkelas, dan kartu QR bergaya tiket pameran.',
+    defaultPriceIdr: 0,
+    defaultIncluded: true,
     defaultAccent: '#9E8356',
     swatches: {
       canvas: '#F8F5F0',
@@ -236,10 +386,13 @@ export const INVITATION_TEMPLATES: readonly InvitationTemplateMeta[] = [
   {
     id: 'keraton-noir-25d',
     name: 'Keraton Royal',
-    tier: 'basic',
+    craftTag: 'Obsidian Sinematik',
+    craftTags: ['Obsidian Sinematik', 'Tirai 2.5D'],
     tagline: 'Panggung obsidian mewah, tirai teater & kilau emas',
     description:
       'Pembukaan fotografi full-bleed sinematik dengan tirai teater 2-panel, paralaks kedalaman 2.5D, partikel emas melayang, dan VIP Gold Boarding Pass QR.',
+    defaultPriceIdr: 0,
+    defaultIncluded: true,
     defaultAccent: '#D8B779',
     swatches: {
       canvas: '#090B0A',
@@ -258,10 +411,13 @@ export const INVITATION_TEMPLATES: readonly InvitationTemplateMeta[] = [
   {
     id: 'palembang-papercut',
     name: 'Palembang Royal Papercut',
-    tier: 'premium',
+    craftTag: 'Adat Palembang 2.5D',
+    craftTags: ['Adat Palembang 2.5D', 'Rumah Limas & Songket'],
     tagline: 'Fotografi mempelai berbingkai papercut 2.5D — Rumah Limas, Aesan Gede & songket emas',
     description:
-      'Panggung 2.5D adat Palembang berlapis — fotografi mempelai berbingkai lengkung Aesan Gede, Rumah Limas, karusel 3D & VIP QR Pass songket emas',
+      'Panggung 2.5D adat Palembang berlapis — fotografi mempelai berbingkai lengkung Aesan Gede, Rumah Limas, karusel 3D & VIP QR Pass songket emas.',
+    defaultPriceIdr: 250000,
+    defaultIncluded: false,
     defaultAccent: '#C9A25B',
     swatches: {
       canvas: '#F2EBD9',
@@ -452,10 +608,29 @@ export interface InvitationCustom25dAssets {
   motionOverlayUrl: string
 }
 
+export interface InvitationEventSyncMeta {
+  /** Tanggal acara (`YYYY-MM-DD`) terakhir yang disinkronkan dari `events.date`. */
+  syncedEventDate: string | null
+  /** Nama acara terakhir yang disinkronkan dari `events.name`. */
+  syncedEventName: string | null
+  /** true jika pengguna mengetik sendiri teks tanggal sampul. */
+  customCoverDate: boolean
+  /** true jika pengguna mengetik sendiri target hitung mundur. */
+  customCountdownTarget: boolean
+  /** true jika pengguna mengetik sendiri tanggal sesi Akad. */
+  customAkadDate: boolean
+  /** true jika pengguna mengetik sendiri tanggal sesi Resepsi. */
+  customResepsiDate: boolean
+  /** true jika pengguna mengetik sendiri judul utama / nama mempelai di sampul. */
+  customCoverTitle: boolean
+}
+
 export interface InvitationStudioConfig {
   version: 2
   /** Foto latar khusus panggung kiri desktop/lanskap (opsional; fallback ke galeri / foto lanskap bawaan template). */
   desktopBackdropUrl: string
+  /** Status sinkronisasi langsung dengan `events.name` & `events.date` (Single Source of Truth). */
+  sync: InvitationEventSyncMeta
   style: {
     accentColor: string
     fontPairing: InvitationFontPairing
@@ -1018,9 +1193,43 @@ function parseLegacyBankLine(raw: string): InvitationGiftAccount | null {
   }
 }
 
+const AUTO_ID_DATE_RE =
+  /^(Senin|Selasa|Rabu|Kamis|Jumat|Sabtu|Minggu),\s+\d{1,2}\s+(Januari|Februari|Maret|April|Mei|Juni|Juli|Agustus|September|Oktober|November|Desember)\s+\d{4}$/i
+
+const TARGET_ISO_TIME_RE = /T(\d{2}:\d{2}(?::\d{2})?(?:[+-]\d{2}:\d{2}|Z)?)$/
+
+export function isAutoFormattedIndonesianDate(value: string | null | undefined): boolean {
+  if (!value) return false
+  return AUTO_ID_DATE_RE.test(value.trim())
+}
+
+export function normalizeEventDateIso(eventDate?: string | null): string | null {
+  if (!eventDate) return null
+  const trimmed = eventDate.trim()
+  if (!/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return null
+  return trimmed.slice(0, 10)
+}
+
+/**
+ * Menggabungkan `YYYY-MM-DD` dari `events.date` dengan jam target yang sudah
+ * dipilih sebelumnya (default `09:00:00+07:00`) agar perubahan tanggal di Admin
+ * selalu menjaga jam akad/resepsi yang disetel pengguna.
+ */
+export function applyEventDateToTargetIso(
+  eventDate: string,
+  existingTargetIso?: string | null,
+): string {
+  const datePart = normalizeEventDateIso(eventDate)
+  if (!datePart) return existingTargetIso?.trim() || deriveTargetIso(null)
+  const timeMatch = existingTargetIso?.trim().match(TARGET_ISO_TIME_RE)
+  const timeSuffix = timeMatch ? timeMatch[1] : '09:00:00+07:00'
+  return `${datePart}T${timeSuffix}`
+}
+
 function deriveTargetIso(eventDate?: string | null): string {
-  if (eventDate && /^\d{4}-\d{2}-\d{2}/.test(eventDate.trim())) {
-    return `${eventDate.trim().slice(0, 10)}T09:00:00+07:00`
+  const normalized = normalizeEventDateIso(eventDate)
+  if (normalized) {
+    return `${normalized}T09:00:00+07:00`
   }
   // Fallback elegan 45 hari ke depan untuk pratinjau studio bila tanggal acara belum diisi
   const future = new Date(Date.now() + 45 * 24 * 60 * 60 * 1000)
@@ -1072,47 +1281,6 @@ export function hydrateInvitationConfig(
   const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const templateMeta = getTemplateMeta(resolveTemplateId(ctx.templateId))
 
-  const hasExplicitCoupleSource = Boolean(cleanStr(r.coupleNames) || cleanStr(ctx.eventName))
-  const legacyCouple = cleanStr(r.coupleNames) || cleanStr(ctx.eventName) || 'Adinda & Raka'
-  const [firstName, secondName] = splitCoupleNames(legacyCouple)
-
-  const hydrateSpouse = (
-    rawSpouse: Record<string, unknown>,
-    fallbackShort: string,
-    defaultShowcaseFull: string,
-    defaultShowcaseParent: string,
-  ): InvitationCouplePerson => {
-    const rawShort =
-      cleanStr(rawSpouse.shortName) || cleanStr(rawSpouse.nickName) || cleanStr(rawSpouse.name)
-    const rawFull = cleanStr(rawSpouse.fullName)
-    const shortName = rawShort || (rawFull ? rawFull.split(/\s+/)[0] || fallbackShort : fallbackShort)
-    const fullName =
-      rawFull ||
-      rawShort ||
-      (hasExplicitCoupleSource ? fallbackShort : defaultShowcaseFull)
-    const parentNote =
-      cleanStr(rawSpouse.parentNote) ||
-      (hasExplicitCoupleSource ? 'Keluarga Bapak & Ibu' : defaultShowcaseParent)
-    return {
-      shortName,
-      fullName,
-      parentNote,
-      photoUrl: cleanStr(rawSpouse.photoUrl),
-      instagram: cleanStr(rawSpouse.instagram),
-    }
-  }
-  const legacyDateLabel =
-    cleanStr(r.eventDate) || (ctx.eventDate ? formatDate(ctx.eventDate) : 'Sabtu, 24 Mei 2026')
-  const legacyTime = cleanStr(r.eventTime) || '11.00 – 14.00 WIB'
-  const legacyVenue = cleanStr(r.venueName) || 'Grand Ballroom Hotel Mulia'
-  const legacyAddress =
-    cleanStr(r.venueAddress) || 'Jl. Asia Afrika No. 8, Senayan, Jakarta Pusat'
-  const legacyMaps = cleanStr(r.mapsUrl)
-  const legacyDressCode = cleanStr(r.dressCode)
-  const legacyWelcomeNote = cleanStr(r.welcomeNote)
-  const legacyGiftBank = cleanStr(r.giftBankInfo)
-  const fallbackHero = ctx.welcomeBackdropUrls?.find((u) => Boolean(u?.trim())) ?? ''
-
   const rawStyle = (r.style && typeof r.style === 'object' ? r.style : {}) as Record<string, unknown>
   const rawCover = (r.cover && typeof r.cover === 'object' ? r.cover : {}) as Record<string, unknown>
   const rawQuote = (r.quote && typeof r.quote === 'object' ? r.quote : {}) as Record<string, unknown>
@@ -1148,6 +1316,151 @@ export function hydrateInvitationConfig(
   const rawAssets = (r.customAssets && typeof r.customAssets === 'object'
     ? r.customAssets
     : {}) as Record<string, unknown>
+  const rawSync = (r.sync && typeof r.sync === 'object' ? r.sync : null) as Record<
+    string,
+    unknown
+  > | null
+
+  // Single Source of Truth: tanggal & nama acara live selalu tersambung kecuali ada override manual
+  const liveEventName = cleanStr(ctx.eventName)
+  const liveDateIso = normalizeEventDateIso(ctx.eventDate)
+  const liveDateLabel = liveDateIso ? formatDate(liveDateIso) : ''
+
+  const savedCoverTitle = cleanStr(rawCover.title)
+  const savedLegacyCouple = cleanStr(r.coupleNames)
+  const prevSyncedName = cleanStr(rawSync?.syncedEventName)
+  const customCoverTitle: boolean =
+    typeof rawSync?.customCoverTitle === 'boolean'
+      ? rawSync.customCoverTitle
+      : r.version === 2 && Boolean(savedCoverTitle)
+        ? Boolean(
+            liveEventName &&
+              savedCoverTitle.toLowerCase() !== liveEventName.toLowerCase() &&
+              savedCoverTitle.toLowerCase() !== 'adinda & raka',
+          )
+        : false
+
+  const resolvedCoverTitle =
+    !customCoverTitle && liveEventName
+      ? liveEventName
+      : savedCoverTitle || savedLegacyCouple || liveEventName || 'Adinda & Raka'
+
+  const savedCoverDate = cleanStr(rawCover.dateLabel) || cleanStr(r.eventDate)
+  const customCoverDate: boolean =
+    typeof rawSync?.customCoverDate === 'boolean'
+      ? rawSync.customCoverDate
+      : Boolean(
+          liveDateLabel &&
+            savedCoverDate &&
+            savedCoverDate !== liveDateLabel &&
+            !isAutoFormattedIndonesianDate(savedCoverDate),
+        )
+  const resolvedCoverDateLabel =
+    !customCoverDate && liveDateLabel
+      ? liveDateLabel
+      : savedCoverDate || liveDateLabel || 'Sabtu, 24 Mei 2026'
+
+  const savedTargetIso = cleanStr(rawCountdown.targetIso)
+  const customCountdownTarget: boolean =
+    typeof rawSync?.customCountdownTarget === 'boolean' ? rawSync.customCountdownTarget : false
+  const resolvedTargetIso =
+    !customCountdownTarget && liveDateIso
+      ? applyEventDateToTargetIso(liveDateIso, savedTargetIso)
+      : savedTargetIso || deriveTargetIso(liveDateIso)
+
+  const savedAkadDate = cleanStr(rawAkad.dateLabel)
+  const customAkadDate: boolean =
+    typeof rawSync?.customAkadDate === 'boolean'
+      ? rawSync.customAkadDate
+      : Boolean(
+          liveDateLabel &&
+            savedAkadDate &&
+            savedAkadDate !== liveDateLabel &&
+            !isAutoFormattedIndonesianDate(savedAkadDate),
+        )
+  const resolvedAkadDateLabel =
+    !customAkadDate && liveDateLabel ? liveDateLabel : savedAkadDate || resolvedCoverDateLabel
+
+  const savedResepsiDate = cleanStr(rawResepsi.dateLabel)
+  const customResepsiDate: boolean =
+    typeof rawSync?.customResepsiDate === 'boolean'
+      ? rawSync.customResepsiDate
+      : Boolean(
+          liveDateLabel &&
+            savedResepsiDate &&
+            savedResepsiDate !== liveDateLabel &&
+            !isAutoFormattedIndonesianDate(savedResepsiDate),
+        )
+  const resolvedResepsiDateLabel =
+    !customResepsiDate && liveDateLabel
+      ? liveDateLabel
+      : savedResepsiDate || resolvedCoverDateLabel
+
+  const hasExplicitCoupleSource = Boolean(savedLegacyCouple || liveEventName || savedCoverTitle)
+  const legacyCouple = resolvedCoverTitle
+  const [firstName, secondName] = splitCoupleNames(legacyCouple)
+
+  const hydrateSpouse = (
+    rawSpouse: Record<string, unknown>,
+    fallbackShort: string,
+    defaultShowcaseFull: string,
+    defaultShowcaseParent: string,
+  ): InvitationCouplePerson => {
+    const rawShort =
+      cleanStr(rawSpouse.shortName) || cleanStr(rawSpouse.nickName) || cleanStr(rawSpouse.name)
+    const rawFull = cleanStr(rawSpouse.fullName)
+    const shortName = rawShort || (rawFull ? rawFull.split(/\s+/)[0] || fallbackShort : fallbackShort)
+    const fullName =
+      rawFull ||
+      rawShort ||
+      (hasExplicitCoupleSource ? fallbackShort : defaultShowcaseFull)
+    const parentNote =
+      cleanStr(rawSpouse.parentNote) ||
+      (hasExplicitCoupleSource ? 'Keluarga Bapak & Ibu' : defaultShowcaseParent)
+    return {
+      shortName,
+      fullName,
+      parentNote,
+      photoUrl: cleanStr(rawSpouse.photoUrl),
+      instagram: cleanStr(rawSpouse.instagram),
+    }
+  }
+
+  const legacyTime = cleanStr(r.eventTime) || '11.00 – 14.00 WIB'
+  const legacyVenue = cleanStr(r.venueName) || 'Grand Ballroom Hotel Mulia'
+  const legacyAddress =
+    cleanStr(r.venueAddress) || 'Jl. Asia Afrika No. 8, Senayan, Jakarta Pusat'
+  const legacyMaps = cleanStr(r.mapsUrl)
+  const legacyDressCode = cleanStr(r.dressCode)
+  const legacyWelcomeNote = cleanStr(r.welcomeNote)
+  const legacyGiftBank = cleanStr(r.giftBankInfo)
+  const fallbackHero = ctx.welcomeBackdropUrls?.find((u) => Boolean(u?.trim())) ?? ''
+
+  const savedCalTitle = cleanStr(rawCountdown.calendarTitle)
+  const syncedCalTitle =
+    !savedCalTitle ||
+    (prevSyncedName &&
+      savedCalTitle.toLowerCase() === `pernikahan ${prevSyncedName}`.toLowerCase())
+      ? `Pernikahan ${resolvedCoverTitle}`
+      : savedCalTitle
+
+  const savedCalDesc = cleanStr(rawCountdown.calendarDescription)
+  const syncedCalDesc =
+    !savedCalDesc ||
+    (prevSyncedName &&
+      savedCalDesc.toLowerCase().startsWith(`undangan pernikahan ${prevSyncedName.toLowerCase()}.`))
+      ? `Undangan Pernikahan ${resolvedCoverTitle}. Simpan Kartu QR Hari-H untuk registrasi cepat di lokasi.`
+      : savedCalDesc
+
+  const syncMeta: InvitationEventSyncMeta = {
+    syncedEventDate: liveDateIso ?? (normalizeEventDateIso(cleanStr(rawSync?.syncedEventDate)) || null),
+    syncedEventName: liveEventName || (prevSyncedName || null),
+    customCoverDate,
+    customCountdownTarget,
+    customAkadDate,
+    customResepsiDate,
+    customCoverTitle,
+  }
 
   const fontPairing: InvitationFontPairing =
     rawStyle.fontPairing === 'romantic-soft' || rawStyle.fontPairing === 'modern-sans'
@@ -1254,6 +1567,7 @@ export function hydrateInvitationConfig(
   return {
     version: 2,
     desktopBackdropUrl: cleanStr(r.desktopBackdropUrl) || cleanStr(rawCover.desktopBackdropUrl),
+    sync: syncMeta,
     style: {
       accentColor: accentHex,
       fontPairing,
@@ -1262,11 +1576,11 @@ export function hydrateInvitationConfig(
     sections,
     cover: {
       eyebrow: cleanStr(rawCover.eyebrow) || 'The Wedding of',
-      title: cleanStr(rawCover.title) || legacyCouple,
+      title: resolvedCoverTitle,
       subtitle:
         cleanStr(rawCover.subtitle) ||
         'Dengan memohon rahmat dan ridho Tuhan Yang Maha Esa, kami mengundang Anda menghadiri hari bahagia kami.',
-      dateLabel: cleanStr(rawCover.dateLabel) || legacyDateLabel,
+      dateLabel: resolvedCoverDateLabel,
       heroPhotoUrl: cleanStr(rawCover.heroPhotoUrl) || fallbackHero,
       openButtonLabel: cleanStr(rawCover.openButtonLabel) || 'Buka Undangan',
     },
@@ -1296,21 +1610,19 @@ export function hydrateInvitationConfig(
     },
     countdown: {
       heading: cleanStr(rawCountdown.heading) || 'Menuju Hari Bahagia',
-      targetIso: cleanStr(rawCountdown.targetIso) || deriveTargetIso(ctx.eventDate),
-      calendarTitle: cleanStr(rawCountdown.calendarTitle) || `Pernikahan ${legacyCouple}`,
+      targetIso: resolvedTargetIso,
+      calendarTitle: syncedCalTitle,
       calendarLocation:
         cleanStr(rawCountdown.calendarLocation) ||
         [legacyVenue, legacyAddress].filter(Boolean).join(', '),
-      calendarDescription:
-        cleanStr(rawCountdown.calendarDescription) ||
-        `Undangan Pernikahan ${legacyCouple}. Simpan Kartu QR Hari-H untuk registrasi cepat di lokasi.`,
+      calendarDescription: syncedCalDesc,
     },
     schedules: {
       showMap: rawSchedules.showMap !== false,
       akad: {
         enabled: rawAkad.enabled !== false,
         title: cleanStr(rawAkad.title) || 'Akad Nikah',
-        dateLabel: cleanStr(rawAkad.dateLabel) || legacyDateLabel,
+        dateLabel: resolvedAkadDateLabel,
         timeLabel: cleanStr(rawAkad.timeLabel) || '08.00 – 10.00 WIB',
         venueName: cleanStr(rawAkad.venueName) || legacyVenue,
         address: cleanStr(rawAkad.address) || legacyAddress,
@@ -1319,7 +1631,7 @@ export function hydrateInvitationConfig(
       resepsi: {
         enabled: rawResepsi.enabled !== false,
         title: cleanStr(rawResepsi.title) || 'Resepsi Pernikahan',
-        dateLabel: cleanStr(rawResepsi.dateLabel) || legacyDateLabel,
+        dateLabel: resolvedResepsiDateLabel,
         timeLabel: cleanStr(rawResepsi.timeLabel) || legacyTime,
         venueName: cleanStr(rawResepsi.venueName) || legacyVenue,
         address: cleanStr(rawResepsi.address) || legacyAddress,
@@ -1424,6 +1736,7 @@ export function serializeInvitationConfig(cfg: InvitationStudioConfig): Invitati
     // Kunci v2 lengkap
     version: 2,
     desktopBackdropUrl: cfg.desktopBackdropUrl.trim() || undefined,
+    sync: cfg.sync,
     style: cfg.style,
     sections: cfg.sections,
     cover: cfg.cover,
@@ -1441,6 +1754,185 @@ export function serializeInvitationConfig(cfg: InvitationStudioConfig): Invitati
     music: cfg.music,
     customAssets: cfg.customAssets,
   }
+}
+
+/**
+ * Menyinkronkan `invitation_config` secara cerdas ketika Admin memperbarui
+ * `events.name` atau `events.date` di Panel Admin (Single Source of Truth).
+ *
+ * - Untuk acara v1/baru yang belum pernah disimpan di Studio, memperbarui kunci
+ *   v1 (`coupleNames`, `eventDate`) + metadata `sync` agar ringan & langsung
+ *   sinkron di Quick QR, Layar Sapa, dan Studio.
+ * - Untuk acara v2 yang sudah disimpan di Studio, menyelaraskan `cover.title`,
+ *   `cover.dateLabel`, `countdown.targetIso`, `countdown.calendarTitle`, dan
+ *   `schedules.akad/resepsi.dateLabel` selama bidang terkait tidak diubah manual.
+ */
+export function syncInvitationConfigWithEvent(
+  rawConfig: unknown,
+  params: {
+    prevEventName?: string | null
+    prevEventDate?: string | null
+    nextEventName?: string | null
+    nextEventDate?: string | null
+    welcomeBackdropUrls?: string[]
+    templateId?: InvitationTemplateId | string
+  },
+): InvitationConfig {
+  const r = rawConfig && typeof rawConfig === 'object' ? { ...(rawConfig as Record<string, unknown>) } : {}
+  const prevName = cleanStr(params.prevEventName)
+  const nextName = cleanStr(params.nextEventName) || prevName
+  const prevDateIso = normalizeEventDateIso(params.prevEventDate)
+  const nextDateIso =
+    params.nextEventDate !== undefined
+      ? normalizeEventDateIso(params.nextEventDate)
+      : prevDateIso
+  const prevDateLabel = prevDateIso ? formatDate(prevDateIso) : ''
+  const nextDateLabel = nextDateIso ? formatDate(nextDateIso) : ''
+
+  const rawSync = (r.sync && typeof r.sync === 'object' ? { ...(r.sync as Record<string, unknown>) } : {}) as Record<
+    string,
+    unknown
+  >
+
+  // Jika konfigurasi lama (pre-Phase 5) menyimpan persis nama/tanggal acara lama,
+  // pastikan status override manualnya false agar ikut bergerak ke data baru.
+  const rawCover = (r.cover && typeof r.cover === 'object' ? r.cover : {}) as Record<string, unknown>
+  const rawSchedules = (r.schedules && typeof r.schedules === 'object' ? r.schedules : {}) as Record<
+    string,
+    unknown
+  >
+  const rawAkad = (rawSchedules.akad && typeof rawSchedules.akad === 'object'
+    ? rawSchedules.akad
+    : {}) as Record<string, unknown>
+  const rawResepsi = (rawSchedules.resepsi && typeof rawSchedules.resepsi === 'object'
+    ? rawSchedules.resepsi
+    : {}) as Record<string, unknown>
+
+  const savedTitle = cleanStr(rawCover.title) || cleanStr(r.coupleNames)
+  if (typeof rawSync.customCoverTitle !== 'boolean') {
+    if (
+      !savedTitle ||
+      (prevName && savedTitle.toLowerCase() === prevName.toLowerCase()) ||
+      savedTitle.toLowerCase() === 'adinda & raka' ||
+      r.version !== 2
+    ) {
+      rawSync.customCoverTitle = false
+    }
+  }
+  const savedDate = cleanStr(rawCover.dateLabel) || cleanStr(r.eventDate)
+  if (typeof rawSync.customCoverDate !== 'boolean') {
+    if (
+      !savedDate ||
+      (prevDateLabel && savedDate === prevDateLabel) ||
+      isAutoFormattedIndonesianDate(savedDate)
+    ) {
+      rawSync.customCoverDate = false
+    }
+  }
+  if (typeof rawSync.customCountdownTarget !== 'boolean') {
+    rawSync.customCountdownTarget = false
+  }
+  const savedAkad = cleanStr(rawAkad.dateLabel)
+  if (typeof rawSync.customAkadDate !== 'boolean') {
+    if (!savedAkad || (prevDateLabel && savedAkad === prevDateLabel) || isAutoFormattedIndonesianDate(savedAkad)) {
+      rawSync.customAkadDate = false
+    }
+  }
+  const savedResepsi = cleanStr(rawResepsi.dateLabel)
+  if (typeof rawSync.customResepsiDate !== 'boolean') {
+    if (
+      !savedResepsi ||
+      (prevDateLabel && savedResepsi === prevDateLabel) ||
+      isAutoFormattedIndonesianDate(savedResepsi)
+    ) {
+      rawSync.customResepsiDate = false
+    }
+  }
+  if (prevName && !cleanStr(rawSync.syncedEventName)) {
+    rawSync.syncedEventName = prevName
+  }
+  if (prevDateIso && !cleanStr(rawSync.syncedEventDate)) {
+    rawSync.syncedEventDate = prevDateIso
+  }
+
+  // Konfigurasi v1/ringkas yang belum pernah disimpan di Studio v2: cukup selaraskan v1 + sync
+  if (r.version !== 2) {
+    const out: InvitationConfig = {
+      ...(r as InvitationConfig),
+      sync: {
+        syncedEventDate: nextDateIso,
+        syncedEventName: nextName || null,
+        customCoverDate: rawSync.customCoverDate === true,
+        customCountdownTarget: rawSync.customCountdownTarget === true,
+        customAkadDate: rawSync.customAkadDate === true,
+        customResepsiDate: rawSync.customResepsiDate === true,
+        customCoverTitle: rawSync.customCoverTitle === true,
+      },
+    }
+    if (rawSync.customCoverTitle !== true && nextName) {
+      out.coupleNames = nextName
+    }
+    if (rawSync.customCoverDate !== true) {
+      if (nextDateLabel) out.eventDate = nextDateLabel
+      else delete out.eventDate
+    }
+    return out
+  }
+
+  // Konfigurasi v2 lengkap: hidrasi ulang dengan data baru dan serialisasikan kembali
+  const prepared = { ...r, sync: rawSync }
+  const hydrated = hydrateInvitationConfig(prepared, {
+    eventName: nextName,
+    eventDate: nextDateIso,
+    welcomeBackdropUrls: params.welcomeBackdropUrls,
+    templateId: params.templateId,
+  })
+  return serializeInvitationConfig(hydrated)
+}
+
+/**
+ * Resolusi nama pasangan & tanggal tampil live untuk Kartu QR Cepat (`?qr=1`),
+ * Layar Sapa TV, & header Portal Pengantin tanpa memuat bundel template penuh.
+ */
+export function resolveLiveEventDisplay(params: {
+  eventName?: string | null
+  eventDate?: string | null
+  invitationConfig?: InvitationConfig | null
+}): { coupleNames: string; eventDateLabel: string; venueName: string } {
+  const cfg = (params.invitationConfig ?? {}) as Record<string, unknown>
+  const rawSync = (cfg.sync && typeof cfg.sync === 'object' ? cfg.sync : null) as Record<
+    string,
+    unknown
+  > | null
+  const rawCover = (cfg.cover && typeof cfg.cover === 'object' ? cfg.cover : {}) as Record<
+    string,
+    unknown
+  >
+
+  const liveName = cleanStr(params.eventName)
+  const liveDateIso = normalizeEventDateIso(params.eventDate)
+  const liveDateLabel = liveDateIso ? formatDate(liveDateIso) : ''
+
+  const savedTitle = cleanStr(rawCover.title) || cleanStr(cfg.coupleNames)
+  const customTitle =
+    typeof rawSync?.customCoverTitle === 'boolean'
+      ? rawSync.customCoverTitle
+      : cfg.version === 2 && Boolean(savedTitle && liveName && savedTitle.toLowerCase() !== liveName.toLowerCase())
+
+  const coupleNames =
+    !customTitle && liveName ? liveName : savedTitle || liveName || ''
+
+  const savedDate = cleanStr(rawCover.dateLabel) || cleanStr(cfg.eventDate)
+  const customDate =
+    typeof rawSync?.customCoverDate === 'boolean'
+      ? rawSync.customCoverDate
+      : Boolean(liveDateLabel && savedDate && savedDate !== liveDateLabel && !isAutoFormattedIndonesianDate(savedDate))
+
+  const eventDateLabel =
+    !customDate && liveDateLabel ? liveDateLabel : savedDate || liveDateLabel || ''
+
+  const venueName = cleanStr(cfg.venueName)
+  return { coupleNames, eventDateLabel, venueName }
 }
 
 /* --------------------- Validasi Hak Paket & Kuota Sisi Klien --------------------- */
@@ -1461,7 +1953,7 @@ export function validateInvitationAgainstEntitlements(params: {
     return {
       ok: false,
       code: 'TEMPLATE_LOCKED',
-      message: `Template "${meta.name}" belum termasuk dalam paket aktif acara Anda. Anda tetap dapat melihat pratinjau langsung, atau tingkatkan paket untuk mempublikasikannya.`,
+      message: `Tema "${meta.name}" belum dibuka untuk acara Anda. Anda tetap dapat melihat pratinjau langsung, atau ajukan pembelian tema di Katalog Tema untuk mempublikasikannya.`,
     }
   }
 

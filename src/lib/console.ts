@@ -130,6 +130,35 @@ export interface ConsoleActivity {
   created_at: string
 }
 
+export interface ConsoleTemplateCatalogRow {
+  template_id: string
+  price_idr: number
+  is_default_included: boolean
+  updated_at?: string
+}
+
+export interface ConsoleTemplateCatalogResult {
+  ok: boolean
+  templates: ConsoleTemplateCatalogRow[]
+  purchase_whatsapp_number: string
+}
+
+export interface ConsoleTemplatePurchaseRequest {
+  id: string
+  tenant_id: string
+  tenant_name: string
+  event_id: string
+  event_name: string
+  event_date: string | null
+  template_id: string
+  requested_price_idr: number
+  requester_role: 'admin' | 'couple'
+  requester_note: string | null
+  status: 'pending' | 'approved' | 'rejected'
+  reviewed_at: string | null
+  created_at: string
+}
+
 export interface ConsoleCreatedTenant {
   tenant_id: string
   tenant_name: string
@@ -445,6 +474,74 @@ export const consoleApi = {
       'console_recent_activity',
       { p_limit: 50 },
       'Jejak aktivitas konsol tidak dapat dimuat.',
+    )
+  },
+
+  async getTemplateCatalog(): Promise<ActionResult<ConsoleTemplateCatalogResult>> {
+    return rpc<ConsoleTemplateCatalogResult>(
+      'get_invitation_template_catalog',
+      {},
+      'Katalog & harga tema tidak dapat dimuat.',
+    )
+  },
+
+  async updateTemplateCatalog(input: {
+    templateId: string
+    priceIdr: number
+    isDefaultIncluded: boolean
+  }): Promise<ActionResult<ConsoleTemplateCatalogRow>> {
+    return rpc<ConsoleTemplateCatalogRow>(
+      'console_update_template_catalog',
+      {
+        p_template_id: input.templateId,
+        p_price_idr: input.priceIdr,
+        p_is_default_included: input.isDefaultIncluded,
+      },
+      'Harga dan status katalog tema tidak dapat diperbarui.',
+    )
+  },
+
+  async updatePlatformWhatsapp(
+    whatsappNumber: string,
+  ): Promise<ActionResult<{ ok: boolean; purchase_whatsapp_number: string }>> {
+    return rpc<{ ok: boolean; purchase_whatsapp_number: string }>(
+      'console_update_platform_whatsapp',
+      { p_whatsapp_number: whatsappNumber },
+      'Nomor WhatsApp konfirmasi pembelian tidak dapat diperbarui.',
+    )
+  },
+
+  async listTemplateRequests(): Promise<ActionResult<ConsoleTemplatePurchaseRequest[]>> {
+    return rpc<ConsoleTemplatePurchaseRequest[]>(
+      'console_list_template_requests',
+      {},
+      'Antrean permintaan pembelian tema tidak dapat dimuat.',
+    )
+  },
+
+  async reviewTemplateRequest(input: {
+    requestId: string
+    decision: 'approved' | 'rejected'
+    scope?: 'event' | 'tenant'
+  }): Promise<
+    ActionResult<{
+      ok: boolean
+      request: ConsoleTemplatePurchaseRequest
+      scope: 'event' | 'tenant'
+    }>
+  > {
+    return rpc<{
+      ok: boolean
+      request: ConsoleTemplatePurchaseRequest
+      scope: 'event' | 'tenant'
+    }>(
+      'console_review_template_request',
+      {
+        p_request_id: input.requestId,
+        p_decision: input.decision,
+        p_scope: input.scope ?? 'event',
+      },
+      'Permintaan pembelian tema tidak dapat diproses.',
     )
   },
 }

@@ -1,11 +1,12 @@
 /**
  * Workspace Utama Portal Pengantin — NERO
  *
- * 4 tab terfokus dengan dukungan penuh Tema Terang & Gelap + Live Sync Supabase Realtime:
+ * 5 tab terfokus dengan dukungan penuh Tema Terang & Gelap + Live Sync Supabase Realtime:
  * 1. `Undang Tamu`       -> Live sync tamu + draf inline NotionGuestTable + kirim pengajuan merge ke WO
  * 2. `Ucapan & Doa`      -> Halaman komentar bergaya thread + balasan pengantin inline
  * 3. `Galeri Pengunjung` -> Grid foto pengunjung yang disetujui + lightbox + unduh 1-ketuk
- * 4. `Foto & Undangan`   -> Unggah/urutkan/hapus foto mempelai (Latar TV & Sampul) + fondasi Fase 4
+ * 4. `Studio Undangan`   -> Workbench mandiri penuh layar (Katalog Tema & Editor Kanvas)
+ * 5. `Album & Foto`      -> Unggah/urutkan/hapus foto mempelai (Latar TV) & Foto Sampul Album
  */
 import {
   useCallback,
@@ -30,6 +31,7 @@ import {
   Loader2,
   LogOut,
   MessageSquareHeart,
+  Palette,
   RefreshCw,
   Send,
   Trash2,
@@ -55,7 +57,7 @@ import '../album/album.css'
 import AlbumLightbox from '../album/AlbumLightbox'
 import { buildSinglePhotoDownloadName } from '../album/helpers'
 import type { AlbumPhoto } from '../album/types'
-import { formatDate, formatDateShort, formatTime, initials, relativeTime } from '../../lib/format'
+import { formatDateShort, formatTime, initials, relativeTime } from '../../lib/format'
 import { getSupabase } from '../../lib/supabase'
 import { signOut } from '../../lib/session'
 import NotionGuestTable, {
@@ -66,8 +68,9 @@ import { ThemeToggleButton } from '../../components/ThemeToggle'
 import { SearchBar, useToast } from '../../components/ui'
 import { RingsIcon } from '../../icons'
 import InvitationStudioEditor from '../invitation/InvitationStudioEditor'
+import { resolveLiveEventDisplay } from '../invitation/schema'
 
-type CoupleTab = 'tamu' | 'ucapan' | 'galeri' | 'foto'
+type CoupleTab = 'tamu' | 'ucapan' | 'galeri' | 'studio' | 'foto'
 
 const COUPLE_TABS: {
   id: CoupleTab
@@ -78,7 +81,8 @@ const COUPLE_TABS: {
   { id: 'tamu', label: 'Undang Tamu', shortLabel: 'Tamu', Icon: Users },
   { id: 'ucapan', label: 'Ucapan & Doa', shortLabel: 'Ucapan', Icon: MessageSquareHeart },
   { id: 'galeri', label: 'Galeri Pengunjung', shortLabel: 'Galeri', Icon: Camera },
-  { id: 'foto', label: 'Foto & Undangan', shortLabel: 'Foto', Icon: ImagePlus },
+  { id: 'studio', label: 'Studio Undangan', shortLabel: 'Studio', Icon: Palette },
+  { id: 'foto', label: 'Album & Foto', shortLabel: 'Album', Icon: ImagePlus },
 ]
 
 const MAX_BACKDROP_PHOTOS = 8
@@ -819,11 +823,13 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
     )
   }
 
-  const displayTitle =
-    workspace.event.invitationConfig.coupleNames?.trim() || workspace.event.name
-  const formattedDate =
-    workspace.event.invitationConfig.eventDate?.trim() ||
-    (workspace.event.date ? formatDate(workspace.event.date) : null)
+  const liveDisplay = resolveLiveEventDisplay({
+    eventName: workspace.event.name,
+    eventDate: workspace.event.date,
+    invitationConfig: workspace.event.invitationConfig,
+  })
+  const displayTitle = liveDisplay.coupleNames || workspace.event.name
+  const formattedDate = liveDisplay.eventDateLabel || null
   const sampleGuestWithToken = workspace.guests.find((g) => Boolean(g.inviteToken))
   const coverUrl = safeAssetUrl(workspace.albumConfig?.coverPath)
 
@@ -844,12 +850,21 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         : 'text-absent-text'
 
   const hasMobileDockedMergeBar = tab === 'tamu' && stagedPayload.length > 0
+  const isStudioTab = tab === 'studio'
 
   return (
-    <div className="flex min-h-[100dvh] flex-col overflow-x-clip bg-canvas text-ink">
+    <div
+      className={`flex flex-col overflow-x-clip bg-canvas text-ink ${
+        isStudioTab ? 'h-[100dvh] overflow-hidden' : 'min-h-[100dvh]'
+      }`}
+    >
       {/* ======================== HEADER EDITORIAL NERO ======================== */}
-      <header className="sticky top-0 z-30 border-b border-line bg-surface">
-        <div className="mx-auto max-w-6xl px-3.5 pt-[max(0.6rem,env(safe-area-inset-top))] sm:px-6 md:pt-[max(0.75rem,env(safe-area-inset-top))]">
+      <header className="sticky top-0 z-30 shrink-0 border-b border-line bg-surface">
+        <div
+          className={`mx-auto px-3.5 pt-[max(0.6rem,env(safe-area-inset-top))] sm:px-6 md:pt-[max(0.75rem,env(safe-area-inset-top))] ${
+            isStudioTab ? 'max-w-none' : 'max-w-6xl'
+          }`}
+        >
           <div className="flex items-center justify-between gap-2 pb-2.5 md:gap-3 md:pb-3">
             <div className="flex min-w-0 flex-1 items-center gap-2.5 md:gap-3">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-bg text-primary-text md:h-11 md:w-11 md:rounded-2xl">
@@ -954,11 +969,15 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
 
       {/* ======================== KONTEN TAB AKTIF ======================== */}
       <main
-        className={`mx-auto w-full max-w-6xl flex-1 px-3.5 py-4 sm:px-6 md:py-5 md:pb-12 ${
-          hasMobileDockedMergeBar
-            ? 'pb-[calc(9.5rem+env(safe-area-inset-bottom))]'
-            : 'pb-[calc(5.25rem+env(safe-area-inset-bottom))]'
-        }`}
+        className={
+          isStudioTab
+            ? 'flex min-h-0 w-full max-w-none flex-1 flex-col overflow-hidden p-0 pb-[calc(4.1rem+env(safe-area-inset-bottom))] md:pb-0'
+            : `mx-auto w-full max-w-6xl flex-1 px-3.5 py-4 sm:px-6 md:py-5 md:pb-12 ${
+                hasMobileDockedMergeBar
+                  ? 'pb-[calc(9.5rem+env(safe-area-inset-bottom))]'
+                  : 'pb-[calc(5.25rem+env(safe-area-inset-bottom))]'
+              }`
+        }
       >
         {/* ======================== TAB 1: UNDANG TAMU ======================== */}
         {tab === 'tamu' && (
@@ -1441,10 +1460,9 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
           </div>
         )}
 
-        {/* ======================== TAB 4: FOTO & UNDANGAN ======================== */}
-        {tab === 'foto' && (
-          <div className="screen-in mx-auto max-w-6xl space-y-5">
-            {/* 1. Studio Undangan Digital Interaktif (Live-Canvas Editor) */}
+        {/* ======================== TAB 4: STUDIO UNDANGAN (FULL-BLEED WORKBENCH) ======================== */}
+        {tab === 'studio' && (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <InvitationStudioEditor
               event={workspace.event}
               albumSlug={workspace.albumConfig?.slug ?? null}
@@ -1477,8 +1495,13 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                 )
               }}
             />
+          </div>
+        )}
 
-            {/* 2. Foto Mempelai (Latar Layar Sapa TV) */}
+        {/* ======================== TAB 5: ALBUM & FOTO ======================== */}
+        {tab === 'foto' && (
+          <div className="screen-in mx-auto max-w-6xl space-y-5">
+            {/* 1. Foto Mempelai (Latar Layar Sapa TV) */}
             <section className="card space-y-4 p-5 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
@@ -1741,12 +1764,12 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         </div>
       )}
 
-      {/* Bilah Navigasi Bawah 4 Tab khusus Mobile / Potret (< md) */}
+      {/* Bilah Navigasi Bawah 5 Tab khusus Mobile / Potret (< md) */}
       <nav
         aria-label="Navigasi bawah Portal Pengantin"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pb-[max(0.35rem,env(safe-area-inset-bottom))] md:hidden"
       >
-        <div className="grid grid-cols-4">
+        <div className="grid grid-cols-5">
           {COUPLE_TABS.map((item) => {
             const active = tab === item.id
             const badgeCount =

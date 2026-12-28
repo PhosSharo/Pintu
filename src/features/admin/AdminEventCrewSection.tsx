@@ -14,6 +14,7 @@ import {
   type EventType,
 } from '../../data/repository'
 import { useCan } from '../../lib/permissions'
+import { useAdminEvents } from '../../lib/adminEvents'
 import { AdminConsole } from '../../components/OnboardingFlow'
 import { SelectDropdown, useToast } from '../../components/ui'
 import AdminCoupleAccessCard from './AdminCoupleAccessCard'
@@ -137,6 +138,7 @@ function EventIdentityCard() {
   const event = useEvent()
   const eventId = useEventId()
   const canManageEvent = useCan('manage_event')
+  const { upsertEvent } = useAdminEvents()
   const toast = useToast()
 
   const [name, setName] = useState('')
@@ -157,14 +159,26 @@ function EventIdentityCard() {
 
   const save = async () => {
     if (!eventId || busy) return
+    const nextName = name.trim() || event.name
+    const nextDate = date || null
     setBusy(true)
     const res = await updateEvent(eventId, {
-      name: name.trim() || event.name,
-      date: date || null,
+      name: nextName,
+      date: nextDate,
       type,
     })
     setBusy(false)
-    toast(res.ok ? 'Identitas acara disimpan' : res.message)
+    if (res.ok) {
+      upsertEvent({
+        ...event,
+        name: nextName,
+        date: nextDate,
+        type,
+      })
+      toast('Identitas acara disimpan & disinkronkan ke Undangan Digital')
+    } else {
+      toast(res.message)
+    }
   }
 
   return (

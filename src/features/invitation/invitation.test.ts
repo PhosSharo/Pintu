@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { mapAlbumError } from '../album/albumApi'
 import {
   ALL_TEMPLATE_IDS,
-  BASIC_TEMPLATE_IDS,
   buildGoogleMapsEmbedUrl,
+  buildTemplatePurchaseWaUrl,
   buildWeddingIcsContent,
+  DEFAULT_INCLUDED_TEMPLATE_IDS,
   DEFAULT_SECTION_ORDER,
+  DEFAULT_TEMPLATE_CATALOG,
+  formatIdrPrice,
   formatTableBadgeLabel,
   getEffectiveTemplateId,
   getTemplateMeta,
@@ -16,15 +19,19 @@ import {
   parseGoogleMapsLocation,
   parseVideoEmbedUrl,
   resolveDesktopBackdropUrls,
+  resolveLiveEventDisplay,
   resolveSpouseFullName,
   resolveSpouseNickName,
+  resolveTemplateAccess,
   resolveTemplateId,
   sanitizeAssetUrl,
   sanitizeExternalHttpUrl,
   serializeInvitationConfig,
+  syncInvitationConfigWithEvent,
   TEMPLATE_SHOWCASE_MEDIA,
   validateInvitationAgainstEntitlements,
   type InvitationEntitlements,
+  type InvitationTemplateRequest,
 } from './schema'
 
 describe('hydrateInvitationConfig & backward compatibility', () => {
@@ -165,9 +172,9 @@ describe('hydrateInvitationConfig & backward compatibility', () => {
   })
 })
 
-describe('Realignment Template Basic, fallback legacy sage-botanika, & entitlements', () => {
-  const basicEntitlements: InvitationEntitlements = {
-    allowedTemplates: [...BASIC_TEMPLATE_IDS],
+describe('Katalog Tema Per-Harga, Estetika, Fallback sage-botanika, & Entitlements', () => {
+  const defaultIncludedEntitlements: InvitationEntitlements = {
+    allowedTemplates: [...DEFAULT_INCLUDED_TEMPLATE_IDS],
     maxInvitationPhotos: 3,
     maxAlbumPhotos: 150,
     videoMode: 'embed',
@@ -187,9 +194,9 @@ describe('Realignment Template Basic, fallback legacy sage-botanika, & entitleme
     videoMode: 'embed_and_upload',
   }
 
-  it('mengklasifikasikan ivory-editorial & keraton-noir-25d sebagai Basic serta palembang-papercut sebagai Premium 2.5D', () => {
+  it('menandai estetika & harga bawaan: Ivory & Keraton termasuk, Palembang Rp 250.000', () => {
     expect(INVITATION_TEMPLATES).toHaveLength(3)
-    expect(BASIC_TEMPLATE_IDS).toEqual(['ivory-editorial', 'keraton-noir-25d'])
+    expect(DEFAULT_INCLUDED_TEMPLATE_IDS).toEqual(['ivory-editorial', 'keraton-noir-25d'])
     expect(ALL_TEMPLATE_IDS).toEqual([
       'ivory-editorial',
       'keraton-noir-25d',
@@ -201,11 +208,19 @@ describe('Realignment Template Basic, fallback legacy sage-botanika, & entitleme
     const palembang = getTemplateMeta('palembang-papercut')
 
     expect(ivory.name).toBe('Ivory Editorial')
-    expect(ivory.tier).toBe('basic')
+    expect(ivory.craftTag).toBe('Editorial')
+    expect(ivory.defaultPriceIdr).toBe(0)
+    expect(ivory.defaultIncluded).toBe(true)
+
     expect(keraton.name).toBe('Keraton Royal')
-    expect(keraton.tier).toBe('basic')
+    expect(keraton.craftTag).toBe('Obsidian Sinematik')
+    expect(keraton.defaultPriceIdr).toBe(0)
+    expect(keraton.defaultIncluded).toBe(true)
+
     expect(palembang.name).toBe('Palembang Royal Papercut')
-    expect(palembang.tier).toBe('premium')
+    expect(palembang.craftTag).toBe('Adat Palembang 2.5D')
+    expect(palembang.defaultPriceIdr).toBe(250000)
+    expect(palembang.defaultIncluded).toBe(false)
     expect(palembang.defaultAccent).toBe('#C9A25B')
     expect(palembang.accentPresets.map((p) => p.hex)).toEqual([
       '#C9A25B',
@@ -215,36 +230,42 @@ describe('Realignment Template Basic, fallback legacy sage-botanika, & entitleme
     ])
     expect(isValidTemplateId('palembang-papercut')).toBe(true)
 
-    expect(isTemplateAllowed('ivory-editorial', basicEntitlements.allowedTemplates)).toBe(true)
-    expect(isTemplateAllowed('keraton-noir-25d', basicEntitlements.allowedTemplates)).toBe(true)
-    expect(isTemplateAllowed('palembang-papercut', basicEntitlements.allowedTemplates)).toBe(false)
+    expect(isTemplateAllowed('ivory-editorial', defaultIncludedEntitlements.allowedTemplates)).toBe(
+      true,
+    )
+    expect(isTemplateAllowed('keraton-noir-25d', defaultIncludedEntitlements.allowedTemplates)).toBe(
+      true,
+    )
+    expect(
+      isTemplateAllowed('palembang-papercut', defaultIncludedEntitlements.allowedTemplates),
+    ).toBe(false)
     expect(isTemplateAllowed('palembang-papercut', expandedEntitlements.allowedTemplates)).toBe(
       true,
     )
   })
 
-  it('mengunci palembang-papercut pada Paket Basic dan membukanya pada Paket Premium', () => {
+  it('mengunci publikasi palembang-papercut sebelum dibeli dan membukanya setelah disetujui', () => {
     const cfg = hydrateInvitationConfig({}, { templateId: 'palembang-papercut' })
     expect(cfg.style.accentColor).toBe('#C9A25B')
 
-    const lockedOnBasic = validateInvitationAgainstEntitlements({
+    const lockedDefault = validateInvitationAgainstEntitlements({
       templateId: 'palembang-papercut',
       config: cfg,
-      entitlements: basicEntitlements,
+      entitlements: defaultIncludedEntitlements,
     })
-    expect(lockedOnBasic.ok).toBe(false)
-    if (!lockedOnBasic.ok) expect(lockedOnBasic.code).toBe('TEMPLATE_LOCKED')
+    expect(lockedDefault.ok).toBe(false)
+    if (!lockedDefault.ok) expect(lockedDefault.code).toBe('TEMPLATE_LOCKED')
 
-    expect(getEffectiveTemplateId('palembang-papercut', basicEntitlements.allowedTemplates)).toBe(
-      'ivory-editorial',
-    )
+    expect(
+      getEffectiveTemplateId('palembang-papercut', defaultIncludedEntitlements.allowedTemplates),
+    ).toBe('ivory-editorial')
 
-    const unlockedOnPremium = validateInvitationAgainstEntitlements({
+    const unlockedAfterApproval = validateInvitationAgainstEntitlements({
       templateId: 'palembang-papercut',
       config: cfg,
       entitlements: expandedEntitlements,
     })
-    expect(unlockedOnPremium.ok).toBe(true)
+    expect(unlockedAfterApproval.ok).toBe(true)
     expect(getEffectiveTemplateId('palembang-papercut', expandedEntitlements.allowedTemplates)).toBe(
       'palembang-papercut',
     )
@@ -256,7 +277,7 @@ describe('Realignment Template Basic, fallback legacy sage-botanika, & entitleme
     expect(resolveTemplateId('unknown-legacy')).toBe('ivory-editorial')
     expect(getTemplateMeta('sage-botanika').id).toBe('ivory-editorial')
 
-    expect(getEffectiveTemplateId('sage-botanika', basicEntitlements.allowedTemplates)).toBe(
+    expect(getEffectiveTemplateId('sage-botanika', defaultIncludedEntitlements.allowedTemplates)).toBe(
       'ivory-editorial',
     )
     expect(getEffectiveTemplateId('sage-botanika', ['keraton-noir-25d', 'ivory-editorial'])).toBe(
@@ -265,9 +286,9 @@ describe('Realignment Template Basic, fallback legacy sage-botanika, & entitleme
     expect(getEffectiveTemplateId('keraton-noir-25d', ivoryOnlyEntitlements.allowedTemplates)).toBe(
       'ivory-editorial',
     )
-    expect(getEffectiveTemplateId('keraton-noir-25d', basicEntitlements.allowedTemplates)).toBe(
-      'keraton-noir-25d',
-    )
+    expect(
+      getEffectiveTemplateId('keraton-noir-25d', defaultIncludedEntitlements.allowedTemplates),
+    ).toBe('keraton-noir-25d')
   })
 
   it('menolak simpan template yang tidak termasuk daftar allowedTemplates instansi', () => {
@@ -297,7 +318,7 @@ describe('Realignment Template Basic, fallback legacy sage-botanika, & entitleme
     const blocked = validateInvitationAgainstEntitlements({
       templateId: 'ivory-editorial',
       config: cfg,
-      entitlements: basicEntitlements,
+      entitlements: defaultIncludedEntitlements,
     })
     expect(blocked.ok).toBe(false)
     if (!blocked.ok) expect(blocked.code).toBe('PHOTO_QUOTA_EXCEEDED')
@@ -322,7 +343,7 @@ describe('Realignment Template Basic, fallback legacy sage-botanika, & entitleme
     const blockedUpload = validateInvitationAgainstEntitlements({
       templateId: 'ivory-editorial',
       config: uploadCfg,
-      entitlements: basicEntitlements,
+      entitlements: defaultIncludedEntitlements,
     })
     expect(blockedUpload.ok).toBe(false)
     if (!blockedUpload.ok) expect(blockedUpload.code).toBe('VIDEO_LOCKED')
@@ -345,9 +366,237 @@ describe('Realignment Template Basic, fallback legacy sage-botanika, & entitleme
     const blockedWhenNone = validateInvitationAgainstEntitlements({
       templateId: 'ivory-editorial',
       config: embedCfg,
-      entitlements: { ...basicEntitlements, videoMode: 'none' },
+      entitlements: { ...defaultIncludedEntitlements, videoMode: 'none' },
     })
     expect(blockedWhenNone.ok).toBe(false)
+  })
+})
+
+describe('Sinkronisasi Langsung Nama & Tanggal Acara Admin -> Undangan Digital', () => {
+  it('memperbarui tanggal sampul, hitung mundur (menjaga jam), dan jadwal saat events.date berubah', () => {
+    // 1. Konfigurasi awal tersimpan saat tanggal acara 2026-05-24 pukul 10:30 WIB
+    const initial = hydrateInvitationConfig(
+      {
+        version: 2,
+        countdown: { targetIso: '2026-05-24T10:30:00+07:00' },
+      },
+      {
+        eventName: 'Resepsi Rina & Dimas',
+        eventDate: '2026-05-24',
+      },
+    )
+    const savedV2 = serializeInvitationConfig(initial)
+    expect(savedV2.eventDate).toContain('24 Mei 2026')
+
+    // 2. Admin mengubah tanggal acara menjadi 2026-08-15 dan nama menjadi "Pernikahan Rina & Dimas"
+    const synced = syncInvitationConfigWithEvent(savedV2, {
+      prevEventName: 'Resepsi Rina & Dimas',
+      prevEventDate: '2026-05-24',
+      nextEventName: 'Pernikahan Rina & Dimas',
+      nextEventDate: '2026-08-15',
+    })
+
+    const hydratedAfter = hydrateInvitationConfig(synced, {
+      eventName: 'Pernikahan Rina & Dimas',
+      eventDate: '2026-08-15',
+    })
+
+    expect(hydratedAfter.cover.title).toBe('Pernikahan Rina & Dimas')
+    expect(hydratedAfter.cover.dateLabel).toBe('Sabtu, 15 Agustus 2026')
+    expect(hydratedAfter.countdown.targetIso).toBe('2026-08-15T10:30:00+07:00')
+    expect(hydratedAfter.countdown.calendarTitle).toBe('Pernikahan Pernikahan Rina & Dimas')
+    expect(hydratedAfter.schedules.akad.dateLabel).toBe('Sabtu, 15 Agustus 2026')
+    expect(hydratedAfter.schedules.resepsi.dateLabel).toBe('Sabtu, 15 Agustus 2026')
+    expect(hydratedAfter.sync.syncedEventDate).toBe('2026-08-15')
+    expect(hydratedAfter.sync.customCoverDate).toBe(false)
+    expect(hydratedAfter.sync.customCoverTitle).toBe(false)
+
+    // 3. Quick QR & Layar Sapa juga langsung menampilkan data live
+    const liveDisplay = resolveLiveEventDisplay({
+      eventName: 'Pernikahan Rina & Dimas',
+      eventDate: '2026-08-15',
+      invitationConfig: synced,
+    })
+    expect(liveDisplay.coupleNames).toBe('Pernikahan Rina & Dimas')
+    expect(liveDisplay.eventDateLabel).toBe('Sabtu, 15 Agustus 2026')
+  })
+
+  it('menyinkronkan konfigurasi v1 lama (snapshot awal) secara otomatis saat tanggal/nama live berubah', () => {
+    const staleV1 = {
+      coupleNames: 'Acara Lama A & B',
+      eventDate: 'Minggu, 24 Mei 2026',
+      venueName: 'Hotel Aryaduta',
+    }
+
+    const hydratedLive = hydrateInvitationConfig(staleV1, {
+      eventName: 'Resepsi Baru A & B',
+      eventDate: '2026-10-10',
+    })
+
+    expect(hydratedLive.cover.title).toBe('Resepsi Baru A & B')
+    expect(hydratedLive.cover.dateLabel).toBe('Sabtu, 10 Oktober 2026')
+    expect(hydratedLive.countdown.targetIso).toBe('2026-10-10T09:00:00+07:00')
+    expect(hydratedLive.schedules.akad.dateLabel).toBe('Sabtu, 10 Oktober 2026')
+    expect(hydratedLive.schedules.resepsi.dateLabel).toBe('Sabtu, 10 Oktober 2026')
+    expect(hydratedLive.schedules.resepsi.venueName).toBe('Hotel Aryaduta')
+  })
+
+  it('mempertahankan override manual pengguna ketika tanggal/nama acara diubah di Admin', () => {
+    const customConfig = serializeInvitationConfig(
+      hydrateInvitationConfig(
+        {
+          version: 2,
+          cover: {
+            title: 'The Wedding of Dinda & Raka',
+            dateLabel: '14–15 Agustus 2026 (2 Hari)',
+          },
+          countdown: {
+            targetIso: '2026-08-14T08:00:00+07:00',
+          },
+          sync: {
+            syncedEventDate: '2026-08-15',
+            syncedEventName: 'Resepsi Dinda & Raka',
+            customCoverTitle: true,
+            customCoverDate: true,
+            customCountdownTarget: true,
+            customAkadDate: false,
+            customResepsiDate: false,
+          },
+        },
+        {
+          eventName: 'Resepsi Dinda & Raka',
+          eventDate: '2026-08-15',
+        },
+      ),
+    )
+
+    const synced = syncInvitationConfigWithEvent(customConfig, {
+      prevEventName: 'Resepsi Dinda & Raka',
+      prevEventDate: '2026-08-15',
+      nextEventName: 'Resepsi Keluarga Besar Dinda & Raka',
+      nextEventDate: '2026-09-20',
+    })
+
+    const hydrated = hydrateInvitationConfig(synced, {
+      eventName: 'Resepsi Keluarga Besar Dinda & Raka',
+      eventDate: '2026-09-20',
+    })
+
+    // Override manual tetap utuh
+    expect(hydrated.cover.title).toBe('The Wedding of Dinda & Raka')
+    expect(hydrated.cover.dateLabel).toBe('14–15 Agustus 2026 (2 Hari)')
+    expect(hydrated.countdown.targetIso).toBe('2026-08-14T08:00:00+07:00')
+    // Jadwal yang tidak di-override tetap ikut tersinkron ke 20 September 2026
+    expect(hydrated.schedules.akad.dateLabel).toBe('Minggu, 20 September 2026')
+    expect(hydrated.schedules.resepsi.dateLabel).toBe('Minggu, 20 September 2026')
+  })
+})
+
+describe('Katalog Harga Per-Tema, Status Permintaan Pembelian & Tautan WhatsApp', () => {
+  const samplePendingReq: InvitationTemplateRequest = {
+    id: 'req-1',
+    tenantId: 'tn-1',
+    eventId: 'ev-1',
+    templateId: 'palembang-papercut',
+    requestedPriceIdr: 250000,
+    requesterRole: 'admin',
+    requesterNote: 'Mohon aktivasi sebelum Jumat',
+    status: 'pending',
+    reviewedAt: null,
+    createdAt: '2026-12-28T10:00:00.000Z',
+  }
+
+  it('memformat harga Rupiah dan menyelesaikan status included / owned / locked / pending', () => {
+    expect(formatIdrPrice(0)).toBe('Termasuk')
+    expect(formatIdrPrice(250000)).toBe('Rp 250.000')
+    expect(formatIdrPrice(1250000)).toBe('Rp 1.250.000')
+
+    // 1. Termasuk bawaan
+    const ivoryIncluded = resolveTemplateAccess({
+      templateId: 'ivory-editorial',
+      allowedTemplates: DEFAULT_INCLUDED_TEMPLATE_IDS,
+      catalog: DEFAULT_TEMPLATE_CATALOG,
+    })
+    expect(ivoryIncluded.status).toBe('included')
+    expect(ivoryIncluded.unlocked).toBe(true)
+    expect(ivoryIncluded.formattedPrice).toBe('Termasuk')
+
+    // 2. Terkunci berbayar
+    const palembangLocked = resolveTemplateAccess({
+      templateId: 'palembang-papercut',
+      allowedTemplates: DEFAULT_INCLUDED_TEMPLATE_IDS,
+      catalog: DEFAULT_TEMPLATE_CATALOG,
+      requests: [],
+    })
+    expect(palembangLocked.status).toBe('locked')
+    expect(palembangLocked.unlocked).toBe(false)
+    expect(palembangLocked.priceIdr).toBe(250000)
+    expect(palembangLocked.formattedPrice).toBe('Rp 250.000')
+
+    // 3. Menunggu persetujuan
+    const palembangPending = resolveTemplateAccess({
+      templateId: 'palembang-papercut',
+      allowedTemplates: DEFAULT_INCLUDED_TEMPLATE_IDS,
+      catalog: DEFAULT_TEMPLATE_CATALOG,
+      requests: [samplePendingReq],
+    })
+    expect(palembangPending.status).toBe('pending')
+    expect(palembangPending.unlocked).toBe(false)
+    expect(palembangPending.latestRequest?.id).toBe('req-1')
+
+    // 4. Dimiliki setelah Superadmin menyetujui
+    const palembangOwned = resolveTemplateAccess({
+      templateId: 'palembang-papercut',
+      allowedTemplates: [...ALL_TEMPLATE_IDS],
+      catalog: DEFAULT_TEMPLATE_CATALOG,
+      requests: [{ ...samplePendingReq, status: 'approved' }],
+    })
+    expect(palembangOwned.status).toBe('owned')
+    expect(palembangOwned.unlocked).toBe(true)
+
+    // 5. Ditolak -> kembali ke locked agar bisa diajukan ulang
+    const palembangRejected = resolveTemplateAccess({
+      templateId: 'palembang-papercut',
+      allowedTemplates: DEFAULT_INCLUDED_TEMPLATE_IDS,
+      catalog: DEFAULT_TEMPLATE_CATALOG,
+      requests: [{ ...samplePendingReq, status: 'rejected' }],
+    })
+    expect(palembangRejected.status).toBe('locked')
+    expect(palembangRejected.latestRequest?.status).toBe('rejected')
+  })
+
+  it('menyusun tautan WhatsApp konfirmasi pembelian yang valid dan menolak nomor kosong', () => {
+    const waUrl = buildTemplatePurchaseWaUrl({
+      whatsappNumber: '0812-3456-7890',
+      eventName: 'Resepsi Shefa & Adel',
+      templateName: 'Palembang Royal Papercut',
+      priceIdr: 250000,
+      note: 'Aktifkan untuk acara bulan depan',
+    })
+    expect(waUrl).not.toBeNull()
+    expect(waUrl).toMatch(/^https:\/\/wa\.me\/6281234567890\?text=/)
+    const decoded = decodeURIComponent(waUrl!.split('?text=')[1])
+    expect(decoded).toContain('Resepsi Shefa & Adel')
+    expect(decoded).toContain('Palembang Royal Papercut')
+    expect(decoded).toContain('Rp 250.000')
+    expect(decoded).toContain('Aktifkan untuk acara bulan depan')
+
+    expect(
+      buildTemplatePurchaseWaUrl({
+        whatsappNumber: '',
+        eventName: 'Test',
+        templateName: 'Palembang Royal Papercut',
+        priceIdr: 250000,
+      }),
+    ).toBeNull()
+    expect(
+      buildTemplatePurchaseWaUrl({
+        whatsappNumber: '12345',
+        eventName: 'Test',
+        templateName: 'Palembang Royal Papercut',
+        priceIdr: 250000,
+      }),
+    ).toBeNull()
   })
 })
 

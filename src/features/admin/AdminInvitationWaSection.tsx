@@ -1,8 +1,8 @@
 /**
- * Seksi 3 Panel Admin: Undangan & WA
- * - Studio Undangan Digital Interaktif (Live-Canvas Editor 390px + 3 Template + Kuota Media)
- * - Kontrol Aktifkan Modul Undangan, Pratinjau Langsung, & Preset Cetak Kartu QR
+ * Seksi Panel Admin: Undangan & WA
+ * - Kontrol Aktifkan Modul Undangan, Tautan Tamu, & Preset Cetak Kartu QR
  * - Template Pesan WhatsApp (chip placeholder + pratinjau langsung + Kuota Blast WA)
+ * (Editor desain dipisahkan ke tab penuh layar `Studio Undangan`.)
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -11,6 +11,7 @@ import {
   Eye,
   Loader2,
   MessageSquareText,
+  Palette,
   Printer,
   QrCode,
   RotateCcw,
@@ -23,12 +24,9 @@ import {
   useGuests,
   useTables,
 } from '../../data/repository'
-import { optimisticPatch } from '../../data/optimistic'
-import { requestResync } from '../../data/refresh'
-import { getHostAlbumConfig } from '../album/albumApi'
 import { useCan } from '../../lib/permissions'
-import { formatDate } from '../../lib/format'
 import { publicInvitationUrl } from '../../lib/inviteToken'
+import { resolveLiveEventDisplay } from '../invitation/schema'
 import {
   DEFAULT_WA_INVITE_TEMPLATE,
   SAMPLE_WA_PREVIEW_GUEST,
@@ -46,7 +44,6 @@ import {
   type QrPrintPreset,
 } from '../../lib/qrPrint'
 import { SelectDropdown, useToast } from '../../components/ui'
-import InvitationStudioEditor from '../invitation/InvitationStudioEditor'
 
 function WaTemplateCard({
   eventId,
@@ -312,7 +309,11 @@ function WaTemplateCard({
   )
 }
 
-export default function AdminInvitationWaSection() {
+export default function AdminInvitationWaSection({
+  onOpenStudio,
+}: {
+  onOpenStudio?: () => void
+}) {
   const event = useEvent()
   const eventId = useEventId()
   const guests = useGuests()
@@ -321,7 +322,6 @@ export default function AdminInvitationWaSection() {
   const canManageEvent = useCan('manage_event')
 
   const [flagBusy, setFlagBusy] = useState(false)
-  const [albumSlug, setAlbumSlug] = useState<string | null>(null)
   const [printPreset, setPrintPresetState] = useState<QrPrintPreset>(() => getQrPrintPreset())
 
   const sampleGuest = useMemo(() => guests.find((g) => Boolean(g.inviteToken)), [guests])
@@ -338,21 +338,6 @@ export default function AdminInvitationWaSection() {
   )
 
   useEffect(() => subscribeQrPrintPreset(setPrintPresetState), [])
-
-  useEffect(() => {
-    if (!event?.id) {
-      setAlbumSlug(null)
-      return
-    }
-    let alive = true
-    void getHostAlbumConfig(event.id).then((res) => {
-      if (!alive) return
-      setAlbumSlug(res.ok ? res.data?.slug ?? null : null)
-    })
-    return () => {
-      alive = false
-    }
-  }, [event?.id])
 
   if (!event) {
     return (
@@ -388,10 +373,11 @@ export default function AdminInvitationWaSection() {
 
   const testPrintQr = async () => {
     if (!sampleGuest) return
-    const couple = event.invitationConfig.coupleNames?.trim() || event.name
-    const evDate =
-      event.invitationConfig.eventDate?.trim() || (event.date ? formatDate(event.date) : undefined)
-    const venue = event.invitationConfig.venueName?.trim() || undefined
+    const live = resolveLiveEventDisplay({
+      eventName: event.name,
+      eventDate: event.date,
+      invitationConfig: event.invitationConfig,
+    })
     await printQrCard({
       inviteToken: sampleGuest.inviteToken,
       guestTitle: sampleGuest.title,
@@ -401,15 +387,15 @@ export default function AdminInvitationWaSection() {
           ? Math.min(sampleGuest.peopleInvited, sampleGuest.rsvpPax)
           : sampleGuest.peopleInvited,
       tableName: sampleTableName,
-      coupleNames: couple,
-      eventDate: evDate,
-      venueName: venue,
+      coupleNames: live.coupleNames || event.name,
+      eventDate: live.eventDateLabel || undefined,
+      venueName: live.venueName || undefined,
       preset: printPreset,
     })
   }
 
   return (
-    <div className="mx-auto max-w-7xl space-y-5 pb-6">
+    <div className="mx-auto max-w-5xl space-y-5 pb-6">
       {/* 1. Status Modul Undangan Digital, Pratinjau Langsung & Preset Cetak QR */}
       <section className="card min-w-0 p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -465,6 +451,15 @@ export default function AdminInvitationWaSection() {
         {invitationActive && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-canvas px-4 py-3">
             <div className="flex flex-wrap items-center gap-2">
+              {onOpenStudio && (
+                <button
+                  type="button"
+                  onClick={onOpenStudio}
+                  className="btn-primary !min-h-[40px] !px-3.5 text-xs font-bold"
+                >
+                  <Palette size={15} aria-hidden /> Buka Studio Undangan
+                </button>
+              )}
               {sampleGuest ? (
                 <a
                   href={publicInvitationUrl(sampleGuest.inviteToken)}
@@ -508,37 +503,7 @@ export default function AdminInvitationWaSection() {
         )}
       </section>
 
-      {/* 2. Live-Canvas Invitation Studio Editor */}
-      <InvitationStudioEditor
-        event={event}
-        albumSlug={albumSlug}
-        canEdit={canManageEvent}
-        sampleGuest={
-          sampleGuest
-            ? {
-                id: sampleGuest.id,
-                title: sampleGuest.title,
-                name: sampleGuest.name,
-                peopleInvited: sampleGuest.peopleInvited,
-                inviteToken: sampleGuest.inviteToken,
-                tableName: sampleTableName,
-              }
-            : null
-        }
-        onSaved={({ invitationTemplate, invitationConfig }) => {
-          optimisticPatch((snap) => ({
-            ...snap,
-            event: {
-              ...snap.event,
-              invitationTemplate,
-              invitationConfig,
-            },
-          }))
-          requestResync()
-        }}
-      />
-
-      {/* 3. Template Pesan WhatsApp + Kuota Blast WA */}
+      {/* 2. Template Pesan WhatsApp + Kuota Blast WA */}
       <WaTemplateCard
         eventId={event.id}
         eventName={event.name}
