@@ -69,6 +69,8 @@ export interface ConsoleEvent {
   type: 'pernikahan' | 'acara_umum'
   status: 'aktif' | 'arsip'
   module_flags: ModuleFlags
+  wa_blast_quota?: number
+  wa_blast_used?: number
   updated_at: string
   guest_count: number
   arrived_count: number
@@ -332,6 +334,28 @@ export const consoleApi = {
       'console_set_module_flags',
       { p_event_id: eventId, p_flags: flags },
       'Modul acara tidak dapat diubah.',
+    )
+  },
+
+  async setEventWaBlastQuota(
+    eventId: string,
+    quota: number,
+  ): Promise<ActionResult<{ event_id: string; wa_blast_quota: number; wa_blast_used: number }>> {
+    return rpc(
+      'console_set_event_wa_blast_quota',
+      { p_event_id: eventId, p_quota: quota },
+      'Kuota Blast WA acara tidak dapat diperbarui.',
+    )
+  },
+
+  async setTenantWaBlastQuota(
+    tenantId: string,
+    quota: number,
+  ): Promise<ActionResult<{ tenant_id: string; wa_blast_quota: number; updated_events: number }>> {
+    return rpc(
+      'console_set_tenant_wa_blast_quota',
+      { p_tenant_id: tenantId, p_quota: quota },
+      'Kuota Blast WA instansi tidak dapat diperbarui.',
     )
   },
 

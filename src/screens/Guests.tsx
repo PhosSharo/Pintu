@@ -43,7 +43,12 @@ import { useCan } from '../lib/permissions'
 import { useEventSnapshot } from '../data/hooks'
 import { updateEvent } from '../data/mutations'
 import { computeSeatedStats, computeStats, fullName, matchesQuery } from '../lib/guests'
-import { normalizeWaPhone, publicInvitationUrl } from '../lib/inviteToken'
+import { publicInvitationUrl } from '../lib/inviteToken'
+import {
+  buildWhatsAppInviteUrl,
+  isWaInviteSent,
+  renderWaInviteMessage,
+} from '../lib/waInvite'
 import { formatDate, relativeTime } from '../lib/format'
 import {
   getQrPrintPreset,
@@ -118,8 +123,10 @@ export default function Guests({
   useEffect(() => subscribeQrPrintPreset(setPrintPresetState), [])
 
   const invitationActive = Boolean(snapshot?.event.moduleFlags?.invitation)
+  const eventDisplayName = snapshot?.event.name?.trim() || 'Acara'
   const invitationTitle =
-    snapshot?.event.invitationConfig?.coupleNames?.trim() || snapshot?.event.name?.trim() || 'acara kami'
+    snapshot?.event.invitationConfig?.coupleNames?.trim() || eventDisplayName
+  const waInviteTemplate = snapshot?.event.waInviteTemplate ?? null
   const invitationDate =
     snapshot?.event.invitationConfig?.eventDate?.trim() ||
     (snapshot?.event.date ? formatDate(snapshot.event.date) : '')
@@ -209,29 +216,16 @@ export default function Guests({
     }
   }
 
-  const sendWhatsAppInvite = (g: Guest) => {
-    const rawPhone = g.phoneWa?.trim() ?? ''
-    const wa = rawPhone ? normalizeWaPhone(rawPhone) : null
-    if (!wa) {
-      flashNotice(
-        rawPhone
-          ? `Format No. WA ${fullName(g)} belum valid. Perbarui nomor di formulir tamu.`
-          : `No. WA ${fullName(g)} belum diisi. Tambahkan nomor terlebih dahulu.`,
-      )
-      setImporting(false)
-      setEditing(g)
+  const handleWhatsAppInviteClick = (g: Guest, hasPhone: boolean) => {
+    void markWaSent(g.id)
+    if (!hasPhone) {
+      flashNotice(`Membuka WhatsApp untuk ${fullName(g)} — pilih kontak tujuan`)
       return
     }
-    const url = publicInvitationUrl(g.inviteToken)
-    const text = encodeURIComponent(
-      `Kepada Yth. ${fullName(g)},\n\nDengan hormat, kami mengundang Anda pada acara ${invitationTitle}. Silakan buka undangan digital dan konfirmasi kehadiran melalui tautan berikut:\n${url}\n\nTerima kasih.`,
-    )
-    window.open(`https://wa.me/${wa}?text=${text}`, '_blank', 'noopener,noreferrer')
-    void markWaSent(g.id)
     flashNotice(
       invitationActive
         ? `Membuka WhatsApp untuk ${fullName(g)}`
-        : `Membuka WhatsApp — pastikan Undangan Digital sudah aktif di Pengaturan`,
+        : `Membuka WhatsApp — pastikan Kartu QR sudah aktif di Pengaturan`,
     )
   }
 
@@ -834,39 +828,48 @@ export default function Guests({
                             </button>
                           )}
                           {canEditGuests && g.inviteToken && (() => {
-                            const hasValidWa = Boolean(g.phoneWa && normalizeWaPhone(g.phoneWa))
+                            const waMessage = renderWaInviteMessage(
+                              waInviteTemplate,
+                              {
+                                title: g.title,
+                                name: g.name,
+                                inviteToken: g.inviteToken,
+                                tableName: primaryTableName ?? null,
+                              },
+                              { name: eventDisplayName },
+                            )
+                            const waLink = buildWhatsAppInviteUrl(g.phoneWa, waMessage)
+                            const hasValidWa = Boolean(waLink.phone)
+                            const sent = isWaInviteSent(g)
+                            const waLabel = hasValidWa
+                              ? sent
+                                ? 'Kirim via WhatsApp (terkirim)'
+                                : 'Kirim via WhatsApp'
+                              : sent
+                                ? 'Kirim via WhatsApp — pilih kontak (terkirim)'
+                                : 'Kirim via WhatsApp (pilih kontak di WhatsApp)'
                             return (
-                              <button
-                                type="button"
+                              <a
+                                href={waLink.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
                                 className={`btn relative h-10 w-10 !min-h-[40px] !min-w-[40px] !px-0 border transition-colors ${
                                   hasValidWa
-                                    ? 'border-[#25D366]/45 bg-[#25D366]/10 text-[#1DA851] hover:bg-[#25D366]/20'
-                                    : 'border-line bg-surface text-mute opacity-75 hover:bg-subtle hover:text-ink'
+                                    ? 'border-[#25D366]/45 bg-[#25D366]/12 text-[#1DA851] hover:bg-[#25D366]/20'
+                                    : 'border-line bg-surface text-[#1DA851] hover:border-[#25D366]/45 hover:bg-[#25D366]/10'
                                 }`}
-                                aria-label={
-                                  hasValidWa
-                                    ? g.waSentAt
-                                      ? 'Kirim via WhatsApp (sudah dikirim)'
-                                      : 'Kirim via WhatsApp'
-                                    : 'Tambahkan No. WA untuk kirim WhatsApp'
-                                }
-                                title={
-                                  hasValidWa
-                                    ? g.waSentAt
-                                      ? 'Kirim via WhatsApp (sudah dikirim)'
-                                      : 'Kirim via WhatsApp'
-                                    : 'No. WA belum diisi — ketuk untuk menambahkan'
-                                }
-                                onClick={() => sendWhatsAppInvite(g)}
+                                aria-label={waLabel}
+                                title={waLabel}
+                                onClick={() => handleWhatsAppInviteClick(g, hasValidWa)}
                               >
                                 <WhatsAppIcon size={18} />
-                                {g.waSentAt && (
+                                {sent && (
                                   <span
                                     aria-hidden
                                     className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-[#25D366]"
                                   />
                                 )}
-                              </button>
+                              </a>
                             )
                           })()}
                           {canEditGuests && g.inviteToken && (
@@ -1032,12 +1035,16 @@ function TamuGuestStatusColumn({
         {status === 'hadir' && arrivedAt && (
           <span className="text-[10px] font-normal tabular-nums text-mute/75">{relativeTime(arrivedAt)}</span>
         )}
-        {g.waSentAt && (
+        {isWaInviteSent(g) && (
           <span
-            className="inline-flex items-center gap-1 rounded-full bg-subtle px-2 py-0.5 text-[10px] font-bold text-primary-text"
-            title={`Undangan WA dikirim ${relativeTime(g.waSentAt)}`}
+            className="inline-flex items-center gap-1 rounded-full border border-line bg-subtle px-2 py-0.5 text-[10px] font-bold text-primary-text"
+            title={
+              g.waSentAt
+                ? `Undangan WA dikirim ${relativeTime(g.waSentAt)}`
+                : 'Undangan WA telah dikirim'
+            }
           >
-            <Check size={10} aria-hidden /> WA Terkirim
+            <Check size={10} aria-hidden /> Terkirim WA
           </span>
         )}
         {g.rsvpStatus === 'attending' && (

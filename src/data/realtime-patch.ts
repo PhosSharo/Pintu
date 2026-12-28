@@ -21,6 +21,7 @@ import {
   mapRundown,
   mapStaff,
   mapTier,
+  mapWaInviteStatus,
   type EventSnapshot,
 } from './queries'
 import { sortRundownItems } from './hooks'
@@ -149,6 +150,7 @@ function mapGuestRow(row: Row, categories: GuestCategory[], tiers: GuestTier[] =
     isWalkIn: Boolean(row.is_walk_in),
     inviteToken: String(row.invite_token ?? ''),
     phoneWa: typeof row.phone_wa === 'string' && row.phone_wa.trim() ? row.phone_wa.trim() : null,
+    waInviteStatus: mapWaInviteStatus(row.wa_invite_status, row.wa_sent_at),
     waSentAt: (row.wa_sent_at as string | null) ?? null,
     rsvpStatus: mapRsvpStatus(row.rsvp_status),
     rsvpPax: row.rsvp_pax == null ? null : Math.max(1, Number(row.rsvp_pax ?? 1) || 1),

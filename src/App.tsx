@@ -42,7 +42,7 @@ import { useEventRealtime } from './data/realtime'
 import { endSupportMode, useSupportSession } from './lib/console'
 import { usePairedDevice } from './data/device'
 import { ThemeToggleButton } from './components/ThemeToggle'
-import { cycleThemePreference, THEME_LABEL } from './lib/theme'
+import { THEME_LABEL, toggleTheme } from './lib/theme'
 import {
   BottomNav,
   CommandSheet,
@@ -292,10 +292,10 @@ function AppShell() {
       {
         id: 'theme',
         label: 'Ganti tema tampilan',
-        hint: 'Beralih antara Terang, Gelap, dan Sistem',
+        hint: 'Beralih antara tema Terang dan Gelap',
         Icon: SunMoon,
         run: () => {
-          const next = cycleThemePreference()
+          const next = toggleTheme()
           toast(`Tema diubah ke ${THEME_LABEL[next]}`)
         },
       },

@@ -52,6 +52,7 @@ export interface InvitationConfig {
 }
 
 export type RsvpStatus = 'pending' | 'attending' | 'declined'
+export type WaInviteStatus = 'unsent' | 'sent_manual' | 'queued' | 'sent_blast' | 'failed'
 
 export interface EventRecord {
   id: string
@@ -64,6 +65,9 @@ export interface EventRecord {
   status: EventStatus
   moduleFlags: ModuleFlags
   invitationConfig: InvitationConfig
+  waInviteTemplate: string | null
+  waBlastQuota: number
+  waBlastUsed: number
   seatedTrackingEnabled: boolean
   createdAt: string
   updatedAt: string
@@ -177,6 +181,7 @@ export interface Guest {
   isWalkIn: boolean
   inviteToken: string
   phoneWa: string | null
+  waInviteStatus: WaInviteStatus
   waSentAt: string | null
   rsvpStatus: RsvpStatus
   rsvpPax: number | null

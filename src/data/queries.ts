@@ -20,6 +20,7 @@ import type {
   SeatTable,
   SeatedState,
   StaffMember,
+  WaInviteStatus,
 } from './types'
 
 type Raw = Record<string, unknown>
@@ -52,6 +53,19 @@ export const mapInvitationConfig = (raw: unknown): InvitationConfig => {
 const mapRsvpStatus = (v: unknown): RsvpStatus =>
   v === 'attending' || v === 'declined' ? v : 'pending'
 
+export const mapWaInviteStatus = (status: unknown, waSentAt: unknown): WaInviteStatus => {
+  if (
+    status === 'unsent' ||
+    status === 'sent_manual' ||
+    status === 'queued' ||
+    status === 'sent_blast' ||
+    status === 'failed'
+  ) {
+    return status
+  }
+  return waSentAt ? 'sent_manual' : 'unsent'
+}
+
 export const mapEvent = (r: Raw): EventRecord => ({
   id: String(r.id),
   tenantId: String(r.tenant_id),
@@ -67,6 +81,12 @@ export const mapEvent = (r: Raw): EventRecord => ({
     tips: Boolean((r.module_flags as Raw | null)?.tips),
   },
   invitationConfig: mapInvitationConfig(r.invitation_config),
+  waInviteTemplate:
+    typeof r.wa_invite_template === 'string' && r.wa_invite_template.trim()
+      ? r.wa_invite_template
+      : null,
+  waBlastQuota: Math.max(0, num(r.wa_blast_quota, 0)),
+  waBlastUsed: Math.max(0, num(r.wa_blast_used, 0)),
   seatedTrackingEnabled: Boolean(r.seated_tracking_enabled),
   createdAt: String(r.created_at),
   updatedAt: String(r.updated_at),
@@ -302,6 +322,7 @@ export const buildGuests = (
       isWalkIn: Boolean(r.is_walk_in),
       inviteToken: str(r.invite_token, ''),
       phoneWa: typeof r.phone_wa === 'string' && r.phone_wa.trim() ? r.phone_wa.trim() : null,
+      waInviteStatus: mapWaInviteStatus(r.wa_invite_status, r.wa_sent_at),
       waSentAt: (r.wa_sent_at as string | null) ?? null,
       rsvpStatus: mapRsvpStatus(r.rsvp_status),
       rsvpPax: r.rsvp_pax == null ? null : Math.max(1, num(r.rsvp_pax, 1)),

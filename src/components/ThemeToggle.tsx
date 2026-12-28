@@ -1,19 +1,22 @@
-import { Monitor, Moon, Sun } from 'lucide-react'
+import { Moon, Sun } from 'lucide-react'
 import {
   THEME_LABEL,
-  nextThemePreference,
+  nextThemeMode,
   useTheme,
-  type ThemePreference,
+  type ThemeMode,
 } from '../lib/theme'
 
-const OPTIONS: { id: ThemePreference; label: string; Icon: React.ComponentType<{ size?: number; 'aria-hidden'?: boolean }> }[] = [
+const OPTIONS: {
+  id: ThemeMode
+  label: string
+  Icon: React.ComponentType<{ size?: number; 'aria-hidden'?: boolean }>
+}[] = [
   { id: 'light', label: 'Terang', Icon: Sun },
   { id: 'dark', label: 'Gelap', Icon: Moon },
-  { id: 'system', label: 'Sistem', Icon: Monitor },
 ]
 
 /**
- * Tombol 1-ketuk untuk mengganti tema (`Terang` / `Gelap` / `Sistem`).
+ * Tombol 1-ketuk untuk beralih antara mode Terang dan Gelap.
  * Cocok untuk rail navigasi, header tablet, Konsol Superadmin, dan sudut kanan atas layar masuk.
  */
 export function ThemeToggleButton({
@@ -27,10 +30,10 @@ export function ThemeToggleButton({
   collapsed?: boolean
   className?: string
 }) {
-  const { preference, resolved, cycleTheme } = useTheme()
-  const next = nextThemePreference(preference, resolved)
-  const Icon = preference === 'system' ? Monitor : resolved === 'dark' ? Moon : Sun
-  const currentLabel = THEME_LABEL[preference]
+  const { mode, toggleTheme } = useTheme()
+  const next = nextThemeMode(mode)
+  const Icon = mode === 'dark' ? Moon : Sun
+  const currentLabel = THEME_LABEL[mode]
   const nextLabel = THEME_LABEL[next]
   const tooltip = `Tema: ${currentLabel} (ketuk untuk ${nextLabel})`
 
@@ -38,7 +41,7 @@ export function ThemeToggleButton({
     return (
       <button
         type="button"
-        onClick={() => cycleTheme()}
+        onClick={() => toggleTheme()}
         aria-label={tooltip}
         title={tooltip}
         className={`flex min-h-[44px] w-full select-none items-center gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-mute transition-[transform,background-color,color] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.98] ${
@@ -62,7 +65,7 @@ export function ThemeToggleButton({
     return (
       <button
         type="button"
-        onClick={() => cycleTheme()}
+        onClick={() => toggleTheme()}
         aria-label={tooltip}
         title={tooltip}
         className={`inline-flex min-h-[40px] shrink-0 select-none items-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-ink transition-[transform,background-color,border-color,color] duration-150 hover:bg-subtle active:scale-[0.97] ${className}`}
@@ -76,7 +79,7 @@ export function ThemeToggleButton({
   return (
     <button
       type="button"
-      onClick={() => cycleTheme()}
+      onClick={() => toggleTheme()}
       aria-label={tooltip}
       title={tooltip}
       className={`flex h-11 w-11 shrink-0 select-none items-center justify-center rounded-xl border border-line bg-surface text-ink transition-[transform,background-color,border-color] duration-150 hover:bg-subtle active:scale-95 ${className}`}
@@ -87,19 +90,19 @@ export function ThemeToggleButton({
 }
 
 /**
- * Kontrol 3-opsi (`Terang` / `Gelap` / `Sistem`) untuk Panel Admin / Pengaturan.
+ * Kontrol 2-opsi (`Terang` | `Gelap`) untuk Panel Admin / Pengaturan.
  */
 export function ThemeSegmentedControl({ className = '' }: { className?: string }) {
-  const { preference, setTheme } = useTheme()
+  const { mode, setTheme } = useTheme()
 
   return (
     <div
       role="radiogroup"
       aria-label="Tema tampilan NERO"
-      className={`inline-grid grid-cols-3 gap-1 rounded-xl border border-line bg-subtle p-1 ${className}`}
+      className={`inline-grid grid-cols-2 gap-1 rounded-xl border border-line bg-subtle p-1 ${className}`}
     >
       {OPTIONS.map(({ id, label, Icon }) => {
-        const active = preference === id
+        const active = mode === id
         return (
           <button
             key={id}
@@ -107,7 +110,7 @@ export function ThemeSegmentedControl({ className = '' }: { className?: string }
             role="radio"
             aria-checked={active}
             onClick={() => setTheme(id)}
-            className={`inline-flex min-h-[40px] select-none items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-[transform,background-color,color] duration-150 active:scale-[0.97] ${
+            className={`inline-flex min-h-[40px] select-none items-center justify-center gap-1.5 rounded-lg px-3.5 text-xs font-bold transition-[transform,background-color,color] duration-150 active:scale-[0.97] ${
               active
                 ? 'bg-surface text-primary-text shadow-soft'
                 : 'text-mute hover:text-ink'

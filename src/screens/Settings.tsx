@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Camera,
   Check,
@@ -10,11 +10,14 @@ import {
   Eye,
   FileSpreadsheet,
   KeyRound,
+  Loader2,
+  MessageSquareText,
   Monitor,
   Pencil,
   Phone,
   Plus,
   Printer,
+  RotateCcw,
   SlidersHorizontal,
   Trash2,
   X,
@@ -55,6 +58,14 @@ import { formatIndonesianPhoneDisplay } from '../lib/adminIdentity'
 import { formatDate } from '../lib/guests'
 import { publicInvitationUrl } from '../lib/inviteToken'
 import {
+  DEFAULT_WA_INVITE_TEMPLATE,
+  SAMPLE_WA_PREVIEW_GUEST,
+  WA_INVITE_PLACEHOLDERS,
+  formatWaGuestName,
+  renderWaInviteMessage,
+  type WaInviteGuestInput,
+} from '../lib/waInvite'
+import {
   getQrPrintPreset,
   printQrCard,
   QR_PRINT_PRESETS,
@@ -94,6 +105,237 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
       <h2 className="font-display text-2xl font-semibold">{title}</h2>
       {hint ? <p className="mb-4 mt-1 text-base text-mute">{hint}</p> : <div className="mb-4" />}
       {children}
+    </section>
+  )
+}
+
+function WaTemplateSection({
+  eventId,
+  eventName,
+  savedTemplate,
+  waBlastQuota,
+  waBlastUsed,
+  canManageEvent,
+  previewGuest,
+}: {
+  eventId: string
+  eventName: string
+  savedTemplate: string | null
+  waBlastQuota: number
+  waBlastUsed: number
+  canManageEvent: boolean
+  previewGuest: WaInviteGuestInput | null
+}) {
+  const toast = useToast()
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const effectiveSaved = savedTemplate && savedTemplate.trim().length > 0 ? savedTemplate : DEFAULT_WA_INVITE_TEMPLATE
+  const [draft, setDraft] = useState(effectiveSaved)
+  const [busy, setBusy] = useState(false)
+  const [savedFlag, setSavedFlag] = useState(false)
+
+  useEffect(() => {
+    setDraft(effectiveSaved)
+    setSavedFlag(false)
+  }, [eventId, effectiveSaved])
+
+  const dirty = draft !== effectiveSaved
+  const isCustom = savedTemplate !== null && savedTemplate.trim().length > 0
+  const canReset = !busy && (draft !== DEFAULT_WA_INVITE_TEMPLATE || isCustom)
+
+  const sample = previewGuest ?? SAMPLE_WA_PREVIEW_GUEST
+  const sampleLabel = previewGuest ? formatWaGuestName(previewGuest) : `${formatWaGuestName(SAMPLE_WA_PREVIEW_GUEST)} (contoh)`
+
+  const renderedPreview = useMemo(
+    () => renderWaInviteMessage(draft, sample, { name: eventName }),
+    [draft, sample, eventName],
+  )
+
+  const insertPlaceholder = (token: string) => {
+    if (!canManageEvent || busy) return
+    const el = textareaRef.current
+    if (!el) {
+      setDraft((prev) => (prev ? `${prev} ${token}` : token))
+      setSavedFlag(false)
+      return
+    }
+    const start = el.selectionStart ?? draft.length
+    const end = el.selectionEnd ?? draft.length
+    const next = `${draft.slice(0, start)}${token}${draft.slice(end)}`
+    setDraft(next)
+    setSavedFlag(false)
+    requestAnimationFrame(() => {
+      el.focus()
+      const caret = start + token.length
+      el.setSelectionRange(caret, caret)
+    })
+  }
+
+  const handleSave = async () => {
+    if (!canManageEvent || busy) return
+    setBusy(true)
+    const trimmed = draft.trim()
+    const payload = trimmed.length === 0 || draft === DEFAULT_WA_INVITE_TEMPLATE ? null : draft
+    const res = await updateEvent(eventId, { waInviteTemplate: payload })
+    setBusy(false)
+    if (res.ok) {
+      if (payload === null) setDraft(DEFAULT_WA_INVITE_TEMPLATE)
+      setSavedFlag(true)
+      toast('Template pesan WhatsApp disimpan')
+    } else {
+      toast(res.message)
+    }
+  }
+
+  const handleReset = async () => {
+    if (!canManageEvent || busy) return
+    if (isCustom) {
+      setBusy(true)
+      const res = await updateEvent(eventId, { waInviteTemplate: null })
+      setBusy(false)
+      if (res.ok) {
+        setDraft(DEFAULT_WA_INVITE_TEMPLATE)
+        setSavedFlag(true)
+        toast('Template WhatsApp dikembalikan ke bawaan')
+      } else {
+        toast(res.message)
+      }
+      return
+    }
+    setDraft(DEFAULT_WA_INVITE_TEMPLATE)
+    setSavedFlag(false)
+    toast('Teks dikembalikan ke template bawaan')
+  }
+
+  return (
+    <section className="card min-w-0 p-4 sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <span className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
+            <MessageSquareText size={20} aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-2xl font-semibold">Template Pesan WhatsApp</h2>
+              <span className="inline-flex items-center rounded-full bg-subtle px-2.5 py-0.5 text-[11px] font-bold text-mute">
+                {isCustom ? 'Kustom' : 'Bawaan'}
+              </span>
+            </div>
+            <p className="mt-1 text-sm text-mute">
+              Dipakai otomatis saat mengirim undangan lewat tombol WhatsApp di tab <strong className="text-ink">Tamu</strong>.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {waBlastQuota > 0 && (
+        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-primary-solid/25 bg-primary-bg/60 px-3.5 py-2.5 text-xs font-semibold text-primary-text">
+          <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-primary-solid" aria-hidden />
+          <span className="tabular-nums">
+            Kuota Blast WA: {waBlastUsed} / {waBlastQuota} tamu · Segera aktif saat integrasi gateway tersambung
+          </span>
+        </div>
+      )}
+
+      <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+        <div className="min-w-0 space-y-3">
+          <div>
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <label className="label !mb-0" htmlFor="wa-invite-template">
+                Isi Pesan Undangan
+              </label>
+              <span className="text-[11px] font-medium text-mute">
+                Ketuk variabel untuk menyisipkan
+              </span>
+            </div>
+
+            <div className="mb-2.5 flex flex-wrap gap-1.5" role="group" aria-label="Sisipkan placeholder WhatsApp">
+              {WA_INVITE_PLACEHOLDERS.map((item) => (
+                <button
+                  key={item.token}
+                  type="button"
+                  disabled={!canManageEvent || busy}
+                  onClick={() => insertPlaceholder(item.token)}
+                  title={`Sisipkan ${item.label}`}
+                  className="inline-flex min-h-[34px] items-center rounded-lg border border-line bg-subtle px-2.5 font-mono text-xs font-semibold text-ink transition-[background-color,border-color,color,transform] duration-150 hover:border-primary-solid/45 hover:bg-primary-bg hover:text-primary-text active:scale-[0.97] disabled:opacity-50"
+                >
+                  + {item.token}
+                </button>
+              ))}
+            </div>
+
+            <textarea
+              ref={textareaRef}
+              id="wa-invite-template"
+              rows={9}
+              className="field min-h-[210px] resize-y py-3 text-sm leading-relaxed"
+              value={draft}
+              onChange={(e) => {
+                setDraft(e.target.value)
+                setSavedFlag(false)
+              }}
+              disabled={!canManageEvent || busy}
+              placeholder={DEFAULT_WA_INVITE_TEMPLATE}
+            />
+          </div>
+
+          {canManageEvent ? (
+            <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={!dirty || busy}
+                onClick={() => void handleSave()}
+              >
+                {busy ? (
+                  <Loader2 size={18} className="animate-spin" aria-hidden />
+                ) : (
+                  <Check size={18} aria-hidden />
+                )}
+                {busy ? 'Menyimpan…' : 'Simpan Template'}
+              </button>
+              <button
+                type="button"
+                className="btn-soft"
+                disabled={!canReset}
+                onClick={() => void handleReset()}
+              >
+                <RotateCcw size={16} aria-hidden /> Reset Bawaan
+              </button>
+              {dirty ? (
+                <span className="rounded-full bg-warn-bg px-3 py-1 text-xs font-bold text-warn-text">
+                  Perubahan belum disimpan
+                </span>
+              ) : savedFlag ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-primary-bg px-3 py-1 text-xs font-bold text-primary-text">
+                  <Check size={14} aria-hidden /> Tersimpan
+                </span>
+              ) : null}
+            </div>
+          ) : (
+            <p className="rounded-xl bg-subtle px-3.5 py-2.5 text-sm text-mute">
+              Hanya Admin yang dapat mengubah template pesan WhatsApp.
+            </p>
+          )}
+        </div>
+
+        <div className="flex min-w-0 flex-col rounded-2xl border border-line bg-canvas p-4">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-bold uppercase tracking-[0.14em] text-mute">
+              Pratinjau Pesan
+            </p>
+            <span className="max-w-full truncate rounded-full border border-line bg-surface px-2.5 py-0.5 text-[11px] font-semibold text-ink">
+              {sampleLabel}
+            </span>
+          </div>
+          <div className="flex-1 rounded-2xl rounded-tl-sm border border-primary-solid/20 bg-primary-bg/55 px-4 py-3 text-sm leading-relaxed text-ink whitespace-pre-wrap break-words">
+            {renderedPreview}
+          </div>
+          <p className="mt-2.5 text-[11px] leading-relaxed text-mute">
+            Tautan <code className="font-mono font-semibold text-ink">[link qr]</code> langsung membuka Kartu QR Hari-H
+            dengan tombol unduh cepat untuk tamu.
+          </p>
+        </div>
+      </div>
     </section>
   )
 }
@@ -735,6 +977,28 @@ export default function Settings() {
         </section>
       </div>
 
+      {/* Template Pesan WhatsApp per acara + info kuota blast bila tersedia */}
+      <WaTemplateSection
+        eventId={event.id}
+        eventName={event.name}
+        savedTemplate={event.waInviteTemplate}
+        waBlastQuota={event.waBlastQuota}
+        waBlastUsed={event.waBlastUsed}
+        canManageEvent={canManageEvent}
+        previewGuest={
+          sampleGuest
+            ? {
+                title: sampleGuest.title,
+                name: sampleGuest.name,
+                inviteToken: sampleGuest.inviteToken,
+                tableName: sampleGuest.tableId
+                  ? (tables.find((t) => t.id === sampleGuest.tableId)?.name ?? null)
+                  : null,
+              }
+            : null
+        }
+      />
+
       {/* Album Acara: langsung siap pakai secara bawaan */}
       <section className="card min-w-0 p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -786,7 +1050,7 @@ export default function Settings() {
 
       <Section
         title="Tampilan & Tema"
-        hint="Pilih tema terang, gelap, atau ikuti pengaturan perangkat ini. Tersimpan otomatis di peramban."
+        hint="Pilih tema terang atau gelap untuk perangkat ini. Tersimpan otomatis di peramban."
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-mute">

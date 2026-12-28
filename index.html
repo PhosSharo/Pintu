@@ -7,18 +7,17 @@
     <meta name="theme-color" content="#4E8A6E" />
     <title>NERO - Penataan Tamu &amp; Check-in Resepsi</title>
     <!--
-      Terapkan tema (Terang / Gelap / Sistem) sebelum CSS & React dimuat
+      Terapkan tema (Terang / Gelap, bawaan Terang) sebelum CSS & React dimuat
       agar tablet tidak pernah berkedip terang saat dibuka kembali dalam mode gelap.
     -->
     <script>
       (function () {
         try {
-          var pref = localStorage.getItem('nero:theme:v1') || 'system';
-          var dark =
-            pref === 'dark' ||
-            (pref !== 'light' &&
-              window.matchMedia &&
-              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var raw = localStorage.getItem('nero:theme:v1');
+          if (raw === 'system') {
+            localStorage.setItem('nero:theme:v1', 'light');
+          }
+          var dark = raw === 'dark';
           var root = document.documentElement;
           root.dataset.theme = dark ? 'dark' : 'light';
           root.style.backgroundColor = dark ? '#111513' : '#FAF7F4';

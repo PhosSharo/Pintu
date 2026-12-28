@@ -48,6 +48,7 @@ const guestInviteFields = (
       Guest,
       | 'inviteToken'
       | 'phoneWa'
+      | 'waInviteStatus'
       | 'waSentAt'
       | 'rsvpStatus'
       | 'rsvpPax'
@@ -61,6 +62,7 @@ const guestInviteFields = (
   Guest,
   | 'inviteToken'
   | 'phoneWa'
+  | 'waInviteStatus'
   | 'waSentAt'
   | 'rsvpStatus'
   | 'rsvpPax'
@@ -71,6 +73,7 @@ const guestInviteFields = (
 > => ({
   inviteToken: '',
   phoneWa: null,
+  waInviteStatus: 'unsent',
   waSentAt: null,
   rsvpStatus: 'pending',
   rsvpPax: null,
@@ -137,6 +140,7 @@ export async function updateEvent(
     seatedTrackingEnabled: boolean
     moduleFlags: ModuleFlags
     invitationConfig: InvitationConfig
+    waInviteTemplate: string | null
   }>,
 ): Promise<ActionResult> {
   const body: Record<string, unknown> = {}
@@ -147,6 +151,13 @@ export async function updateEvent(
   if (patch.seatedTrackingEnabled !== undefined) body.seated_tracking_enabled = patch.seatedTrackingEnabled
   if (patch.moduleFlags !== undefined) body.module_flags = patch.moduleFlags
   if (patch.invitationConfig !== undefined) body.invitation_config = patch.invitationConfig
+  const normalizedWaTemplate =
+    patch.waInviteTemplate === undefined
+      ? undefined
+      : patch.waInviteTemplate && patch.waInviteTemplate.trim().length > 0
+        ? patch.waInviteTemplate
+        : null
+  if (normalizedWaTemplate !== undefined) body.wa_invite_template = normalizedWaTemplate
   if (Object.keys(body).length === 0) return { ok: true, data: undefined }
   const { error } = await getSupabase().from('events').update(body).eq('id', eventId)
   if (error) return fail(error)
@@ -163,6 +174,7 @@ export async function updateEvent(
         : {}),
       ...(patch.moduleFlags !== undefined ? { moduleFlags: patch.moduleFlags } : {}),
       ...(patch.invitationConfig !== undefined ? { invitationConfig: patch.invitationConfig } : {}),
+      ...(normalizedWaTemplate !== undefined ? { waInviteTemplate: normalizedWaTemplate } : {}),
     },
   }))
   return done(undefined)
@@ -500,12 +512,30 @@ export async function saveGuest(
 
 export async function markWaSent(guestId: string): Promise<ActionResult> {
   const now = new Date().toISOString()
-  const { error } = await getSupabase().from('guests').update({ wa_sent_at: now }).eq('id', guestId)
-  if (error) return fail(error)
-  optimisticPatch((snapshot) => ({
+  const optimistic = optimisticPatch((snapshot) => ({
     ...snapshot,
-    guests: snapshot.guests.map((g) => (g.id === guestId ? { ...g, waSentAt: now, updatedAt: now } : g)),
+    guests: snapshot.guests.map((g) =>
+      g.id === guestId
+        ? { ...g, waInviteStatus: 'sent_manual', waSentAt: now, updatedAt: now }
+        : g,
+    ),
   }))
+
+  let { error } = await getSupabase()
+    .from('guests')
+    .update({ wa_sent_at: now, wa_invite_status: 'sent_manual' })
+    .eq('id', guestId)
+
+  // Kompatibilitas mundur sementara bila migrasi `wa_invite_status` belum di-push ke DB.
+  if (error && /wa_invite_status/i.test(error.message ?? '')) {
+    const fallback = await getSupabase().from('guests').update({ wa_sent_at: now }).eq('id', guestId)
+    error = fallback.error
+  }
+
+  if (error) {
+    optimistic.undo()
+    return fail(error)
+  }
   return done(undefined)
 }
 

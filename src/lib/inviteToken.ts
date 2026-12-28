@@ -1,3 +1,5 @@
+import { normalizeIndonesianPhone } from './waInvite'
+
 /** Payload QR ballroom: `PNT:<invite_token>` (≈12 karakter total untuk QR v1). */
 export function qrPassPayload(inviteToken: string): string {
   return `PNT:${inviteToken}`
@@ -22,12 +24,16 @@ export function publicInvitationUrl(token: string): string {
   return `${location.origin}${publicInvitationPath(token)}`
 }
 
+export function publicInvitationQrPath(token: string): string {
+  return `${publicInvitationPath(token)}?qr=1`
+}
+
+export function publicInvitationQrUrl(token: string): string {
+  if (typeof location === 'undefined') return publicInvitationQrPath(token)
+  return `${location.origin}${publicInvitationQrPath(token)}`
+}
+
 /** Normalisasi nomor WA Indonesia ke format `62…` untuk wa.me */
 export function normalizeWaPhone(raw: string): string | null {
-  const digits = raw.replace(/\D/g, '')
-  if (digits.length < 9) return null
-  if (digits.startsWith('62')) return digits
-  if (digits.startsWith('0')) return `62${digits.slice(1)}`
-  if (digits.startsWith('8')) return `62${digits}`
-  return digits.length >= 10 ? digits : null
+  return normalizeIndonesianPhone(raw)
 }

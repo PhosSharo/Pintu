@@ -22,6 +22,7 @@ import {
   Link2,
   Loader2,
   LogOut,
+  MessageSquareText,
   Pencil,
   Plus,
   RefreshCw,
@@ -1828,6 +1829,20 @@ function TenantDetailModal({
                     ) : (
                       <p className="mt-2 text-xs text-mute">Kode Acara belum tersedia.</p>
                     )}
+                    <EventWaBlastQuotaControl
+                      event={ev}
+                      onUpdated={(nextQuota, nextUsed) => {
+                        setEvents((prev) =>
+                          prev.map((item) =>
+                            item.id === ev.id
+                              ? { ...item, wa_blast_quota: nextQuota, wa_blast_used: nextUsed }
+                              : item,
+                          ),
+                        )
+                        onToast(`Kuota Blast WA "${ev.name}" diatur ke ${nextQuota} tamu`)
+                        void onChanged()
+                      }}
+                    />
                   </li>
                 )
               })}
@@ -1851,6 +1866,101 @@ function TenantDetailModal({
   )
 }
 
+/* ------------------------------- Kuota Blast WA ------------------------------- */
+
+const WA_BLAST_QUOTA_PRESETS = [0, 50, 100] as const
+
+function EventWaBlastQuotaControl({
+  event,
+  onUpdated,
+}: {
+  event: ConsoleEvent
+  onUpdated: (quota: number, used: number) => void
+}) {
+  const savedQuota = Math.max(0, Number(event.wa_blast_quota ?? 0) || 0)
+  const used = Math.max(0, Number(event.wa_blast_used ?? 0) || 0)
+  const [draft, setDraft] = useState(String(savedQuota))
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    setDraft(String(savedQuota))
+  }, [savedQuota])
+
+  const parsed = Math.max(0, Math.min(100000, Number.parseInt(draft, 10) || 0))
+  const dirty = parsed !== savedQuota
+
+  const saveQuota = async () => {
+    if (saving || !dirty) return
+    setSaving(true)
+    setErr(null)
+    const res = await consoleApi.setEventWaBlastQuota(event.id, parsed)
+    setSaving(false)
+    if (!res.ok) {
+      setErr(res.message)
+      return
+    }
+    onUpdated(res.data.wa_blast_quota, res.data.wa_blast_used)
+  }
+
+  return (
+    <div className="mt-2.5 rounded-lg border border-line bg-surface px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+          <MessageSquareText size={13} className="shrink-0 text-primary-text" aria-hidden />
+          <span>Kuota Blast WA</span>
+        </div>
+        <span className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-bold tabular-nums text-mute">
+          {savedQuota > 0 ? `Terpakai ${used} / ${savedQuota} tamu` : 'Manual saja (0)'}
+        </span>
+      </div>
+
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        {WA_BLAST_QUOTA_PRESETS.map((preset) => {
+          const active = parsed === preset
+          return (
+            <button
+              key={preset}
+              type="button"
+              disabled={saving}
+              onClick={() => setDraft(String(preset))}
+              className={`min-h-[32px] rounded-lg border px-2.5 text-xs font-bold tabular-nums transition-colors ${
+                active
+                  ? 'border-primary-solid bg-primary-bg text-primary-text'
+                  : 'border-line bg-canvas text-ink hover:bg-subtle'
+              }`}
+            >
+              {preset === 0 ? '0 (Manual)' : `${preset} tamu`}
+            </button>
+          )
+        })}
+        <input
+          type="number"
+          inputMode="numeric"
+          min={0}
+          max={100000}
+          aria-label={`Kuota Blast WA untuk ${event.name}`}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          disabled={saving}
+          className="h-8 w-24 rounded-lg border border-line bg-canvas px-2.5 text-xs font-bold tabular-nums text-ink"
+          placeholder="Kustom"
+        />
+        <button
+          type="button"
+          className="btn-tint ml-auto !min-h-[32px] !px-3 text-xs"
+          disabled={saving || !dirty}
+          onClick={() => void saveQuota()}
+        >
+          {saving ? <Loader2 size={13} className="animate-spin" aria-hidden /> : <Check size={13} aria-hidden />}
+          {saving ? 'Menyimpan…' : 'Simpan'}
+        </button>
+      </div>
+      {err && <p className="mt-1.5 text-xs font-semibold text-warn-text">{err}</p>}
+    </div>
+  )
+}
+
 /* ------------------------------- Ubah instansi ------------------------------- */
 
 function EditTenantModal({
@@ -1871,15 +1981,42 @@ function EditTenantModal({
   const [maxEvents, setMaxEvents] = useState(tenant.max_events)
   const [validUntil, setValidUntil] = useState(toDateInput(tenant.valid_until))
   const [status, setStatus] = useState<'active' | 'suspended'>(tenant.status)
+  const [activeEventCount, setActiveEventCount] = useState<number | null>(null)
+  const [initialWaQuota, setInitialWaQuota] = useState<string>('')
+  const [waQuotaDraft, setWaQuotaDraft] = useState<string>('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    void consoleApi.listEvents(tenant.id).then((res) => {
+      if (!alive || !res.ok) return
+      const activeEvents = res.data.filter((ev) => ev.status === 'aktif')
+      setActiveEventCount(activeEvents.length)
+      if (activeEvents.length > 0) {
+        const quotas = Array.from(new Set(activeEvents.map((ev) => Math.max(0, Number(ev.wa_blast_quota ?? 0) || 0))))
+        if (quotas.length === 1) {
+          const val = String(quotas[0])
+          setInitialWaQuota(val)
+          setWaQuotaDraft(val)
+        }
+      }
+    })
+    return () => {
+      alive = false
+    }
+  }, [tenant.id])
 
   const detailsChanged =
     name.trim() !== tenant.name ||
     maxEvents !== tenant.max_events ||
     validUntil !== toDateInput(tenant.valid_until)
   const statusChanged = status !== tenant.status
-  const dirty = detailsChanged || statusChanged
+  const waQuotaValid = waQuotaDraft.trim() !== '' && Number.isFinite(Number.parseInt(waQuotaDraft, 10))
+  const waQuotaValue = waQuotaValid ? Math.max(0, Math.min(100000, Number.parseInt(waQuotaDraft, 10))) : 0
+  const waQuotaChanged =
+    (activeEventCount ?? 0) > 0 && waQuotaValid && waQuotaDraft.trim() !== initialWaQuota.trim()
+  const dirty = detailsChanged || statusChanged || waQuotaChanged
 
   return (
     <ConsoleModal
@@ -1937,6 +2074,14 @@ function EditTenantModal({
             if (!statusRes.ok) {
               setBusy(false)
               setError(statusRes.message)
+              return
+            }
+          }
+          if (waQuotaChanged) {
+            const quotaRes = await consoleApi.setTenantWaBlastQuota(tenant.id, waQuotaValue)
+            if (!quotaRes.ok) {
+              setBusy(false)
+              setError(quotaRes.message)
               return
             }
           }
@@ -2022,6 +2167,64 @@ function EditTenantModal({
               )
             })}
           </div>
+        </div>
+
+        <div className="rounded-xl border border-line bg-canvas p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <label className="label !mb-0 flex items-center gap-1.5" htmlFor="et-wa-quota">
+              <MessageSquareText size={14} className="text-primary-text" aria-hidden />
+              Kuota Blast WA
+            </label>
+            {activeEventCount !== null && (
+              <span className="text-[11px] font-semibold tabular-nums text-mute">
+                {activeEventCount} acara aktif
+              </span>
+            )}
+          </div>
+          {activeEventCount === 0 ? (
+            <p className="mt-1.5 text-xs text-mute">
+              Instansi belum memiliki acara aktif. Kuota Blast WA dapat diatur per acara di Detail Instansi setelah
+              acara dibuat.
+            </p>
+          ) : (
+            <>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {WA_BLAST_QUOTA_PRESETS.map((preset) => {
+                  const active = waQuotaDraft.trim() === String(preset)
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={busy || activeEventCount === null}
+                      onClick={() => setWaQuotaDraft(String(preset))}
+                      className={`min-h-[36px] rounded-lg border px-2.5 text-xs font-bold tabular-nums transition-colors ${
+                        active
+                          ? 'border-primary-solid bg-primary-bg text-primary-text'
+                          : 'border-line bg-surface text-ink hover:bg-subtle'
+                      }`}
+                    >
+                      {preset === 0 ? '0 (Manual)' : `${preset} tamu`}
+                    </button>
+                  )
+                })}
+                <input
+                  id="et-wa-quota"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={100000}
+                  disabled={busy || activeEventCount === null}
+                  value={waQuotaDraft}
+                  onChange={(e) => setWaQuotaDraft(e.target.value)}
+                  placeholder="Kustom"
+                  className="h-9 w-28 rounded-lg border border-line bg-surface px-3 text-xs font-bold tabular-nums text-ink"
+                />
+              </div>
+              <p className="mt-1.5 text-[11px] text-mute">
+                Diterapkan ke seluruh acara aktif instansi ini (atau atur satuan di Detail Instansi).
+              </p>
+            </>
+          )}
         </div>
 
         <p className="text-xs text-mute">

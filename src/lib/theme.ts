@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
-export type ThemePreference = 'light' | 'dark' | 'system'
-export type ResolvedTheme = 'light' | 'dark'
+export type ThemeMode = 'light' | 'dark'
 
 export const THEME_STORAGE_KEY = 'nero:theme:v1'
 
@@ -10,43 +9,33 @@ const LIGHT_BG = '#FAF7F4'
 const DARK_THEME_COLOR = '#111513'
 const LIGHT_THEME_COLOR = '#4E8A6E'
 
-export const THEME_LABEL: Record<ThemePreference, string> = {
+export const THEME_LABEL: Record<ThemeMode, string> = {
   light: 'Terang',
   dark: 'Gelap',
-  system: 'Sistem',
 }
 
-function isThemePreference(value: unknown): value is ThemePreference {
-  return value === 'light' || value === 'dark' || value === 'system'
+/**
+ * Normalisasi nilai mentah tema menjadi `'light' | 'dark'`.
+ * Nilai kosong, tak dikenal, atau warisan `'system'` selalu jatuh ke `'light'` (Terang).
+ */
+export function resolveThemeMode(raw: unknown): ThemeMode {
+  return raw === 'dark' ? 'dark' : 'light'
 }
 
-function readStoredPreference(): ThemePreference {
-  if (typeof window === 'undefined') return 'system'
+function readStoredTheme(migrateLegacy = false): ThemeMode {
+  if (typeof window === 'undefined') return 'light'
   try {
     const raw = window.localStorage.getItem(THEME_STORAGE_KEY)
-    return isThemePreference(raw) ? raw : 'system'
+    if (migrateLegacy && raw === 'system') {
+      window.localStorage.setItem(THEME_STORAGE_KEY, 'light')
+    }
+    return resolveThemeMode(raw)
   } catch {
-    return 'system'
+    return 'light'
   }
 }
 
-function readSystemPrefersDark(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
-  try {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches
-  } catch {
-    return false
-  }
-}
-
-export function resolveTheme(preference: ThemePreference, systemDark = readSystemPrefersDark()): ResolvedTheme {
-  if (preference === 'dark') return 'dark'
-  if (preference === 'light') return 'light'
-  return systemDark ? 'dark' : 'light'
-}
-
-let currentPreference: ThemePreference = readStoredPreference()
-let currentResolved: ResolvedTheme = resolveTheme(currentPreference)
+let currentTheme: ThemeMode = readStoredTheme()
 let initialized = false
 const listeners = new Set<() => void>()
 
@@ -54,98 +43,66 @@ function emit() {
   for (const fn of listeners) fn()
 }
 
-function applyToDocument(resolved: ResolvedTheme): void {
+function applyToDocument(mode: ThemeMode): void {
   if (typeof document === 'undefined') return
   const root = document.documentElement
-  root.dataset.theme = resolved
-  root.style.colorScheme = resolved
-  root.style.backgroundColor = resolved === 'dark' ? DARK_BG : LIGHT_BG
+  root.dataset.theme = mode
+  root.style.colorScheme = mode
+  root.style.backgroundColor = mode === 'dark' ? DARK_BG : LIGHT_BG
   if (document.body) {
     document.body.style.backgroundColor = ''
   }
   const meta = document.querySelector('meta[name="theme-color"]')
   if (meta) {
-    meta.setAttribute('content', resolved === 'dark' ? DARK_THEME_COLOR : LIGHT_THEME_COLOR)
+    meta.setAttribute('content', mode === 'dark' ? DARK_THEME_COLOR : LIGHT_THEME_COLOR)
   }
 }
 
-function syncThemeState(nextPreference: ThemePreference): void {
-  const nextResolved = resolveTheme(nextPreference)
-  const changed = nextPreference !== currentPreference || nextResolved !== currentResolved
-  currentPreference = nextPreference
-  currentResolved = nextResolved
-  applyToDocument(nextResolved)
+function syncThemeState(next: ThemeMode): void {
+  const changed = next !== currentTheme
+  currentTheme = next
+  applyToDocument(next)
   if (changed) emit()
 }
 
 export function initTheme(): void {
   if (initialized) return
   initialized = true
-  syncThemeState(readStoredPreference())
+  syncThemeState(readStoredTheme(true))
 
   if (typeof window === 'undefined') return
 
-  if (typeof window.matchMedia === 'function') {
-    const media = window.matchMedia('(prefers-color-scheme: dark)')
-    const onMediaChange = () => {
-      if (currentPreference === 'system') {
-        syncThemeState('system')
-      }
-    }
-    if (typeof media.addEventListener === 'function') {
-      media.addEventListener('change', onMediaChange)
-    } else if (typeof media.addListener === 'function') {
-      media.addListener(onMediaChange)
-    }
-  }
-
   window.addEventListener('storage', (e) => {
     if (e.key === THEME_STORAGE_KEY) {
-      syncThemeState(readStoredPreference())
+      syncThemeState(readStoredTheme(true))
     }
   })
 }
 
-export function setThemePreference(next: ThemePreference): void {
+export function setThemeMode(next: ThemeMode): void {
+  const normalized = resolveThemeMode(next)
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, next)
+      window.localStorage.setItem(THEME_STORAGE_KEY, normalized)
     } catch {
       /* abaikan bila penyimpanan lokal dibatasi */
     }
   }
-  syncThemeState(next)
+  syncThemeState(normalized)
 }
 
-/**
- * Siklus 1-ketuk yang selalu terasa langsung berubah di layar:
- * - Dari `system`: langsung beralih ke warna kebalikan dari tema aktif saat ini.
- * - Dari `light` -> `dark`, atau `dark` -> `system` (jika sistem terang) / `light` -> `system`.
- * Urutan pasti tetap mencakup ketiga opsi (`Terang` / `Gelap` / `Sistem`).
- */
-export function nextThemePreference(
-  current: ThemePreference,
-  resolved: ResolvedTheme,
-): ThemePreference {
-  if (current === 'system') {
-    return resolved === 'dark' ? 'light' : 'dark'
-  }
-  if (current === 'light') return 'dark'
-  return 'system'
+export function nextThemeMode(current: ThemeMode): ThemeMode {
+  return current === 'dark' ? 'light' : 'dark'
 }
 
-export function cycleThemePreference(): ThemePreference {
-  const next = nextThemePreference(currentPreference, currentResolved)
-  setThemePreference(next)
+export function toggleTheme(): ThemeMode {
+  const next = nextThemeMode(currentTheme)
+  setThemeMode(next)
   return next
 }
 
-export function getThemePreference(): ThemePreference {
-  return currentPreference
-}
-
-export function getResolvedTheme(): ResolvedTheme {
-  return currentResolved
+export function getThemeMode(): ThemeMode {
+  return currentTheme
 }
 
 function subscribe(cb: () => void): () => void {
@@ -156,17 +113,14 @@ function subscribe(cb: () => void): () => void {
 }
 
 export function useTheme(): {
-  preference: ThemePreference
-  resolved: ResolvedTheme
-  setTheme: (next: ThemePreference) => void
-  cycleTheme: () => ThemePreference
+  mode: ThemeMode
+  setTheme: (next: ThemeMode) => void
+  toggleTheme: () => ThemeMode
 } {
-  const preference = useSyncExternalStore<ThemePreference>(subscribe, getThemePreference, () => 'system')
-  const resolved = useSyncExternalStore<ResolvedTheme>(subscribe, getResolvedTheme, () => 'light')
+  const mode = useSyncExternalStore<ThemeMode>(subscribe, getThemeMode, () => 'light')
   return {
-    preference,
-    resolved,
-    setTheme: setThemePreference,
-    cycleTheme: cycleThemePreference,
+    mode,
+    setTheme: setThemeMode,
+    toggleTheme,
   }
 }
