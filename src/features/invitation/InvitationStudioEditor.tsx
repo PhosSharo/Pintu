@@ -660,8 +660,8 @@ export default function InvitationStudioEditor({
                               <p
                                 className="mt-0.5 text-lg leading-[1.04]"
                                 style={{
-                                  fontFamily: "'Cormorant Garamond', 'Bodoni Moda', Georgia, serif",
-                                  fontWeight: 500,
+                                  fontFamily: "'Playfair Display', 'Cormorant Garamond', Georgia, serif",
+                                  fontWeight: 600,
                                 }}
                               >
                                 Adinda{' '}

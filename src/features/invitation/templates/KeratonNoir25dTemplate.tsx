@@ -28,7 +28,7 @@ import {
   CountdownBlock,
   CoverMusicBadge,
   EditableSectionFrame,
-  FloatingInvitationChrome,
+  FloatingMusicPill,
   GiftBlock,
   InvitationGalleryGrid,
   LUXURY_EASE,
@@ -214,7 +214,6 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
     () => config.sections.filter((s) => s.visible),
     [config.sections],
   )
-  const visibleIds = useMemo(() => visibleSections.map((s) => s.id), [visibleSections])
 
   const galleryPhotos: GalleryDisplayPhoto[] = useMemo(() => {
     if (config.gallery.photos.length > 0) {
@@ -1008,7 +1007,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
           </AnimatePresence>
 
           {/* ==================== OPENED 2.5D PARALLAX STAGE ==================== */}
-          <div className={`relative z-10 ${isOpened ? 'pb-28' : 'hidden'}`}>
+          <div className={`relative z-10 ${isOpened ? '' : 'hidden'}`}>
             {/* Scroll-Linked 2.5D Parallax Hero (`0.6x` depth glide) */}
             <div
               ref={heroSectionRef}
@@ -1136,7 +1135,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
             ))}
 
             {/* Luxury Footer */}
-            <footer className="relative px-6 pb-8 pt-12 text-center">
+            <footer className="relative px-6 pb-[max(3.5rem,calc(env(safe-area-inset-bottom)+2.5rem))] pt-12 text-center">
               <span className="inv-script text-4xl" style={{ color: gold }}>
                 With Love
               </span>
@@ -1173,16 +1172,14 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
           </div>
 
           {!isDesktopStage && (
-            <FloatingInvitationChrome
+            <FloatingMusicPill
               opened={isOpened}
-              visibleSectionIds={visibleIds}
               tokens={tokens}
               hasAudio={audio.hasAudio}
               audioPlaying={audio.playing}
               musicTitle={config.music.title}
               onToggleAudio={audio.toggle}
               previewInStudio={previewInStudio}
-              scrollContainerRef={scrollContainerRef}
             />
           )}
         </div>

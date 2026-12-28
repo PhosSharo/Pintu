@@ -8,8 +8,7 @@
  *     vignette arsitektural, tanda merek halus `NERO` di atas-tengah, & caption editorial
  *     tenang di kiri-bawah.
  *   - Kanan (`430px` / `xl:460px`): Kolom Undangan interaktif dengan gulir mandiri
- *     (`scrollContainerRef` diteruskan ke Framer Motion `useScroll` untuk paralaks 2.5D)
- *     plus bilah navigasi cepat menempel di dasar kolom kanan.
+ *     (`scrollContainerRef` diteruskan ke Framer Motion `useScroll` untuk paralaks 2.5D).
  * - Bilah Bawah Ramping (`h-9`, khusus desktop): footer tenang NERO + tombol Musik
  *   Putar/Jeda kanan-bawah dengan equalizer 3-batang GPU-composited.
  *
@@ -20,16 +19,13 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { Pause, Play } from 'lucide-react'
 import {
   resolveDesktopBackdropUrls,
-  type InvitationSectionId,
   type InvitationStudioConfig,
   type InvitationTemplateId,
 } from './schema'
 import {
-  FloatingInvitationChrome,
   LUXURY_EASE,
   MusicEqualizerBars,
   type InvitationAudioController,
-  type TemplateVisualTokens,
 } from './widgets'
 
 export interface InvitationDesktopStageProps {
@@ -49,7 +45,6 @@ export default function InvitationDesktopStage({
   config,
   audio,
   isOpened,
-  editMode = false,
   previewInStudio = false,
   fillContainer = false,
   scrollContainerRef,
@@ -90,66 +85,12 @@ export default function InvitationDesktopStage({
   const palembangGold = '#E0BF7B'
   const fontClass = `inv-font-${config.style.fontPairing}`
 
-  const dockTokens: TemplateVisualTokens = useMemo(
-    () =>
-      isPalembang
-        ? {
-            isDark: false,
-            canvasBg: '#F2EBD9',
-            surfaceBg: '#FAF5E9',
-            elevatedBg: '#EFE5CE',
-            inkColor: '#4A1619',
-            mutedColor: '#73564D',
-            borderColor: 'rgb(201 162 91 / 0.55)',
-            accentColor: '#541B1E',
-            accentTextOnSolid: '#FAF3E6',
-            accentSoftBg: 'rgb(201 162 91 / 0.16)',
-            cardRadius: '14px',
-            qrCardVariant: 'royal-vip',
-          }
-        : isRoyal
-          ? {
-              isDark: true,
-              canvasBg: '#090B0A',
-              surfaceBg: '#141715',
-              elevatedBg: '#1B1F1C',
-              inkColor: '#F5EFE4',
-              mutedColor: '#B4AA99',
-              borderColor: `color-mix(in srgb, ${accent} 32%, transparent)`,
-              accentColor: accent,
-              accentTextOnSolid: '#090B0A',
-              accentSoftBg: `color-mix(in srgb, ${accent} 14%, #141715)`,
-              cardRadius: '16px',
-              qrCardVariant: 'royal-vip',
-            }
-          : {
-              isDark: false,
-              canvasBg: '#F8F5F0',
-              surfaceBg: '#FFFFFF',
-              elevatedBg: '#F1ECE3',
-              inkColor: '#161513',
-              mutedColor: '#6A635A',
-              borderColor: '#DDD5C8',
-              accentColor: accent,
-              accentTextOnSolid: '#F8F5F0',
-              accentSoftBg: `color-mix(in srgb, ${accent} 11%, #FFFFFF)`,
-              cardRadius: '6px',
-              qrCardVariant: 'editorial',
-            },
-    [accent, isPalembang, isRoyal],
-  )
-
-  const visibleIds: InvitationSectionId[] = useMemo(
-    () => config.sections.filter((s) => s.visible).map((s) => s.id),
-    [config.sections],
-  )
-
   const currentBackdrop = backdropUrls[slideIdx % backdropUrls.length] ?? backdropUrls[0]
   const songLabel = config.music.title.trim() || 'Musik Latar'
 
   return (
     <div
-      className={`${fontClass} inv-body flex w-full flex-col overflow-hidden ${
+      className={`${fontClass} ${isPalembang ? 'inv-palembang' : ''} inv-body flex w-full flex-col overflow-hidden ${
         previewInStudio ? 'h-[640px]' : fillContainer ? 'h-full' : 'h-[100dvh]'
       }`}
       style={{ backgroundColor: isPalembang ? '#2B1012' : isRoyal ? '#070908' : '#151412' }}
@@ -320,23 +261,6 @@ export default function InvitationDesktopStage({
           >
             {children}
           </div>
-
-          {/* Quick Jump Dock anchored inside right column (music lives in bottom bar) */}
-          {!editMode && (
-            <FloatingInvitationChrome
-              opened={isOpened}
-              visibleSectionIds={visibleIds}
-              tokens={dockTokens}
-              hasAudio={audio.hasAudio}
-              audioPlaying={audio.playing}
-              musicTitle={config.music.title}
-              onToggleAudio={audio.toggle}
-              previewInStudio={previewInStudio}
-              isDesktopStage
-              hideMusicPill
-              scrollContainerRef={scrollContainerRef}
-            />
-          )}
         </div>
       </div>
 

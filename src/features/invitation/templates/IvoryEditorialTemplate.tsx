@@ -19,7 +19,7 @@ import {
   CountdownBlock,
   CoverMusicBadge,
   EditableSectionFrame,
-  FloatingInvitationChrome,
+  FloatingMusicPill,
   GiftBlock,
   InvitationGalleryGrid,
   LUXURY_EASE,
@@ -53,7 +53,6 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
     isDesktopStage = false,
     audioController,
     onOpenedChange,
-    scrollContainerRef,
     forceOpened = false,
     selectedTarget,
     onSelectTarget,
@@ -99,7 +98,6 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
     () => config.sections.filter((s) => s.visible),
     [config.sections],
   )
-  const visibleIds = useMemo(() => visibleSections.map((s) => s.id), [visibleSections])
 
   const galleryPhotos: GalleryDisplayPhoto[] = useMemo(() => {
     if (config.gallery.photos.length > 0) {
@@ -773,7 +771,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
           </AnimatePresence>
 
           {/* ==================== OPENED MAGAZINE INTERIOR ==================== */}
-          <div className={isOpened ? 'pb-24' : 'hidden'}>
+          <div className={isOpened ? '' : 'hidden'}>
             {/* Full-Bleed Editorial Hero */}
             <div
               data-selected={editMode && selectedTarget === 'cover' ? 'true' : 'false'}
@@ -861,7 +859,10 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
             ))}
 
             {/* Colophon Footer */}
-            <footer className="border-t px-6 py-12 text-center" style={{ borderColor: tokens.borderColor }}>
+            <footer
+              className="border-t px-6 pb-[max(3.5rem,calc(env(safe-area-inset-bottom)+2.5rem))] pt-12 text-center"
+              style={{ borderColor: tokens.borderColor }}
+            >
               <p
                 className="text-[10px] font-bold uppercase tracking-[0.28em]"
                 style={{ color: tokens.accentColor }}
@@ -884,16 +885,14 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
           </div>
 
           {!isDesktopStage && (
-            <FloatingInvitationChrome
+            <FloatingMusicPill
               opened={isOpened}
-              visibleSectionIds={visibleIds}
               tokens={tokens}
               hasAudio={audio.hasAudio}
               audioPlaying={audio.playing}
               musicTitle={config.music.title}
               onToggleAudio={audio.toggle}
               previewInStudio={previewInStudio}
-              scrollContainerRef={scrollContainerRef}
             />
           )}
         </div>

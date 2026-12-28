@@ -9,7 +9,7 @@
  * - GiftBlock (drawer opsional + rekening salin 1-ketuk + QRIS zoom Framer Motion + alamat kado)
  * - WishesBlock (formulir moderasi + daftar ucapan + Balasan Pengantin)
  * - InvitationGalleryGrid (Vogue masonry / horizontal snap filmstrip / luxury full-bleed + lightbox)
- * - FloatingInvitationChrome (Rotating Vinyl Music Pill + Quick Jump Dock solid tanpa blur)
+ * - FloatingMusicPill (discreet bottom-right music play/pause pill, solid tanpa blur)
  */
 import {
   useEffect,
@@ -2072,126 +2072,60 @@ export function useInvitationAudio(
   }
 }
 
-export function FloatingInvitationChrome({
+export function FloatingMusicPill({
   opened,
-  visibleSectionIds,
   tokens,
   hasAudio,
   audioPlaying,
   musicTitle,
   onToggleAudio,
   previewInStudio,
-  isDesktopStage = false,
-  hideMusicPill = false,
-  scrollContainerRef,
 }: {
   opened: boolean
-  visibleSectionIds: readonly InvitationSectionId[]
   tokens: TemplateVisualTokens
   hasAudio: boolean
   audioPlaying: boolean
   musicTitle?: string
   onToggleAudio: () => void
   previewInStudio?: boolean
-  isDesktopStage?: boolean
-  hideMusicPill?: boolean
-  scrollContainerRef?: RefObject<HTMLDivElement | null>
 }) {
-  if (!opened || previewInStudio) return null
-
-  const quickTargetCandidates: { id: InvitationSectionId; label: string }[] = [
-    { id: 'schedules', label: 'Acara' },
-    { id: 'qr', label: 'QR Hari-H' },
-    { id: 'gift', label: 'Amplop' },
-    { id: 'wishes', label: 'Ucapan' },
-  ]
-  const quickTargets = quickTargetCandidates.filter((item) =>
-    visibleSectionIds.includes(item.id),
-  )
-
-  const showMusicPill = hasAudio && !hideMusicPill
-  if (quickTargets.length === 0 && !showMusicPill) return null
-
-  const jumpTo = (id: InvitationSectionId) => {
-    const scoped = scrollContainerRef?.current?.querySelector(`#inv-sec-${id}`)
-    const el = (scoped as HTMLElement | null) ?? document.getElementById(`inv-sec-${id}`)
-    el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
+  if (!opened || previewInStudio || !hasAudio) return null
 
   const songLabel = musicTitle?.trim() || 'Musik Latar'
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 18 }}
+      initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, ease: LUXURY_EASE, delay: 0.2 }}
-      className={
-        isDesktopStage
-          ? 'pointer-events-none absolute inset-x-0 bottom-4 z-40 flex items-center justify-center gap-2 px-4'
-          : `pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-[460px] items-center gap-2 px-4 ${
-              quickTargets.length > 0 && showMusicPill
-                ? 'justify-between'
-                : showMusicPill
-                  ? 'justify-end'
-                  : 'justify-center'
-            }`
-      }
+      transition={{ duration: 0.5, ease: LUXURY_EASE, delay: 0.28 }}
+      className="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-[460px] justify-end px-4"
     >
-      {quickTargets.length > 0 && (
-        <nav
-          aria-label="Navigasi cepat undangan"
-          className="pointer-events-auto inline-flex items-center gap-1 rounded-full border p-1 shadow-soft"
-          style={{
-            backgroundColor: tokens.surfaceBg,
-            borderColor: tokens.borderColor,
-          }}
+      <button
+        type="button"
+        onClick={onToggleAudio}
+        aria-label={
+          audioPlaying ? `Jeda musik latar: ${songLabel}` : `Putar musik latar: ${songLabel}`
+        }
+        title={`${audioPlaying ? 'Jeda' : 'Putar'} · ${songLabel}`}
+        className="inv-press pointer-events-auto inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-full border px-3 shadow-soft"
+        style={{
+          backgroundColor: '#171413',
+          borderColor: tokens.accentColor,
+          color: '#F5EFE4',
+        }}
+      >
+        <span
+          className="flex h-6 w-6 items-center justify-center rounded-full"
+          style={{ backgroundColor: tokens.accentColor, color: '#0E100F' }}
         >
-          {quickTargets.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => jumpTo(item.id)}
-              className="inv-press min-h-[36px] rounded-full px-3 text-[11px] font-bold"
-              style={{
-                color: item.id === 'qr' ? tokens.accentTextOnSolid : tokens.inkColor,
-                backgroundColor: item.id === 'qr' ? tokens.accentColor : 'transparent',
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
-      )}
-
-      {/* Refined High-Contrast Music Pill (solid surface, zero blur, GPU 3-bar equalizer) */}
-      {showMusicPill && (
-        <button
-          type="button"
-          onClick={onToggleAudio}
-          aria-label={
-            audioPlaying ? `Jeda musik latar: ${songLabel}` : `Putar musik latar: ${songLabel}`
-          }
-          title={`${audioPlaying ? 'Jeda' : 'Putar'} · ${songLabel}`}
-          className="inv-press pointer-events-auto inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full border px-3.5 shadow-soft"
-          style={{
-            backgroundColor: '#131514',
-            borderColor: tokens.accentColor,
-            color: '#F5EFE4',
-          }}
-        >
-          <span
-            className="flex h-6 w-6 items-center justify-center rounded-full"
-            style={{ backgroundColor: tokens.accentColor, color: '#0E100F' }}
-          >
-            {audioPlaying ? (
-              <Pause size={11} fill="currentColor" aria-hidden />
-            ) : (
-              <Play size={11} className="translate-x-[1px]" fill="currentColor" aria-hidden />
-            )}
-          </span>
-          <MusicEqualizerBars playing={audioPlaying} color={tokens.accentColor} />
-        </button>
-      )}
+          {audioPlaying ? (
+            <Pause size={11} fill="currentColor" aria-hidden />
+          ) : (
+            <Play size={11} className="translate-x-[1px]" fill="currentColor" aria-hidden />
+          )}
+        </span>
+        <MusicEqualizerBars playing={audioPlaying} color={tokens.accentColor} />
+      </button>
     </motion.div>
   )
 }

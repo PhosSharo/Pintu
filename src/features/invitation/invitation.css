@@ -1,8 +1,8 @@
 /* ============================================================================
    NERO Luxury Digital Invitation Engine — Editorial Typography & Motion Tokens
-   - Authentic luxury Google Fonts: Bodoni Moda, Cormorant Garamond, Pinyon Script,
-     paired with Plus Jakarta Sans.
-   - GPU-composited animations ONLY (transform, opacity).
+   - Authentic luxury Google Fonts: Playfair Display, Cormorant Garamond,
+     Bodoni Moda, Pinyon Script, paired with Plus Jakarta Sans.
+   - GPU-composited animations ONLY (transform, opacity, clip-path).
    - Zero backdrop-filter: blur(). Zero transition: all.
    ============================================================================ */
 
@@ -46,6 +46,37 @@
 .inv-script {
   font-family: 'Pinyon Script', 'Cormorant Garamond', cursive;
   font-weight: 400;
+}
+
+/* Palembang Royal Papercut: serif pahatan berdaya baca tinggi (bebas hairline rapuh di layar standar) */
+.inv-palembang .inv-display {
+  font-family: 'Playfair Display', 'Cormorant Garamond', 'Fraunces Variable', Georgia, serif;
+  font-weight: 500;
+  letter-spacing: -0.012em;
+  font-optical-sizing: auto;
+}
+.inv-palembang.inv-font-romantic-soft .inv-display {
+  font-family: 'Cormorant Garamond', 'Playfair Display', Georgia, serif;
+  font-weight: 600;
+  letter-spacing: 0.004em;
+}
+.inv-palembang.inv-font-modern-sans .inv-display {
+  font-family: 'Playfair Display', 'Plus Jakarta Sans Variable', Georgia, serif;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+}
+.inv-palembang .inv-heading {
+  font-family: 'Cormorant Garamond', 'Playfair Display', Georgia, serif;
+  font-weight: 600;
+  letter-spacing: 0.004em;
+}
+.inv-palembang .inv-serif-italic {
+  font-family: 'Cormorant Garamond', 'Playfair Display', Georgia, serif;
+  font-style: italic;
+  font-weight: 600;
+}
+.inv-palembang .inv-body {
+  font-family: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', system-ui, sans-serif;
 }
 
 /* Scrollbar tersembunyi untuk galeri filmstrip horizontal */
@@ -282,21 +313,49 @@
   );
 }
 
-.inv-palembang-portrait-feather {
+.inv-palembang-hero-mist {
   -webkit-mask-image: linear-gradient(
     180deg,
     #000 0%,
-    #000 72%,
-    rgb(0 0 0 / 0.55) 86%,
+    #000 64%,
+    rgb(0 0 0 / 0.72) 78%,
+    rgb(0 0 0 / 0.24) 90%,
     transparent 100%
   );
   mask-image: linear-gradient(
     180deg,
     #000 0%,
-    #000 72%,
-    rgb(0 0 0 / 0.55) 86%,
+    #000 64%,
+    rgb(0 0 0 / 0.72) 78%,
+    rgb(0 0 0 / 0.24) 90%,
     transparent 100%
   );
+}
+
+.inv-palembang-portrait-feather {
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    #000 0%,
+    #000 76%,
+    rgb(0 0 0 / 0.62) 89%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    #000 0%,
+    #000 76%,
+    rgb(0 0 0 / 0.62) 89%,
+    transparent 100%
+  );
+}
+
+.inv-collage-img {
+  transition: transform 680ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .inv-collage-card:hover .inv-collage-img {
+    transform: scale(1.045);
+  }
 }
 
 /* Tactile press feedback */
