@@ -25,12 +25,13 @@ import {
   Loader2,
   Lock,
   Maximize2,
-  Music,
+  Monitor,
   Palette,
   RotateCcw,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react'
@@ -43,7 +44,7 @@ import { uploadStudioMedia } from '../../lib/mediaStorage'
 import { publicInvitationUrl } from '../../lib/inviteToken'
 import { useToast } from '../../components/ui'
 import InvitationRenderer from './InvitationRenderer'
-import StudioInspector from './StudioInspector'
+import StudioInspector, { StudioMusicPanel } from './StudioInspector'
 import {
   DEFAULT_INVITATION_ENTITLEMENTS,
   FONT_PAIRING_OPTIONS,
@@ -51,7 +52,7 @@ import {
   hydrateInvitationConfig,
   INVITATION_TEMPLATES,
   isTemplateAllowed,
-  isValidTemplateId,
+  resolveTemplateId,
   SECTION_LABELS,
   serializeInvitationConfig,
   STUDIO_SAMPLE_GUEST,
@@ -67,6 +68,7 @@ import {
 
 type LeftStudioPanel = 'tema' | 'seksi' | 'konten'
 type MobileStudioView = 'editor' | 'canvas'
+type PreviewViewportMode = 'mobile' | 'landscape'
 
 export interface InvitationStudioEditorProps {
   event: EventRecord
@@ -103,9 +105,7 @@ export default function InvitationStudioEditor({
   )
   const [entitlementsLoading, setEntitlementsLoading] = useState(true)
 
-  const initialTemplate: InvitationTemplateId = isValidTemplateId(event.invitationTemplate)
-    ? event.invitationTemplate
-    : 'ivory-editorial'
+  const initialTemplate: InvitationTemplateId = resolveTemplateId(event.invitationTemplate)
 
   const buildInitialConfig = (tpl: InvitationTemplateId) =>
     hydrateInvitationConfig(event.invitationConfig, {
@@ -131,6 +131,8 @@ export default function InvitationStudioEditor({
   const [leftTab, setLeftTab] = useState<LeftStudioPanel>('tema')
   const [mobileView, setMobileView] = useState<MobileStudioView>('editor')
   const [canvasMode, setCanvasMode] = useState<'edit' | 'guest'>('edit')
+  const [previewViewport, setPreviewViewport] = useState<PreviewViewportMode>('mobile')
+  const [fullPreviewViewport, setFullPreviewViewport] = useState<'auto' | 'mobile' | 'desktop'>('auto')
   const [guestPreviewKey, setGuestPreviewKey] = useState(0)
   const [selectedTarget, setSelectedTarget] = useState<StudioEditableTarget | null>(null)
   const [fullPreviewOpen, setFullPreviewOpen] = useState(false)
@@ -138,8 +140,8 @@ export default function InvitationStudioEditor({
   const [savedJustNow, setSavedJustNow] = useState(false)
   const [resetArmed, setResetArmed] = useState(false)
   const [assetUploadingKey, setAssetUploadingKey] = useState<string | null>(null)
-  const [musicUploading, setMusicUploading] = useState(false)
-  const musicInputRef = useRef<HTMLInputElement>(null)
+  const [desktopBackdropUploading, setDesktopBackdropUploading] = useState(false)
+  const desktopBackdropInputRef = useRef<HTMLInputElement>(null)
   const phoneViewportRef = useRef<HTMLDivElement>(null)
   const fullPreviewScrollRef = useRef<HTMLDivElement>(null)
   const resetTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -148,9 +150,7 @@ export default function InvitationStudioEditor({
 
   // Sinkronkan ketika berpindah acara
   useEffect(() => {
-    const nextTpl: InvitationTemplateId = isValidTemplateId(event.invitationTemplate)
-      ? event.invitationTemplate
-      : 'ivory-editorial'
+    const nextTpl: InvitationTemplateId = resolveTemplateId(event.invitationTemplate)
     const hydrated = hydrateInvitationConfig(event.invitationConfig, {
       eventName: event.name,
       eventDate: event.date,
@@ -325,31 +325,22 @@ export default function InvitationStudioEditor({
     toast('Kanvas dikembalikan ke setelan bawaan (klik Simpan untuk menerbitkan)')
   }
 
-  const handleUploadMusic = async (file?: File) => {
-    if (!file || musicUploading || !canEdit) return
-    setMusicUploading(true)
+  const handleUploadDesktopBackdrop = async (file?: File) => {
+    if (!file || desktopBackdropUploading || !canEdit) return
+    setDesktopBackdropUploading(true)
     try {
       const uploaded = await uploadStudioMedia({
         eventId: event.id,
-        purpose: 'invitation_audio',
+        purpose: 'invitation_cover',
         file,
       })
-      const cleanName = file.name.replace(/\.mp3$/i, '').slice(0, 60)
-      updateConfig((p) => ({
-        ...p,
-        music: {
-          ...p.music,
-          enabled: true,
-          title: p.music.title || cleanName || 'Musik Latar Pernikahan',
-          audioUrl: uploaded.publicUrl,
-        },
-      }))
-      toast('Musik latar MP3 berhasil diunggah')
+      updateConfig((p) => ({ ...p, desktopBackdropUrl: uploaded.publicUrl }))
+      toast('Foto latar desktop/lanskap berhasil diunggah')
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Gagal mengunggah musik latar.')
+      toast(err instanceof Error ? err.message : 'Gagal mengunggah foto latar desktop.')
     } finally {
-      setMusicUploading(false)
-      if (musicInputRef.current) musicInputRef.current.value = ''
+      setDesktopBackdropUploading(false)
+      if (desktopBackdropInputRef.current) desktopBackdropInputRef.current.value = ''
     }
   }
 
@@ -514,7 +505,13 @@ export default function InvitationStudioEditor({
       </div>
 
       {/* ==================== SPLIT-SCREEN STUDIO BODY ==================== */}
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_424px]">
+      <div
+        className={`grid grid-cols-1 ${
+          previewViewport === 'landscape'
+            ? 'xl:grid-cols-[minmax(360px,430px)_minmax(0,1fr)]'
+            : 'xl:grid-cols-[minmax(0,1fr)_424px]'
+        }`}
+      >
         {/* PANEL KIRI: Tema, Seksi, & Inspektor Kontekstual */}
         <div
           className={`min-w-0 border-line p-4 sm:p-5 xl:border-r ${
@@ -566,7 +563,7 @@ export default function InvitationStudioEditor({
           {/* 1. TAB TEMA & GAYA */}
           {leftTab === 'tema' && (
             <div className="space-y-5">
-              {/* Pemilih 3 Template dengan Thumbnail Fotografi Editorial Nyata */}
+              {/* Pemilih 2 Template Basic Aktif + 1 Slot Teaser Koleksi Premium */}
               <div className="space-y-3">
                 <p className="text-xs font-bold uppercase tracking-[0.14em] text-mute">
                   Pilih Template Undangan
@@ -576,8 +573,7 @@ export default function InvitationStudioEditor({
                     const selected = templateId === tpl.id
                     const allowed = isTemplateAllowed(tpl.id, entitlements.allowedTemplates)
                     const media = TEMPLATE_SHOWCASE_MEDIA[tpl.id]
-                    const isPremium = tpl.id === 'keraton-noir-25d'
-                    const isSage = tpl.id === 'sage-botanika'
+                    const isRoyal = tpl.id === 'keraton-noir-25d'
 
                     return (
                       <button
@@ -595,133 +591,76 @@ export default function InvitationStudioEditor({
                           className="relative aspect-[3/4] w-full overflow-hidden"
                           style={{ backgroundColor: tpl.swatches.canvas }}
                         >
-                          {isSage ? (
-                            /* Sage Botanika: Sunlit cream frame + tall sculpted Roman arch window */
-                            <div className="flex h-full w-full flex-col items-center justify-between p-3">
-                              <div className="flex w-full items-center justify-between gap-1">
-                                <span className="rounded-full bg-[#1E352B] px-2 py-0.5 text-[9.5px] font-bold text-[#FBF9F4]">
-                                  Basic
-                                </span>
-                                {selected && (
-                                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary-solid text-white">
-                                    <Check size={11} aria-hidden />
-                                  </span>
-                                )}
-                              </div>
-                              <div
-                                className="relative my-1.5 w-[82%] flex-1 overflow-hidden border p-1"
-                                style={{
-                                  borderRadius: '999px 999px 14px 14px',
-                                  borderColor: '#B58E63',
-                                  backgroundColor: '#FFFFFF',
-                                }}
-                              >
-                                <div
-                                  className="relative h-full w-full overflow-hidden"
-                                  style={{ borderRadius: '999px 999px 10px 10px' }}
-                                >
-                                  <img
-                                    src={media.thumbnail}
-                                    alt={tpl.name}
-                                    loading="lazy"
-                                    className="h-full w-full object-cover object-[50%_20%] transition-transform duration-500 group-hover:scale-[1.05]"
-                                  />
-                                  <div
-                                    aria-hidden
-                                    className="absolute inset-0"
-                                    style={{
-                                      background:
-                                        'linear-gradient(180deg, transparent 52%, rgb(22 39 31 / 0.78) 100%)',
-                                    }}
-                                  />
-                                  <span className="inv-script absolute inset-x-1 bottom-2 text-center text-base text-[#F2DEC0]">
-                                    The Wedding of
-                                  </span>
-                                </div>
-                              </div>
-                              <p
-                                className="text-center text-[13px] tracking-[0.06em] text-[#1E352B]"
-                                style={{ fontFamily: "'Cormorant Garamond', Georgia, serif" }}
-                              >
-                                Adinda &amp; Raka
-                              </p>
-                            </div>
-                          ) : (
-                            /* Ivory Editorial & Keraton Royal 2.5D: Full-bleed art-directed photography */
-                            <>
-                              <img
-                                src={media.thumbnail}
-                                alt={tpl.name}
-                                loading="lazy"
-                                className="h-full w-full object-cover object-[50%_36%] transition-transform duration-500 group-hover:scale-[1.05]"
-                              />
-                              <div
-                                aria-hidden
-                                className="absolute inset-0"
-                                style={{
-                                  background: isPremium
-                                    ? 'linear-gradient(180deg, rgb(9 11 10 / 0.58) 0%, rgb(9 11 10 / 0.14) 40%, rgb(9 11 10 / 0.94) 100%)'
-                                    : 'linear-gradient(180deg, rgb(20 18 16 / 0.42) 0%, rgb(20 18 16 / 0.08) 42%, rgb(15 14 12 / 0.88) 100%)',
-                                }}
-                              />
-                              {isPremium && (
-                                <div
-                                  aria-hidden
-                                  className="pointer-events-none absolute inset-2.5 border"
-                                  style={{ borderColor: 'rgb(216 183 121 / 0.48)' }}
-                                />
-                              )}
-
-                              {/* Top badges */}
-                              <div className="absolute inset-x-2.5 top-2.5 flex items-center justify-between gap-1">
-                                <span
-                                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px] font-bold shadow-soft"
-                                  style={{
-                                    backgroundColor: isPremium ? '#D8B779' : '#F8F5F0',
-                                    color: '#121312',
-                                  }}
-                                >
-                                  {isPremium && <Crown size={10} aria-hidden />}
-                                  <span>{isPremium ? 'Premium 2.5D' : 'Basic'}</span>
-                                </span>
-
-                                {!allowed ? (
-                                  <span className="inline-flex items-center gap-0.5 rounded-full bg-black/75 px-2 py-0.5 text-[9.5px] font-bold text-white">
-                                    <Lock size={9} aria-hidden /> Pratinjau
-                                  </span>
-                                ) : selected ? (
-                                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary-solid text-white">
-                                    <Check size={11} aria-hidden />
-                                  </span>
-                                ) : null}
-                              </div>
-
-                              {/* Editorial Typography Overlay */}
-                              <div className="absolute inset-x-3 bottom-3 text-left text-[#F8F5F0]">
-                                <p
-                                  className="text-[8px] font-bold uppercase tracking-[0.24em]"
-                                  style={{ color: isPremium ? '#D8B779' : '#E6D6B8' }}
-                                >
-                                  {isPremium ? 'Royal 2.5D Stage' : 'The Wedding Issue'}
-                                </p>
-                                <p
-                                  className="mt-0.5 text-lg leading-[1.05]"
-                                  style={{
-                                    fontFamily: "'Bodoni Moda', 'Cormorant Garamond', Georgia, serif",
-                                  }}
-                                >
-                                  Adinda{' '}
-                                  <span
-                                    className="italic font-light"
-                                    style={{ color: isPremium ? '#D8B779' : '#DEC89F' }}
-                                  >
-                                    &amp;
-                                  </span>{' '}
-                                  Raka
-                                </p>
-                              </div>
-                            </>
+                          <img
+                            src={media.thumbnail}
+                            alt={tpl.name}
+                            loading="lazy"
+                            className="h-full w-full object-cover object-[50%_36%] transition-transform duration-500 group-hover:scale-[1.05]"
+                          />
+                          <div
+                            aria-hidden
+                            className="absolute inset-0"
+                            style={{
+                              background: isRoyal
+                                ? 'linear-gradient(180deg, rgb(9 11 10 / 0.58) 0%, rgb(9 11 10 / 0.14) 40%, rgb(9 11 10 / 0.94) 100%)'
+                                : 'linear-gradient(180deg, rgb(20 18 16 / 0.42) 0%, rgb(20 18 16 / 0.08) 42%, rgb(15 14 12 / 0.88) 100%)',
+                            }}
+                          />
+                          {isRoyal && (
+                            <div
+                              aria-hidden
+                              className="pointer-events-none absolute inset-2.5 border"
+                              style={{ borderColor: 'rgb(216 183 121 / 0.48)' }}
+                            />
                           )}
+
+                          {/* Top badges */}
+                          <div className="absolute inset-x-2.5 top-2.5 flex items-center justify-between gap-1">
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px] font-bold shadow-soft"
+                              style={{
+                                backgroundColor: isRoyal ? '#D8B779' : '#F8F5F0',
+                                color: '#121312',
+                              }}
+                            >
+                              <span>{tpl.tier === 'premium' ? 'Premium' : 'Basic'}</span>
+                            </span>
+
+                            {!allowed ? (
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-black/75 px-2 py-0.5 text-[9.5px] font-bold text-white">
+                                <Lock size={9} aria-hidden /> Pratinjau
+                              </span>
+                            ) : selected ? (
+                              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary-solid text-white">
+                                <Check size={11} aria-hidden />
+                              </span>
+                            ) : null}
+                          </div>
+
+                          {/* Editorial Typography Overlay */}
+                          <div className="absolute inset-x-3 bottom-3 text-left text-[#F8F5F0]">
+                            <p
+                              className="text-[8px] font-bold uppercase tracking-[0.24em]"
+                              style={{ color: isRoyal ? '#D8B779' : '#E6D6B8' }}
+                            >
+                              {isRoyal ? 'Keraton Royal' : 'The Wedding Issue'}
+                            </p>
+                            <p
+                              className="mt-0.5 text-lg leading-[1.05]"
+                              style={{
+                                fontFamily: "'Bodoni Moda', 'Cormorant Garamond', Georgia, serif",
+                              }}
+                            >
+                              Adinda{' '}
+                              <span
+                                className="italic font-light"
+                                style={{ color: isRoyal ? '#D8B779' : '#DEC89F' }}
+                              >
+                                &amp;
+                              </span>{' '}
+                              Raka
+                            </p>
+                          </div>
                         </div>
 
                         {/* Footer info */}
@@ -736,6 +675,66 @@ export default function InvitationStudioEditor({
                       </button>
                     )
                   })}
+
+                  {/* Slot ke-3: Teaser Koleksi Premium (non-selectable) */}
+                  <div
+                    aria-disabled="true"
+                    className="flex flex-col overflow-hidden rounded-2xl border border-dashed border-line bg-canvas/70 text-left opacity-90 select-none"
+                  >
+                    <div
+                      className="relative flex aspect-[3/4] w-full flex-col justify-between overflow-hidden p-3"
+                      style={{
+                        background:
+                          'linear-gradient(160deg, #171A18 0%, #101211 55%, #1E1912 100%)',
+                      }}
+                    >
+                      <div
+                        aria-hidden
+                        className="pointer-events-none absolute inset-2.5 border border-[#D8B779]/30"
+                      />
+                      <div className="relative z-10 flex items-center justify-between gap-1">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#D8B779]/40 bg-[#1B1813] px-2 py-0.5 text-[9.5px] font-bold text-[#E6CE9E]">
+                          <Crown size={9} aria-hidden />
+                          <span>Premium</span>
+                        </span>
+                        <span className="rounded-full bg-white/10 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-white/75">
+                          Segera
+                        </span>
+                      </div>
+
+                      <div className="relative z-10 my-auto flex flex-col items-center text-center px-2">
+                        <span className="flex h-10 w-10 items-center justify-center rounded-full border border-[#D8B779]/40 bg-[#D8B779]/10 text-[#D8B779]">
+                          <Sparkles size={16} aria-hidden />
+                        </span>
+                        <p
+                          className="mt-3 text-base leading-snug text-[#F5EFE4]"
+                          style={{
+                            fontFamily: "'Bodoni Moda', 'Cormorant Garamond', Georgia, serif",
+                          }}
+                        >
+                          Koleksi Premium
+                        </p>
+                        <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#D8B779]/85">
+                          Segera Hadir
+                        </p>
+                      </div>
+
+                      <div className="relative z-10 text-center">
+                        <span className="inline-block h-px w-10 bg-[#D8B779]/35" aria-hidden />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-1 flex-col justify-between p-3">
+                      <div>
+                        <p className="text-xs font-bold text-ink">
+                          Koleksi Premium · Segera Hadir
+                        </p>
+                        <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-mute">
+                          Panggung undangan eksklusif dengan pengalaman interaktif generasi baru.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -840,93 +839,78 @@ export default function InvitationStudioEditor({
                     </div>
                   </div>
 
-                  {/* Musik Latar Ringkas */}
+                  {/* Foto Latar Desktop / Lanskap */}
                   <div className="rounded-2xl border border-line bg-canvas p-4 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex items-center gap-1.5 text-xs font-bold text-ink">
-                        <Music size={14} className="text-primary-text" aria-hidden /> Musik Latar
-                      </span>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                          <Monitor size={14} className="text-primary-text" aria-hidden />
+                          Foto Latar Desktop / Lanskap
+                        </span>
+                        <p className="mt-0.5 text-[11px] text-mute">
+                          Opsional · otomatis memakai foto galeri/bawaan bila kosong
+                        </p>
+                      </div>
                       <input
-                        ref={musicInputRef}
+                        ref={desktopBackdropInputRef}
                         type="file"
-                        accept="audio/mpeg,.mp3"
+                        accept="image/*"
                         className="sr-only"
-                        disabled={!canEdit || musicUploading}
-                        onChange={(e) => void handleUploadMusic(e.target.files?.[0])}
+                        disabled={!canEdit || desktopBackdropUploading}
+                        onChange={(e) => void handleUploadDesktopBackdrop(e.target.files?.[0])}
                       />
-                      <button
-                        type="button"
-                        disabled={!canEdit || musicUploading}
-                        onClick={() => musicInputRef.current?.click()}
-                        className="btn-soft !min-h-[34px] !px-2.5 text-[11px] font-bold"
-                      >
-                        {musicUploading ? (
-                          <Loader2 size={12} className="animate-spin" aria-hidden />
-                        ) : (
-                          <Upload size={12} aria-hidden />
-                        )}
-                        <span>{config.music.audioUrl ? 'Ganti MP3' : 'Unggah MP3'}</span>
-                      </button>
-                    </div>
-                    {config.music.audioUrl ? (
-                      <div className="space-y-2">
-                        <input
-                          className="field !min-h-[38px] text-xs"
-                          disabled={!canEdit}
-                          value={config.music.title}
-                          placeholder="Judul lagu"
-                          onChange={(e) =>
-                            updateConfig((p) => ({
-                              ...p,
-                              music: { ...p.music, title: e.target.value },
-                            }))
-                          }
-                        />
-                        <div className="flex items-center justify-between text-[11px]">
-                          <label className="inline-flex items-center gap-1.5 font-semibold text-mute">
-                            <input
-                              type="checkbox"
-                              checked={config.music.autoplayOnOpen}
-                              disabled={!canEdit}
-                              onChange={(e) =>
-                                updateConfig((p) => ({
-                                  ...p,
-                                  music: { ...p.music, autoplayOnOpen: e.target.checked },
-                                }))
-                              }
-                              className="h-3.5 w-3.5 accent-[#4E8A6E]"
-                            />
-                            Putar saat “Buka Undangan”
-                          </label>
+                      <div className="flex items-center gap-1.5">
+                        {config.desktopBackdropUrl && (
                           <button
                             type="button"
                             disabled={!canEdit}
-                            onClick={() =>
-                              updateConfig((p) => ({
-                                ...p,
-                                music: { ...p.music, enabled: false, audioUrl: '' },
-                              }))
-                            }
-                            className="font-semibold text-absent-text"
+                            onClick={() => updateConfig((p) => ({ ...p, desktopBackdropUrl: '' }))}
+                            aria-label="Hapus foto latar desktop"
+                            className="btn-soft !min-h-[34px] !px-2 text-[11px] text-absent-text"
                           >
-                            Hapus
+                            <Trash2 size={12} aria-hidden />
                           </button>
-                        </div>
+                        )}
+                        <button
+                          type="button"
+                          disabled={!canEdit || desktopBackdropUploading}
+                          onClick={() => desktopBackdropInputRef.current?.click()}
+                          className="btn-soft !min-h-[34px] !px-2.5 text-[11px] font-bold"
+                        >
+                          {desktopBackdropUploading ? (
+                            <Loader2 size={12} className="animate-spin" aria-hidden />
+                          ) : (
+                            <Upload size={12} aria-hidden />
+                          )}
+                          <span>{config.desktopBackdropUrl ? 'Ganti Foto' : 'Unggah Foto'}</span>
+                        </button>
                       </div>
-                    ) : (
-                      <p className="text-[11px] text-mute">
-                        Opsional · Format MP3 (maks 8 MB), otomatis terbuka aman di iOS Safari saat tamu mengetuk Buka Undangan.
-                      </p>
+                    </div>
+                    {config.desktopBackdropUrl && (
+                      <img
+                        src={config.desktopBackdropUrl}
+                        alt="Pratinjau foto latar desktop"
+                        className="aspect-video w-full rounded-xl object-cover"
+                      />
                     )}
                   </div>
                 </div>
               </div>
 
-              {/* Aset Lapisan 2.5D Kustom (Khusus Keraton Royal 2.5D) */}
+              {/* Musik Latar Lengkap (MP3 + Tautan Langsung + Uji Putar + Judul Lagu) */}
+              <StudioMusicPanel
+                eventId={event.id}
+                music={config.music}
+                disabled={!canEdit}
+                onChange={updateConfig}
+                onNotify={toast}
+              />
+
+              {/* Aset Lapisan 2.5D Kustom (Khusus Keraton Royal) */}
               {activeTemplateMeta.supports25dAssets && (
                 <details className="rounded-2xl border border-line bg-canvas p-4">
                   <summary className="cursor-pointer text-xs font-bold text-ink">
-                    Aset Lapisan 2.5D Kustom (Opsional · Override `.webp` / `.webm`)
+                    Aset Lapisan Kustom Keraton Royal (Opsional · Override `.webp` / `.webm`)
                   </summary>
                   <p className="mt-1.5 text-[11px] leading-relaxed text-mute">
                     Biarkan kosong untuk memakai arsitektur emas bawaan atau aset drop-in di{' '}
@@ -1106,15 +1090,19 @@ export default function InvitationStudioEditor({
           )}
         </div>
 
-        {/* ==================== PANEL KANAN: KANVAS PONSEL INTERAKTIF 390px ==================== */}
+        {/* ==================== PANEL KANAN: KANVAS PRATINJAU PONSEL / LANSKAP ==================== */}
         <div
           className={`flex flex-col items-center bg-subtle/45 p-4 sm:p-5 ${
             mobileView === 'editor' ? 'hidden xl:flex' : 'flex'
           }`}
         >
-          <div className="w-full max-w-[390px] xl:sticky xl:top-3">
-            {/* Kontrol Mode Kanvas: Edit Kanvas vs Pratinjau Tamu */}
-            <div className="mb-3 flex items-center justify-between gap-2">
+          <div
+            className={`w-full xl:sticky xl:top-3 ${
+              previewViewport === 'landscape' ? 'max-w-full' : 'max-w-[390px]'
+            }`}
+          >
+            {/* Kontrol Mode Kanvas + Toggle Ponsel | Lanskap */}
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex rounded-xl border border-line bg-surface p-1 shadow-soft">
                 <button
                   type="button"
@@ -1143,61 +1131,149 @@ export default function InvitationStudioEditor({
                 </button>
               </div>
 
-              {sampleGuest?.inviteToken && event.moduleFlags.invitation && (
-                <a
-                  href={publicInvitationUrl(sampleGuest.inviteToken)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-line bg-surface px-2.5 text-[11px] font-bold text-primary-text hover:bg-primary-bg"
-                >
-                  <span>Live</span>
-                  <ExternalLink size={11} aria-hidden />
-                </a>
-              )}
-            </div>
-
-            {/* Frame Ponsel 390px Realistis */}
-            <div className="mx-auto w-full max-w-[390px] rounded-[44px] border border-white/10 bg-[#141517] p-[7px] shadow-[0_20px_50px_-14px_rgb(0_0_0/0.38)]">
-              <div className="relative overflow-hidden rounded-[37px] bg-[#0B0C0C]">
-                {/* Dynamic Island Notch mengambang halus */}
+              <div className="flex items-center gap-1.5">
                 <div
-                  aria-hidden
-                  className="pointer-events-none absolute inset-x-0 top-2.5 z-[60] flex justify-center"
+                  role="group"
+                  aria-label="Pilih mode layar pratinjau"
+                  className="inline-flex rounded-xl border border-line bg-surface p-1 shadow-soft"
                 >
-                  <span className="h-[18px] w-[86px] rounded-full bg-black/90 ring-1 ring-white/10" />
+                  <button
+                    type="button"
+                    aria-pressed={previewViewport === 'mobile'}
+                    onClick={() => setPreviewViewport('mobile')}
+                    className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold ${
+                      previewViewport === 'mobile'
+                        ? 'bg-primary-bg text-primary-text'
+                        : 'text-mute hover:text-ink'
+                    }`}
+                  >
+                    <Smartphone size={12} aria-hidden />
+                    <span>Ponsel</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={previewViewport === 'landscape'}
+                    onClick={() => setPreviewViewport('landscape')}
+                    className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold ${
+                      previewViewport === 'landscape'
+                        ? 'bg-primary-bg text-primary-text'
+                        : 'text-mute hover:text-ink'
+                    }`}
+                  >
+                    <Monitor size={12} aria-hidden />
+                    <span>Lanskap</span>
+                  </button>
                 </div>
 
-                {/* Viewport Ponsel Bergulir (ref dikirim ke useScroll parallax) */}
-                <div
-                  ref={phoneViewportRef}
-                  className="relative h-[680px] w-full overflow-y-auto overflow-x-hidden [overscroll-behavior:contain]"
-                >
-                  <InvitationRenderer
-                    key={`${templateId}-${canvasMode}-${guestPreviewKey}`}
-                    templateId={templateId}
-                    config={config}
-                    guest={previewGuest}
-                    eventName={event.name}
-                    albumHref={albumHref}
-                    videoMode={entitlements.videoMode}
-                    wishes={previewWishes}
-                    editMode={canvasMode === 'edit'}
-                    previewInStudio
-                    scrollContainerRef={phoneViewportRef}
-                    forceOpened={canvasMode === 'edit'}
-                    selectedTarget={selectedTarget}
-                    onSelectTarget={handleCanvasSelectTarget}
-                    onMoveSection={handleMoveSection}
-                    onToggleSection={handleToggleSection}
-                  />
-                </div>
+                {sampleGuest?.inviteToken && event.moduleFlags.invitation && (
+                  <a
+                    href={publicInvitationUrl(sampleGuest.inviteToken)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-line bg-surface px-2.5 text-[11px] font-bold text-primary-text hover:bg-primary-bg"
+                  >
+                    <span>Live</span>
+                    <ExternalLink size={11} aria-hidden />
+                  </a>
+                )}
               </div>
             </div>
 
+            {previewViewport === 'mobile' ? (
+              /* Frame Ponsel 390px dengan bilah status shrink-0 terpisah (nol tumpang tindih saat digulir) */
+              <div className="mx-auto w-full max-w-[390px] rounded-[44px] border border-white/10 bg-[#141517] p-[7px] shadow-[0_20px_50px_-14px_rgb(0_0_0/0.38)]">
+                <div className="flex flex-col overflow-hidden rounded-[37px] bg-[#0B0C0C]">
+                  {/* Dedicated Non-Overlapping Status Bar above scrollable viewport */}
+                  <div
+                    aria-hidden
+                    className="flex h-9 shrink-0 select-none items-center justify-between border-b border-white/10 bg-[#0B0C0C] px-5"
+                  >
+                    <span className="font-mono text-[10px] font-semibold tracking-wider text-white/75">
+                      09.41
+                    </span>
+                    <span className="h-[18px] w-[78px] rounded-full bg-[#191B1E] ring-1 ring-white/10" />
+                    <span className="flex items-center gap-1">
+                      <span className="h-2 w-0.5 rounded-full bg-white/55" />
+                      <span className="h-2.5 w-0.5 rounded-full bg-white/75" />
+                      <span className="h-2.5 w-4 rounded-sm border border-white/60 p-[1px]">
+                        <span className="block h-full w-full rounded-[1px] bg-white/80" />
+                      </span>
+                    </span>
+                  </div>
+
+                  {/* Viewport Ponsel Bergulir (ref dikirim ke useScroll parallax) */}
+                  <div
+                    ref={phoneViewportRef}
+                    className="relative h-[650px] w-full overflow-y-auto overflow-x-hidden [overscroll-behavior:contain]"
+                  >
+                    <InvitationRenderer
+                      key={`mob-${templateId}-${canvasMode}-${guestPreviewKey}`}
+                      templateId={templateId}
+                      viewportMode="mobile"
+                      config={config}
+                      guest={previewGuest}
+                      eventName={event.name}
+                      albumHref={albumHref}
+                      videoMode={entitlements.videoMode}
+                      wishes={previewWishes}
+                      editMode={canvasMode === 'edit'}
+                      previewInStudio
+                      scrollContainerRef={phoneViewportRef}
+                      forceOpened={canvasMode === 'edit'}
+                      selectedTarget={selectedTarget}
+                      onSelectTarget={handleCanvasSelectTarget}
+                      onMoveSection={handleMoveSection}
+                      onToggleSection={handleToggleSection}
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : (
+              /* Frame Split-Screen Desktop / Lanskap gaya Viding di dalam Studio */
+              <div className="w-full overflow-hidden rounded-2xl border border-line bg-[#141517] shadow-[0_20px_50px_-14px_rgb(0_0_0/0.32)]">
+                {/* Browser Top Bar (shrink-0, non-overlapping) */}
+                <div
+                  aria-hidden
+                  className="flex h-9 shrink-0 select-none items-center justify-between border-b border-white/10 bg-[#141517] px-3.5"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-white/20" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-white/20" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-white/20" />
+                  </div>
+                  <span className="rounded-md bg-white/10 px-3 py-0.5 font-mono text-[10px] text-white/70">
+                    nero.id/i/{previewGuest.inviteToken}
+                  </span>
+                  <span className="w-8" />
+                </div>
+
+                <InvitationRenderer
+                  key={`desk-${templateId}-${canvasMode}-${guestPreviewKey}`}
+                  templateId={templateId}
+                  viewportMode="desktop"
+                  config={config}
+                  guest={previewGuest}
+                  eventName={event.name}
+                  albumHref={albumHref}
+                  videoMode={entitlements.videoMode}
+                  wishes={previewWishes}
+                  editMode={canvasMode === 'edit'}
+                  previewInStudio
+                  forceOpened={canvasMode === 'edit'}
+                  selectedTarget={selectedTarget}
+                  onSelectTarget={handleCanvasSelectTarget}
+                  onMoveSection={handleMoveSection}
+                  onToggleSection={handleToggleSection}
+                />
+              </div>
+            )}
+
             <p className="mt-2.5 text-center text-[11px] text-mute">
               {canvasMode === 'edit'
-                ? 'Ketuk seksi di layar ponsel untuk memilih & mengatur posisi.'
-                : 'Pratinjau interaktif persis seperti yang dilihat tamu di ponsel.'}
+                ? 'Ketuk seksi di layar pratinjau untuk memilih & mengatur posisi.'
+                : previewViewport === 'landscape'
+                  ? 'Pratinjau split-screen layar laptop & tablet lanskap persis seperti yang dilihat tamu.'
+                  : 'Pratinjau interaktif persis seperti yang dilihat tamu di ponsel.'}
             </p>
           </div>
         </div>
@@ -1211,7 +1287,7 @@ export default function InvitationStudioEditor({
           aria-label="Pratinjau Penuh Undangan Digital"
           className="fixed inset-0 z-[80] flex flex-col bg-canvas"
         >
-          <div className="relative z-[70] flex shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-4 py-2.5">
+          <div className="relative z-[70] flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-4 py-2.5">
             <div className="flex items-center gap-2">
               <span className="text-sm font-bold text-ink">Pratinjau Penuh — {activeTemplateMeta.name}</span>
               {isCurrentTemplateLocked && (
@@ -1220,18 +1296,55 @@ export default function InvitationStudioEditor({
                 </span>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => setFullPreviewOpen(false)}
-              className="btn-soft !min-h-[38px] !px-3.5 text-xs font-bold"
-            >
-              <X size={15} aria-hidden /> Tutup Pratinjau
-            </button>
+            <div className="flex items-center gap-2">
+              <div
+                role="group"
+                aria-label="Mode tampilan pratinjau penuh"
+                className="hidden rounded-xl border border-line bg-subtle p-1 sm:inline-flex"
+              >
+                <button
+                  type="button"
+                  onClick={() => setFullPreviewViewport('mobile')}
+                  className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2.5 text-xs font-bold ${
+                    fullPreviewViewport === 'mobile'
+                      ? 'bg-surface text-primary-text shadow-soft'
+                      : 'text-mute hover:text-ink'
+                  }`}
+                >
+                  <Smartphone size={13} aria-hidden /> Ponsel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFullPreviewViewport('desktop')}
+                  className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2.5 text-xs font-bold ${
+                    fullPreviewViewport !== 'mobile'
+                      ? 'bg-surface text-primary-text shadow-soft'
+                      : 'text-mute hover:text-ink'
+                  }`}
+                >
+                  <Monitor size={13} aria-hidden /> Lanskap
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFullPreviewOpen(false)}
+                className="btn-soft !min-h-[38px] !px-3.5 text-xs font-bold"
+              >
+                <X size={15} aria-hidden /> Tutup Pratinjau
+              </button>
+            </div>
           </div>
-          <div ref={fullPreviewScrollRef} className="relative min-h-0 flex-1 overflow-y-auto">
+          <div
+            ref={fullPreviewScrollRef}
+            className={`relative min-h-0 flex-1 ${
+              fullPreviewViewport === 'mobile' ? 'overflow-y-auto' : 'overflow-hidden'
+            }`}
+          >
             <InvitationRenderer
-              key={`full-${templateId}`}
+              key={`full-${templateId}-${fullPreviewViewport}`}
               templateId={templateId}
+              viewportMode={fullPreviewViewport}
+              fillContainer
               config={config}
               guest={previewGuest}
               eventName={event.name}

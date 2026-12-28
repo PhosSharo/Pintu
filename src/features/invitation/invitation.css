@@ -70,7 +70,54 @@
   animation: inv-disc-spin 9s linear infinite;
 }
 
-/* Ambient Floating Gold Dust Particles (Premium Keraton 2.5D — GPU transform+opacity) */
+/* 3-Bar GPU-Composited Music Equalizer (transform: scaleY only) */
+@keyframes inv-eq-bar-1 {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  45% {
+    transform: scaleY(1);
+  }
+  75% {
+    transform: scaleY(0.55);
+  }
+}
+@keyframes inv-eq-bar-2 {
+  0%, 100% {
+    transform: scaleY(0.92);
+  }
+  35% {
+    transform: scaleY(0.32);
+  }
+  70% {
+    transform: scaleY(0.78);
+  }
+}
+@keyframes inv-eq-bar-3 {
+  0%, 100% {
+    transform: scaleY(0.48);
+  }
+  40% {
+    transform: scaleY(0.88);
+  }
+  80% {
+    transform: scaleY(0.3);
+  }
+}
+.inv-eq-bar {
+  transform-origin: bottom center;
+}
+.inv-eq-bar--1 {
+  animation: inv-eq-bar-1 920ms ease-in-out infinite;
+}
+.inv-eq-bar--2 {
+  animation: inv-eq-bar-2 780ms ease-in-out infinite;
+}
+.inv-eq-bar--3 {
+  animation: inv-eq-bar-3 1040ms ease-in-out infinite;
+}
+
+/* Ambient Floating Gold Dust Particles (Keraton Royal — GPU transform+opacity) */
 @keyframes inv-dust-float {
   0% {
     transform: translate3d(0, 14px, 0) scale(0.85);
@@ -131,7 +178,10 @@
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
   .inv-disc-spinning,
-  .inv-gold-dust {
+  .inv-gold-dust,
+  .inv-eq-bar--1,
+  .inv-eq-bar--2,
+  .inv-eq-bar--3 {
     animation: none;
   }
   .inv-press:active {

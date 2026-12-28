@@ -2,16 +2,18 @@
  * Skema Undangan Digital NERO (v2) — kompatibel mundur 100% dengan `invitation_config` lama.
  *
  * Mencakup:
- * - Katalog 3 template terkurasi (2 Basic + 1 Premium Layered 2.5D Stage)
+ * - Katalog template terkurasi (2 Basic aktif: Ivory Editorial & Keraton Royal + slot Premium mendatang)
+ * - Fallback aman untuk ID template legacy (`sage-botanika` -> `ivory-editorial`)
  * - Hidrasi cerdas dari JSON kosong `{}` maupun field v1 (`coupleNames`, `venueName`, dll.)
  * - Validasi hak akses template, kuota foto galeri, & mode video
+ * - Resolusi latar desktop/lanskap (`desktopBackdropUrl` -> galeri pasangan -> lanskap bawaan template)
  * - Sanitasi tautan YouTube/Vimeo ramah privasi (`youtube-nocookie.com` & `player.vimeo.com?dnt=1`)
  * - Generator berkas kalender `.ics` (RFC 5545) untuk tombol "Simpan ke Kalender"
  */
 import { formatDate } from '../../lib/format'
 import type { InvitationConfig, InvitationVideoMode } from '../../data/types'
 
-export type InvitationTemplateId = 'ivory-editorial' | 'sage-botanika' | 'keraton-noir-25d'
+export type InvitationTemplateId = 'ivory-editorial' | 'keraton-noir-25d'
 
 export type InvitationTemplateTier = 'basic' | 'premium'
 
@@ -59,12 +61,11 @@ export interface InvitationTemplateMeta {
 
 export const BASIC_TEMPLATE_IDS: readonly InvitationTemplateId[] = [
   'ivory-editorial',
-  'sage-botanika',
+  'keraton-noir-25d',
 ]
 
 export const ALL_TEMPLATE_IDS: readonly InvitationTemplateId[] = [
   'ivory-editorial',
-  'sage-botanika',
   'keraton-noir-25d',
 ]
 
@@ -72,6 +73,7 @@ export interface TemplateShowcaseMedia {
   thumbnail: string
   hero: string
   secondary: string
+  desktopBackdrop: string
   bride: string
   groom: string
   storyPhotos: readonly [string, string, string]
@@ -88,6 +90,7 @@ export const TEMPLATE_SHOWCASE_MEDIA: Record<InvitationTemplateId, TemplateShowc
     thumbnail: '/placeholder-bride-photo/potrait-2.jpg',
     hero: '/placeholder-bride-photo/potrait-2.jpg',
     secondary: '/placeholder-bride-photo/lanscape-1.jpg',
+    desktopBackdrop: '/placeholder-bride-photo/lanscape-1.jpg',
     bride: '/placeholder-bride-photo/potrait-2.jpg',
     groom: '/placeholder-bride-photo/lanscape-1.jpg',
     storyPhotos: [
@@ -122,48 +125,11 @@ export const TEMPLATE_SHOWCASE_MEDIA: Record<InvitationTemplateId, TemplateShowc
       },
     ],
   },
-  'sage-botanika': {
-    thumbnail: '/placeholder-bride-photo/potrait-1.jpg',
-    hero: '/placeholder-bride-photo/potrait-1.jpg',
-    secondary: '/placeholder-bride-photo/lanscape-4.jpg',
-    bride: '/placeholder-bride-photo/potrait-1.jpg',
-    groom: '/placeholder-bride-photo/potrait-3.jpg',
-    storyPhotos: [
-      '/placeholder-bride-photo/potrait-1.jpg',
-      '/placeholder-bride-photo/potrait-3.jpg',
-      '/placeholder-bride-photo/lanscape-4.jpg',
-    ],
-    gallery: [
-      {
-        id: 'showcase-sg-1',
-        url: '/placeholder-bride-photo/potrait-1.jpg',
-        caption: 'Hangat cahaya sore di padang keemasan',
-        aspect: 'portrait',
-      },
-      {
-        id: 'showcase-sg-2',
-        url: '/placeholder-bride-photo/potrait-3.jpg',
-        caption: 'Tawa lepas di bawah langit terbuka',
-        aspect: 'portrait',
-      },
-      {
-        id: 'showcase-sg-3',
-        url: '/placeholder-bride-photo/lanscape-4.jpg',
-        caption: 'Perayaan taman penuh kehangatan',
-        aspect: 'landscape',
-      },
-      {
-        id: 'showcase-sg-4',
-        url: '/placeholder-bride-photo/potrait-2.jpg',
-        caption: 'Momen teduh menjelang hari bahagia',
-        aspect: 'portrait',
-      },
-    ],
-  },
   'keraton-noir-25d': {
     thumbnail: '/placeholder-bride-photo/potrait-4.jpg',
     hero: '/placeholder-bride-photo/potrait-4.jpg',
     secondary: '/placeholder-bride-photo/lanscape-3.jpg',
+    desktopBackdrop: '/placeholder-bride-photo/lanscape-3.jpg',
     bride: '/placeholder-bride-photo/potrait-4.jpg',
     groom: '/placeholder-bride-photo/lanscape-3.jpg',
     storyPhotos: [
@@ -223,31 +189,10 @@ export const INVITATION_TEMPLATES: readonly InvitationTemplateMeta[] = [
     ],
   },
   {
-    id: 'sage-botanika',
-    name: 'Sage Botanika',
-    tier: 'basic',
-    tagline: 'Romansa taman keemasan & bingkai lengkung organik',
-    description:
-      'Jendela lengkung Romawi bermandikan cahaya senja, aksen kaligrafi Pinyon Script lembut, galeri filmstrip, dan nuansa hutan eukaliptus.',
-    defaultAccent: '#1E352B',
-    swatches: {
-      canvas: '#FBF9F4',
-      surface: '#FFFFFF',
-      ink: '#1E352B',
-      accent: '#B58E63',
-    },
-    accentPresets: [
-      { id: 'forest', label: 'Hutan Botani', hex: '#1E352B' },
-      { id: 'terracotta', label: 'Emas Terakota', hex: '#B58E63' },
-      { id: 'sage', label: 'Sage Eukaliptus', hex: '#3B6650' },
-      { id: 'olive', label: 'Zaitun Hangat', hex: '#58673C' },
-    ],
-  },
-  {
     id: 'keraton-noir-25d',
-    name: 'Keraton Royal 2.5D',
-    tier: 'premium',
-    tagline: 'Panggung sinematik 2.5D mewah, tirai teater & kilau emas',
+    name: 'Keraton Royal',
+    tier: 'basic',
+    tagline: 'Panggung obsidian mewah, tirai teater & kilau emas',
     description:
       'Pembukaan fotografi full-bleed sinematik dengan tirai teater 2-panel, paralaks kedalaman 2.5D, partikel emas melayang, dan VIP Gold Boarding Pass QR.',
     defaultAccent: '#D8B779',
@@ -407,6 +352,8 @@ export interface InvitationCustom25dAssets {
 
 export interface InvitationStudioConfig {
   version: 2
+  /** Foto latar khusus panggung kiri desktop/lanskap (opsional; fallback ke galeri / foto lanskap bawaan template). */
+  desktopBackdropUrl: string
   style: {
     accentColor: string
     fontPairing: InvitationFontPairing
@@ -498,22 +445,28 @@ export interface InvitationEntitlements {
 }
 
 export const DEFAULT_INVITATION_ENTITLEMENTS: InvitationEntitlements = {
-  allowedTemplates: ['ivory-editorial', 'sage-botanika'],
+  allowedTemplates: ['ivory-editorial', 'keraton-noir-25d'],
   maxInvitationPhotos: 8,
   maxAlbumPhotos: 150,
   videoMode: 'embed',
 }
 
 export function isValidTemplateId(value: unknown): value is InvitationTemplateId {
-  return (
-    value === 'ivory-editorial' ||
-    value === 'sage-botanika' ||
-    value === 'keraton-noir-25d'
-  )
+  return value === 'ivory-editorial' || value === 'keraton-noir-25d'
 }
 
-export function getTemplateMeta(id: InvitationTemplateId): InvitationTemplateMeta {
-  return INVITATION_TEMPLATES.find((t) => t.id === id) ?? INVITATION_TEMPLATES[0]
+/**
+ * Memetakan ID template mentah (termasuk rekaman legacy `'sage-botanika'` atau tak dikenal)
+ * secara aman ke template aktif tanpa gagal render.
+ */
+export function resolveTemplateId(value: unknown): InvitationTemplateId {
+  if (isValidTemplateId(value)) return value
+  return 'ivory-editorial'
+}
+
+export function getTemplateMeta(id: InvitationTemplateId | string): InvitationTemplateMeta {
+  const resolved = resolveTemplateId(id)
+  return INVITATION_TEMPLATES.find((t) => t.id === resolved) ?? INVITATION_TEMPLATES[0]
 }
 
 export function isTemplateAllowed(
@@ -530,7 +483,38 @@ export function getEffectiveTemplateId(
   if (isValidTemplateId(requested) && allowedTemplates.includes(requested)) {
     return requested
   }
+  if (requested === 'sage-botanika' && allowedTemplates.includes('ivory-editorial')) {
+    return 'ivory-editorial'
+  }
   return allowedTemplates[0] ?? 'ivory-editorial'
+}
+
+/**
+ * Resolusi foto latar panggung kiri desktop/lanskap (gaya Viding):
+ * 1. `config.desktopBackdropUrl` eksplisit (bila diunggah di Studio)
+ * 2. Daftar foto galeri yang diunggah pasangan (lintas-pudar halus tiap 8 detik bila > 1 foto)
+ * 3. Foto lanskap bawaan template (`lanscape-1.jpg` untuk Ivory Editorial, `lanscape-3.jpg` untuk Keraton Royal)
+ */
+export function resolveDesktopBackdropUrls(
+  config: Pick<InvitationStudioConfig, 'desktopBackdropUrl' | 'gallery'>,
+  templateId: InvitationTemplateId | string,
+): string[] {
+  const explicit = sanitizeAssetUrl(config.desktopBackdropUrl)
+  if (explicit) return [explicit]
+
+  const galleryUrls: string[] = []
+  const seen = new Set<string>()
+  for (const photo of config.gallery.photos) {
+    const safe = sanitizeAssetUrl(photo.url)
+    if (safe && !seen.has(safe)) {
+      seen.add(safe)
+      galleryUrls.push(safe)
+    }
+  }
+  if (galleryUrls.length > 0) return galleryUrls
+
+  const resolved = resolveTemplateId(templateId)
+  return [TEMPLATE_SHOWCASE_MEDIA[resolved].desktopBackdrop]
 }
 
 /* ------------------------- Sanitasi URL & Embed Video ------------------------- */
@@ -808,7 +792,7 @@ export interface HydrateInvitationContext {
   eventName?: string
   eventDate?: string | null
   welcomeBackdropUrls?: string[]
-  templateId?: InvitationTemplateId
+  templateId?: InvitationTemplateId | string
 }
 
 /**
@@ -820,7 +804,7 @@ export function hydrateInvitationConfig(
   ctx: HydrateInvitationContext = {},
 ): InvitationStudioConfig {
   const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
-  const templateMeta = getTemplateMeta(ctx.templateId ?? 'ivory-editorial')
+  const templateMeta = getTemplateMeta(resolveTemplateId(ctx.templateId))
 
   const legacyCouple = cleanStr(r.coupleNames) || cleanStr(ctx.eventName) || 'Adinda & Raka'
   const [firstName, secondName] = splitCoupleNames(legacyCouple)
@@ -973,6 +957,7 @@ export function hydrateInvitationConfig(
 
   return {
     version: 2,
+    desktopBackdropUrl: cleanStr(r.desktopBackdropUrl) || cleanStr(rawCover.desktopBackdropUrl),
     style: {
       accentColor: accentHex,
       fontPairing,
@@ -1097,8 +1082,8 @@ export function hydrateInvitationConfig(
         'Kirimkan doa dan pesan hangat untuk kedua mempelai. Ucapan yang disetujui dapat tampil di layar acara.',
     },
     music: {
-      enabled: rawMusic.enabled === true && Boolean(cleanStr(rawMusic.audioUrl)),
-      title: cleanStr(rawMusic.title) || 'Musik Latar Pernikahan',
+      enabled: rawMusic.enabled === true,
+      title: cleanStr(rawMusic.title),
       audioUrl: cleanStr(rawMusic.audioUrl),
       autoplayOnOpen: rawMusic.autoplayOnOpen !== false,
     },
@@ -1143,6 +1128,7 @@ export function serializeInvitationConfig(cfg: InvitationStudioConfig): Invitati
     giftBankInfo: legacyGiftBankInfo,
     // Kunci v2 lengkap
     version: 2,
+    desktopBackdropUrl: cfg.desktopBackdropUrl.trim() || undefined,
     style: cfg.style,
     sections: cfg.sections,
     cover: cfg.cover,

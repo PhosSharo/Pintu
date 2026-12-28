@@ -4,15 +4,19 @@
  * Video dengan aturan mode paket, Kisah Cinta, Galeri dengan meter kuota `X / Y foto`,
  * Kartu QR, Album Acara, Amplop Digital / QRIS, Ucapan & Doa, Musik, dan Aset 2.5D).
  */
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Check,
   Film,
   ImagePlus,
+  Link2,
   Loader2,
   Lock,
+  Monitor,
   Music,
+  Play,
   Plus,
+  Square,
   Trash2,
   Upload,
   X,
@@ -20,11 +24,13 @@ import {
 import { uploadStudioMedia, type MediaPurpose } from '../../lib/mediaStorage'
 import {
   parseVideoEmbedUrl,
+  sanitizeAssetUrl,
   SECTION_LABELS,
   type InvitationEntitlements,
   type InvitationStudioConfig,
   type StudioEditableTarget,
 } from './schema'
+import { MusicEqualizerBars } from './widgets'
 
 function makeItemId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
@@ -100,6 +106,288 @@ function MediaUploadButton({
         )}
         <span>{busy ? `Mengunggah ${progress}%` : label}</span>
       </button>
+    </div>
+  )
+}
+
+export interface StudioMusicPanelProps {
+  eventId: string
+  music: InvitationStudioConfig['music']
+  disabled?: boolean
+  onChange: (updater: (prev: InvitationStudioConfig) => InvitationStudioConfig) => void
+  onNotify: (msg: string) => void
+}
+
+/**
+ * Panel Musik Latar Terpadu:
+ * 1. Unggah file MP3 (maks 8 MB via `mediaStorage.ts`)
+ * 2. Tempel tautan audio langsung (`.mp3` / `.ogg` / `.m4a`) + tombol 1-ketuk `Uji Putar`
+ * 3. Judul Lagu (opsional) + saklar Aktifkan & Putar otomatis saat Buka Undangan
+ */
+export function StudioMusicPanel({
+  eventId,
+  music,
+  disabled = false,
+  onChange,
+  onNotify,
+}: StudioMusicPanelProps) {
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null)
+  const [previewState, setPreviewState] = useState<'idle' | 'loading' | 'playing' | 'error'>('idle')
+  const [previewError, setPreviewError] = useState<string | null>(null)
+
+  const safeUrl = sanitizeAssetUrl(music.audioUrl)
+
+  const stopPreview = () => {
+    const audio = previewAudioRef.current
+    if (audio) {
+      audio.pause()
+      audio.src = ''
+      previewAudioRef.current = null
+    }
+    setPreviewState('idle')
+  }
+
+  useEffect(() => {
+    return () => {
+      const audio = previewAudioRef.current
+      if (audio) {
+        audio.pause()
+        audio.src = ''
+        previewAudioRef.current = null
+      }
+    }
+  }, [])
+
+  // Hentikan pratinjau audio bila tautan berubah
+  useEffect(() => {
+    stopPreview()
+    setPreviewError(null)
+  }, [music.audioUrl])
+
+  const handleTogglePreview = () => {
+    if (previewState === 'playing' || previewState === 'loading') {
+      stopPreview()
+      return
+    }
+    if (!safeUrl) {
+      setPreviewError('Masukkan tautan audio https:// (.mp3 / .ogg / .m4a) atau unggah file MP3 terlebih dahulu.')
+      return
+    }
+    setPreviewError(null)
+    setPreviewState('loading')
+    const audio = new Audio(safeUrl)
+    audio.preload = 'auto'
+    const onPlaying = () => setPreviewState('playing')
+    const onEnded = () => setPreviewState('idle')
+    const onError = () => {
+      setPreviewState('error')
+      setPreviewError(
+        'Audio gagal diputar. Pastikan tautan mengarah langsung ke berkas .mp3, .ogg, atau .m4a yang dapat diakses publik.',
+      )
+      if (previewAudioRef.current === audio) previewAudioRef.current = null
+    }
+    audio.addEventListener('playing', onPlaying)
+    audio.addEventListener('ended', onEnded)
+    audio.addEventListener('error', onError)
+    previewAudioRef.current = audio
+
+    void audio.play().catch(() => {
+      setPreviewState('error')
+      setPreviewError(
+        'Audio tidak dapat diputar di peramban ini. Periksa kembali tautan langsung (.mp3 / .ogg / .m4a).',
+      )
+      if (previewAudioRef.current === audio) previewAudioRef.current = null
+    })
+  }
+
+  return (
+    <div className="space-y-3 rounded-2xl border border-line bg-canvas p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Music size={15} className="shrink-0 text-primary-text" aria-hidden />
+          <div>
+            <p className="text-xs font-bold text-ink">Musik Latar Undangan</p>
+            <p className="text-[11px] text-mute">
+              Otomatis dijeda saat tamu memutar video pernikahan.
+            </p>
+          </div>
+        </div>
+
+        {/* Saklar Aktifkan Musik Latar */}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={music.enabled}
+          disabled={disabled}
+          onClick={() =>
+            onChange((p) => ({
+              ...p,
+              music: { ...p.music, enabled: !p.music.enabled },
+            }))
+          }
+          className={`inline-flex min-h-[34px] items-center gap-2 rounded-full border px-3 text-[11px] font-bold transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.97] ${
+            music.enabled
+              ? 'border-primary-solid bg-primary-bg text-primary-text'
+              : 'border-line bg-surface text-mute'
+          }`}
+        >
+          <span
+            aria-hidden
+            className={`h-2.5 w-2.5 rounded-full ${
+              music.enabled ? 'bg-primary-solid' : 'bg-[var(--switch-off)]'
+            }`}
+          />
+          <span>{music.enabled ? 'Aktif' : 'Nonaktif'}</span>
+        </button>
+      </div>
+
+      {/* Cara 1: Unggah File MP3 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-2.5">
+        <div className="min-w-0">
+          <p className="text-[11px] font-bold text-ink">Unggah File MP3</p>
+          <p className="text-[10.5px] text-mute">Format MP3 · Maksimal 8 MB</p>
+        </div>
+        <MediaUploadButton
+          eventId={eventId}
+          purpose="invitation_audio"
+          accept="audio/mpeg,.mp3"
+          label={music.audioUrl ? 'Ganti MP3' : 'Unggah MP3'}
+          disabled={disabled}
+          onUploaded={(url) => {
+            onChange((p) => ({
+              ...p,
+              music: {
+                ...p.music,
+                enabled: true,
+                audioUrl: url,
+              },
+            }))
+            onNotify('Musik latar MP3 berhasil diunggah')
+          }}
+          onError={(msg) => {
+            setPreviewError(msg)
+            onNotify(msg)
+          }}
+        />
+      </div>
+
+      {/* Cara 2: Tempel Tautan Audio Langsung + Uji Putar */}
+      <div className="space-y-1.5">
+        <label className="flex items-center gap-1.5 text-[11px] font-bold text-ink" htmlFor="st-music-url">
+          <Link2 size={12} className="text-mute" aria-hidden />
+          <span>Atau Tempel Tautan Audio Langsung (.mp3 / .ogg / .m4a)</span>
+        </label>
+        <div className="flex items-center gap-2">
+          <input
+            id="st-music-url"
+            type="url"
+            className="field !min-h-[40px] flex-1 text-xs"
+            disabled={disabled}
+            value={music.audioUrl}
+            placeholder="https://contoh.com/lagu-pernikahan.mp3"
+            onChange={(e) => {
+              const nextUrl = e.target.value
+              onChange((p) => ({
+                ...p,
+                music: {
+                  ...p.music,
+                  audioUrl: nextUrl,
+                  enabled: nextUrl.trim() ? true : p.music.enabled,
+                },
+              }))
+            }}
+          />
+          <button
+            type="button"
+            disabled={!safeUrl}
+            onClick={handleTogglePreview}
+            className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.97] disabled:opacity-45 ${
+              previewState === 'playing'
+                ? 'border-primary-solid bg-primary-solid text-white'
+                : 'border-line bg-surface text-ink hover:bg-subtle'
+            }`}
+          >
+            {previewState === 'loading' ? (
+              <Loader2 size={13} className="animate-spin" aria-hidden />
+            ) : previewState === 'playing' ? (
+              <Square size={11} fill="currentColor" aria-hidden />
+            ) : (
+              <Play size={12} fill="currentColor" aria-hidden />
+            )}
+            <span>{previewState === 'playing' ? 'Hentikan' : 'Uji Putar'}</span>
+            {previewState === 'playing' && (
+              <MusicEqualizerBars playing color="#FFFFFF" className="!h-2.5" />
+            )}
+          </button>
+        </div>
+        {music.audioUrl.trim() && !safeUrl && (
+          <p className="text-[11px] font-semibold text-warn-text">
+            Gunakan tautan audio `https://` yang valid.
+          </p>
+        )}
+        {previewError && (
+          <p role="alert" className="text-[11px] font-semibold text-warn-text">
+            {previewError}
+          </p>
+        )}
+      </div>
+
+      {/* Cara 3: Judul Lagu (opsional) */}
+      <div>
+        <label className="mb-1 block text-[11px] font-bold text-ink" htmlFor="st-music-title">
+          Judul Lagu (opsional)
+        </label>
+        <input
+          id="st-music-title"
+          className="field !min-h-[40px] text-xs"
+          disabled={disabled}
+          value={music.title}
+          placeholder="Contoh: Canon in D — Instrumental"
+          onChange={(e) =>
+            onChange((p) => ({
+              ...p,
+              music: { ...p.music, title: e.target.value },
+            }))
+          }
+        />
+      </div>
+
+      {/* Opsi Putar Otomatis + Hapus */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px]">
+        <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-mute">
+          <input
+            type="checkbox"
+            checked={music.autoplayOnOpen}
+            disabled={disabled}
+            onChange={(e) =>
+              onChange((p) => ({
+                ...p,
+                music: { ...p.music, autoplayOnOpen: e.target.checked },
+              }))
+            }
+            className="h-4 w-4 accent-[#4E8A6E]"
+          />
+          <span>Putar otomatis saat “Buka Undangan”</span>
+        </label>
+
+        {music.audioUrl && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              stopPreview()
+              onChange((p) => ({
+                ...p,
+                music: { ...p.music, enabled: false, audioUrl: '' },
+              }))
+              onNotify('Musik latar dihapus')
+            }}
+            className="inline-flex items-center gap-1 font-semibold text-absent-text hover:underline"
+          >
+            <Trash2 size={12} aria-hidden /> Hapus Audio
+          </button>
+        )}
+      </div>
     </div>
   )
 }
@@ -199,6 +487,7 @@ export default function StudioInspector({
 
   const quickTabs: { id: StudioEditableTarget; label: string }[] = [
     { id: 'cover', label: 'Sampul' },
+    { id: 'music', label: 'Musik' },
     ...config.sections.map((s) => ({
       id: s.id as StudioEditableTarget,
       label: SECTION_LABELS[s.id].shortLabel,
@@ -371,6 +660,53 @@ export default function StudioInspector({
                 src={config.cover.heroPhotoUrl}
                 alt="Pratinjau foto sampul"
                 className="max-h-40 w-full rounded-xl object-cover"
+              />
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-line bg-canvas p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <span className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                  <Monitor size={13} className="text-primary-text" aria-hidden />
+                  Foto Latar Desktop / Lanskap
+                </span>
+                <p className="mt-0.5 text-[11px] text-mute">
+                  Opsional · otomatis memakai foto galeri/bawaan bila kosong
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {config.desktopBackdropUrl && (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() =>
+                      onChange((p) => ({ ...p, desktopBackdropUrl: '' }))
+                    }
+                    className="btn-soft !min-h-[36px] !px-2.5 text-xs text-absent-text"
+                  >
+                    <Trash2 size={13} aria-hidden /> Hapus
+                  </button>
+                )}
+                <MediaUploadButton
+                  eventId={eventId}
+                  purpose="invitation_cover"
+                  accept="image/*"
+                  label={config.desktopBackdropUrl ? 'Ganti Foto' : 'Unggah Foto'}
+                  disabled={disabled}
+                  onUploaded={(url) => {
+                    onChange((p) => ({ ...p, desktopBackdropUrl: url }))
+                    onNotify('Foto latar desktop/lanskap diperbarui')
+                  }}
+                  onError={handleUploadError}
+                />
+              </div>
+            </div>
+            {config.desktopBackdropUrl && (
+              <img
+                src={config.desktopBackdropUrl}
+                alt="Pratinjau foto latar desktop"
+                className="aspect-video w-full rounded-xl object-cover"
               />
             )}
           </div>
@@ -1577,58 +1913,15 @@ export default function StudioInspector({
         </div>
       )}
 
-      {/* ==================== MUSIK LATAR (bila dipanggil langsung) ==================== */}
+      {/* ==================== MUSIK LATAR ==================== */}
       {target === 'music' && (
-        <div className="space-y-3.5 rounded-2xl border border-line bg-canvas p-4">
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 text-xs font-bold text-ink">
-              <Music size={14} className="text-primary-text" aria-hidden />
-              Musik Latar Undangan (MP3)
-            </span>
-            <MediaUploadButton
-              eventId={eventId}
-              purpose="invitation_audio"
-              accept="audio/mpeg,.mp3"
-              label={config.music.audioUrl ? 'Ganti MP3' : 'Unggah MP3'}
-              disabled={disabled}
-              onUploaded={(url) => {
-                onChange((p) => ({
-                  ...p,
-                  music: { ...p.music, enabled: true, audioUrl: url },
-                }))
-                onNotify('Musik latar berhasil diunggah')
-              }}
-              onError={handleUploadError}
-            />
-          </div>
-          <input
-            className="field !min-h-[42px] text-sm"
-            disabled={disabled}
-            value={config.music.title}
-            placeholder="Judul lagu latar"
-            onChange={(e) =>
-              onChange((p) => ({ ...p, music: { ...p.music, title: e.target.value } }))
-            }
-          />
-          {config.music.audioUrl && (
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-primary-text">Audio MP3 siap diputar saat Buka Undangan</span>
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() =>
-                  onChange((p) => ({
-                    ...p,
-                    music: { ...p.music, enabled: false, audioUrl: '' },
-                  }))
-                }
-                className="font-semibold text-absent-text"
-              >
-                Hapus
-              </button>
-            </div>
-          )}
-        </div>
+        <StudioMusicPanel
+          eventId={eventId}
+          music={config.music}
+          disabled={disabled}
+          onChange={onChange}
+          onNotify={onNotify}
+        />
       )}
     </div>
   )

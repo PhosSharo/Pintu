@@ -6,13 +6,18 @@ import {
   buildWeddingIcsContent,
   DEFAULT_SECTION_ORDER,
   getEffectiveTemplateId,
+  getTemplateMeta,
   hydrateInvitationConfig,
   INVITATION_TEMPLATES,
   isTemplateAllowed,
+  isValidTemplateId,
   parseVideoEmbedUrl,
+  resolveDesktopBackdropUrls,
+  resolveTemplateId,
   sanitizeAssetUrl,
   sanitizeExternalHttpUrl,
   serializeInvitationConfig,
+  TEMPLATE_SHOWCASE_MEDIA,
   validateInvitationAgainstEntitlements,
   type InvitationEntitlements,
 } from './schema'
@@ -29,6 +34,7 @@ describe('hydrateInvitationConfig & backward compatibility', () => {
     )
 
     expect(cfg.version).toBe(2)
+    expect(cfg.desktopBackdropUrl).toBe('')
     expect(cfg.cover.title).toBe('Resepsi Shefa & Adel')
     expect(cfg.cover.heroPhotoUrl).toBe('https://cdn.example.com/hero.webp')
     expect(cfg.couple.bride.shortName).toBe('Shefa')
@@ -38,7 +44,7 @@ describe('hydrateInvitationConfig & backward compatibility', () => {
     expect(cfg.sections.map((s) => s.id)).toEqual([...DEFAULT_SECTION_ORDER])
   })
 
-  it('mempertahankan dan memetakan seluruh field v1 lama ke struktur v2 + serialisasi sinkron', () => {
+  it('mempertahankan field v1 lama dan fallback aman untuk template legacy sage-botanika', () => {
     const legacy = {
       coupleNames: 'Nadia & Bagas',
       eventDate: 'Sabtu, 12 Desember 2026',
@@ -49,9 +55,12 @@ describe('hydrateInvitationConfig & backward compatibility', () => {
       dressCode: 'Formal Batik',
       welcomeNote: 'Dengan penuh rasa syukur kami mengundang Anda hadir.',
       giftBankInfo: 'Bank BCA · 1234567890 a.n. Nadia Putri',
+      desktopBackdropUrl: 'https://cdn.example.com/landscape-hero.webp',
     }
 
     const hydrated = hydrateInvitationConfig(legacy, { templateId: 'sage-botanika' })
+    expect(hydrated.style.accentColor).toBe(getTemplateMeta('ivory-editorial').defaultAccent)
+    expect(hydrated.desktopBackdropUrl).toBe('https://cdn.example.com/landscape-hero.webp')
     expect(hydrated.cover.title).toBe('Nadia & Bagas')
     expect(hydrated.cover.dateLabel).toBe('Sabtu, 12 Desember 2026')
     expect(hydrated.quote.text).toBe(legacy.welcomeNote)
@@ -65,9 +74,10 @@ describe('hydrateInvitationConfig & backward compatibility', () => {
       accountHolder: 'Nadia Putri',
     })
 
-    // Serialisasi kembali harus menyelaraskan kunci v1 untuk Layar Sapa & WA
+    // Serialisasi kembali harus menyelaraskan kunci v1 untuk Layar Sapa & WA + menyimpan desktopBackdropUrl
     const serialized = serializeInvitationConfig(hydrated)
     expect(serialized.version).toBe(2)
+    expect(serialized.desktopBackdropUrl).toBe('https://cdn.example.com/landscape-hero.webp')
     expect(serialized.coupleNames).toBe('Nadia & Bagas')
     expect(serialized.venueName).toBe('Hotel Kempinski Jakarta')
     expect(serialized.giftBankInfo).toBe('Bank BCA · 1234567890 · a.n. Nadia Putri')
@@ -92,7 +102,7 @@ describe('hydrateInvitationConfig & backward compatibility', () => {
   })
 })
 
-describe('Template entitlements, kuota foto, & aturan mode video', () => {
+describe('Realignment Template Basic, fallback legacy sage-botanika, & entitlements', () => {
   const basicEntitlements: InvitationEntitlements = {
     allowedTemplates: [...BASIC_TEMPLATE_IDS],
     maxInvitationPhotos: 3,
@@ -100,36 +110,62 @@ describe('Template entitlements, kuota foto, & aturan mode video', () => {
     videoMode: 'embed',
   }
 
-  const premiumEntitlements: InvitationEntitlements = {
+  const ivoryOnlyEntitlements: InvitationEntitlements = {
+    allowedTemplates: ['ivory-editorial'],
+    maxInvitationPhotos: 8,
+    maxAlbumPhotos: 150,
+    videoMode: 'embed',
+  }
+
+  const expandedEntitlements: InvitationEntitlements = {
     allowedTemplates: [...ALL_TEMPLATE_IDS],
     maxInvitationPhotos: 24,
     maxAlbumPhotos: 500,
     videoMode: 'embed_and_upload',
   }
 
-  it('membedakan 2 template Basic dan 1 template Premium 2.5D', () => {
-    expect(INVITATION_TEMPLATES).toHaveLength(3)
-    expect(INVITATION_TEMPLATES.filter((t) => t.tier === 'basic')).toHaveLength(2)
-    expect(INVITATION_TEMPLATES.filter((t) => t.tier === 'premium').map((t) => t.id)).toEqual([
-      'keraton-noir-25d',
-    ])
+  it('mengklasifikasikan ivory-editorial & keraton-noir-25d (Keraton Royal) sebagai Basic aktif', () => {
+    expect(INVITATION_TEMPLATES).toHaveLength(2)
+    expect(BASIC_TEMPLATE_IDS).toEqual(['ivory-editorial', 'keraton-noir-25d'])
+    expect(INVITATION_TEMPLATES.every((t) => t.tier === 'basic')).toBe(true)
+
+    const ivory = getTemplateMeta('ivory-editorial')
+    const keraton = getTemplateMeta('keraton-noir-25d')
+    expect(ivory.name).toBe('Ivory Editorial')
+    expect(ivory.tier).toBe('basic')
+    expect(keraton.name).toBe('Keraton Royal')
+    expect(keraton.tier).toBe('basic')
 
     expect(isTemplateAllowed('ivory-editorial', basicEntitlements.allowedTemplates)).toBe(true)
-    expect(isTemplateAllowed('keraton-noir-25d', basicEntitlements.allowedTemplates)).toBe(false)
-    expect(getEffectiveTemplateId('keraton-noir-25d', basicEntitlements.allowedTemplates)).toBe(
+    expect(isTemplateAllowed('keraton-noir-25d', basicEntitlements.allowedTemplates)).toBe(true)
+  })
+
+  it('memetakan template pensiun sage-botanika secara aman ke ivory-editorial tanpa galat', () => {
+    expect(isValidTemplateId('sage-botanika')).toBe(false)
+    expect(resolveTemplateId('sage-botanika')).toBe('ivory-editorial')
+    expect(resolveTemplateId('unknown-legacy')).toBe('ivory-editorial')
+    expect(getTemplateMeta('sage-botanika').id).toBe('ivory-editorial')
+
+    expect(getEffectiveTemplateId('sage-botanika', basicEntitlements.allowedTemplates)).toBe(
       'ivory-editorial',
     )
-    expect(getEffectiveTemplateId('keraton-noir-25d', premiumEntitlements.allowedTemplates)).toBe(
+    expect(getEffectiveTemplateId('sage-botanika', ['keraton-noir-25d', 'ivory-editorial'])).toBe(
+      'ivory-editorial',
+    )
+    expect(getEffectiveTemplateId('keraton-noir-25d', ivoryOnlyEntitlements.allowedTemplates)).toBe(
+      'ivory-editorial',
+    )
+    expect(getEffectiveTemplateId('keraton-noir-25d', basicEntitlements.allowedTemplates)).toBe(
       'keraton-noir-25d',
     )
   })
 
-  it('menolak simpan template Premium saat paket hanya Basic (pratinjau tetap diizinkan)', () => {
+  it('menolak simpan template yang tidak termasuk daftar allowedTemplates instansi', () => {
     const cfg = hydrateInvitationConfig({}, { templateId: 'keraton-noir-25d' })
     const res = validateInvitationAgainstEntitlements({
       templateId: 'keraton-noir-25d',
       config: cfg,
-      entitlements: basicEntitlements,
+      entitlements: ivoryOnlyEntitlements,
     })
     expect(res.ok).toBe(false)
     if (!res.ok) expect(res.code).toBe('TEMPLATE_LOCKED')
@@ -159,7 +195,7 @@ describe('Template entitlements, kuota foto, & aturan mode video', () => {
     const allowed = validateInvitationAgainstEntitlements({
       templateId: 'keraton-noir-25d',
       config: cfg,
-      entitlements: premiumEntitlements,
+      entitlements: expandedEntitlements,
     })
     expect(allowed.ok).toBe(true)
   })
@@ -184,7 +220,7 @@ describe('Template entitlements, kuota foto, & aturan mode video', () => {
     const allowedUpload = validateInvitationAgainstEntitlements({
       templateId: 'keraton-noir-25d',
       config: uploadCfg,
-      entitlements: premiumEntitlements,
+      entitlements: expandedEntitlements,
     })
     expect(allowedUpload.ok).toBe(true)
 
@@ -202,6 +238,66 @@ describe('Template entitlements, kuota foto, & aturan mode video', () => {
       entitlements: { ...basicEntitlements, videoMode: 'none' },
     })
     expect(blockedWhenNone.ok).toBe(false)
+  })
+})
+
+describe('Resolusi foto latar desktop / lanskap (resolveDesktopBackdropUrls)', () => {
+  it('memprioritaskan desktopBackdropUrl eksplisit di atas galeri dan bawaan template', () => {
+    const cfg = hydrateInvitationConfig({
+      version: 2,
+      desktopBackdropUrl: 'https://cdn.example.com/custom-landscape.webp',
+      gallery: {
+        photos: [
+          { id: 'g1', url: 'https://cdn.example.com/gallery-1.webp', caption: '' },
+          { id: 'g2', url: 'https://cdn.example.com/gallery-2.webp', caption: '' },
+        ],
+      },
+    })
+
+    expect(resolveDesktopBackdropUrls(cfg, 'ivory-editorial')).toEqual([
+      'https://cdn.example.com/custom-landscape.webp',
+    ])
+  })
+
+  it('jatuh ke foto galeri pasangan (dideduplikasi) saat desktopBackdropUrl kosong', () => {
+    const cfg = hydrateInvitationConfig({
+      version: 2,
+      gallery: {
+        photos: [
+          { id: 'g1', url: 'https://cdn.example.com/gallery-1.webp', caption: '' },
+          { id: 'g2', url: 'https://cdn.example.com/gallery-2.webp', caption: '' },
+          { id: 'g3', url: 'https://cdn.example.com/gallery-1.webp', caption: 'duplikat' },
+          { id: 'bad', url: 'javascript:alert(1)', caption: 'harus disaring' },
+        ],
+      },
+    })
+
+    expect(resolveDesktopBackdropUrls(cfg, 'keraton-noir-25d')).toEqual([
+      'https://cdn.example.com/gallery-1.webp',
+      'https://cdn.example.com/gallery-2.webp',
+    ])
+  })
+
+  it('jatuh ke foto lanskap bawaan template (dan aman untuk legacy sage-botanika) saat galeri kosong', () => {
+    const emptyCfg = hydrateInvitationConfig({})
+
+    expect(resolveDesktopBackdropUrls(emptyCfg, 'ivory-editorial')).toEqual([
+      TEMPLATE_SHOWCASE_MEDIA['ivory-editorial'].desktopBackdrop,
+    ])
+    expect(resolveDesktopBackdropUrls(emptyCfg, 'ivory-editorial')).toEqual([
+      '/placeholder-bride-photo/lanscape-1.jpg',
+    ])
+
+    expect(resolveDesktopBackdropUrls(emptyCfg, 'keraton-noir-25d')).toEqual([
+      TEMPLATE_SHOWCASE_MEDIA['keraton-noir-25d'].desktopBackdrop,
+    ])
+    expect(resolveDesktopBackdropUrls(emptyCfg, 'keraton-noir-25d')).toEqual([
+      '/placeholder-bride-photo/lanscape-3.jpg',
+    ])
+
+    expect(resolveDesktopBackdropUrls(emptyCfg, 'sage-botanika')).toEqual([
+      '/placeholder-bride-photo/lanscape-1.jpg',
+    ])
   })
 })
 

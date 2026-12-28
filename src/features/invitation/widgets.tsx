@@ -71,6 +71,21 @@ import {
 
 /* ------------------------------ Tipe Tema Visual ------------------------------ */
 
+export interface InvitationAudioController {
+  hasAudio: boolean
+  playing: boolean
+  unlockAndPlay: () => void
+  pause: () => void
+  toggle: () => void
+}
+
+export const INVITATION_VIDEO_PLAY_EVENT = 'nero:invitation-video-play'
+
+export function notifyInvitationVideoPlay(): void {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent(INVITATION_VIDEO_PLAY_EVENT))
+}
+
 export interface TemplateVisualTokens {
   isDark: boolean
   canvasBg: string
@@ -83,7 +98,7 @@ export interface TemplateVisualTokens {
   accentTextOnSolid: string
   accentSoftBg: string
   cardRadius: string
-  qrCardVariant?: 'editorial' | 'botanical' | 'royal-vip'
+  qrCardVariant?: 'editorial' | 'royal-vip'
 }
 
 export interface InvitationTemplateProps {
@@ -102,7 +117,13 @@ export interface InvitationTemplateProps {
   editMode?: boolean
   /** True ketika dirender di dalam frame pratinjau Studio (bukan halaman publik penuh). */
   previewInStudio?: boolean
-  /** Ref wadah gulir (mis. viewport ponsel 390px di Studio) agar useScroll bekerja mulus. */
+  /** True ketika dirender di kolom kanan panggung split-screen desktop/lanskap. */
+  isDesktopStage?: boolean
+  /** Pengendali audio tunggal dari InvitationRenderer agar tombol desktop & mobile tersinkron. */
+  audioController?: InvitationAudioController
+  /** Callback saat tamu membuka sampul ("Buka Undangan"). */
+  onOpenedChange?: (opened: boolean) => void
+  /** Ref wadah gulir (mis. kolom kanan desktop atau viewport ponsel di Studio) agar useScroll bekerja mulus. */
   scrollContainerRef?: RefObject<HTMLDivElement | null>
   /** Paksa sampul terbuka (mis. saat mode edit kanvas agar semua seksi bisa diklik). */
   forceOpened?: boolean
@@ -337,7 +358,7 @@ export function CountdownBlock({
   config: InvitationStudioConfig
   tokens: TemplateVisualTokens
   editMode?: boolean
-  variant?: 'editorial-dark' | 'botanical' | 'royal-obsidian' | 'editorial'
+  variant?: 'editorial-dark' | 'royal-obsidian' | 'editorial'
 }) {
   const [rem, setRem] = useState(() => computeRemaining(config.countdown.targetIso))
   const [icsSaved, setIcsSaved] = useState(false)
@@ -510,6 +531,7 @@ export function VideoBlock({
           controls
           playsInline
           preload="metadata"
+          onPlay={() => notifyInvitationVideoPlay()}
           className="aspect-video w-full object-cover"
         />
       </div>
@@ -539,7 +561,11 @@ export function VideoBlock({
         ) : (
           <button
             type="button"
-            onClick={() => !editMode && setPlayingEmbed(true)}
+            onClick={() => {
+              if (editMode) return
+              notifyInvitationVideoPlay()
+              setPlayingEmbed(true)
+            }}
             aria-label="Putar video pernikahan"
             className="inv-press group relative flex h-full w-full items-center justify-center overflow-hidden text-left"
           >
@@ -1660,7 +1686,7 @@ export function InvitationGalleryGrid({
   photos: readonly GalleryDisplayPhoto[]
   tokens: TemplateVisualTokens
   editMode?: boolean
-  variant?: 'editorial' | 'filmstrip' | 'royal'
+  variant?: 'editorial' | 'royal'
 }) {
   const [activeIdx, setActiveIdx] = useState<number | null>(null)
 
@@ -1692,71 +1718,7 @@ export function InvitationGalleryGrid({
   if (validPhotos.length === 0) return null
 
   const renderGrid = () => {
-    /* 1. SAGE BOTANIKA — Horizontal Snap Filmstrip + Mini Grid */
-    if (variant === 'filmstrip') {
-      return (
-        <div className="space-y-3">
-          <div className="inv-no-scrollbar -mx-5 flex snap-x snap-mandatory gap-3 overflow-x-auto px-5 pb-1">
-            {validPhotos.map((photo, idx) => (
-              <motion.button
-                key={photo.id}
-                type="button"
-                whileTap={{ scale: 0.98 }}
-                onClick={() => !editMode && setActiveIdx(idx)}
-                className="group relative w-[74%] shrink-0 snap-center overflow-hidden border text-left"
-                style={{
-                  borderColor: tokens.borderColor,
-                  borderRadius: idx % 2 === 0 ? '999px 999px 22px 22px' : '22px',
-                  backgroundColor: tokens.elevatedBg,
-                }}
-              >
-                <div className="aspect-[3/4] w-full overflow-hidden">
-                  <img
-                    src={photo.safeUrl}
-                    alt={photo.caption || `Foto galeri ${idx + 1}`}
-                    loading="lazy"
-                    decoding="async"
-                    className="h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.04]"
-                  />
-                </div>
-                {photo.caption && (
-                  <div
-                    className="px-3.5 py-2.5 text-[11px] font-medium"
-                    style={{ backgroundColor: tokens.surfaceBg, color: tokens.mutedColor }}
-                  >
-                    {photo.caption}
-                  </div>
-                )}
-              </motion.button>
-            ))}
-          </div>
-
-          {validPhotos.length > 1 && (
-            <div className="grid grid-cols-4 gap-2">
-              {validPhotos.slice(0, 4).map((photo, idx) => (
-                <button
-                  key={`mini-${photo.id}`}
-                  type="button"
-                  onClick={() => !editMode && setActiveIdx(idx)}
-                  aria-label={`Lihat foto ${idx + 1}`}
-                  className="inv-press aspect-square overflow-hidden rounded-xl border"
-                  style={{ borderColor: tokens.borderColor }}
-                >
-                  <img
-                    src={photo.safeUrl}
-                    alt=""
-                    loading="lazy"
-                    className="h-full w-full object-cover"
-                  />
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )
-    }
-
-    /* 2. KERATON ROYAL 2.5D — Full-Bleed Feature + Asymmetric Luxury Portraits */
+    /* 1. KERATON ROYAL — Full-Bleed Feature + Asymmetric Luxury Portraits */
     if (variant === 'royal') {
       const [lead, ...rest] = validPhotos
       return (
@@ -1985,14 +1947,63 @@ export function InvitationGalleryGrid({
   )
 }
 
-/* --------------------- Audio Hook & Floating Vinyl Dock --------------------- */
+/* ------------------ Audio Hook, Equalizer & Floating Chrome ------------------ */
 
-export function useInvitationAudio(audioUrl: string, enabled: boolean) {
+export function MusicEqualizerBars({
+  playing,
+  color,
+  className = '',
+}: {
+  playing: boolean
+  color: string
+  className?: string
+}) {
+  return (
+    <span
+      aria-hidden
+      className={`inline-flex h-3 items-end gap-[2.5px] ${className}`}
+    >
+      <span
+        className={`inv-eq-bar h-full w-[2.5px] rounded-full ${
+          playing ? 'inv-eq-bar--1' : ''
+        }`}
+        style={{
+          backgroundColor: color,
+          transform: playing ? undefined : 'scaleY(0.35)',
+        }}
+      />
+      <span
+        className={`inv-eq-bar h-full w-[2.5px] rounded-full ${
+          playing ? 'inv-eq-bar--2' : ''
+        }`}
+        style={{
+          backgroundColor: color,
+          transform: playing ? undefined : 'scaleY(0.62)',
+        }}
+      />
+      <span
+        className={`inv-eq-bar h-full w-[2.5px] rounded-full ${
+          playing ? 'inv-eq-bar--3' : ''
+        }`}
+        style={{
+          backgroundColor: color,
+          transform: playing ? undefined : 'scaleY(0.42)',
+        }}
+      />
+    </span>
+  )
+}
+
+export function useInvitationAudio(
+  audioUrl: string,
+  enabled: boolean,
+  externalController?: InvitationAudioController,
+): InvitationAudioController {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const [playing, setPlaying] = useState(false)
   const safeAudio = useMemo(
-    () => (enabled ? sanitizeAssetUrl(audioUrl) : null),
-    [audioUrl, enabled],
+    () => (!externalController && enabled ? sanitizeAssetUrl(audioUrl) : null),
+    [audioUrl, enabled, externalController],
   )
 
   useEffect(() => {
@@ -2009,13 +2020,18 @@ export function useInvitationAudio(audioUrl: string, enabled: boolean) {
     audio.preload = 'none'
     const onPlay = () => setPlaying(true)
     const onPause = () => setPlaying(false)
+    const onVideoPlay = () => {
+      if (!audio.paused) audio.pause()
+    }
     audio.addEventListener('play', onPlay)
     audio.addEventListener('pause', onPause)
+    window.addEventListener(INVITATION_VIDEO_PLAY_EVENT, onVideoPlay)
     audioRef.current = audio
     return () => {
       audio.pause()
       audio.removeEventListener('play', onPlay)
       audio.removeEventListener('pause', onPause)
+      window.removeEventListener(INVITATION_VIDEO_PLAY_EVENT, onVideoPlay)
       if (audioRef.current === audio) audioRef.current = null
     }
   }, [safeAudio])
@@ -2028,6 +2044,12 @@ export function useInvitationAudio(audioUrl: string, enabled: boolean) {
     })
   }
 
+  const pause = () => {
+    const audio = audioRef.current
+    if (!audio) return
+    if (!audio.paused) audio.pause()
+  }
+
   const toggle = () => {
     const audio = audioRef.current
     if (!audio) return
@@ -2038,10 +2060,13 @@ export function useInvitationAudio(audioUrl: string, enabled: boolean) {
     }
   }
 
+  if (externalController) return externalController
+
   return {
     hasAudio: Boolean(safeAudio),
     playing,
     unlockAndPlay,
+    pause,
     toggle,
   }
 }
@@ -2052,16 +2077,24 @@ export function FloatingInvitationChrome({
   tokens,
   hasAudio,
   audioPlaying,
+  musicTitle,
   onToggleAudio,
   previewInStudio,
+  isDesktopStage = false,
+  hideMusicPill = false,
+  scrollContainerRef,
 }: {
   opened: boolean
   visibleSectionIds: readonly InvitationSectionId[]
   tokens: TemplateVisualTokens
   hasAudio: boolean
   audioPlaying: boolean
+  musicTitle?: string
   onToggleAudio: () => void
   previewInStudio?: boolean
+  isDesktopStage?: boolean
+  hideMusicPill?: boolean
+  scrollContainerRef?: RefObject<HTMLDivElement | null>
 }) {
   if (!opened || previewInStudio) return null
 
@@ -2075,17 +2108,33 @@ export function FloatingInvitationChrome({
     visibleSectionIds.includes(item.id),
   )
 
+  const showMusicPill = hasAudio && !hideMusicPill
+  if (quickTargets.length === 0 && !showMusicPill) return null
+
   const jumpTo = (id: InvitationSectionId) => {
-    const el = document.getElementById(`inv-sec-${id}`)
+    const scoped = scrollContainerRef?.current?.querySelector(`#inv-sec-${id}`)
+    const el = (scoped as HTMLElement | null) ?? document.getElementById(`inv-sec-${id}`)
     el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
+
+  const songLabel = musicTitle?.trim() || 'Musik Latar'
 
   return (
     <motion.div
       initial={{ opacity: 0, y: 18 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, ease: LUXURY_EASE, delay: 0.25 }}
-      className="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-[460px] items-center justify-center gap-2 px-4"
+      transition={{ duration: 0.4, ease: LUXURY_EASE, delay: 0.2 }}
+      className={
+        isDesktopStage
+          ? 'pointer-events-none absolute inset-x-0 bottom-4 z-40 flex items-center justify-center gap-2 px-4'
+          : `pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-[460px] items-center gap-2 px-4 ${
+              quickTargets.length > 0 && showMusicPill
+                ? 'justify-between'
+                : showMusicPill
+                  ? 'justify-end'
+                  : 'justify-center'
+            }`
+      }
     >
       {quickTargets.length > 0 && (
         <nav
@@ -2113,36 +2162,33 @@ export function FloatingInvitationChrome({
         </nav>
       )}
 
-      {/* Rotating Vinyl Disc Music Pill */}
-      {hasAudio && (
+      {/* Refined High-Contrast Music Pill (solid surface, zero blur, GPU 3-bar equalizer) */}
+      {showMusicPill && (
         <button
           type="button"
           onClick={onToggleAudio}
-          aria-label={audioPlaying ? 'Matikan musik latar' : 'Putar musik latar'}
-          title={audioPlaying ? 'Matikan musik' : 'Putar musik'}
-          className="inv-press pointer-events-auto relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border shadow-soft"
+          aria-label={
+            audioPlaying ? `Jeda musik latar: ${songLabel}` : `Putar musik latar: ${songLabel}`
+          }
+          title={`${audioPlaying ? 'Jeda' : 'Putar'} · ${songLabel}`}
+          className="inv-press pointer-events-auto inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full border px-3.5 shadow-soft"
           style={{
             backgroundColor: '#131514',
             borderColor: tokens.accentColor,
-            color: tokens.accentColor,
+            color: '#F5EFE4',
           }}
         >
           <span
-            className={`relative flex h-8 w-8 items-center justify-center rounded-full border border-white/15 ${
-              audioPlaying ? 'inv-disc-spinning' : ''
-            }`}
-            style={{
-              background:
-                'radial-gradient(circle, #181B19 0%, #181B19 32%, #0B0D0C 34%, #1C201E 62%, #0B0D0C 66%, #161917 100%)',
-            }}
+            className="flex h-6 w-6 items-center justify-center rounded-full"
+            style={{ backgroundColor: tokens.accentColor, color: '#0E100F' }}
           >
-            <span
-              className="flex h-4 w-4 items-center justify-center rounded-full"
-              style={{ backgroundColor: tokens.accentColor, color: '#0E100F' }}
-            >
-              {audioPlaying ? <Pause size={9} aria-hidden /> : <Music size={9} aria-hidden />}
-            </span>
+            {audioPlaying ? (
+              <Pause size={11} fill="currentColor" aria-hidden />
+            ) : (
+              <Play size={11} className="translate-x-[1px]" fill="currentColor" aria-hidden />
+            )}
           </span>
+          <MusicEqualizerBars playing={audioPlaying} color={tokens.accentColor} />
         </button>
       )}
     </motion.div>
@@ -2163,6 +2209,7 @@ export function CoverMusicBadge({
   tokens: TemplateVisualTokens
 }) {
   if (!hasAudio) return null
+  const songLabel = title.trim() || 'Musik Latar'
   return (
     <button
       type="button"
@@ -2170,15 +2217,18 @@ export function CoverMusicBadge({
         e.stopPropagation()
         onToggle()
       }}
-      className="inv-press inline-flex min-h-[32px] max-w-full items-center gap-1.5 rounded-full border px-3 text-[10px] font-bold tracking-wider"
+      title={`${playing ? 'Jeda' : 'Putar'} · ${songLabel}`}
+      aria-label={playing ? `Jeda musik: ${songLabel}` : `Putar musik: ${songLabel}`}
+      className="inv-press inline-flex min-h-[32px] max-w-full items-center gap-2 rounded-full border px-3 text-[10px] font-bold tracking-wider"
       style={{
-        backgroundColor: tokens.isDark ? 'rgb(9 11 10 / 0.72)' : 'rgb(255 255 255 / 0.85)',
+        backgroundColor: tokens.isDark ? '#121413' : '#FFFFFF',
         borderColor: tokens.borderColor,
         color: tokens.isDark ? '#F5EFE4' : tokens.inkColor,
       }}
     >
       {playing ? <Pause size={11} aria-hidden /> : <Music size={11} aria-hidden />}
-      <span className="max-w-[140px] truncate">{title || 'Musik Latar'}</span>
+      <span className="max-w-[140px] truncate">{songLabel}</span>
+      <MusicEqualizerBars playing={playing} color={tokens.accentColor} className="!h-2.5" />
     </button>
   )
 }

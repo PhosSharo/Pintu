@@ -1,15 +1,14 @@
 /**
- * Template Premium: Keraton Royal 2.5D (`keraton-noir-25d`)
- * ALL-OUT CINEMATIC LUXURY — Viding Studio Flagship Showcase.
+ * Template Basic 2: Keraton Royal (`keraton-noir-25d`)
+ * Sinematik Obsidian & Emas — tetap memakai ID internal `keraton-noir-25d` untuk kompatibilitas DB.
  *
  * - Palet: Obsidian sinematik `#090B0A`, perunggu berasap `#141715`, emas sampanye bercahaya `#D8B779`,
  *   alabaster `#F5EFE4`.
  * - Fotografi Utama: `potrait-4.jpg` (pelukan tropis gelap penuh layar) & `lanscape-3.jpg`
- *   (dansa resepsi keemasan untuk pita hitung mundur & spotlight).
+ *   (dansa resepsi keemasan untuk pita hitung mundur & panggung latar desktop).
  * - Gerak Framer Motion:
  *   * Pembukaan tirai teater 2-panel (`x: -105% / +105%`) via `AnimatePresence` + unlock audio.
- *   * Paralaks kedalaman `useScroll` + `useTransform` (foto hero bergerak 0.6× sementara pita kutipan
- *     naik halus di atasnya).
+ *   * Paralaks kedalaman `useScroll` + `useTransform` (terhubung ke `scrollContainerRef` pada kolom kanan desktop).
  *   * Partikel debu emas melayang ringan GPU-composited (`prefers-reduced-motion` aman).
  *   * Tetap mendukung penuh lapisan drop-in 2.5D `public/templates/keraton-noir-25d/*.webp`
  *     & `motion-overlay.webm` (serta override URL dari Studio).
@@ -108,6 +107,9 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
     onSubmitWish,
     editMode = false,
     previewInStudio = false,
+    isDesktopStage = false,
+    audioController,
+    onOpenedChange,
     scrollContainerRef,
     forceOpened = false,
     selectedTarget,
@@ -118,6 +120,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
 
   const [opened, setOpened] = useState(Boolean(forceOpened || editMode))
   const isOpened = Boolean(forceOpened || editMode || opened)
+  const containedInStage = Boolean(previewInStudio || isDesktopStage)
 
   // Deteksi progresif aset drop-in 2.5D (load/error hanya 1× saat mount)
   const [loadedAssets, setLoadedAssets] = useState<Record<string, boolean>>({})
@@ -125,7 +128,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
   const [reducedMotion, setReducedMotion] = useState(false)
 
   const heroSectionRef = useRef<HTMLDivElement>(null)
-  const audio = useInvitationAudio(config.music.audioUrl, config.music.enabled)
+  const audio = useInvitationAudio(config.music.audioUrl, config.music.enabled, audioController)
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return
@@ -228,6 +231,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
   const handleOpenCurtain = () => {
     if (editMode) return
     setOpened(true)
+    onOpenedChange?.(true)
     if (config.music.enabled && config.music.autoplayOnOpen) {
       audio.unlockAndPlay()
     }
@@ -726,15 +730,25 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className={`${fontClass} inv-body min-h-[100dvh] w-full`}
+        className={`${fontClass} inv-body w-full ${
+          !isOpened && containedInStage
+            ? 'h-full'
+            : containedInStage
+              ? 'min-h-full'
+              : 'min-h-[100dvh]'
+        }`}
         style={{
-          backgroundColor: previewInStudio ? '#090B0A' : '#050606',
+          backgroundColor: containedInStage ? '#090B0A' : '#050606',
           color: tokens.inkColor,
         }}
       >
         <div
-          className={`relative mx-auto min-h-[100dvh] w-full max-w-[460px] overflow-x-clip ${
-            previewInStudio ? '' : 'border-x shadow-soft'
+          className={`relative mx-auto w-full overflow-x-clip ${
+            !isOpened && containedInStage
+              ? 'h-full max-w-none'
+              : containedInStage
+                ? 'min-h-full max-w-none'
+                : 'min-h-[100dvh] max-w-[460px] border-x shadow-soft'
           }`}
           style={{ backgroundColor: '#090B0A', borderColor: tokens.borderColor }}
         >
@@ -798,8 +812,10 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
               onCanPlay={() => markLoaded('motionOverlay')}
               onError={() => markFailed('motionOverlay')}
               className={`pointer-events-none ${
-                previewInStudio ? 'absolute inset-0 h-full' : 'fixed inset-0 h-dvh'
-              } z-30 mx-auto w-full max-w-[460px] object-cover ${
+                containedInStage
+                  ? 'absolute inset-0 h-full w-full'
+                  : 'fixed inset-0 mx-auto h-dvh w-full max-w-[460px]'
+              } z-30 object-cover ${
                 loadedAssets.motionOverlay ? 'opacity-60' : 'opacity-0'
               }`}
             />
@@ -814,8 +830,10 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                 exit={{ opacity: 1 }}
                 transition={{ duration: 0.95 }}
                 className={`${
-                  previewInStudio ? 'absolute inset-0 h-[680px]' : 'fixed inset-0 h-[100svh]'
-                } z-50 mx-auto flex w-full max-w-[460px] flex-col justify-between overflow-hidden bg-[#090B0A]`}
+                  containedInStage
+                    ? 'absolute inset-0 h-full w-full'
+                    : 'fixed inset-0 mx-auto h-[100svh] w-full max-w-[460px]'
+                } z-50 flex flex-col justify-between overflow-hidden bg-[#090B0A]`}
               >
                 {/* Left Split Curtain Panel (carries left half of full-bleed photo + obsidian veil) */}
                 <motion.div
@@ -1005,7 +1023,11 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                 }
               }}
               className={`relative flex w-full flex-col justify-between overflow-hidden ${
-                previewInStudio ? 'h-[580px]' : 'h-[90svh] min-h-[580px]'
+                previewInStudio
+                  ? 'h-[540px]'
+                  : isDesktopStage
+                    ? 'h-[calc(100dvh-36px)] min-h-[560px]'
+                    : 'h-[90svh] min-h-[580px]'
               } ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
             >
               <motion.img
@@ -1131,7 +1153,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                 className="mt-6 text-[9.5px] font-bold uppercase tracking-[0.28em]"
                 style={{ color: gold, opacity: 0.6 }}
               >
-                NERO ROYAL 2.5D ATELIER
+                NERO KERATON ROYAL
               </p>
             </footer>
 
@@ -1150,15 +1172,19 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
             )}
           </div>
 
-          <FloatingInvitationChrome
-            opened={isOpened}
-            visibleSectionIds={visibleIds}
-            tokens={tokens}
-            hasAudio={audio.hasAudio}
-            audioPlaying={audio.playing}
-            onToggleAudio={audio.toggle}
-            previewInStudio={previewInStudio}
-          />
+          {!isDesktopStage && (
+            <FloatingInvitationChrome
+              opened={isOpened}
+              visibleSectionIds={visibleIds}
+              tokens={tokens}
+              hasAudio={audio.hasAudio}
+              audioPlaying={audio.playing}
+              musicTitle={config.music.title}
+              onToggleAudio={audio.toggle}
+              previewInStudio={previewInStudio}
+              scrollContainerRef={scrollContainerRef}
+            />
+          )}
         </div>
       </div>
     </MotionConfig>

@@ -2117,7 +2117,16 @@ function TenantInvitationPlanSection({
     })
   }
 
-  const hasPremium = templates.includes('keraton-noir-25d')
+  const isBasicPreset =
+    sameTemplateArrays(templates, BASIC_TEMPLATE_IDS) &&
+    maxInv === 8 &&
+    maxAlb === 150 &&
+    videoMode === 'embed'
+  const isPremiumPreset =
+    sameTemplateArrays(templates, ALL_TEMPLATE_IDS) &&
+    maxInv === 24 &&
+    maxAlb === 500 &&
+    videoMode === 'embed_and_upload'
 
   return (
     <section className="rounded-2xl border border-line p-4">
@@ -2137,7 +2146,7 @@ function TenantInvitationPlanSection({
             disabled={saving}
             onClick={() => applyPreset('basic')}
             className={`min-h-[32px] rounded-lg border px-2.5 text-xs font-bold ${
-              !hasPremium && videoMode === 'embed'
+              isBasicPreset
                 ? 'border-primary-solid bg-primary-bg text-primary-text'
                 : 'border-line bg-canvas text-ink hover:bg-subtle'
             }`}
@@ -2149,7 +2158,7 @@ function TenantInvitationPlanSection({
             disabled={saving}
             onClick={() => applyPreset('premium')}
             className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg border px-2.5 text-xs font-bold ${
-              hasPremium && videoMode === 'embed_and_upload'
+              isPremiumPreset
                 ? 'border-primary-solid bg-vip-bg text-vip-text'
                 : 'border-line bg-canvas text-ink hover:bg-subtle'
             }`}
@@ -2159,7 +2168,7 @@ function TenantInvitationPlanSection({
         </div>
       </div>
 
-      {/* Checklist Template */}
+      {/* Checklist Template (2 Basic Aktif + 1 Slot Premium Mendatang) */}
       <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
         {INVITATION_TEMPLATES.map((tpl) => {
           const checked = templates.includes(tpl.id)
@@ -2197,6 +2206,24 @@ function TenantInvitationPlanSection({
             </label>
           )
         })}
+
+        <div
+          aria-disabled="true"
+          className="flex items-start gap-2.5 rounded-xl border border-dashed border-line bg-canvas/60 px-3 py-2.5 text-xs text-mute"
+        >
+          <Crown size={14} className="mt-0.5 shrink-0 text-vip-text" aria-hidden />
+          <span className="min-w-0">
+            <span className="flex flex-wrap items-center gap-1.5 font-bold text-ink">
+              Koleksi Premium
+              <span className="rounded-full bg-vip-bg px-1.5 py-0.5 text-[10px] font-bold text-vip-text">
+                Segera Hadir
+              </span>
+            </span>
+            <span className="mt-0.5 block text-[11px] text-mute">
+              Template eksklusif paket Premium akan muncul otomatis di sini.
+            </span>
+          </span>
+        </div>
       </div>
 
       {/* Kuota Foto & Mode Video */}

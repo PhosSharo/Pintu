@@ -50,6 +50,10 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
     onSubmitWish,
     editMode = false,
     previewInStudio = false,
+    isDesktopStage = false,
+    audioController,
+    onOpenedChange,
+    scrollContainerRef,
     forceOpened = false,
     selectedTarget,
     onSelectTarget,
@@ -59,8 +63,9 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
 
   const [opened, setOpened] = useState(Boolean(forceOpened || editMode))
   const isOpened = Boolean(forceOpened || editMode || opened)
+  const containedInStage = Boolean(previewInStudio || isDesktopStage)
 
-  const audio = useInvitationAudio(config.music.audioUrl, config.music.enabled)
+  const audio = useInvitationAudio(config.music.audioUrl, config.music.enabled, audioController)
 
   const accent = config.style.accentColor || '#9E8356'
   const tokens: TemplateVisualTokens = useMemo(
@@ -111,6 +116,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
   const handleOpen = () => {
     if (editMode) return
     setOpened(true)
+    onOpenedChange?.(true)
     if (config.music.enabled && config.music.autoplayOnOpen) {
       audio.unlockAndPlay()
     }
@@ -637,15 +643,25 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className={`${fontClass} inv-body min-h-[100dvh] w-full`}
+        className={`${fontClass} inv-body w-full ${
+          !isOpened && containedInStage
+            ? 'h-full'
+            : containedInStage
+              ? 'min-h-full'
+              : 'min-h-[100dvh]'
+        }`}
         style={{
-          backgroundColor: previewInStudio ? tokens.canvasBg : '#EAE4DA',
+          backgroundColor: containedInStage ? tokens.canvasBg : '#EAE4DA',
           color: tokens.inkColor,
         }}
       >
         <div
-          className={`relative mx-auto min-h-[100dvh] w-full max-w-[460px] ${
-            previewInStudio ? '' : 'border-x shadow-soft'
+          className={`relative mx-auto w-full ${
+            !isOpened && containedInStage
+              ? 'h-full max-w-none'
+              : containedInStage
+                ? 'min-h-full max-w-none'
+                : 'min-h-[100dvh] max-w-[460px] border-x shadow-soft'
           }`}
           style={{ backgroundColor: tokens.canvasBg, borderColor: tokens.borderColor }}
         >
@@ -658,8 +674,10 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                 exit={{ opacity: 0, y: '-100%' }}
                 transition={{ duration: 0.72, ease: LUXURY_EASE }}
                 className={`${
-                  previewInStudio ? 'absolute inset-0 h-[680px]' : 'fixed inset-0 h-[100svh]'
-                } z-50 mx-auto flex w-full max-w-[460px] flex-col justify-between overflow-hidden bg-[#161513] text-[#F8F5F0]`}
+                  containedInStage
+                    ? 'absolute inset-0 h-full w-full'
+                    : 'fixed inset-0 mx-auto h-[100svh] w-full max-w-[460px]'
+                } z-50 flex flex-col justify-between overflow-hidden bg-[#161513] text-[#F8F5F0]`}
               >
                 {/* Edge-to-edge editorial photograph with slow Ken Burns drift */}
                 <motion.img
@@ -769,7 +787,11 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                 }
               }}
               className={`relative flex w-full flex-col justify-between overflow-hidden bg-[#161513] text-[#F8F5F0] ${
-                previewInStudio ? 'h-[560px]' : 'h-[82svh] min-h-[540px]'
+                previewInStudio
+                  ? 'h-[540px]'
+                  : isDesktopStage
+                    ? 'h-[calc(100dvh-36px)] min-h-[540px]'
+                    : 'h-[82svh] min-h-[540px]'
               } ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
             >
               <img
@@ -861,15 +883,19 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
             </footer>
           </div>
 
-          <FloatingInvitationChrome
-            opened={isOpened}
-            visibleSectionIds={visibleIds}
-            tokens={tokens}
-            hasAudio={audio.hasAudio}
-            audioPlaying={audio.playing}
-            onToggleAudio={audio.toggle}
-            previewInStudio={previewInStudio}
-          />
+          {!isDesktopStage && (
+            <FloatingInvitationChrome
+              opened={isOpened}
+              visibleSectionIds={visibleIds}
+              tokens={tokens}
+              hasAudio={audio.hasAudio}
+              audioPlaying={audio.playing}
+              musicTitle={config.music.title}
+              onToggleAudio={audio.toggle}
+              previewInStudio={previewInStudio}
+              scrollContainerRef={scrollContainerRef}
+            />
+          )}
         </div>
       </div>
     </MotionConfig>

@@ -2,27 +2,29 @@
  * Halaman Undangan Digital Publik (`/i/:token`) & Kartu QR Hari-H Instan (`/i/:token?qr=1`).
  *
  * - `/i/:token?qr=1` tetap menjadi tampilan Kartu QR Hari-H sub-detik tanpa animasi
- *   pembuka dan tanpa mengunduh bundel template penuh.
- * - `/i/:token` memuat template aktif secara lazy-loaded (Ivory Editorial, Sage Botanika,
- *   atau Keraton Royal 2.5D) lengkap dengan Kartu Akses QR Hari-H, Album Acara, Video,
- *   Amplop Digital / QRIS, serta Ucapan & Doa termoderasi (+ Balasan Pengantin).
+ *   pembuka dan tanpa mengunduh bundel split-screen desktop maupun template undangan.
+ * - `/i/:token` memuat `InvitationRenderer` secara lazy-loaded (Ivory Editorial atau
+ *   Keraton Royal, dengan split-screen ala Viding pada layar desktop/lanskap >= 900px)
+ *   lengkap dengan Kartu Akses QR Hari-H, Album Acara, Video, Amplop Digital / QRIS,
+ *   musik latar pintar, serta Ucapan & Doa termoderasi (+ Balasan Pengantin).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Download, QrCode, RefreshCw, Users } from 'lucide-react'
 import { fetchPublicInvitation, type PublicInvitationData } from '../data/repository'
 import type { EventWish } from '../data/types'
 import { fetchPublicWishes, submitEventWish } from '../data/wishes'
 import { buildInvitationAlbumUrl } from '../features/album/inviteMeta'
-import InvitationRenderer from '../features/invitation/InvitationRenderer'
 import {
   hydrateInvitationConfig,
-  isValidTemplateId,
+  resolveTemplateId,
   type InvitationTemplateId,
 } from '../features/invitation/schema'
 import { downloadQrPassCard, drawQrToCanvas } from '../lib/qrPassCard'
 import { publicInvitationPath, qrPassPayload } from '../lib/inviteToken'
 import { fullName } from '../lib/guests'
 import { formatDate } from '../lib/format'
+
+const InvitationRenderer = lazy(() => import('../features/invitation/InvitationRenderer'))
 
 type LoadError = 'unavailable' | 'network' | null
 
@@ -108,10 +110,10 @@ export default function PublicInvitation({ token }: { token: string }) {
     })
   }, [guest, quickQrMode])
 
-  const activeTemplateId: InvitationTemplateId = useMemo(() => {
-    const raw = data?.event.invitationTemplate
-    return isValidTemplateId(raw) ? raw : 'ivory-editorial'
-  }, [data?.event.invitationTemplate])
+  const activeTemplateId: InvitationTemplateId = useMemo(
+    () => resolveTemplateId(data?.event.invitationTemplate),
+    [data?.event.invitationTemplate],
+  )
 
   const hydratedConfig = useMemo(() => {
     if (!data) return null
@@ -314,16 +316,28 @@ export default function PublicInvitation({ token }: { token: string }) {
   }
 
   return (
-    <InvitationRenderer
-      templateId={activeTemplateId}
-      config={hydratedConfig}
-      guest={guest}
-      eventName={data.event.name}
-      albumHref={albumHref}
-      videoMode={data.event.invitationVideoMode}
-      wishes={wishes}
-      wishesLoading={wishesLoading}
-      onSubmitWish={handleSubmitWish}
-    />
+    <Suspense
+      fallback={
+        <main
+          className="flex min-h-[100dvh] items-center justify-center bg-canvas p-6"
+          role="status"
+          aria-busy="true"
+        >
+          <p className="font-display text-base italic text-mute">Menyiapkan undangan Anda…</p>
+        </main>
+      }
+    >
+      <InvitationRenderer
+        templateId={activeTemplateId}
+        config={hydratedConfig}
+        guest={guest}
+        eventName={data.event.name}
+        albumHref={albumHref}
+        videoMode={data.event.invitationVideoMode}
+        wishes={wishes}
+        wishesLoading={wishesLoading}
+        onSubmitWish={handleSubmitWish}
+      />
+    </Suspense>
   )
 }
