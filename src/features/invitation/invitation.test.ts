@@ -5,6 +5,7 @@ import {
   BASIC_TEMPLATE_IDS,
   buildWeddingIcsContent,
   DEFAULT_SECTION_ORDER,
+  formatTableBadgeLabel,
   getEffectiveTemplateId,
   getTemplateMeta,
   hydrateInvitationConfig,
@@ -347,32 +348,66 @@ describe('Resolusi foto latar desktop / lanskap (resolveDesktopBackdropUrls)', (
     ])
   })
 
-  it('memakai panorama 16:9 Palembang untuk palembang-papercut kecuali desktopBackdropUrl diisi khusus', () => {
+  it('memakai foto pasangan / galeri / fallback fotografi untuk palembang-papercut (tanpa ilustrasi panorama)', () => {
+    const emptyCfg = hydrateInvitationConfig({})
+    expect(resolveDesktopBackdropUrls(emptyCfg, 'palembang-papercut')).toEqual([
+      '/placeholder-bride-photo/lanscape-3.jpg',
+    ])
+    expect(TEMPLATE_SHOWCASE_MEDIA['palembang-papercut'].desktopBackdrop).toBe(
+      '/placeholder-bride-photo/lanscape-3.jpg',
+    )
+    expect(TEMPLATE_SHOWCASE_MEDIA['palembang-papercut'].hero).toBe(
+      '/placeholder-bride-photo/potrait-4.jpg',
+    )
+
+    const withCoverOnly = hydrateInvitationConfig({
+      version: 2,
+      cover: { heroPhotoUrl: 'https://cdn.example.com/couple-hero.webp' },
+    })
+    expect(resolveDesktopBackdropUrls(withCoverOnly, 'palembang-papercut')).toEqual([
+      'https://cdn.example.com/couple-hero.webp',
+    ])
+
     const withGallery = hydrateInvitationConfig({
       version: 2,
+      cover: { heroPhotoUrl: 'https://cdn.example.com/couple-hero.webp' },
       gallery: {
         photos: [
           { id: 'g1', url: 'https://cdn.example.com/gallery-1.webp', caption: '' },
+          { id: 'g2', url: 'https://cdn.example.com/gallery-2.webp', caption: '' },
         ],
       },
     })
-
     expect(resolveDesktopBackdropUrls(withGallery, 'palembang-papercut')).toEqual([
-      '/templates/palembang-papercut/11-bg-desktop-panorama.webp',
+      'https://cdn.example.com/gallery-1.webp',
+      'https://cdn.example.com/gallery-2.webp',
     ])
-    expect(TEMPLATE_SHOWCASE_MEDIA['palembang-papercut'].desktopBackdrop).toBe(
-      '/templates/palembang-papercut/11-bg-desktop-panorama.webp',
-    )
 
     const withExplicitDesktop = hydrateInvitationConfig({
       version: 2,
       desktopBackdropUrl: 'https://cdn.example.com/custom-palembang-stage.webp',
       gallery: withGallery.gallery,
     })
-
     expect(resolveDesktopBackdropUrls(withExplicitDesktop, 'palembang-papercut')).toEqual([
       'https://cdn.example.com/custom-palembang-stage.webp',
     ])
+  })
+})
+
+describe('formatTableBadgeLabel (anti duplikasi awalan "Meja")', () => {
+  it('tidak menggandakan awalan Meja jika nama meja sudah diawali "Meja"', () => {
+    expect(formatTableBadgeLabel('Meja 1')).toBe('Meja 1')
+    expect(formatTableBadgeLabel('  meja VIP 2  ')).toBe('meja VIP 2')
+    expect(formatTableBadgeLabel('MEJA A')).toBe('MEJA A')
+  })
+
+  it('menambahkan awalan "Meja " untuk kode meja singkat dan mengembalikan null bila kosong', () => {
+    expect(formatTableBadgeLabel('VIP-01')).toBe('Meja VIP-01')
+    expect(formatTableBadgeLabel('12')).toBe('Meja 12')
+    expect(formatTableBadgeLabel('')).toBeNull()
+    expect(formatTableBadgeLabel('   ')).toBeNull()
+    expect(formatTableBadgeLabel(null)).toBeNull()
+    expect(formatTableBadgeLabel(undefined)).toBeNull()
   })
 })
 

@@ -145,8 +145,6 @@ export default function InvitationDesktopStage({
   )
 
   const currentBackdrop = backdropUrls[slideIdx % backdropUrls.length] ?? backdropUrls[0]
-  const isDefaultPalembangDiorama =
-    isPalembang && currentBackdrop === '/templates/palembang-papercut/11-bg-desktop-panorama.webp'
   const songLabel = config.music.title.trim() || 'Musik Latar'
 
   return (
@@ -158,11 +156,11 @@ export default function InvitationDesktopStage({
     >
       {/* ==================== MAIN SPLIT ROW ==================== */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* LEFT ATMOSPHERIC PHOTOGRAPHY / PALEMBANG DIORAMA STAGE (~62%–68%) */}
+        {/* LEFT ATMOSPHERIC PHOTOGRAPHY STAGE (~62%–68%) */}
         <aside
           aria-label="Latar fotografi undangan"
           className="relative flex-1 overflow-hidden"
-          style={{ backgroundColor: isPalembang ? '#EFE6D4' : '#0E0F0E' }}
+          style={{ backgroundColor: isPalembang ? '#2A1012' : '#0E0F0E' }}
         >
           <AnimatePresence initial={false} mode="sync">
             <motion.img
@@ -174,32 +172,18 @@ export default function InvitationDesktopStage({
               exit={{ opacity: 0 }}
               transition={{ duration: reducedMotion ? 0.3 : 1.15, ease: LUXURY_EASE }}
               className={`absolute inset-0 h-full w-full object-cover object-center ${
-                isDefaultPalembangDiorama && !reducedMotion
-                  ? 'inv-palembang-panorama-breathe'
-                  : ''
+                isPalembang && !reducedMotion ? 'inv-palembang-ken-burns' : ''
               }`}
             />
           </AnimatePresence>
 
-          {/* Ambient drifting traditional clouds over the Palembang sky diorama */}
-          {isDefaultPalembangDiorama && (
-            <img
-              src="/templates/palembang-papercut/12-clouds-awan.webp"
-              alt=""
-              aria-hidden
-              className={`pointer-events-none absolute -left-[12%] top-[7%] w-[124%] max-w-none object-contain opacity-35 ${
-                reducedMotion ? '' : 'inv-palembang-cloud-drift'
-              }`}
-            />
-          )}
-
-          {/* Subtle architectural vignette so photography/diorama breathes while copy stays WCAG-crisp */}
+          {/* Editorial dark-maroon-to-transparent vignette for Palembang; dark scrim for Basic templates */}
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0"
             style={{
-              background: isDefaultPalembangDiorama
-                ? 'linear-gradient(180deg, rgb(64 24 26 / 0.24) 0%, rgb(64 24 26 / 0.02) 24%, rgb(58 20 23 / 0.04) 58%, rgb(48 15 18 / 0.84) 100%)'
+              background: isPalembang
+                ? 'linear-gradient(180deg, rgb(42 12 15 / 0.42) 0%, rgb(42 12 15 / 0.04) 28%, rgb(42 12 15 / 0.14) 56%, rgb(44 13 16 / 0.9) 100%)'
                 : 'linear-gradient(180deg, rgb(12 11 10 / 0.46) 0%, rgb(12 11 10 / 0.06) 28%, rgb(12 11 10 / 0.08) 56%, rgb(9 9 8 / 0.82) 100%)',
             }}
           />
@@ -212,7 +196,7 @@ export default function InvitationDesktopStage({
             }`}
             style={{
               borderColor: isPalembang
-                ? 'rgb(201 162 91 / 0.52)'
+                ? 'rgb(201 162 91 / 0.42)'
                 : isRoyal
                   ? `color-mix(in srgb, ${accent} 28%, transparent)`
                   : 'rgb(255 255 255 / 0.16)',
@@ -228,8 +212,8 @@ export default function InvitationDesktopStage({
             <span
               className="h-px w-7"
               style={{
-                backgroundColor: isDefaultPalembangDiorama
-                  ? 'rgb(74 22 25 / 0.35)'
+                backgroundColor: isPalembang
+                  ? 'rgb(229 198 130 / 0.48)'
                   : 'rgb(255 255 255 / 0.3)',
               }}
               aria-hidden
@@ -237,7 +221,7 @@ export default function InvitationDesktopStage({
             <span
               className="text-[10px] font-bold uppercase tracking-[0.42em]"
               style={{
-                color: isDefaultPalembangDiorama ? '#4A1619' : 'rgb(255 255 255 / 0.8)',
+                color: isPalembang ? 'rgb(250 243 230 / 0.88)' : 'rgb(255 255 255 / 0.8)',
               }}
             >
               NERO
@@ -245,8 +229,8 @@ export default function InvitationDesktopStage({
             <span
               className="h-px w-7"
               style={{
-                backgroundColor: isDefaultPalembangDiorama
-                  ? 'rgb(74 22 25 / 0.35)'
+                backgroundColor: isPalembang
+                  ? 'rgb(229 198 130 / 0.48)'
                   : 'rgb(255 255 255 / 0.3)',
               }}
               aria-hidden

@@ -22,7 +22,7 @@ import {
 import { downloadQrPassCard, drawQrToCanvas } from '../lib/qrPassCard'
 import { publicInvitationPath, qrPassPayload } from '../lib/inviteToken'
 import { fullName } from '../lib/guests'
-import { formatDate } from '../lib/format'
+import { formatDate, formatTableBadgeLabel } from '../lib/format'
 
 const InvitationRenderer = lazy(() => import('../features/invitation/InvitationRenderer'))
 
@@ -173,6 +173,7 @@ export default function PublicInvitation({ token }: { token: string }) {
     cfg.eventDate?.trim() || (data?.event.date ? formatDate(data.event.date) : '')
   const venueName = cfg.venueName?.trim() || ''
   const guestLine = guest ? fullName(guest) : ''
+  const tableBadge = formatTableBadgeLabel(guest?.tableName)
   const albumHref =
     data && guest ? buildInvitationAlbumUrl(data.event.albumSlug, guest.inviteToken || token) : null
   const fullInvitationHref = publicInvitationPath(guest?.inviteToken || token)
@@ -239,9 +240,9 @@ export default function PublicInvitation({ token }: { token: string }) {
                       <Users size={12} className="text-mute" aria-hidden />
                       {displayPax} orang
                     </span>
-                    {guest.tableName && (
+                    {tableBadge && (
                       <span className="inline-flex items-center rounded-full bg-primary-bg px-2.5 py-0.5 text-xs font-bold text-primary-text">
-                        Meja {guest.tableName}
+                        {tableBadge}
                       </span>
                     )}
                   </div>

@@ -52,7 +52,7 @@ import type { EventWish, InvitationVideoMode } from '../../data/types'
 import type { PublicInvitationGuest } from '../../data/public-invitation'
 import { downloadQrPassCard, drawQrToCanvas } from '../../lib/qrPassCard'
 import { fullName } from '../../lib/guests'
-import { formatDate, relativeTime } from '../../lib/format'
+import { formatDate, formatTableBadgeLabel, relativeTime } from '../../lib/format'
 import {
   validateWishInput,
   WISH_AUTHOR_MAX_LENGTH,
@@ -681,6 +681,7 @@ export function QrAccessCardBlock({
     }
   }, [])
 
+  const tableBadge = formatTableBadgeLabel(guest.tableName)
   const coupleTitle = config.cover.title.trim() || eventName
   const guestDisplay = fullName(guest)
   const variant = tokens.qrCardVariant ?? 'editorial'
@@ -794,7 +795,7 @@ export function QrAccessCardBlock({
             <Users size={12} aria-hidden />
             {displayPax} orang
           </span>
-          {guest.tableName && (
+          {tableBadge && (
             <span
               className="inline-flex items-center rounded-full px-3 py-0.5 text-xs font-bold"
               style={{
@@ -802,7 +803,7 @@ export function QrAccessCardBlock({
                 color: tokens.accentColor,
               }}
             >
-              Meja {guest.tableName}
+              {tableBadge}
             </span>
           )}
         </div>

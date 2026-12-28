@@ -1,6 +1,7 @@
 import { correction, generate } from 'lean-qr'
 import { qrPassPayload } from './inviteToken'
 import { fullName } from './guests'
+import { formatTableBadgeLabel } from './format'
 
 export function drawQrToCanvas(
   canvas: HTMLCanvasElement,
@@ -180,8 +181,9 @@ export function downloadQrPassCard(input: {
   const pills: { text: string; bgColor: string; textColor: string }[] = [
     { text: `${Math.max(1, input.pax)} orang`, bgColor: subtle, textColor: ink },
   ]
-  if (input.tableName) {
-    pills.push({ text: `Meja ${input.tableName}`, bgColor: sageBg, textColor: sageText })
+  const tableLabel = formatTableBadgeLabel(input.tableName)
+  if (tableLabel) {
+    pills.push({ text: tableLabel, bgColor: sageBg, textColor: sageText })
   }
 
   ctx.font = '700 28px "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif'

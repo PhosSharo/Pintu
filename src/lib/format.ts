@@ -90,3 +90,16 @@ export function initials(name: string): string {
   const last = source.length > 1 ? (source[source.length - 1][0] ?? '') : (source[0][1] ?? '')
   return (first + last).toUpperCase()
 }
+
+/**
+ * Memformat label badge meja tanpa awalan ganda "Meja Meja 1".
+ * - `"Meja 1"` / `"meja vip 2"` -> tetap `"Meja 1"` / `"meja vip 2"`
+ * - `"VIP-01"` / `"12"` -> `"Meja VIP-01"` / `"Meja 12"`
+ */
+export function formatTableBadgeLabel(tableName: string | null | undefined): string | null {
+  if (!tableName) return null
+  const clean = tableName.trim()
+  if (!clean) return null
+  if (/^meja\b/i.test(clean)) return clean
+  return `Meja ${clean}`
+}

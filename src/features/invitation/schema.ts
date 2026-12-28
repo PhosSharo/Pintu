@@ -10,8 +10,10 @@
  * - Sanitasi tautan YouTube/Vimeo ramah privasi (`youtube-nocookie.com` & `player.vimeo.com?dnt=1`)
  * - Generator berkas kalender `.ics` (RFC 5545) untuk tombol "Simpan ke Kalender"
  */
-import { formatDate } from '../../lib/format'
+import { formatDate, formatTableBadgeLabel } from '../../lib/format'
 import type { InvitationConfig, InvitationVideoMode } from '../../data/types'
+
+export { formatTableBadgeLabel }
 
 export type InvitationTemplateId =
   | 'ivory-editorial'
@@ -169,21 +171,21 @@ export const TEMPLATE_SHOWCASE_MEDIA: Record<InvitationTemplateId, TemplateShowc
     ],
   },
   'palembang-papercut': {
-    thumbnail: '/templates/palembang-papercut/11-bg-desktop-panorama.webp',
-    hero: '/templates/palembang-papercut/15-hero-hands-palembang.webp',
-    secondary: '/templates/palembang-papercut/10-bg-maroon-songket.webp',
-    desktopBackdrop: '/templates/palembang-papercut/11-bg-desktop-panorama.webp',
+    thumbnail: '/placeholder-bride-photo/potrait-4.jpg',
+    hero: '/placeholder-bride-photo/potrait-4.jpg',
+    secondary: '/placeholder-bride-photo/lanscape-3.jpg',
+    desktopBackdrop: '/placeholder-bride-photo/lanscape-3.jpg',
     bride: '/placeholder-bride-photo/potrait-2.jpg',
     groom: '/placeholder-bride-photo/potrait-1.jpg',
     storyPhotos: [
-      '/placeholder-bride-photo/lanscape-1.jpg',
-      '/placeholder-bride-photo/potrait-2.jpg',
+      '/placeholder-bride-photo/potrait-1.jpg',
       '/placeholder-bride-photo/lanscape-3.jpg',
+      '/placeholder-bride-photo/potrait-2.jpg',
     ],
     gallery: [
       {
         id: 'showcase-plg-1',
-        url: '/placeholder-bride-photo/potrait-2.jpg',
+        url: '/placeholder-bride-photo/potrait-4.jpg',
         caption: 'Langkah anggun berbalut kehangatan adat',
         aspect: 'portrait',
       },
@@ -195,15 +197,15 @@ export const TEMPLATE_SHOWCASE_MEDIA: Record<InvitationTemplateId, TemplateShowc
       },
       {
         id: 'showcase-plg-3',
-        url: '/placeholder-bride-photo/potrait-4.jpg',
+        url: '/placeholder-bride-photo/potrait-1.jpg',
         caption: 'Janji suci dalam teduhnya doa keluarga',
         aspect: 'portrait',
       },
       {
         id: 'showcase-plg-4',
-        url: '/placeholder-bride-photo/lanscape-2.jpg',
+        url: '/placeholder-bride-photo/potrait-2.jpg',
         caption: 'Tawa bahagia bersama sahabat terdekat',
-        aspect: 'landscape',
+        aspect: 'portrait',
       },
     ],
   },
@@ -257,9 +259,9 @@ export const INVITATION_TEMPLATES: readonly InvitationTemplateMeta[] = [
     id: 'palembang-papercut',
     name: 'Palembang Royal Papercut',
     tier: 'premium',
-    tagline: 'Panggung 2.5D adat Palembang berlapis — Rumah Limas, Ampera & Aesan Gede',
+    tagline: 'Fotografi mempelai berbingkai papercut 2.5D — Rumah Limas, Aesan Gede & songket emas',
     description:
-      'Panggung 2.5D adat Palembang berlapis — Rumah Limas, Ampera, Aesan Gede & ukiran kertas emas',
+      'Panggung 2.5D adat Palembang berlapis — fotografi mempelai berbingkai lengkung Aesan Gede, Rumah Limas, karusel 3D & VIP QR Pass songket emas',
     defaultAccent: '#C9A25B',
     swatches: {
       canvas: '#F2EBD9',
@@ -560,22 +562,18 @@ export function getEffectiveTemplateId(
 /**
  * Resolusi foto latar panggung kiri desktop/lanskap (gaya Viding):
  * 1. `config.desktopBackdropUrl` eksplisit (bila diunggah di Studio)
- * 2. Untuk template diorama bespoke (`palembang-papercut`), selalu tampilkan panorama
- *    16:9 Ampera & Rumah Limas bawaan kecuali pasangan mengunggah `desktopBackdropUrl` khusus.
- * 3. Untuk template fotografi Basic, gunakan daftar foto galeri pasangan (lintas-pudar tiap 8 detik)
- *    lalu jatuh ke foto lanskap bawaan template.
+ * 2. Daftar foto galeri pasangan (lintas-pudar halus tiap 8 detik bila > 1 foto)
+ * 3. Untuk `palembang-papercut`, gunakan `config.cover.heroPhotoUrl` bila diunggah saat galeri kosong
+ * 4. Foto lanskap bawaan template (`lanscape-1.jpg` untuk Ivory Editorial, `lanscape-3.jpg` untuk Keraton Royal & Palembang Royal Papercut)
  */
 export function resolveDesktopBackdropUrls(
-  config: Pick<InvitationStudioConfig, 'desktopBackdropUrl' | 'gallery'>,
+  config: Pick<InvitationStudioConfig, 'desktopBackdropUrl' | 'gallery'> & {
+    cover?: Pick<InvitationStudioConfig['cover'], 'heroPhotoUrl'>
+  },
   templateId: InvitationTemplateId | string,
 ): string[] {
   const explicit = sanitizeAssetUrl(config.desktopBackdropUrl)
   if (explicit) return [explicit]
-
-  const resolved = resolveTemplateId(templateId)
-  if (resolved === 'palembang-papercut') {
-    return [TEMPLATE_SHOWCASE_MEDIA['palembang-papercut'].desktopBackdrop]
-  }
 
   const galleryUrls: string[] = []
   const seen = new Set<string>()
@@ -587,6 +585,12 @@ export function resolveDesktopBackdropUrls(
     }
   }
   if (galleryUrls.length > 0) return galleryUrls
+
+  const resolved = resolveTemplateId(templateId)
+  if (resolved === 'palembang-papercut') {
+    const safeCoverHero = sanitizeAssetUrl(config.cover?.heroPhotoUrl)
+    if (safeCoverHero) return [safeCoverHero]
+  }
 
   return [TEMPLATE_SHOWCASE_MEDIA[resolved].desktopBackdrop]
 }
@@ -1062,14 +1066,14 @@ export function hydrateInvitationConfig(
       bride: {
         shortName: cleanStr(rawBride.shortName) || firstName,
         fullName: cleanStr(rawBride.fullName) || firstName,
-        parentNote: cleanStr(rawBride.parentNote) || 'Putri dari Bapak & Ibu',
+        parentNote: cleanStr(rawBride.parentNote) || 'Keluarga Bapak & Ibu',
         photoUrl: cleanStr(rawBride.photoUrl),
         instagram: cleanStr(rawBride.instagram),
       },
       groom: {
         shortName: cleanStr(rawGroom.shortName) || secondName,
         fullName: cleanStr(rawGroom.fullName) || secondName,
-        parentNote: cleanStr(rawGroom.parentNote) || 'Putra dari Bapak & Ibu',
+        parentNote: cleanStr(rawGroom.parentNote) || 'Keluarga Bapak & Ibu',
         photoUrl: cleanStr(rawGroom.photoUrl),
         instagram: cleanStr(rawGroom.instagram),
       },

@@ -588,33 +588,41 @@ export default function InvitationStudioEditor({
                         }`}
                       >
                         {isPalembang ? (
-                          /* Live Layered Palembang Royal Papercut Mini-Cover Thumbnail */
+                          /* Photo-First Palembang Royal Papercut Mini-Cover Thumbnail */
                           <div
                             className="relative aspect-[3/4] w-full overflow-hidden"
-                            style={{ backgroundColor: '#EFE7D6' }}
+                            style={{ backgroundColor: '#3A1316' }}
                           >
                             <img
-                              src="/templates/palembang-papercut/01-bg-parchment.webp"
-                              alt=""
+                              src={media.thumbnail}
+                              alt={tpl.name}
                               loading="lazy"
-                              className="absolute inset-0 h-full w-full object-cover"
+                              className="absolute inset-0 h-full w-full object-cover object-[50%_34%] transition-transform duration-500 group-hover:scale-[1.05]"
+                            />
+                            <div
+                              aria-hidden
+                              className="pointer-events-none absolute inset-0"
+                              style={{
+                                background:
+                                  'linear-gradient(180deg, rgb(44 13 16 / 0.56) 0%, rgb(44 13 16 / 0.12) 38%, rgb(48 15 18 / 0.9) 84%, #F2EBD9 100%)',
+                              }}
                             />
                             <img
                               src="/templates/palembang-papercut/02-top-arch.webp"
                               alt=""
                               loading="lazy"
-                              className="pointer-events-none absolute -left-[6%] -top-1 z-10 w-[112%] max-w-none object-contain transition-transform duration-500 group-hover:scale-[1.03]"
+                              className="pointer-events-none absolute -left-[4%] -top-1.5 z-10 w-[108%] max-w-none object-contain"
                             />
                             <img
                               src="/templates/palembang-papercut/05-bottom-limas.webp"
                               alt=""
                               loading="lazy"
-                              className="pointer-events-none absolute -left-[2%] bottom-0 z-10 w-[104%] max-w-none object-contain transition-transform duration-500 group-hover:scale-[1.03]"
+                              className="pointer-events-none absolute -left-[2%] bottom-0 z-10 w-[104%] max-w-none object-contain"
                             />
                             <div
                               aria-hidden
                               className="pointer-events-none absolute inset-2 z-10 border"
-                              style={{ borderColor: 'rgb(201 162 91 / 0.42)' }}
+                              style={{ borderColor: 'rgb(229 198 130 / 0.42)' }}
                             />
 
                             {/* Top badges */}
@@ -641,30 +649,23 @@ export default function InvitationStudioEditor({
                               ) : null}
                             </div>
 
-                            {/* Center Hands Emblem + Couple Names nestled between Arch & Rumah Limas */}
-                            <div className="absolute inset-x-3 top-[27%] bottom-[26%] z-20 flex flex-col items-center justify-center text-center">
-                              <img
-                                src="/templates/palembang-papercut/15-hero-hands-palembang.webp"
-                                alt={tpl.name}
-                                loading="lazy"
-                                className="w-[74%] max-w-[140px] object-contain transition-transform duration-500 group-hover:scale-[1.04]"
-                              />
+                            {/* Couple Title nestled cleanly above the Rumah Limas roofline */}
+                            <div className="absolute inset-x-3 bottom-[24%] z-20 text-center text-[#FAF3E6]">
                               <p
-                                className="mt-1 text-[7.5px] font-bold uppercase tracking-[0.22em]"
-                                style={{ color: '#7D4B24' }}
+                                className="text-[7.5px] font-bold uppercase tracking-[0.24em]"
+                                style={{ color: '#E5C682' }}
                               >
                                 The Wedding of
                               </p>
                               <p
-                                className="mt-0.5 text-base leading-[1.05]"
+                                className="mt-0.5 text-lg leading-[1.04]"
                                 style={{
                                   fontFamily: "'Cormorant Garamond', 'Bodoni Moda', Georgia, serif",
-                                  fontWeight: 600,
-                                  color: '#4A1619',
+                                  fontWeight: 500,
                                 }}
                               >
                                 Adinda{' '}
-                                <span className="italic font-normal" style={{ color: '#9D6E2E' }}>
+                                <span className="italic font-normal" style={{ color: '#E5C682' }}>
                                   &amp;
                                 </span>{' '}
                                 Raka
