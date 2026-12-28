@@ -785,9 +785,9 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                     : 'fixed inset-0 mx-auto h-[100dvh] min-h-[100svh] w-full max-w-[460px]'
                 } z-50 flex flex-col justify-between overflow-hidden bg-[#161513] text-[#F8F5F0]`}
               >
-                {/* Edge-to-edge editorial photograph with unhurried 28s breathing drift (atau Video Latar sinematik) */}
+                {/* Edge-to-edge editorial photograph (tampil langsung pada frame 1 agar LCP instan) */}
                 <motion.div
-                  initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.08 }}
+                  initial={reducedMotion ? { opacity: 1 } : { opacity: 0.88, scale: 1.04 }}
                   animate={{ opacity: 1, scale: 1.0 }}
                   transition={{
                     duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION,

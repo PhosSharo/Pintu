@@ -226,24 +226,24 @@ describe('hydrateInvitationConfig & backward compatibility', () => {
 })
 
 describe('Token Gerak Seremonial Bersama (motion.ts)', () => {
-  it('menyediakan kurva dan durasi seremonial yang lambat, terukur, dan konsisten', () => {
+  it('menyediakan kurva dan durasi seremonial yang responsif, terukur, dan konsisten', () => {
     expect(CEREMONIAL_EASE).toEqual([0.16, 1, 0.3, 1])
-    expect(COVER_ENTRANCE_DURATION).toBe(1.65)
-    expect(CURTAIN_OPEN_DURATION).toBe(1.25)
-    expect(SECTION_REVEAL_DURATION).toBe(1.25)
-    expect(SECTION_REVEAL_OFFSET_Y).toBe(28)
+    expect(COVER_ENTRANCE_DURATION).toBe(0.72)
+    expect(CURTAIN_OPEN_DURATION).toBe(0.62)
+    expect(SECTION_REVEAL_DURATION).toBe(0.62)
+    expect(SECTION_REVEAL_OFFSET_Y).toBe(18)
     expect(SECTION_VIEWPORT).toEqual({ once: true, amount: 0.15 })
     expect(AMBIENT_KEN_BURNS_DURATION).toBe(28)
 
-    // Verifikasi urutan stagger sampul 0.22s–0.28s
-    expect(COVER_STAGGER.title - COVER_STAGGER.eyebrow).toBeGreaterThanOrEqual(0.22)
-    expect(COVER_STAGGER.title - COVER_STAGGER.eyebrow).toBeLessThanOrEqual(0.28)
-    expect(COVER_STAGGER.date - COVER_STAGGER.title).toBeGreaterThanOrEqual(0.22)
-    expect(COVER_STAGGER.date - COVER_STAGGER.title).toBeLessThanOrEqual(0.28)
-    expect(COVER_STAGGER.guestCard - COVER_STAGGER.date).toBeGreaterThanOrEqual(0.22)
-    expect(COVER_STAGGER.guestCard - COVER_STAGGER.date).toBeLessThanOrEqual(0.28)
-    expect(COVER_STAGGER.cta - COVER_STAGGER.guestCard).toBeGreaterThanOrEqual(0.22)
-    expect(COVER_STAGGER.cta - COVER_STAGGER.guestCard).toBeLessThanOrEqual(0.28)
+    // Verifikasi urutan stagger sampul ringkas & berurutan (0.04s–0.08s antar-elemen)
+    expect(COVER_STAGGER.title - COVER_STAGGER.eyebrow).toBeGreaterThanOrEqual(0.04)
+    expect(COVER_STAGGER.title - COVER_STAGGER.eyebrow).toBeLessThanOrEqual(0.08)
+    expect(COVER_STAGGER.date - COVER_STAGGER.title).toBeGreaterThanOrEqual(0.04)
+    expect(COVER_STAGGER.date - COVER_STAGGER.title).toBeLessThanOrEqual(0.08)
+    expect(COVER_STAGGER.guestCard - COVER_STAGGER.date).toBeGreaterThanOrEqual(0.04)
+    expect(COVER_STAGGER.guestCard - COVER_STAGGER.date).toBeLessThanOrEqual(0.08)
+    expect(COVER_STAGGER.cta - COVER_STAGGER.guestCard).toBeGreaterThanOrEqual(0.04)
+    expect(COVER_STAGGER.cta - COVER_STAGGER.guestCard).toBeLessThanOrEqual(0.08)
   })
 })
 

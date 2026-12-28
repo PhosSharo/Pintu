@@ -1275,10 +1275,10 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                     : 'fixed inset-0 mx-auto h-[100svh] w-full max-w-[460px]'
                 } z-50 flex flex-col justify-between overflow-hidden bg-[#090B0A]`}
               >
-                {/* Satu Fotografi Penuh Utuh (nol garis potong tengah, 28s slow breathing) */}
+                {/* Satu Fotografi Penuh Utuh (tampil instan pada frame 1 + 28s slow breathing) */}
                 <motion.div
                   aria-hidden
-                  initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.07 }}
+                  initial={reducedMotion ? { opacity: 1 } : { opacity: 0.88, scale: 1.04 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={
                     reducedMotion

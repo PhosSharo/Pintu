@@ -10,30 +10,30 @@
 /** Kurva deselerasi halus bergaya editorial mewah (tanpa hentakan tajam). */
 export const CEREMONIAL_EASE = [0.16, 1, 0.3, 1] as const
 
-/** Durasi pembukaan hero / sampul utama (detik). */
-export const COVER_ENTRANCE_DURATION = 1.65
+/** Durasi pembukaan hero / sampul utama (detik) — responsif di HP sambil tetap anggun. */
+export const COVER_ENTRANCE_DURATION = 0.72
 
-/** Durasi per elemen teks & kartu di sampul agar mekar perlahan (~2.2s total dengan stagger). */
-export const COVER_ITEM_DURATION = 1.15
+/** Durasi per elemen teks & kartu di sampul agar mekar halus tanpa membuat tamu menunggu. */
+export const COVER_ITEM_DURATION = 0.52
 
-/** Stagger seremonial 0.22s–0.28s melintasi eyebrow, nama mempelai, tanggal, kartu tamu, dan CTA. */
+/** Stagger ringkas 0.06s melintasi eyebrow, nama mempelai, tanggal, kartu tamu, dan CTA (~0.8s total). */
 export const COVER_STAGGER = {
-  eyebrow: 0.18,
-  title: 0.44,
-  date: 0.7,
-  music: 0.88,
-  guestCard: 0.96,
-  cta: 1.2,
+  eyebrow: 0.04,
+  title: 0.1,
+  date: 0.16,
+  music: 0.2,
+  guestCard: 0.22,
+  cta: 0.28,
 } as const
 
 /** Durasi serah-terima tirai saat tombol "Buka Undangan" ditekan (detik). */
-export const CURTAIN_OPEN_DURATION = 1.25
+export const CURTAIN_OPEN_DURATION = 0.62
 
 /** Durasi kemunculan seksi saat bergulir masuk viewport (detik). */
-export const SECTION_REVEAL_DURATION = 1.25
+export const SECTION_REVEAL_DURATION = 0.62
 
 /** Pergeseran vertikal awal kemunculan seksi (px). */
-export const SECTION_REVEAL_OFFSET_Y = 28
+export const SECTION_REVEAL_OFFSET_Y = 18
 
 /** Konfigurasi viewport konsisten untuk seluruh `whileInView` pada template. */
 export const SECTION_VIEWPORT = { once: true, amount: 0.15 } as const

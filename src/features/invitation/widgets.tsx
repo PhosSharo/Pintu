@@ -50,12 +50,6 @@ import {
 } from 'lucide-react'
 import type { EventWish, InvitationVideoMode } from '../../data/types'
 import type { PublicInvitationGuest, PublicRsvpDecision } from '../../data/public-invitation'
-import {
-  downloadQrPassCard,
-  drawQrToCanvas,
-  drawStylizedQrToCanvas,
-  DUMMY_QRIS_PAYLOAD,
-} from '../../lib/qrPassCard'
 import { fullName } from '../../lib/guests'
 import { formatDate, formatTableBadgeLabel, relativeTime } from '../../lib/format'
 import {
@@ -1206,14 +1200,21 @@ export function QrAccessCardBlock({
 
   useEffect(() => {
     if (!showQrBody) return
-    const canvas = qrCanvasRef.current
-    if (!canvas) return
-    drawQrToCanvas(canvas, `pintu:${guest.inviteToken}`, {
-      modulePx: 6,
-      padModules: 2,
-      dark: '#141414',
-      light: '#FFFFFF',
+    let cancelled = false
+    void import('../../lib/qrPassCard').then(({ drawQrToCanvas }) => {
+      if (cancelled) return
+      const canvas = qrCanvasRef.current
+      if (!canvas) return
+      drawQrToCanvas(canvas, `pintu:${guest.inviteToken}`, {
+        modulePx: 6,
+        padModules: 2,
+        dark: '#141414',
+        light: '#FFFFFF',
+      })
     })
+    return () => {
+      cancelled = true
+    }
   }, [guest.inviteToken, showQrBody])
 
   useEffect(() => {
@@ -1236,19 +1237,21 @@ export function QrAccessCardBlock({
     const primarySchedule = config.schedules.resepsi.enabled
       ? config.schedules.resepsi
       : config.schedules.akad
-    downloadQrPassCard({
-      inviteToken: guest.inviteToken,
-      guestTitle: guest.title,
-      guestName: guest.name,
-      pax: displayPax,
-      tableName: guest.tableName,
-      coupleNames: coupleTitle,
-      eventDate: config.cover.dateLabel || primarySchedule.dateLabel || undefined,
-      venueName: primarySchedule.venueName || undefined,
+    void import('../../lib/qrPassCard').then(({ downloadQrPassCard }) => {
+      downloadQrPassCard({
+        inviteToken: guest.inviteToken,
+        guestTitle: guest.title,
+        guestName: guest.name,
+        pax: displayPax,
+        tableName: guest.tableName,
+        coupleNames: coupleTitle,
+        eventDate: config.cover.dateLabel || primarySchedule.dateLabel || undefined,
+        venueName: primarySchedule.venueName || undefined,
+      })
+      setDownloaded(true)
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+      timerRef.current = window.setTimeout(() => setDownloaded(false), 3000)
     })
-    setDownloaded(true)
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    timerRef.current = window.setTimeout(() => setDownloaded(false), 3000)
   }
 
   return (
@@ -1688,14 +1691,21 @@ function StylizedDummyQris({
   }, [tokens.isDark, tokens.surfaceBg, tokens.inkColor, tokens.accentColor])
 
   useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    drawStylizedQrToCanvas(canvas, DUMMY_QRIS_PAYLOAD, {
-      sizePx: 184,
-      bgColor: qrColors.bgColor,
-      moduleColor: qrColors.moduleColor,
-      eyeColor: qrColors.eyeColor,
+    let cancelled = false
+    void import('../../lib/qrPassCard').then(({ drawStylizedQrToCanvas, DUMMY_QRIS_PAYLOAD }) => {
+      if (cancelled) return
+      const canvas = canvasRef.current
+      if (!canvas) return
+      drawStylizedQrToCanvas(canvas, DUMMY_QRIS_PAYLOAD, {
+        sizePx: 184,
+        bgColor: qrColors.bgColor,
+        moduleColor: qrColors.moduleColor,
+        eyeColor: qrColors.eyeColor,
+      })
     })
+    return () => {
+      cancelled = true
+    }
   }, [qrColors])
 
   return (

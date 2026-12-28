@@ -56,7 +56,6 @@ import {
 } from 'lucide-react'
 import { fullName } from '../../../lib/guests'
 import { formatTableBadgeLabel } from '../../../lib/format'
-import { downloadQrPassCard, drawQrToCanvas } from '../../../lib/qrPassCard'
 import {
   getOrderedCouple,
   resolveSpouseFullName,
@@ -1631,14 +1630,21 @@ function PalembangUnifiedQrAlbumPass({
 
   useEffect(() => {
     if (!showQrBody) return
-    const canvas = qrCanvasRef.current
-    if (!canvas) return
-    drawQrToCanvas(canvas, `pintu:${guest.inviteToken}`, {
-      modulePx: 6,
-      padModules: 2,
-      dark: '#141414',
-      light: '#FFFFFF',
+    let cancelled = false
+    void import('../../../lib/qrPassCard').then(({ drawQrToCanvas }) => {
+      if (cancelled) return
+      const canvas = qrCanvasRef.current
+      if (!canvas) return
+      drawQrToCanvas(canvas, `pintu:${guest.inviteToken}`, {
+        modulePx: 6,
+        padModules: 2,
+        dark: '#141414',
+        light: '#FFFFFF',
+      })
     })
+    return () => {
+      cancelled = true
+    }
   }, [guest.inviteToken, showQrBody])
 
   useEffect(() => {
@@ -1658,19 +1664,21 @@ function PalembangUnifiedQrAlbumPass({
     const primarySchedule = config.schedules.resepsi.enabled
       ? config.schedules.resepsi
       : config.schedules.akad
-    downloadQrPassCard({
-      inviteToken: guest.inviteToken,
-      guestTitle: guest.title,
-      guestName: guest.name,
-      pax: displayPax,
-      tableName: guest.tableName,
-      coupleNames: coupleTitle,
-      eventDate: config.cover.dateLabel || primarySchedule.dateLabel || undefined,
-      venueName: primarySchedule.venueName || undefined,
+    void import('../../../lib/qrPassCard').then(({ downloadQrPassCard }) => {
+      downloadQrPassCard({
+        inviteToken: guest.inviteToken,
+        guestTitle: guest.title,
+        guestName: guest.name,
+        pax: displayPax,
+        tableName: guest.tableName,
+        coupleNames: coupleTitle,
+        eventDate: config.cover.dateLabel || primarySchedule.dateLabel || undefined,
+        venueName: primarySchedule.venueName || undefined,
+      })
+      setDownloaded(true)
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+      timerRef.current = window.setTimeout(() => setDownloaded(false), 3000)
     })
-    setDownloaded(true)
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    timerRef.current = window.setTimeout(() => setDownloaded(false), 3000)
   }
 
   return (
@@ -3458,10 +3466,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   }}
                 />
 
-                {/* 0.0s: Potret Penuh Mempelai Melambat dari scale 1.1 -> 1.0 (1.65s + 28s Ken Burns) */}
+                {/* 0.0s: Potret Penuh Mempelai langsung tampak pada frame 1 (scale 1.04 -> 1.0) */}
                 <motion.div
                   aria-hidden
-                  initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.1 }}
+                  initial={reducedMotion ? { opacity: 1 } : { opacity: 0.88, scale: 1.04 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={
                     reducedMotion
@@ -3522,18 +3530,20 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   <img
                     src={ASSETS.cloudsAwan}
                     alt=""
+                    decoding="async"
                     className={`-ml-[12%] w-[124%] max-w-none object-contain opacity-75 ${
                       reducedMotion ? '' : 'inv-palembang-cloud-drift'
                     }`}
                   />
                 </motion.div>
 
-                {/* 0.32s: Rumah Limas Naik Seremonial dari y: 54 -> 0, Turun Halus 1.25s saat Buka */}
+                {/* 0.14s: Rumah Limas Naik Halus dari y: 36 -> 0 */}
                 <motion.img
                   src={ASSETS.bottomLimas}
                   alt=""
                   aria-hidden
-                  initial={reducedMotion ? { opacity: 0 } : { y: 54, opacity: 0 }}
+                  decoding="async"
+                  initial={reducedMotion ? { opacity: 0 } : { y: 36, opacity: 0 }}
                   animate={{ y: 0, opacity: 1 }}
                   exit={
                     reducedMotion
@@ -3546,7 +3556,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   }
                   transition={{
                     duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION * 0.88,
-                    delay: reducedMotion ? 0 : 0.32,
+                    delay: reducedMotion ? 0 : 0.12,
                     ease: CEREMONIAL_EASE,
                   }}
                   className="pointer-events-none absolute -left-[2%] bottom-0 z-[12] w-[104%] max-w-none object-contain"
@@ -3643,12 +3653,13 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   />
                 </motion.div>
 
-                {/* 0.14s: Mahkota Lengkung Aesan Gede Turun Seremonial dari y: -48 -> 0 */}
+                {/* Mahkota Lengkung Aesan Gede Turun Halus */}
                 <motion.img
                   src={ASSETS.topArch}
                   alt=""
                   aria-hidden
-                  initial={reducedMotion ? { opacity: 0 } : { y: -48, opacity: 0 }}
+                  decoding="async"
+                  initial={reducedMotion ? { opacity: 0 } : { y: -32, opacity: 0 }}
                   animate={{ y: 0, opacity: 1 }}
                   exit={
                     reducedMotion
@@ -3661,18 +3672,19 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   }
                   transition={{
                     duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION * 0.82,
-                    delay: reducedMotion ? 0 : 0.14,
+                    delay: reducedMotion ? 0 : 0.06,
                     ease: CEREMONIAL_EASE,
                   }}
                   className="pointer-events-none absolute -left-[2%] -top-2 z-[22] w-[104%] max-w-none object-contain"
                 />
 
-                {/* 0.42s: Rangkaian Flora Sudut Bawah */}
+                {/* Rangkaian Flora Sudut Bawah */}
                 <motion.img
                   src={ASSETS.cornerFloraL}
                   alt=""
                   aria-hidden
-                  initial={reducedMotion ? { opacity: 0 } : { x: -20, y: 26, opacity: 0 }}
+                  decoding="async"
+                  initial={reducedMotion ? { opacity: 0 } : { x: -16, y: 20, opacity: 0 }}
                   animate={{ x: 0, y: 0, opacity: 1 }}
                   exit={
                     reducedMotion
@@ -3685,7 +3697,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   }
                   transition={{
                     duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION * 0.8,
-                    delay: reducedMotion ? 0 : 0.42,
+                    delay: reducedMotion ? 0 : 0.16,
                     ease: CEREMONIAL_EASE,
                   }}
                   className={`pointer-events-none absolute -bottom-1.5 -left-1.5 z-[24] w-[23%] max-w-[100px] object-contain ${
@@ -3696,7 +3708,8 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   src={ASSETS.cornerFloraR}
                   alt=""
                   aria-hidden
-                  initial={reducedMotion ? { opacity: 0 } : { x: 20, y: 26, opacity: 0 }}
+                  decoding="async"
+                  initial={reducedMotion ? { opacity: 0 } : { x: 16, y: 20, opacity: 0 }}
                   animate={{ x: 0, y: 0, opacity: 1 }}
                   exit={
                     reducedMotion
@@ -3709,7 +3722,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                   }
                   transition={{
                     duration: reducedMotion ? REDUCED_MOTION_DURATION : COVER_ENTRANCE_DURATION * 0.8,
-                    delay: reducedMotion ? 0 : 0.42,
+                    delay: reducedMotion ? 0 : 0.16,
                     ease: CEREMONIAL_EASE,
                   }}
                   className={`pointer-events-none absolute -bottom-1.5 -right-1.5 z-[24] w-[23%] max-w-[100px] object-contain ${

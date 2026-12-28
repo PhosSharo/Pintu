@@ -33,6 +33,26 @@ export const MEDIA_MAX_IMAGE_EDGE = 1600
 export const MEDIA_IMAGE_WEBP_QUALITY = 0.82
 export const MEDIA_IMAGE_JPEG_QUALITY = 0.84
 
+/** Preset kompresi foto berbasis tujuan agar foto undangan ringan di HP namun tetap tajam di Retina. */
+export function resolveMediaImagePreset(purpose: MediaPurpose): {
+  maxEdge: number
+  quality: number
+} {
+  switch (purpose) {
+    case 'invitation_cover':
+      return { maxEdge: 1280, quality: 0.78 }
+    case 'invitation_couple':
+    case 'invitation_story':
+      return { maxEdge: 960, quality: 0.78 }
+    case 'invitation_gallery':
+      return { maxEdge: 1200, quality: 0.78 }
+    case 'invitation_qris':
+      return { maxEdge: 900, quality: 0.84 }
+    default:
+      return { maxEdge: MEDIA_MAX_IMAGE_EDGE, quality: MEDIA_IMAGE_WEBP_QUALITY }
+  }
+}
+
 export const MEDIA_MAX_IMAGE_BYTES = 5 * 1024 * 1024
 export const MEDIA_MAX_VIDEO_BYTES = 30 * 1024 * 1024
 /** Video Latar sampul (ambient hero) sengaja dibatasi lebih kecil agar cepat dimuat. */
@@ -399,10 +419,8 @@ export async function uploadStudioMedia(input: UploadMediaInput): Promise<Upload
 
   if (isImageInput) {
     onProgress?.(12)
-    const compressed = await compressImageForMedia(file, {
-      maxEdge: MEDIA_MAX_IMAGE_EDGE,
-      quality: MEDIA_IMAGE_WEBP_QUALITY,
-    })
+    const preset = resolveMediaImagePreset(purpose)
+    const compressed = await compressImageForMedia(file, preset)
     uploadBlob = compressed.blob
     mimeType = compressed.mimeType
     width = compressed.width

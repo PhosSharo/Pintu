@@ -59,6 +59,7 @@ export default function PublicInvitation({ token }: { token: string }) {
 
   const [wishes, setWishes] = useState<EventWish[]>([])
   const [wishesLoading, setWishesLoading] = useState(false)
+  const [invitationOpened, setInvitationOpened] = useState(false)
 
   const load = useCallback(
     async (fresh = false) => {
@@ -106,9 +107,10 @@ export default function PublicInvitation({ token }: { token: string }) {
   const guest = data?.guest
   const isFailed = Boolean(!loading && (errorReason || !data || !guest))
 
-  // Muat ucapan yang sudah disetujui admin saat membuka undangan lengkap (jalur ringan)
+  // Tunda pemuatan ucapan sampai tamu menekan "Buka Undangan" agar jalur kritis sampul
+  // tidak bersaing dengan RPC kedua di jaringan seluler.
   useEffect(() => {
-    if (quickQrMode || !data?.event.id) return
+    if (quickQrMode || !invitationOpened || !data?.event.id) return
     let cancelled = false
     setWishesLoading(true)
     void fetchPublicWishesLite({
@@ -123,7 +125,7 @@ export default function PublicInvitation({ token }: { token: string }) {
     return () => {
       cancelled = true
     }
-  }, [data?.event.id, guest?.inviteToken, quickQrMode, token])
+  }, [data?.event.id, guest?.inviteToken, invitationOpened, quickQrMode, token])
 
   const displayPax = useMemo(() => {
     if (!guest) return 1
@@ -436,6 +438,7 @@ export default function PublicInvitation({ token }: { token: string }) {
         videoMode={data.event.invitationVideoMode}
         wishes={wishes}
         wishesLoading={wishesLoading}
+        onOpenedChange={setInvitationOpened}
         onSubmitWish={handleSubmitWish}
         onSubmitRsvp={handleSubmitRsvp}
       />

@@ -24,39 +24,55 @@ export function preloadInvitationTemplateChunk(rawTemplateId: string | null | un
   void import('./templates/IvoryEditorialTemplate')
 }
 
-const preloadedHeroUrls = new Set<string>()
+const preloadedImageUrls = new Set<string>()
 
-export function preloadInvitationHeroAsset(data: PublicInvitationData): void {
-  if (typeof window === 'undefined') return
-  const cfg = data.event.invitationConfig as Record<string, unknown> | undefined
-  const cover =
-    cfg && typeof cfg.cover === 'object' && cfg.cover !== null
-      ? (cfg.cover as Record<string, unknown>)
-      : null
-  const heroCandidate =
-    (typeof cover?.heroPhotoUrl === 'string' && cover.heroPhotoUrl.trim()) ||
-    data.event.welcomeBackdropUrls[0] ||
-    ''
-
-  if (!heroCandidate || preloadedHeroUrls.has(heroCandidate)) return
-  if (!/^https?:\/\//i.test(heroCandidate) && !heroCandidate.startsWith('/')) return
-  preloadedHeroUrls.add(heroCandidate)
+function preloadImageUrl(url: string, highPriority = false): void {
+  if (!url || preloadedImageUrls.has(url)) return
+  if (!/^https?:\/\//i.test(url) && !url.startsWith('/')) return
+  preloadedImageUrls.add(url)
 
   try {
     if (typeof document !== 'undefined' && document.head) {
       const link = document.createElement('link')
       link.rel = 'preload'
       link.as = 'image'
-      link.href = heroCandidate
-      link.setAttribute('fetchpriority', 'high')
+      link.href = url
+      if (highPriority) {
+        link.setAttribute('fetchpriority', 'high')
+      }
       document.head.appendChild(link)
     }
     if (typeof Image !== 'undefined') {
       const img = new Image()
       img.decoding = 'async'
-      img.src = heroCandidate
+      img.src = url
     }
   } catch {
     /* abaikan bila preload gambar dibatasi */
+  }
+}
+
+export function preloadInvitationHeroAsset(data: PublicInvitationData): void {
+  if (typeof window === 'undefined') return
+  const templateKey = resolveActiveTemplateKey(data.event.invitationTemplate)
+  const cfg = data.event.invitationConfig as Record<string, unknown> | undefined
+  const cover =
+    cfg && typeof cfg.cover === 'object' && cfg.cover !== null
+      ? (cfg.cover as Record<string, unknown>)
+      : null
+  const defaultShowcaseHero =
+    templateKey === 'ivory'
+      ? '/placeholder-bride-photo/potrait-2.jpg'
+      : '/placeholder-bride-photo/potrait-4.jpg'
+  const heroCandidate =
+    (typeof cover?.heroPhotoUrl === 'string' && cover.heroPhotoUrl.trim()) ||
+    data.event.welcomeBackdropUrls[0] ||
+    defaultShowcaseHero
+
+  preloadImageUrl(heroCandidate, true)
+
+  if (templateKey === 'palembang') {
+    preloadImageUrl('/templates/palembang-papercut/02-top-arch.webp', false)
+    preloadImageUrl('/templates/palembang-papercut/05-bottom-limas.webp', false)
   }
 }
