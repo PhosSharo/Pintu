@@ -8,7 +8,7 @@
  *   `prefers-reduced-motion`.
  * - Begitu ucapan ditolak atau dihapus admin, ucapan segera hilang dari layar.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { MessageSquareHeart } from 'lucide-react'
 import type { EventWish } from '../data/types'
 import { filterPublicWishes } from '../lib/moderation'
@@ -24,7 +24,7 @@ export interface BubbleWishesOverlayProps {
   hidden?: boolean
 }
 
-export default function BubbleWishesOverlay({
+export default memo(function BubbleWishesOverlay({
   wishes,
   theme = 'dark',
   position = 'bottom-right',
@@ -142,4 +142,4 @@ export default function BubbleWishesOverlay({
       })}
     </aside>
   )
-}
+})

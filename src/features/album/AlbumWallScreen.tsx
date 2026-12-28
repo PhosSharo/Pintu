@@ -3,15 +3,14 @@
  *
  * - Panel kiri (`Panel Kiri`, pintasan `B` atau `[`) dapat disembunyikan dengan geseran GPU
  *   sehingga meja Polaroid melebar penuh 100% layar sinema tanpa merusak koordinat kartu.
- * - Setiap Polaroid bernapas perlahan secara asinkron (7,2–11,8d, GPU `transform` saja),
- *   otomatis terjeda saat diseret, disorot, atau mendarat, dan patuh `prefers-reduced-motion`.
- * - Setiap Polaroid dapat diseret & diletakkan langsung lewat mouse maupun sentuhan tablet
- *   (`Pointer Events` + `setPointerCapture` + `touch-action: none`) tanpa mereset posisi
- *   saat foto baru tiba; tombol `Rapikan` menyusun ulang seluruh papan secara lembut.
- * - Langganan Supabase Realtime (`postgres_changes` pada `album_photos` + siaran sub-detik
- *   `album-photos-live:<eventId>` + resinkronisasi saat tersambung kembali + cadangan poll 15d):
- *   begitu Admin menyetujui foto baru, Polaroid langsung mendarat dari atas meja di z-index teratas
- *   dengan denyut sorot hangat & pembaruan metrik Momen/Tamu secara langsung.
+ * - Kanvas papan dapat digenggam & digeser langsung 1:1 lewat mouse, layar sentuh, maupun
+ *   trackpad (`Pointer Events` + `setPointerCapture` + inersia lembut yang dapat ditangkap
+ *   kembali di tengah gerak) tanpa React re-render per frame; klik ganda atau `Pusatkan` /
+ *   `Rapikan` mengembalikan papan ke tengah secara halus.
+ * - Setiap Polaroid dapat diseret & diletakkan langsung di atas meja dengan 0 re-render saat
+ *   menyeret, bernapas perlahan secara asinkron di kompositor CSS (otomatis terjeda saat pan,
+ *   drag, Spotlight terbuka, atau tab tersembunyi), dan mendarat murni lewat CSS compositor
+ *   ketika foto baru disetujui Admin secara realtime.
  */
 import {
   memo,
@@ -23,8 +22,8 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type WheelEvent as ReactWheelEvent,
 } from 'react'
-import { MotionConfig, motion, useReducedMotion } from 'framer-motion'
 import {
   Camera,
   Check,
@@ -35,6 +34,7 @@ import {
   Film,
   LayoutGrid,
   Loader2,
+  LocateFixed,
   Lock,
   Maximize2,
   MessageSquareHeart,
@@ -73,16 +73,21 @@ import { getAlbumFilmPreset } from './imagePipeline'
 import type { AlbumErrorCode, AlbumPhoto, PublicAlbumInfo } from './types'
 import {
   ALBUM_WALL_MAX_PHOTOS,
-  bringPolaroidToFront,
+  applyCanvasRubberBand,
   buildAlbumPhotoDeepLinkUrl,
   buildAlbumPublicUrl,
+  clampCanvasPan,
   clampPolaroidPosition,
   clearPolaroidArrivalFlags,
+  computeCanvasPanBounds,
+  computeCanvasReleaseTarget,
   computeDropSettleRotation,
   computePolaroidBreathingParams,
   movePolaroidCard,
   reconcilePolaroidCards,
   tidyPolaroidCards,
+  type CanvasPanBounds,
+  type CanvasPanPoint,
   type PolaroidCardState,
 } from './wallLayout'
 import './albumWall.css'
@@ -93,11 +98,6 @@ export interface AlbumWallScreenProps {
 
 type WallTheme = 'dark' | 'light'
 
-interface SpotlightState {
-  photoId: string
-  source: 'manual' | 'auto'
-}
-
 interface StageBounds {
   stageWidth: number
   stageHeight: number
@@ -107,14 +107,50 @@ interface StageBounds {
   isDesktop: boolean
 }
 
-const POLL_INTERVAL_MS = 15_000
+interface CanvasPanSession {
+  pointerId: number
+  startClientX: number
+  startClientY: number
+  startX: number
+  startY: number
+  lastClientX: number
+  lastClientY: number
+  lastTime: number
+  vx: number
+  vy: number
+  moved: boolean
+}
+
+const POLL_INTERVAL_LIVE_MS = 30_000
+const POLL_INTERVAL_FALLBACK_MS = 12_000
 const HUD_IDLE_MS = 3_000
-const AUTO_SPOTLIGHT_INTERVAL_MS = 18_000
-const AUTO_SPOTLIGHT_DURATION_MS = 7_000
+const HUD_POKE_THROTTLE_MS = 350
 const ARRIVAL_HIGHLIGHT_MS = 1_850
 const DRAG_TAP_THRESHOLD_PX = 6
+const PAN_CENTER_EPSILON_PX = 6
 const THEME_STORAGE_KEY = 'pintu_album_wall_theme'
-const DROP_IN_EASE = [0.16, 1, 0.3, 1] as const
+
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  })
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = () => setReduced(mq.matches)
+    onChange()
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange)
+      return () => mq.removeEventListener('change', onChange)
+    }
+    mq.addListener(onChange)
+    return () => mq.removeListener(onChange)
+  }, [])
+
+  return reduced
+}
 
 function readSavedWallTheme(): WallTheme {
   if (typeof window === 'undefined') return 'dark'
@@ -145,6 +181,47 @@ function safePublicAssetUrl(relativePath: string | null | undefined): string {
   }
 }
 
+function isSamePublicAlbumInfo(a: PublicAlbumInfo | null, b: PublicAlbumInfo): boolean {
+  if (!a) return false
+  return (
+    a.isRevealed === b.isRevealed &&
+    a.totalPhotos === b.totalPhotos &&
+    a.participantCount === b.participantCount &&
+    a.config.slug === b.config.slug &&
+    a.config.eventId === b.config.eventId &&
+    a.config.revealMode === b.config.revealMode &&
+    a.config.revealAt === b.config.revealAt &&
+    a.config.guestCanViewAll === b.config.guestCanViewAll &&
+    a.config.coverPath === b.config.coverPath &&
+    a.event.name === b.event.name &&
+    a.event.coupleNames === b.event.coupleNames
+  )
+}
+
+function readLiveTranslatePx(el: HTMLElement | null, fallback: CanvasPanPoint): CanvasPanPoint {
+  if (!el || typeof window === 'undefined') return fallback
+  try {
+    const raw = window.getComputedStyle(el).transform
+    if (!raw || raw === 'none') return { x: 0, y: 0 }
+    if (typeof DOMMatrixReadOnly !== 'undefined') {
+      const m = new DOMMatrixReadOnly(raw)
+      if (Number.isFinite(m.m41) && Number.isFinite(m.m42)) {
+        return { x: m.m41, y: m.m42 }
+      }
+    }
+    const match = raw.match(/matrix\(([^)]+)\)/)
+    if (match) {
+      const parts = match[1].split(',').map((s) => Number.parseFloat(s.trim()))
+      if (parts.length >= 6 && Number.isFinite(parts[4]) && Number.isFinite(parts[5])) {
+        return { x: parts[4], y: parts[5] }
+      }
+    }
+  } catch {
+    // Abaikan bila getComputedStyle tidak tersedia
+  }
+  return fallback
+}
+
 function formatCaptureTimestamp(createdAt: string): string {
   const time = formatTime(createdAt)
   const rel = relativeTime(createdAt)
@@ -164,7 +241,7 @@ function computeRubberBandCoord(val: number, min: number, max: number): number {
   return val
 }
 
-function QrCodeCanvas({
+const QrCodeCanvas = memo(function QrCodeCanvas({
   payload,
   modulePx = 8,
   padModules = 2,
@@ -198,23 +275,16 @@ function QrCodeCanvas({
       className={`block [image-rendering:pixelated] ${className ?? ''}`}
     />
   )
-}
+})
 
-export default function AlbumWallScreen(props: AlbumWallScreenProps) {
-  return (
-    <MotionConfig reducedMotion="user">
-      <AlbumWallScreenInner {...props} />
-    </MotionConfig>
-  )
-}
-
-function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
+export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
   const normalizedSlug = useMemo(() => normalizeAlbumSlug(slug), [slug])
-  const prefersReducedMotion = Boolean(useReducedMotion())
+  const prefersReducedMotion = usePrefersReducedMotion()
 
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<{ code: AlbumErrorCode; message: string } | null>(null)
   const [album, setAlbum] = useState<PublicAlbumInfo | null>(null)
+  const albumRef = useRef<PublicAlbumInfo | null>(null)
   const [wallCards, setWallCards] = useState<PolaroidCardState<AlbumPhoto>[]>([])
   const wallCardsRef = useRef<PolaroidCardState<AlbumPhoto>[]>([])
   const [reloadNonce, setReloadNonce] = useState(0)
@@ -227,6 +297,7 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
     ) => {
       const next =
         typeof nextOrUpdater === 'function' ? nextOrUpdater(wallCardsRef.current) : nextOrUpdater
+      if (next === wallCardsRef.current) return
       wallCardsRef.current = next
       setWallCards(next)
     },
@@ -241,20 +312,26 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
   const [pageLoading, setPageLoading] = useState(false)
   const [hasNewerUpdates, setHasNewerUpdates] = useState(false)
 
-  // Modal Spotlight Zoom + kontrol Kiosk HUD (Panel Kiri, Rapikan, Auto-Sorot, Ucapan, Tema, Fullscreen)
-  const [spotlight, setSpotlight] = useState<SpotlightState | null>(null)
+  // Modal Spotlight Zoom manual + kontrol Kiosk HUD (Rapikan, Pusatkan, Panel Kiri, Ucapan, Tema, Fullscreen)
+  const [spotlightPhotoId, setSpotlightPhotoId] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [autoSpotlight, setAutoSpotlight] = useState(false)
   const [showWishes, setShowWishes] = useState(true)
   const [theme, setTheme] = useState<WallTheme>(() => readSavedWallTheme())
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [hudVisible, setHudVisible] = useState(true)
+  const [isCanvasPanned, setIsCanvasPanned] = useState(false)
   const [nowMs, setNowMs] = useState(() => Date.now())
-  const [activeDragId, setActiveDragId] = useState<string | null>(null)
+  const [realtimeConnected, setRealtimeConnected] = useState(false)
 
-  // Pengukuran viewport & sidebar untuk panggung Polaroid 100% penuh berbasis transform
+  // Ref DOM & pan kanvas (nol re-render per frame saat menggeser kanvas)
+  const rootRef = useRef<HTMLDivElement>(null)
   const boardRef = useRef<HTMLElement>(null)
+  const canvasLayerRef = useRef<HTMLDivElement>(null)
   const sidebarRef = useRef<HTMLElement>(null)
+  const panPosRef = useRef<CanvasPanPoint>({ x: 0, y: 0 })
+  const panSessionRef = useRef<CanvasPanSession | null>(null)
+  const wheelSettleTimerRef = useRef<number | null>(null)
+
   const [viewportMetrics, setViewportMetrics] = useState<{
     boardW: number
     boardH: number
@@ -286,11 +363,11 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
   const hasInitialLoadRef = useRef(false)
   const seenPhotoIdsRef = useRef<Set<string>>(new Set())
   const arrivalNonceRef = useRef(0)
-  const autoSpotlightQueueRef = useRef<string[]>([])
-  const autoSpotlightRotateRef = useRef(0)
   const arrivalTimersRef = useRef<number[]>([])
   const hudTimerRef = useRef<number | null>(null)
   const hudHoverRef = useRef(false)
+  const hudVisibleRef = useRef(true)
+  const lastHudPokeRef = useRef(0)
   const loadedFullIdsRef = useRef<Set<string>>(new Set())
   const latestTotalPhotosRef = useRef(0)
   const realtimeDebounceRef = useRef<number | null>(null)
@@ -301,10 +378,25 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
       mountedRef.current = false
       if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current)
       if (realtimeDebounceRef.current !== null) window.clearTimeout(realtimeDebounceRef.current)
+      if (wheelSettleTimerRef.current !== null) window.clearTimeout(wheelSettleTimerRef.current)
       for (const id of arrivalTimersRef.current) window.clearTimeout(id)
       arrivalTimersRef.current = []
     }
   }, [])
+
+  // Jeda animasi latar otomatis saat tab tidak terlihat tanpa memicu React re-render
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const syncVisibilityAttr = () => {
+      if (rootRef.current) {
+        rootRef.current.dataset.pageHidden =
+          document.visibilityState === 'visible' ? 'false' : 'true'
+      }
+    }
+    syncVisibilityAttr()
+    document.addEventListener('visibilitychange', syncVisibilityAttr)
+    return () => document.removeEventListener('visibilitychange', syncVisibilityAttr)
+  }, [loading, loadError])
 
   // Ukur papan & lebar sidebar lewat ResizeObserver agar koordinat & skala kartu selalu presisi
   useEffect(() => {
@@ -387,19 +479,31 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
     return () => document.removeEventListener('fullscreenchange', syncFs)
   }, [])
 
-  // HUD sudut kanan atas memudar otomatis setelah 3 detik tanpa gerak penunjuk
-  const pokeHud = useCallback(() => {
-    setHudVisible(true)
+  // HUD sudut kanan atas memudar otomatis setelah 3 detik; di-throttle agar pointermove tidak boros CPU
+  const pokeHud = useCallback((force = false) => {
+    if (!force && panSessionRef.current !== null) return
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    if (!force && hudVisibleRef.current && now - lastHudPokeRef.current < HUD_POKE_THROTTLE_MS) {
+      return
+    }
+    lastHudPokeRef.current = now
+
+    if (!hudVisibleRef.current) {
+      hudVisibleRef.current = true
+      setHudVisible(true)
+    }
+
     if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current)
     hudTimerRef.current = window.setTimeout(() => {
       if (!hudHoverRef.current) {
+        hudVisibleRef.current = false
         setHudVisible(false)
       }
     }, HUD_IDLE_MS)
   }, [])
 
   useEffect(() => {
-    pokeHud()
+    pokeHud(true)
     return () => {
       if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current)
     }
@@ -422,7 +526,7 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
       if (e.key === '[' || e.key === 'b' || e.key === 'B') {
         e.preventDefault()
         setSidebarOpen((v) => !v)
-        pokeHud()
+        pokeHud(true)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -484,7 +588,10 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
       }
 
       setLoadError(null)
-      setAlbum(albumRes.data)
+      if (!isSamePublicAlbumInfo(albumRef.current, albumRes.data)) {
+        albumRef.current = albumRes.data
+        setAlbum(albumRes.data)
+      }
 
       const isViewingFirstPage = requestedCursor === null
       if (isViewingFirstPage) {
@@ -530,10 +637,6 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
         if (reconciled.arrivedIds.length > 0) {
           if (pageIndexRef.current === 0) {
             scheduleClearArrivalFlags(reconciled.arrivedIds)
-            autoSpotlightQueueRef.current = [
-              ...reconciled.arrivedIds,
-              ...autoSpotlightQueueRef.current.filter((id) => !reconciled.arrivedIds.includes(id)),
-            ].slice(0, 12)
           } else {
             setHasNewerUpdates(true)
           }
@@ -562,32 +665,63 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
     [fetchWallSnapshot],
   )
 
+  // Helper penulisan transform kanvas langsung di DOM (0 React re-render)
+  const applyCanvasTransform = useCallback((point: CanvasPanPoint, instant = false) => {
+    panPosRef.current = point
+    const canvasEl = canvasLayerRef.current
+    if (canvasEl) {
+      if (instant) {
+        canvasEl.dataset.panning = 'true'
+      } else if (panSessionRef.current === null) {
+        canvasEl.dataset.panning = 'false'
+      }
+      canvasEl.style.transform = `translate3d(${point.x}px, ${point.y}px, 0)`
+    }
+    const panned = Math.hypot(point.x, point.y) > PAN_CENTER_EPSILON_PX
+    setIsCanvasPanned((prev) => (prev === panned ? prev : panned))
+  }, [])
+
+  const resetCanvasPan = useCallback(
+    (instant = false) => {
+      panSessionRef.current = null
+      if (boardRef.current) boardRef.current.dataset.panning = 'false'
+      applyCanvasTransform({ x: 0, y: 0 }, instant)
+      if (instant && canvasLayerRef.current) {
+        canvasLayerRef.current.dataset.panning = 'false'
+      }
+    },
+    [applyCanvasTransform],
+  )
+
   // Reset state & muat awal setiap kali slug atau reloadNonce berubah
   useEffect(() => {
     pollSeqRef.current += 1
     hasInitialLoadRef.current = false
     seenPhotoIdsRef.current = new Set()
     arrivalNonceRef.current = 0
-    autoSpotlightQueueRef.current = []
-    autoSpotlightRotateRef.current = 0
     latestTotalPhotosRef.current = 0
+    albumRef.current = null
     setLoading(true)
     setLoadError(null)
     setAlbum(null)
     commitWallCards([])
-    setSpotlight(null)
+    setSpotlightPhotoId(null)
     setPageIndex(0)
     setPageHasMore(false)
     setPageNextCursor(null)
     setCursorHistory([null])
     setHasNewerUpdates(false)
+    resetCanvasPan(true)
 
     void fetchWallSnapshot({ isInitial: true, cursor: null, resetPositions: true })
-  }, [commitWallCards, fetchWallSnapshot, normalizedSlug, reloadNonce])
+  }, [commitWallCards, fetchWallSnapshot, normalizedSlug, reloadNonce, resetCanvasPan])
 
   // Langganan Supabase Realtime (`album_photos` INSERT/UPDATE/DELETE + Broadcast + reconnect resync)
   useEffect(() => {
-    if (!activeEventId) return
+    if (!activeEventId) {
+      setRealtimeConnected(false)
+      return
+    }
     const supabase = getSupabase()
     let sawDisconnect = false
 
@@ -671,11 +805,16 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
         },
       )
       .subscribe((status) => {
+        if (!mountedRef.current) return
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
           sawDisconnect = true
-        } else if (status === 'SUBSCRIBED' && sawDisconnect) {
-          sawDisconnect = false
-          scheduleLiveSync(120)
+          setRealtimeConnected(false)
+        } else if (status === 'SUBSCRIBED') {
+          setRealtimeConnected(true)
+          if (sawDisconnect) {
+            sawDisconnect = false
+            scheduleLiveSync(120)
+          }
         }
       })
 
@@ -711,16 +850,18 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
     window.addEventListener('online', onOnline)
 
     return () => {
+      setRealtimeConnected(false)
       window.removeEventListener('online', onOnline)
       void supabase.removeChannel(dbChannel)
       void supabase.removeChannel(broadcastChannel)
     }
   }, [activeEventId, commitWallCards, scheduleLiveSync])
 
-  // Cadangan polling ringan 15 detik khusus saat tab aktif
+  // Cadangan polling adaptif (30d saat Realtime aktif, 12d saat terputus) khusus ketika tab terlihat
   useEffect(() => {
     if (!normalizedSlug || typeof document === 'undefined') return
 
+    const pollMs = realtimeConnected ? POLL_INTERVAL_LIVE_MS : POLL_INTERVAL_FALLBACK_MS
     let intervalId: number | null = null
 
     const runPoll = () => {
@@ -733,7 +874,7 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
 
     const startPolling = () => {
       if (intervalId !== null) return
-      intervalId = window.setInterval(runPoll, POLL_INTERVAL_MS)
+      intervalId = window.setInterval(runPoll, pollMs)
     }
 
     const stopPolling = () => {
@@ -761,7 +902,7 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
       stopPolling()
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [fetchWallSnapshot, normalizedSlug])
+  }, [fetchWallSnapshot, normalizedSlug, realtimeConnected])
 
   // Detak hitung mundur untuk album terjadwal & buka otomatis saat waktu reveal tercapai
   const revealMode = album?.config.revealMode ?? null
@@ -799,64 +940,19 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
 
   // Pastikan modal Spotlight tetap menunjuk foto valid apabila daftar berubah
   const spotlightIndex = useMemo(() => {
-    if (!spotlight) return -1
-    return wallCards.findIndex((c) => c.photo.id === spotlight.photoId)
-  }, [spotlight, wallCards])
+    if (!spotlightPhotoId) return -1
+    return wallCards.findIndex((c) => c.photo.id === spotlightPhotoId)
+  }, [spotlightPhotoId, wallCards])
 
   useEffect(() => {
-    if (spotlight && spotlightIndex === -1) {
-      setSpotlight(null)
+    if (spotlightPhotoId && spotlightIndex === -1) {
+      setSpotlightPhotoId(null)
     }
-  }, [spotlight, spotlightIndex])
-
-  // Auto-Sorot: sorot Polaroid baru atau bergilir selama 7 detik setiap 18 detik
-  useEffect(() => {
-    if (!autoSpotlight || !canDisplayBoard || wallCards.length === 0) return
-    if (spotlight?.source === 'manual' || activeDragId) return
-
-    if (spotlight?.source === 'auto') {
-      const closeTimer = window.setTimeout(() => {
-        setSpotlight((prev) => (prev?.source === 'auto' ? null : prev))
-      }, AUTO_SPOTLIGHT_DURATION_MS)
-      return () => window.clearTimeout(closeTimer)
-    }
-
-    const openTimer = window.setTimeout(() => {
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
-      if (wallCards.length === 0) return
-
-      let chosenId: string | null = null
-      while (autoSpotlightQueueRef.current.length > 0 && !chosenId) {
-        const candidate = autoSpotlightQueueRef.current.shift() ?? null
-        if (candidate && wallCards.some((c) => c.photo.id === candidate)) {
-          chosenId = candidate
-        }
-      }
-
-      if (!chosenId) {
-        const idx = autoSpotlightRotateRef.current % wallCards.length
-        autoSpotlightRotateRef.current = idx + 1
-        chosenId = wallCards[idx]?.photo.id ?? null
-      }
-
-      if (chosenId) {
-        setSpotlight({ photoId: chosenId, source: 'auto' })
-      }
-    }, AUTO_SPOTLIGHT_INTERVAL_MS)
-
-    return () => window.clearTimeout(openTimer)
-  }, [activeDragId, autoSpotlight, canDisplayBoard, spotlight, wallCards])
+  }, [spotlightPhotoId, spotlightIndex])
 
   const handleOpenPolaroid = useCallback((photoId: string) => {
-    setSpotlight({ photoId, source: 'manual' })
+    setSpotlightPhotoId(photoId)
   }, [])
-
-  const handleBringToFront = useCallback(
-    (photoId: string) => {
-      commitWallCards((prev) => bringPolaroidToFront(prev, photoId))
-    },
-    [commitWallCards],
-  )
 
   const handleMoveCommit = useCallback(
     (photoId: string, next: { xPct: number; yPct: number; rotationDeg: number }) => {
@@ -865,38 +961,24 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
     [commitWallCards],
   )
 
-  const handleDragStateChange = useCallback(
-    (photoId: string, dragging: boolean) => {
-      setActiveDragId((prev) => {
-        if (dragging) return photoId
-        return prev === photoId ? null : prev
-      })
-      if (dragging) pokeHud()
-    },
-    [pokeHud],
-  )
-
   const handleTidyBoard = useCallback(() => {
+    resetCanvasPan(false)
     commitWallCards((prev) => tidyPolaroidCards(prev))
-    pokeHud()
-  }, [commitWallCards, pokeHud])
+    pokeHud(true)
+  }, [commitWallCards, pokeHud, resetCanvasPan])
 
   const handleStepSpotlight = useCallback(
     (delta: -1 | 1) => {
       if (spotlightIndex < 0) return
       const nextIdx = spotlightIndex + delta
       if (nextIdx < 0 || nextIdx >= wallCards.length) return
-      setSpotlight({ photoId: wallCards[nextIdx].photo.id, source: 'manual' })
+      setSpotlightPhotoId(wallCards[nextIdx].photo.id)
     },
     [spotlightIndex, wallCards],
   )
 
-  const handlePromoteSpotlightManual = useCallback(() => {
-    setSpotlight((prev) => (prev && prev.source === 'auto' ? { ...prev, source: 'manual' } : prev))
-  }, [])
-
   const handleCloseSpotlight = useCallback(() => {
-    setSpotlight(null)
+    setSpotlightPhotoId(null)
   }, [])
 
   const handleToggleTheme = () => {
@@ -930,6 +1012,7 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
       copy[nextIdx] = pageNextCursor
       return copy
     })
+    resetCanvasPan(false)
     void fetchWallSnapshot({ cursor: pageNextCursor, resetPositions: true })
   }
 
@@ -940,6 +1023,7 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
     setPageLoading(true)
     setPageIndex(prevIdx)
     if (prevIdx === 0) setHasNewerUpdates(false)
+    resetCanvasPan(false)
     void fetchWallSnapshot({ cursor: targetCursor, resetPositions: true })
   }
 
@@ -949,6 +1033,7 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
     setPageIndex(0)
     setCursorHistory([null])
     setHasNewerUpdates(false)
+    resetCanvasPan(false)
     void fetchWallSnapshot({ cursor: null, resetPositions: true })
   }
 
@@ -987,6 +1072,183 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
       isDesktop,
     }
   }, [boardDensity, sidebarOpen, viewportMetrics])
+
+  const panBounds = useMemo<CanvasPanBounds>(
+    () => computeCanvasPanBounds(stageBounds.visibleWidth, stageBounds.stageHeight),
+    [stageBounds.stageHeight, stageBounds.visibleWidth],
+  )
+
+  const canPanCanvas = stageBounds.isDesktop && canDisplayBoard && wallCards.length > 0
+
+  // Jaga posisi pan selalu berada dalam batas aman saat resolusi layar berubah
+  useEffect(() => {
+    if (!canPanCanvas) {
+      if (panPosRef.current.x !== 0 || panPosRef.current.y !== 0) {
+        resetCanvasPan(true)
+      }
+      return
+    }
+    const clamped = clampCanvasPan(panPosRef.current.x, panPosRef.current.y, panBounds)
+    if (clamped.x !== panPosRef.current.x || clamped.y !== panPosRef.current.y) {
+      applyCanvasTransform(clamped, false)
+    }
+  }, [applyCanvasTransform, canPanCanvas, panBounds, resetCanvasPan])
+
+  // ==================== GESTUR GENGGAM & GESER KANVAS (1:1 INTERRUPTIBLE) ====================
+  const handleBoardPointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLElement>) => {
+      if (!canPanCanvas || spotlightPhotoId) return
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      if (panSessionRef.current !== null) return
+
+      const target = e.target as HTMLElement | null
+      if (target?.closest('button, a, [role="button"], .album-wall-hud')) return
+
+      const canvasEl = canvasLayerRef.current
+      const boardEl = boardRef.current
+      if (!canvasEl || !boardEl) return
+
+      // Tangkap posisi aktual yang sedang meluncur agar interupsi di tengah gerak tidak melompat
+      const livePos = readLiveTranslatePx(canvasEl, panPosRef.current)
+      panPosRef.current = livePos
+
+      if (wheelSettleTimerRef.current !== null) {
+        window.clearTimeout(wheelSettleTimerRef.current)
+        wheelSettleTimerRef.current = null
+      }
+
+      canvasEl.dataset.panning = 'true'
+      boardEl.dataset.panning = 'true'
+      canvasEl.style.transform = `translate3d(${livePos.x}px, ${livePos.y}px, 0)`
+
+      try {
+        boardEl.setPointerCapture(e.pointerId)
+      } catch {
+        // Abaikan bila pointer capture tidak tersedia
+      }
+
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      panSessionRef.current = {
+        pointerId: e.pointerId,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startX: livePos.x,
+        startY: livePos.y,
+        lastClientX: e.clientX,
+        lastClientY: e.clientY,
+        lastTime: now,
+        vx: 0,
+        vy: 0,
+        moved: false,
+      }
+    },
+    [canPanCanvas, spotlightPhotoId],
+  )
+
+  const handleBoardPointerMove = useCallback(
+    (e: ReactPointerEvent<HTMLElement>) => {
+      const session = panSessionRef.current
+      if (!session || session.pointerId !== e.pointerId) return
+
+      const dx = e.clientX - session.startClientX
+      const dy = e.clientY - session.startClientY
+      if (!session.moved && Math.hypot(dx, dy) >= 3) {
+        session.moved = true
+      }
+
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      const dt = now - session.lastTime
+      if (dt > 0) {
+        const instVx = (e.clientX - session.lastClientX) / dt
+        const instVy = (e.clientY - session.lastClientY) / dt
+        session.vx = session.vx * 0.45 + instVx * 0.55
+        session.vy = session.vy * 0.45 + instVy * 0.55
+        session.lastClientX = e.clientX
+        session.lastClientY = e.clientY
+        session.lastTime = now
+      }
+
+      const next = applyCanvasRubberBand(session.startX + dx, session.startY + dy, panBounds)
+      panPosRef.current = next
+      if (canvasLayerRef.current) {
+        canvasLayerRef.current.style.transform = `translate3d(${next.x}px, ${next.y}px, 0)`
+      }
+    },
+    [panBounds],
+  )
+
+  const finishBoardPan = useCallback(
+    (e: ReactPointerEvent<HTMLElement>, cancelled: boolean) => {
+      const session = panSessionRef.current
+      if (!session || session.pointerId !== e.pointerId) return
+      panSessionRef.current = null
+
+      const boardEl = boardRef.current
+      const canvasEl = canvasLayerRef.current
+      try {
+        if (boardEl?.hasPointerCapture(e.pointerId)) {
+          boardEl.releasePointerCapture(e.pointerId)
+        }
+      } catch {
+        // Abaikan
+      }
+
+      if (boardEl) boardEl.dataset.panning = 'false'
+      if (canvasEl) canvasEl.dataset.panning = 'false'
+
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      const idleSinceLastMove = now - session.lastTime > 90
+      const velocity =
+        cancelled || !session.moved || idleSinceLastMove
+          ? { vx: 0, vy: 0 }
+          : { vx: session.vx, vy: session.vy }
+
+      const target = computeCanvasReleaseTarget(
+        panPosRef.current,
+        velocity,
+        panBounds,
+        prefersReducedMotion,
+      )
+      applyCanvasTransform(target, false)
+    },
+    [applyCanvasTransform, panBounds, prefersReducedMotion],
+  )
+
+  const handleBoardWheel = useCallback(
+    (e: ReactWheelEvent<HTMLElement>) => {
+      if (!canPanCanvas || spotlightPhotoId || e.ctrlKey) return
+      const canvasEl = canvasLayerRef.current
+      if (!canvasEl) return
+
+      const livePos = readLiveTranslatePx(canvasEl, panPosRef.current)
+      const next = clampCanvasPan(livePos.x - e.deltaX, livePos.y - e.deltaY, panBounds)
+      applyCanvasTransform(next, true)
+
+      if (wheelSettleTimerRef.current !== null) {
+        window.clearTimeout(wheelSettleTimerRef.current)
+      }
+      wheelSettleTimerRef.current = window.setTimeout(() => {
+        wheelSettleTimerRef.current = null
+        if (canvasLayerRef.current && panSessionRef.current === null) {
+          canvasLayerRef.current.dataset.panning = 'false'
+        }
+      }, 140)
+    },
+    [applyCanvasTransform, canPanCanvas, panBounds, spotlightPhotoId],
+  )
+
+  const handleBoardDoubleClick = useCallback(
+    (e: MouseEvent<HTMLElement>) => {
+      if (!canPanCanvas || spotlightPhotoId) return
+      const target = e.target as HTMLElement | null
+      if (target?.closest('button, a, [role="button"], .album-wall-hud')) return
+      if (Math.hypot(panPosRef.current.x, panPosRef.current.y) > PAN_CENTER_EPSILON_PX) {
+        resetCanvasPan(false)
+        pokeHud(true)
+      }
+    },
+    [canPanCanvas, pokeHud, resetCanvasPan, spotlightPhotoId],
+  )
 
   // =========================================================================
   //  1. STATUS MEMUAT AWAL
@@ -1091,13 +1353,17 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
     canDisplayBoard && (pageIndex > 0 || pageHasMore || album.totalPhotos > ALBUM_WALL_MAX_PHOTOS)
   const batchStart = pageIndex * ALBUM_WALL_MAX_PHOTOS + 1
   const batchEnd = batchStart + Math.max(0, wallCards.length - 1)
-  const centerOffsetPx = stageBounds.isDesktop && sidebarOpen ? Math.round(viewportMetrics.sidebarW / 2) : 0
+  const centerOffsetPx =
+    stageBounds.isDesktop && sidebarOpen ? Math.round(viewportMetrics.sidebarW / 2) : 0
 
   return (
     <div
+      ref={rootRef}
       data-wall-theme={theme}
-      onPointerMove={pokeHud}
-      onPointerDown={pokeHud}
+      data-spotlight-open={activeSpotlightCard ? 'true' : 'false'}
+      data-page-hidden="false"
+      onPointerMove={() => pokeHud(false)}
+      onPointerDown={() => pokeHud(false)}
       className="album-wall-root relative flex h-dvh w-screen flex-col overflow-y-auto overflow-x-hidden select-none min-[900px]:overflow-hidden"
     >
       {/* ==================== SIDEBAR EDITORIAL KIRI (DAPAT DISEMBUNYIKAN) ==================== */}
@@ -1117,6 +1383,7 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
               <img
                 src={coverUrl}
                 alt={`Sampul ${conciseTitle}`}
+                decoding="async"
                 draggable={false}
                 className="h-full w-full object-cover"
               />
@@ -1207,11 +1474,19 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
         </div>
       </aside>
 
-      {/* ==================== MEJA POLAROID INTERAKTIF PENUH LAYAR ==================== */}
+      {/* ==================== MEJA POLAROID INTERAKTIF PENUH LAYAR (BISA DIGESER) ==================== */}
       <main
         ref={boardRef}
         aria-label="Papan Polaroid Album Acara"
         data-density={boardDensity}
+        data-pannable={canPanCanvas ? 'true' : 'false'}
+        data-panning="false"
+        onPointerDown={handleBoardPointerDown}
+        onPointerMove={handleBoardPointerMove}
+        onPointerUp={(e) => finishBoardPan(e, false)}
+        onPointerCancel={(e) => finishBoardPan(e, true)}
+        onWheel={handleBoardWheel}
+        onDoubleClick={handleBoardDoubleClick}
         className="album-wall-board relative min-h-[60dvh] w-full flex-1 min-[900px]:h-full min-[900px]:min-h-0 min-[900px]:overflow-hidden"
       >
         {/* Status 1: Pra-Reveal (Terkunci dengan hitung mundur) */}
@@ -1296,19 +1571,22 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
             </div>
           </div>
         ) : (
-          /* Status 4: Panggung Polaroid hidup — bernapas organik, bisa diseret mouse/sentuh, drop-in realtime */
-          <div className="album-wall-initial-in relative isolate z-10 grid grid-cols-2 gap-4 p-5 sm:grid-cols-3 min-[900px]:block min-[900px]:h-full min-[900px]:w-full min-[900px]:p-0">
-            {wallCards.map((card) => (
+          /* Status 4: Kanvas Polaroid hidup yang dapat digeser 1:1 beserta setiap kartu Polaroid-nya */
+          <div
+            ref={canvasLayerRef}
+            data-panning="false"
+            className="album-wall-canvas-layer album-wall-initial-in relative isolate z-10 grid grid-cols-2 gap-4 p-5 sm:grid-cols-3 min-[900px]:block min-[900px]:h-full min-[900px]:w-full min-[900px]:p-0"
+          >
+            {wallCards.map((card, index) => (
               <PolaroidCard
                 key={card.photo.id}
                 card={card}
+                eagerLoad={index < 12}
                 bounds={stageBounds}
-                isSpotlighted={spotlight?.photoId === card.photo.id}
+                isSpotlighted={spotlightPhotoId === card.photo.id}
                 reducedMotion={prefersReducedMotion}
                 onSelect={handleOpenPolaroid}
-                onBringToFront={handleBringToFront}
                 onMoveCommit={handleMoveCommit}
-                onDragStateChange={handleDragStateChange}
               />
             ))}
           </div>
@@ -1334,7 +1612,7 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
             wishes={approvedWishes}
             theme={theme}
             position="bottom-right"
-            hidden={Boolean(spotlight)}
+            hidden={Boolean(activeSpotlightCard)}
           />
         )}
 
@@ -1343,12 +1621,13 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
           data-visible={hudVisible ? 'true' : 'false'}
           onMouseEnter={() => {
             hudHoverRef.current = true
+            hudVisibleRef.current = true
             setHudVisible(true)
             if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current)
           }}
           onMouseLeave={() => {
             hudHoverRef.current = false
-            pokeHud()
+            pokeHud(true)
           }}
           className="album-wall-hud fixed right-4 top-4 z-50 flex flex-wrap items-center justify-end gap-1.5"
         >
@@ -1386,35 +1665,34 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
               </div>
             )}
 
-            {/* 1. Rapikan posisi Polaroid */}
+            {/* 1. Pusatkan kanvas (tampil otomatis ketika kanvas sudah digeser dari tengah) */}
+            {canPanCanvas && isCanvasPanned && (
+              <button
+                type="button"
+                onClick={() => {
+                  resetCanvasPan(false)
+                  pokeHud(true)
+                }}
+                title="Kembalikan posisi kanvas ke tengah (atau klik ganda papan kosong)"
+                className="album-wall-press inline-flex h-8 items-center gap-1.5 rounded-full bg-[color:var(--wall-accent-soft)] px-3 text-xs font-semibold text-[color:var(--wall-accent)] hover:bg-[color:var(--wall-accent)] hover:text-[color:var(--wall-accent-ink)]"
+              >
+                <LocateFixed size={13} aria-hidden />
+                <span>Pusatkan</span>
+              </button>
+            )}
+
+            {/* 2. Rapikan posisi Polaroid & pusatkan kanvas */}
             {canDisplayBoard && wallCards.length > 0 && (
               <button
                 type="button"
                 onClick={handleTidyBoard}
-                title="Susun ulang dan rapikan seluruh Polaroid di papan"
+                title="Susun ulang seluruh Polaroid dan kembalikan kanvas ke tengah"
                 className="album-wall-press inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-[color:var(--wall-ink-soft)] hover:bg-[color:var(--wall-surface-elevated)] hover:text-[color:var(--wall-ink)]"
               >
                 <LayoutGrid size={13} aria-hidden />
                 <span>Rapikan</span>
               </button>
             )}
-
-            {/* 2. Auto-Sorot */}
-            <button
-              type="button"
-              aria-pressed={autoSpotlight}
-              disabled={!canDisplayBoard}
-              onClick={() => setAutoSpotlight((v) => !v)}
-              title="Sorot foto baru atau bergilir otomatis setiap 18 detik"
-              className={`album-wall-press inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold disabled:pointer-events-none disabled:opacity-40 ${
-                autoSpotlight
-                  ? 'bg-[color:var(--wall-accent)] text-[color:var(--wall-accent-ink)]'
-                  : 'text-[color:var(--wall-ink-soft)] hover:bg-[color:var(--wall-surface-elevated)] hover:text-[color:var(--wall-ink)]'
-              }`}
-            >
-              <Sparkles size={13} aria-hidden />
-              <span>Auto-Sorot</span>
-            </button>
 
             {/* 3. Panel Kiri (toggle sidebar info & QR untuk layar sinema penuh) */}
             <button
@@ -1501,15 +1779,14 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
         </div>
       </main>
 
-      {/* ==================== MODAL SPOTLIGHT ZOOM + QR UNDUH PER FOTO ==================== */}
-      {activeSpotlightCard && spotlight && (
+      {/* ==================== MODAL SPOTLIGHT ZOOM MANUAL + QR UNDUH PER FOTO ==================== */}
+      {activeSpotlightCard && (
         <SpotlightZoomModal
           photo={activeSpotlightCard.photo}
           index={spotlightIndex}
           total={wallCards.length}
           slug={resolvedSlug}
           origin={origin}
-          isAutoMode={spotlight.source === 'auto'}
           prevPhoto={spotlightIndex > 0 ? wallCards[spotlightIndex - 1]?.photo ?? null : null}
           nextPhoto={
             spotlightIndex < wallCards.length - 1
@@ -1522,7 +1799,6 @@ function AlbumWallScreenInner({ slug }: AlbumWallScreenProps) {
           }}
           onPrev={() => handleStepSpotlight(-1)}
           onNext={() => handleStepSpotlight(1)}
-          onInteract={handlePromoteSpotlightManual}
           onClose={handleCloseSpotlight}
         />
       )}
@@ -1540,42 +1816,43 @@ interface PolaroidDragSession {
   currentPy: number
   deltaX: number
   maxDist: number
+  isDragging: boolean
 }
 
 /**
  * Satu cetakan Polaroid hidup di atas papan:
- * - Lapisan 1: posisi absolut & rotasi dasar (langsung ditulis ke `style.transform` saat diseret).
- * - Lapisan 2: Framer Motion drop-in realtime untuk foto yang baru disetujui Admin.
- * - Lapisan 3: napas organik asinkron di kompositor CSS (terjeda saat diseret/disorot/mendarat).
+ * - Lapisan 1: posisi absolut & rotasi dasar (langsung ditulis ke DOM saat diseret: 0 re-render).
+ * - Lapisan 2: pendaratan realtime murni CSS compositor ketika foto baru disetujui Admin.
+ * - Lapisan 3: napas organik asinkron di kompositor CSS (terjeda saat pan/drag/spotlight).
  * - Lapisan 4: efek angkat & bayangan kertas saat diseret atau di-hover kursor halus.
  */
 const PolaroidCard = memo(function PolaroidCard({
   card,
+  eagerLoad,
   bounds,
   isSpotlighted,
   reducedMotion,
   onSelect,
-  onBringToFront,
   onMoveCommit,
-  onDragStateChange,
 }: {
   card: PolaroidCardState<AlbumPhoto>
+  eagerLoad: boolean
   bounds: StageBounds
   isSpotlighted: boolean
   reducedMotion: boolean
   onSelect: (photoId: string) => void
-  onBringToFront: (photoId: string) => void
   onMoveCommit: (
     photoId: string,
     next: { xPct: number; yPct: number; rotationDeg: number },
   ) => void
-  onDragStateChange: (photoId: string, dragging: boolean) => void
 }) {
   const slotRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<PolaroidDragSession | null>(null)
-  const [dragging, setDragging] = useState(false)
 
-  const thumbUrl = safePublicAssetUrl(card.photo.thumbPath)
+  const thumbUrl = useMemo(
+    () => safePublicAssetUrl(card.photo.thumbPath),
+    [card.photo.thumbPath],
+  )
   const breathing = useMemo(
     () => computePolaroidBreathingParams(card.photo.id),
     [card.photo.id],
@@ -1607,11 +1884,8 @@ const PolaroidCard = memo(function PolaroidCard({
       currentPy: py,
       deltaX: 0,
       maxDist: 0,
+      isDragging: false,
     }
-
-    setDragging(true)
-    onDragStateChange(card.photo.id, true)
-    onBringToFront(card.photo.id)
   }
 
   const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -1620,8 +1894,19 @@ const PolaroidCard = memo(function PolaroidCard({
 
     const dx = e.clientX - drag.startClientX
     const dy = e.clientY - drag.startClientY
-    drag.maxDist = Math.max(drag.maxDist, Math.hypot(dx, dy))
+    const dist = Math.hypot(dx, dy)
+    drag.maxDist = Math.max(drag.maxDist, dist)
     drag.deltaX = dx
+
+    if (!drag.isDragging) {
+      if (drag.maxDist < DRAG_TAP_THRESHOLD_PX) return
+      drag.isDragging = true
+      if (slotRef.current) {
+        slotRef.current.dataset.dragging = 'true'
+        // Angkat kartu langsung di atas kartu lain tanpa memicu React re-render
+        slotRef.current.style.zIndex = '950'
+      }
+    }
 
     const padX = Math.max(40, bounds.cardWidth * 0.32)
     const padY = Math.max(44, bounds.cardWidth * 0.38)
@@ -1654,11 +1939,12 @@ const PolaroidCard = memo(function PolaroidCard({
       // Abaikan
     }
 
-    setDragging(false)
-    onDragStateChange(card.photo.id, false)
+    if (slotRef.current) {
+      slotRef.current.dataset.dragging = 'false'
+      slotRef.current.style.zIndex = String(card.zIndex)
+    }
 
-    if (!cancelled && drag.maxDist < DRAG_TAP_THRESHOLD_PX) {
-      if (slotRef.current) slotRef.current.style.transform = baseTransform
+    if (!cancelled && !drag.isDragging) {
       onSelect(card.photo.id)
       return
     }
@@ -1676,7 +1962,6 @@ const PolaroidCard = memo(function PolaroidCard({
     const finalPx = bounds.visibleLeft + (clamped.xPct / 100) * bounds.visibleWidth
     const finalPy = (clamped.yPct / 100) * bounds.stageHeight
     if (slotRef.current) {
-      slotRef.current.dataset.dragging = 'false'
       slotRef.current.style.transform = `translate3d(${finalPx}px, ${finalPy}px, 0) translate3d(-50%, -50%, 0) rotate(${settleRot}deg)`
     }
 
@@ -1700,17 +1985,16 @@ const PolaroidCard = memo(function PolaroidCard({
     }
   }
 
-  const initialRotateDelta = Math.round((-8 - card.rotationDeg) * 100) / 100
-  const pauseBreathing = dragging || isSpotlighted || card.isNewArrival || reducedMotion
+  const pauseBreathing = isSpotlighted || card.isNewArrival || reducedMotion
 
   return (
     <div
       ref={slotRef}
       role="button"
       tabIndex={0}
-      data-dragging={dragging ? 'true' : 'false'}
+      data-dragging="false"
       data-arriving={card.isNewArrival ? 'true' : 'false'}
-      aria-label={`Foto dari ${card.photo.participantName} — ketuk untuk sorot atau seret untuk memindahkan`}
+      aria-label={`Foto dari ${card.photo.participantName} — ketuk untuk melihat atau seret untuk memindahkan`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={(e) => finishPointer(e, false)}
@@ -1728,34 +2012,10 @@ const PolaroidCard = memo(function PolaroidCard({
       }
       className="album-wall-polaroid-slot group block w-full rounded-[4px] text-left"
     >
-      {/* Lapisan 2: Pendaratan "hand-placed Polaroid" realtime saat foto baru disetujui Admin */}
-      <motion.div
+      {/* Lapisan 2: Pendaratan "hand-placed Polaroid" realtime murni CSS compositor */}
+      <div
         key={`drop-${card.photo.id}-${card.arrivalNonce}`}
-        initial={
-          card.isNewArrival
-            ? reducedMotion
-              ? { opacity: 0 }
-              : {
-                  opacity: 0,
-                  scale: 1.34,
-                  y: -36,
-                  rotate: initialRotateDelta,
-                }
-            : false
-        }
-        animate={{
-          opacity: 1,
-          scale: 1,
-          y: 0,
-          rotate: 0,
-        }}
-        transition={
-          card.isNewArrival
-            ? reducedMotion
-              ? { duration: 0.24, ease: 'easeOut' }
-              : { duration: 0.95, ease: DROP_IN_EASE }
-            : { duration: 0 }
-        }
+        className={card.isNewArrival ? 'album-wall-polaroid-dropin' : undefined}
       >
         {/* Lapisan 3: Napas mengambang lambat asinkron di kompositor CSS */}
         <div
@@ -1771,15 +2031,15 @@ const PolaroidCard = memo(function PolaroidCard({
           <div className="album-wall-polaroid-lift">
             <div className="album-wall-polaroid-frame rounded-[3px] p-[6%] pb-[8%]">
               {card.isNewArrival && <span aria-hidden className="album-wall-arrival-pulse" />}
-              <div className="relative aspect-square w-full overflow-hidden bg-[#E5DDD2]">
+              <div className="album-wall-polaroid-photo relative aspect-square w-full overflow-hidden bg-[#E5DDD2]">
                 {thumbUrl ? (
                   <img
                     src={thumbUrl}
                     alt={`Foto oleh ${card.photo.participantName}`}
-                    loading="lazy"
+                    loading={eagerLoad ? 'eager' : 'lazy'}
                     decoding="async"
                     draggable={false}
-                    className="h-full w-full object-cover pointer-events-none"
+                    className="pointer-events-none h-full w-full object-cover"
                   />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center text-xs text-[#6C645D]">
@@ -1793,7 +2053,7 @@ const PolaroidCard = memo(function PolaroidCard({
             </div>
           </div>
         </div>
-      </motion.div>
+      </div>
     </div>
   )
 })
@@ -1805,14 +2065,12 @@ function SpotlightZoomModal({
   total,
   slug,
   origin,
-  isAutoMode,
   prevPhoto,
   nextPhoto,
   isInitiallyLoaded,
   onMarkFullLoaded,
   onPrev,
   onNext,
-  onInteract,
   onClose,
 }: {
   photo: AlbumPhoto
@@ -1820,14 +2078,12 @@ function SpotlightZoomModal({
   total: number
   slug: string
   origin: string
-  isAutoMode: boolean
   prevPhoto: AlbumPhoto | null
   nextPhoto: AlbumPhoto | null
   isInitiallyLoaded: boolean
   onMarkFullLoaded: (photoId: string) => void
   onPrev: () => void
   onNext: () => void
-  onInteract: () => void
   onClose: () => void
 }) {
   const [fullLoadedId, setFullLoadedId] = useState<string | null>(() =>
@@ -1900,7 +2156,6 @@ function SpotlightZoomModal({
   }
 
   const handleDownloadDirect = async () => {
-    onInteract()
     if (!fullUrl || downloading) return
     setDownloading(true)
     setDownloadHint(null)
@@ -1959,15 +2214,12 @@ function SpotlightZoomModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`Sorotan foto oleh ${photo.participantName}`}
+      aria-label={`Detail foto oleh ${photo.participantName}`}
       onClick={handleBackdropClick}
       className="album-wall-scrim fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto p-4 sm:p-6 lg:p-10"
     >
       <div
-        onClick={(e) => {
-          e.stopPropagation()
-          onInteract()
-        }}
+        onClick={(e) => e.stopPropagation()}
         className="album-wall-spotlight-card relative flex w-full max-w-[1040px] flex-col items-center justify-center gap-5 lg:flex-row lg:items-center lg:gap-8"
       >
         {/* Kiri / Tengah: Bingkai Polaroid Besar (Thumbnail instan -> crossfade HD) */}
@@ -1995,6 +2247,7 @@ function SpotlightZoomModal({
                 src={fullUrl}
                 alt={`Foto oleh ${photo.participantName}`}
                 decoding="async"
+                fetchPriority="high"
                 draggable={false}
                 onLoad={() => {
                   onMarkFullLoaded(photo.id)
@@ -2040,16 +2293,11 @@ function SpotlightZoomModal({
               <h2 className="font-display text-lg font-normal leading-snug text-[color:var(--wall-ink)]">
                 Scan &amp; Unduh Foto Ini
               </h2>
-              {isAutoMode && (
-                <p className="mt-0.5 text-[11px] font-medium text-[color:var(--wall-accent)]">
-                  Auto-Sorot · ketuk kartu untuk menahan
-                </p>
-              )}
             </div>
             <button
               type="button"
               onClick={onClose}
-              aria-label="Tutup sorotan foto"
+              aria-label="Tutup tampilan foto"
               title="Tutup (Esc)"
               className="album-wall-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[color:var(--wall-hairline)] bg-[color:var(--wall-surface-elevated)] text-[color:var(--wall-ink)] hover:border-[color:var(--wall-hairline-strong)]"
             >

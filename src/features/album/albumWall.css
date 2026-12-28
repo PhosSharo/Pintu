@@ -3,8 +3,9 @@
    Aturan ketat:
    - Tanpa backdrop-filter: blur()
    - Tanpa transition: all
-   - Tanpa animasi box-shadow (kedalaman bayangan diangkat via opacity pseudo-element)
-   - Semua gerak composite-only (transform & opacity) + dukungan penuh reduced-motion
+   - Tanpa animasi box-shadow (bayangan angkat hanya diaktifkan saat kartu diseret)
+   - Semua gerak composite-only (transform & opacity) + isolasi contain per kartu
+   - Dukungan penuh prefers-reduced-motion + jeda otomatis saat pan/spotlight/tab tersembunyi
    ============================================================================ */
 
 .album-wall-root {
@@ -28,11 +29,11 @@
   --wall-polaroid-ink: #221f1c;
   --wall-polaroid-border: rgba(31, 29, 27, 0.08);
   --wall-polaroid-shadow:
-    0 16px 34px -10px rgba(0, 0, 0, 0.64),
-    0 4px 12px -2px rgba(0, 0, 0, 0.42);
+    0 14px 28px -10px rgba(0, 0, 0, 0.58),
+    0 3px 10px -2px rgba(0, 0, 0, 0.36);
   --wall-polaroid-shadow-lifted:
-    0 34px 58px -12px rgba(0, 0, 0, 0.78),
-    0 14px 26px -6px rgba(0, 0, 0, 0.56);
+    0 28px 48px -12px rgba(0, 0, 0, 0.76),
+    0 12px 22px -6px rgba(0, 0, 0, 0.52);
   --wall-scrim: rgba(10, 14, 12, 0.88);
   --wall-radial: radial-gradient(
     ellipse 74% 68% at 54% 48%,
@@ -64,11 +65,11 @@
   --wall-polaroid-ink: #221f1c;
   --wall-polaroid-border: rgba(31, 29, 27, 0.12);
   --wall-polaroid-shadow:
-    0 14px 28px -12px rgba(42, 32, 22, 0.24),
+    0 12px 24px -10px rgba(42, 32, 22, 0.22),
     0 3px 8px -2px rgba(42, 32, 22, 0.12);
   --wall-polaroid-shadow-lifted:
-    0 30px 54px -14px rgba(42, 32, 22, 0.42),
-    0 12px 24px -6px rgba(42, 32, 22, 0.24);
+    0 26px 46px -14px rgba(42, 32, 22, 0.4),
+    0 10px 20px -6px rgba(42, 32, 22, 0.22);
   --wall-scrim: rgba(20, 27, 23, 0.78);
   --wall-radial: radial-gradient(
     ellipse 72% 66% at 54% 48%,
@@ -91,6 +92,31 @@
 .album-wall-board {
   background-color: var(--wall-board-bg);
   background-image: var(--wall-radial);
+}
+
+/* Kanvas meja Polaroid yang dapat digenggam & digeser 1:1 di layar proyektor/desktop */
+@media (min-width: 900px) {
+  .album-wall-board[data-pannable='true'] {
+    touch-action: none;
+    cursor: grab;
+  }
+
+  .album-wall-board[data-panning='true'] {
+    cursor: grabbing;
+  }
+
+  .album-wall-canvas-layer {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    transform: translate3d(0px, 0px, 0);
+    transition: transform 420ms var(--wall-ease-drawer);
+  }
+
+  .album-wall-canvas-layer[data-panning='true'] {
+    transition: none;
+    will-change: transform;
+  }
 }
 
 /* Sidebar kiri geser murni GPU (tanpa animasi width/margin agar 60fps & nol layout jump) */
@@ -117,6 +143,7 @@
 /* Lapisan 1: Posisi & rotasi Polaroid di panggung desktop/tablet */
 .album-wall-polaroid-slot {
   position: relative;
+  contain: layout style;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -144,6 +171,22 @@
 
 .album-wall-polaroid-slot:focus-visible {
   z-index: 999 !important;
+}
+
+/* Lapisan 2: Pendaratan "hand-placed Polaroid" realtime murni CSS compositor (bebas beban JS) */
+@keyframes wall-polaroid-drop-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -34px, 0) scale(1.3) rotate(-6deg);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+
+.album-wall-polaroid-dropin {
+  animation: wall-polaroid-drop-in 860ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 /* Lapisan 3: Gerak napas organik asinkron (kompositor GPU murni, 4 lintasan berbeda) */
@@ -219,39 +262,35 @@
     animation-fill-mode: both;
   }
 
-  .album-wall-polaroid-breathe[data-paused='true'] {
-    animation-play-state: paused;
+  /* Jeda seluruh gerak napas secara instan tanpa re-render saat pan, drag, sorot, atau tab tersembunyi */
+  .album-wall-polaroid-breathe[data-paused='true'],
+  .album-wall-polaroid-slot[data-dragging='true'] .album-wall-polaroid-breathe,
+  .album-wall-canvas-layer[data-panning='true'] .album-wall-polaroid-breathe,
+  .album-wall-root[data-spotlight-open='true'] .album-wall-polaroid-breathe,
+  .album-wall-root[data-page-hidden='true'] .album-wall-polaroid-breathe {
+    animation-play-state: paused !important;
   }
 }
 
-/* Lapisan 4: Umpan balik angkat saat diseret/hover + bayangan dalam via opacity-only */
+/* Lapisan 4: Umpan balik angkat saat diseret/hover (composite-only; bayangan dalam hanya saat diangkat) */
 .album-wall-polaroid-lift {
   position: relative;
   transform-origin: center center;
   transition: transform 180ms var(--wall-ease-out);
 }
 
-.album-wall-polaroid-lift::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 3px;
-  pointer-events: none;
-  box-shadow: var(--wall-polaroid-shadow-lifted);
-  opacity: 0;
-  transition: opacity 180ms var(--wall-ease-out);
-}
-
 .album-wall-polaroid-slot[data-dragging='true'] .album-wall-polaroid-lift {
   transform: scale(1.05) translate3d(0, -5px, 0);
 }
 
-.album-wall-polaroid-slot[data-dragging='true'] .album-wall-polaroid-lift::before {
-  opacity: 1;
+.album-wall-polaroid-slot[data-dragging='true'] .album-wall-polaroid-frame {
+  box-shadow: var(--wall-polaroid-shadow-lifted);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .album-wall-polaroid-slot[data-dragging='false']:hover .album-wall-polaroid-lift {
+  .album-wall-board[data-panning='false']
+    .album-wall-polaroid-slot[data-dragging='false']:hover
+    .album-wall-polaroid-lift {
     transform: scale(1.035) translate3d(0, -3px, 0);
   }
 }
@@ -263,6 +302,10 @@
   color: var(--wall-polaroid-ink);
   border: 1px solid var(--wall-polaroid-border);
   box-shadow: var(--wall-polaroid-shadow);
+}
+
+.album-wall-polaroid-photo {
+  contain: layout paint style;
 }
 
 /* Denyut sorot hangat singkat ketika foto baru disetujui admin & mendarat live (opacity-only) */
@@ -377,16 +420,21 @@
   animation: wall-live-breathe 2.4s cubic-bezier(0.77, 0, 0.175, 1) infinite;
 }
 
+.album-wall-root[data-page-hidden='true'] .album-wall-live-dot {
+  animation-play-state: paused;
+}
+
 /* Gerak dikurangi: matikan gerak mengambang kontinu & pergeseran posisi, pertahankan pudar lembut */
 @media (prefers-reduced-motion: reduce) {
   .album-wall-polaroid-breathe {
     animation: none !important;
   }
 
+  .album-wall-polaroid-dropin,
   .album-wall-spotlight-card,
   .album-wall-initial-in {
     animation-name: wall-fade-in;
-    animation-duration: 160ms;
+    animation-duration: 180ms;
   }
 
   .album-wall-live-dot,
@@ -396,11 +444,14 @@
 
   .album-wall-sidebar,
   .album-wall-polaroid-slot,
+  .album-wall-canvas-layer,
   .album-wall-center-shift {
     transition-duration: 120ms;
   }
 
-  .album-wall-polaroid-slot[data-dragging='false']:hover .album-wall-polaroid-lift,
+  .album-wall-board[data-panning='false']
+    .album-wall-polaroid-slot[data-dragging='false']:hover
+    .album-wall-polaroid-lift,
   .album-wall-press:active:not(:disabled) {
     transform: none;
   }

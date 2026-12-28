@@ -76,6 +76,25 @@ export interface ReconcilePolaroidCardsResult<T extends { id: string }> {
   nextArrivalNonce: number
 }
 
+export interface CanvasPanBounds {
+  minX: number
+  maxX: number
+  minY: number
+  maxY: number
+}
+
+export interface CanvasPanPoint {
+  x: number
+  y: number
+}
+
+export interface CanvasPanVelocity {
+  /** Kecepatan horizontal dalam px/ms. */
+  vx: number
+  /** Kecepatan vertikal dalam px/ms. */
+  vy: number
+}
+
 export interface PolaroidWallLayoutOptions {
   /** Batas maksimal kartu Polaroid yang dirender (default 30, selalu dijepit <= 30). */
   maxItems?: number
@@ -164,6 +183,100 @@ export function computeDropSettleRotation(currentDeg: number, deltaXPx: number):
   const base = Number.isFinite(currentDeg) ? currentDeg : 0
   const nudge = Number.isFinite(deltaXPx) ? clamp(deltaXPx * 0.014, -2.4, 2.4) : 0
   return round2(clamp(base + nudge, -11, 11))
+}
+
+/**
+ * Menghitung batas aman geser (pan) kanvas meja Polaroid agar operator dapat
+ * menggeser susunan foto ke segala arah tanpa kehilangan papan dari layar.
+ */
+export function computeCanvasPanBounds(
+  visibleWidth: number,
+  stageHeight: number,
+): CanvasPanBounds {
+  const safeW = Number.isFinite(visibleWidth) && visibleWidth > 0 ? visibleWidth : 1280
+  const safeH = Number.isFinite(stageHeight) && stageHeight > 0 ? stageHeight : 720
+  const maxX = Math.round(Math.max(240, safeW * 0.55))
+  const maxY = Math.round(Math.max(200, safeH * 0.55))
+  return {
+    minX: -maxX,
+    maxX,
+    minY: -maxY,
+    maxY,
+  }
+}
+
+/** Menjepit posisi geser kanvas ke dalam batas aman papan. */
+export function clampCanvasPan(
+  x: number,
+  y: number,
+  bounds: CanvasPanBounds,
+): CanvasPanPoint {
+  const safeX = Number.isFinite(x) ? x : 0
+  const safeY = Number.isFinite(y) ? y : 0
+  return {
+    x: round2(clamp(safeX, bounds.minX, bounds.maxX)),
+    y: round2(clamp(safeY, bounds.minY, bounds.maxY)),
+  }
+}
+
+/**
+ * Efek tahanan elastis (rubber-band) ketika pengguna menyeret kanvas melewati
+ * batas tepi sehingga tepi terasa fisik, bukan berhenti kaku.
+ */
+export function applyCanvasRubberBand(
+  x: number,
+  y: number,
+  bounds: CanvasPanBounds,
+  resistance = 0.22,
+): CanvasPanPoint {
+  const r = clamp(Number.isFinite(resistance) ? resistance : 0.22, 0.05, 0.5)
+  const elastic = (val: number, min: number, max: number): number => {
+    if (!Number.isFinite(val)) return 0
+    if (val < min) return round2(min - (min - val) * r)
+    if (val > max) return round2(max + (val - max) * r)
+    return round2(val)
+  }
+  return {
+    x: elastic(x, bounds.minX, bounds.maxX),
+    y: elastic(y, bounds.minY, bounds.maxY),
+  }
+}
+
+/**
+ * Menghitung posisi akhir kanvas saat dilepas dengan luncuran inersia lembut
+ * berbasis kecepatan lepas (atau langsung jepit tanpa inersia bila `reducedMotion`).
+ */
+export function computeCanvasReleaseTarget(
+  current: CanvasPanPoint,
+  velocity: CanvasPanVelocity,
+  bounds: CanvasPanBounds,
+  reducedMotion = false,
+): CanvasPanPoint {
+  if (reducedMotion) {
+    return clampCanvasPan(current.x, current.y, bounds)
+  }
+  const glideMs = 140
+  const maxGlidePx = 320
+  const vx = Number.isFinite(velocity.vx) ? velocity.vx : 0
+  const vy = Number.isFinite(velocity.vy) ? velocity.vy : 0
+  const dx = clamp(vx * glideMs, -maxGlidePx, maxGlidePx)
+  const dy = clamp(vy * glideMs, -maxGlidePx, maxGlidePx)
+  return clampCanvasPan(current.x + dx, current.y + dy, bounds)
+}
+
+function isSamePhotoSnapshot<T extends { id: string }>(a: T, b: T): boolean {
+  if (a === b) return true
+  if (a.id !== b.id) return false
+  const recA = a as Record<string, unknown>
+  const recB = b as Record<string, unknown>
+  const keysA = Object.keys(recA)
+  const keysB = Object.keys(recB)
+  if (keysA.length !== keysB.length) return false
+  for (let i = 0; i < keysA.length; i++) {
+    const key = keysA[i]
+    if (recA[key] !== recB[key]) return false
+  }
+  return true
 }
 
 function computeCellCoordinates(cellIndex: number, photoId: string): {
@@ -272,13 +385,31 @@ export function reconcilePolaroidCards<T extends { id: string }>(
   let topZ = visible.length
 
   const keptById = new Map<string, PolaroidCardState<T>>()
-  for (const photo of visible) {
+  let reusedAllRefs = prevCards.length === visible.length
+  for (let i = 0; i < visible.length; i++) {
+    const photo = visible[i]
     const existing = prevById.get(photo.id)
-    if (!existing) continue
-    keptById.set(photo.id, { ...existing, photo })
+    if (!existing) {
+      reusedAllRefs = false
+      continue
+    }
+    const unchanged = isSamePhotoSnapshot(existing.photo, photo)
+    const nextCard = unchanged ? existing : { ...existing, photo }
+    if (!unchanged || prevCards[i] !== nextCard) {
+      reusedAllRefs = false
+    }
+    keptById.set(photo.id, nextCard)
     if (!existing.isManuallyPlaced) usedCells.add(existing.cellIndex)
     occupiedPoints.push({ xPct: existing.xPct, yPct: existing.yPct })
     if (existing.zIndex > topZ) topZ = existing.zIndex
+  }
+
+  if (reusedAllRefs) {
+    return {
+      cards: prevCards as PolaroidCardState<T>[],
+      arrivedIds: [],
+      nextArrivalNonce: nonce,
+    }
   }
 
   const arrivedIds: string[] = []

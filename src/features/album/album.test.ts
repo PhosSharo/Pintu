@@ -81,11 +81,15 @@ import {
 } from './AlbumTableTentPrint'
 import {
   ALBUM_WALL_MAX_PHOTOS,
+  applyCanvasRubberBand,
   bringPolaroidToFront,
   buildAlbumPhotoDeepLinkUrl,
   buildAlbumPublicUrl,
+  clampCanvasPan,
   clampPolaroidPosition,
   clearPolaroidArrivalFlags,
+  computeCanvasPanBounds,
+  computeCanvasReleaseTarget,
   computeDropSettleRotation,
   computePolaroidBreathingParams,
   computePolaroidPhotoJitter,
@@ -1602,6 +1606,76 @@ describe('Album Wall Proyektor (/a/:slug/layar, tata letak Polaroid, & deep-link
     expect(clampPolaroidPosition(-20, 140)).toEqual({ xPct: 7, yPct: 90 })
     expect(computeDropSettleRotation(0, 500)).toBeLessThanOrEqual(11)
     expect(computeDropSettleRotation(0, -500)).toBeGreaterThanOrEqual(-11)
+  })
+
+  it('mempertahankan referensi array & kartu identik saat poll tidak membawa perubahan (nol re-render sia-sia)', () => {
+    const photos = [
+      { id: 'p-2', participantName: 'Budi', thumbPath: 'a/2.webp' },
+      { id: 'p-1', participantName: 'Siti', thumbPath: 'a/1.webp' },
+    ]
+    const seen = new Set(photos.map((p) => p.id))
+    const first = reconcilePolaroidCards([], photos, {
+      markUnseenAsArrival: false,
+      seenIds: new Set(),
+    })
+
+    // Poll ulang dengan salinan objek foto baru bernilai sama -> referensi array tidak berubah
+    const clonedSame = photos.map((p) => ({ ...p }))
+    const noopPoll = reconcilePolaroidCards(first.cards, clonedSame, {
+      markUnseenAsArrival: true,
+      seenIds: seen,
+      nextArrivalNonce: first.nextArrivalNonce,
+    })
+    expect(noopPoll.cards).toBe(first.cards)
+    expect(noopPoll.arrivedIds).toEqual([])
+
+    // Saat 1 foto baru masuk, 2 kartu lama tetap memakai referensi objek yang persis sama
+    const withNew = reconcilePolaroidCards(
+      first.cards,
+      [{ id: 'p-3', participantName: 'Andi', thumbPath: 'a/3.webp' }, ...clonedSame],
+      {
+        markUnseenAsArrival: true,
+        seenIds: seen,
+        nextArrivalNonce: first.nextArrivalNonce,
+      },
+    )
+    expect(withNew.cards).toHaveLength(3)
+    expect(withNew.cards[1]).toBe(first.cards[0])
+    expect(withNew.cards[2]).toBe(first.cards[1])
+  })
+
+  it('menghitung batas pan kanvas, rubber-band tepi, dan inersia lepas (patuh reduced-motion)', () => {
+    const bounds = computeCanvasPanBounds(1200, 800)
+    expect(bounds).toEqual({ minX: -660, maxX: 660, minY: -440, maxY: 440 })
+
+    expect(clampCanvasPan(900, -600, bounds)).toEqual({ x: 660, y: -440 })
+    expect(clampCanvasPan(120, -80, bounds)).toEqual({ x: 120, y: -80 })
+
+    // Di dalam batas -> 1:1 tanpa distorsi; melewati batas -> melambat elastis (rubber-band)
+    expect(applyCanvasRubberBand(100, -50, bounds)).toEqual({ x: 100, y: -50 })
+    const stretched = applyCanvasRubberBand(760, -540, bounds, 0.22)
+    expect(stretched.x).toBeCloseTo(682, 1)
+    expect(stretched.y).toBeCloseTo(-462, 1)
+
+    // Lepas dengan kecepatan -> meluncur halus lalu dijepit dalam batas
+    const glided = computeCanvasReleaseTarget({ x: 100, y: 0 }, { vx: 1.5, vy: -0.5 }, bounds, false)
+    expect(glided.x).toBeCloseTo(310, 1)
+    expect(glided.y).toBeCloseTo(-70, 1)
+
+    // Kecepatan ekstrem tetap dibatasi maksimum glide & bounds
+    const clampedGlide = computeCanvasReleaseTarget(
+      { x: 600, y: 0 },
+      { vx: 10, vy: 0 },
+      bounds,
+      false,
+    )
+    expect(clampedGlide.x).toBe(660)
+
+    // Mode reduced-motion: tanpa inersia, hanya menjepit balik ke dalam batas
+    expect(computeCanvasReleaseTarget({ x: 700, y: 50 }, { vx: 2, vy: 2 }, bounds, true)).toEqual({
+      x: 660,
+      y: 50,
+    })
   })
 })
 
