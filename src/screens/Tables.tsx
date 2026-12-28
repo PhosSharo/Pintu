@@ -772,7 +772,7 @@ export default function Tables({
     >
       {/* Navigasi Potret: pisahkan Daftar Meja & Kursi vs Belum Dapat Kursi tanpa gulir panjang */}
       <div
-        className="grid shrink-0 grid-cols-2 gap-1.5 rounded-2xl border border-line bg-surface p-1 shadow-soft md:landscape:hidden lg:hidden"
+        className="grid shrink-0 grid-cols-2 gap-1 rounded-xl border border-line bg-surface p-1 shadow-soft md:landscape:hidden lg:hidden"
         role="tablist"
         aria-label="Navigasi tampilan meja"
       >
@@ -920,79 +920,84 @@ export default function Tables({
           )}
         </div>
 
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overflow-x-hidden pr-0.5 pb-1 [overscroll-behavior:contain]">
-          {filteredUnassigned.map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              onClick={() =>
-                isLooseActive
-                  ? void seatToLoose(g)
-                  : active
-                    ? void seat(g, active.table.id)
-                    : flashNotice('Pilih meja atau Kursi Tanpa Meja di kanan dahulu, lalu ketuk tamu')
-              }
-              className="cv-row flex min-h-[66px] w-full select-none items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-2.5 text-left transition-colors hover:border-primary-solid/60 hover:bg-subtle active:scale-[0.99]"
-            >
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                <span
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Seret ${fullName(g)} ke meja`}
-                  title="Seret ke meja"
-                  onPointerDown={(e) => {
-                    if (!canDragCards()) return
-                    e.preventDefault()
-                    e.stopPropagation()
-                    setDragging({ guest: g, x: e.clientX, y: e.clientY, targetTableId: null })
-                  }}
-                  className="hidden h-7 w-5 shrink-0 cursor-grab items-center justify-center text-mute hover:text-ink active:cursor-grabbing md:landscape:flex lg:flex [touch-action:none]"
+        <div className="-mx-4 -mb-4 min-h-0 flex-1 overflow-y-auto overflow-x-hidden border-t border-line [overscroll-behavior:contain]">
+          {filteredUnassigned.length > 0 ? (
+            <div className="divide-y divide-line/80">
+              {filteredUnassigned.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() =>
+                    isLooseActive
+                      ? void seatToLoose(g)
+                      : active
+                        ? void seat(g, active.table.id)
+                        : flashNotice('Pilih meja atau Kursi Tanpa Meja di kanan dahulu, lalu ketuk tamu')
+                  }
+                  className="cv-row flex min-h-[64px] w-full select-none items-center gap-3 bg-surface px-4 py-2.5 text-left transition-colors hover:bg-subtle/60 active:bg-subtle"
                 >
-                  <GripVertical size={15} aria-hidden />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-base font-bold text-ink xl:text-lg">{fullName(g)}</p>
-                  <p className="text-xs font-semibold tabular-nums text-mute">
-                    {seatsShortOf(chairs, g)} orang butuh kursi
-                  </p>
-                  <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-                    <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
-                    <CategoryBadge
-                      name={g.category}
-                      color={g.categoryColor}
-                      vip={Boolean(g.category && g.isVip && !g.tierIsPriority)}
-                    />
-                    {g.isWalkIn && <MetaText className="font-medium text-mute/80">Walk-in</MetaText>}
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Seret ${fullName(g)} ke meja`}
+                      title="Seret ke meja"
+                      onPointerDown={(e) => {
+                        if (!canDragCards()) return
+                        e.preventDefault()
+                        e.stopPropagation()
+                        setDragging({ guest: g, x: e.clientX, y: e.clientY, targetTableId: null })
+                      }}
+                      className="hidden h-7 w-5 shrink-0 cursor-grab items-center justify-center text-mute hover:text-ink active:cursor-grabbing md:landscape:flex lg:flex [touch-action:none]"
+                    >
+                      <GripVertical size={15} aria-hidden />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-base font-bold text-ink xl:text-lg">{fullName(g)}</p>
+                      <p className="text-xs font-semibold tabular-nums text-mute">
+                        {seatsShortOf(chairs, g)} orang butuh kursi
+                      </p>
+                      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
+                        <CategoryBadge
+                          name={g.category}
+                          color={g.categoryColor}
+                          vip={Boolean(g.category && g.isVip && !g.tierIsPriority)}
+                        />
+                        {g.isWalkIn && <MetaText className="font-medium text-mute/80">Walk-in</MetaText>}
+                      </div>
+                    </div>
+                    <span className="flex shrink-0 flex-col items-end justify-center gap-1">
+                      <AttendanceBadge
+                        status={g.attendanceStatus}
+                        arrived={arrivedByGuest.get(g.id) ?? 0}
+                        invited={g.peopleInvited}
+                        compact
+                      />
+                      <PaxCountBadge arrived={arrivedByGuest.get(g.id) ?? 0} invited={g.peopleInvited} />
+                    </span>
                   </div>
-                </div>
-                <span className="flex shrink-0 flex-col items-end justify-center gap-1">
-                  <AttendanceBadge
-                    status={g.attendanceStatus}
-                    arrived={arrivedByGuest.get(g.id) ?? 0}
-                    invited={g.peopleInvited}
-                    compact
-                  />
-                  <PaxCountBadge arrived={arrivedByGuest.get(g.id) ?? 0} invited={g.peopleInvited} />
-                </span>
-              </div>
-              {(active || isLooseActive) && <Plus size={20} className="shrink-0 text-primary-text" aria-hidden />}
-            </button>
-          ))}
-          {filteredUnassigned.length === 0 && (
-            <EmptyState
-              title={
-                unassigned.length
-                  ? 'Tidak ada tamu yang cocok'
-                  : guests.length
-                    ? 'Semua tamu sudah punya kursi'
-                    : 'Belum ada tamu'
-              }
-              hint={
-                unassigned.length || !guests.length
-                  ? undefined
-                  : 'Atur ulang lewat tombol Pindah atau Lepas pada kartu di kanan.'
-              }
-            />
+                  {(active || isLooseActive) && <Plus size={20} className="shrink-0 text-primary-text" aria-hidden />}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="p-4">
+              <EmptyState
+                title={
+                  unassigned.length
+                    ? 'Tidak ada tamu yang cocok'
+                    : guests.length
+                      ? 'Semua tamu sudah punya kursi'
+                      : 'Belum ada tamu'
+                }
+                hint={
+                  unassigned.length || !guests.length
+                    ? undefined
+                    : 'Atur ulang lewat tombol Pindah atau Lepas pada kartu di kanan.'
+                }
+              />
+            </div>
           )}
         </div>
       </section>
@@ -1191,7 +1196,7 @@ export default function Tables({
                   }}
                   className={`inline-flex min-h-[48px] shrink-0 snap-start items-center gap-2 rounded-xl border px-4 py-2 text-sm font-bold transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
                     isShowingAllPortrait
-                      ? 'border-primary-solid bg-primary-solid text-white ring-2 ring-primary-solid'
+                      ? 'border-primary-solid bg-primary-solid text-white shadow-soft'
                       : 'border-line bg-surface text-ink hover:bg-subtle'
                   }`}
                 >
@@ -1220,10 +1225,10 @@ export default function Tables({
                       return next
                     })
                   }}
-                  className={`inline-flex min-h-[48px] shrink-0 snap-start items-center gap-2.5 rounded-xl border px-4 py-2 text-left text-sm font-bold transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
+                  className={`relative inline-flex min-h-[48px] shrink-0 snap-start items-center gap-2.5 overflow-hidden rounded-xl border px-4 py-2 text-left text-sm font-bold transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
                     !isShowingAllPortrait && portraitSelectedId === LOOSE_TARGET_ID
-                      ? 'border-primary-solid bg-primary-bg text-primary-text ring-2 ring-primary-solid'
-                      : 'border-dashed border-primary-solid/50 bg-surface text-ink hover:bg-subtle'
+                      ? 'border-primary-solid/60 bg-primary-bg/70 text-primary-text shadow-soft'
+                      : 'border-dashed border-primary-solid/45 bg-surface text-ink hover:bg-subtle'
                   }`}
                 >
                   <Armchair size={16} className="shrink-0 text-primary-text" aria-hidden />
@@ -1251,9 +1256,9 @@ export default function Tables({
                         return next
                       })
                     }}
-                    className={`inline-flex min-h-[48px] shrink-0 snap-start items-center gap-2.5 rounded-xl border px-4 py-2 text-left text-sm font-bold transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
+                    className={`relative inline-flex min-h-[48px] shrink-0 snap-start items-center gap-2.5 overflow-hidden rounded-xl border px-4 py-2 text-left text-sm font-bold transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] ${
                       selectedPortrait
-                        ? 'border-primary-solid bg-primary-bg text-primary-text ring-2 ring-primary-solid'
+                        ? 'border-primary-solid/60 bg-primary-bg/70 text-primary-text shadow-soft'
                         : 'border-line bg-surface text-ink hover:bg-subtle'
                     }`}
                   >
@@ -1415,16 +1420,17 @@ export default function Tables({
           <div className="pointer-events-auto">
             {isLooseActive ? (
               <div
-                className="flex min-h-[56px] items-center gap-2 rounded-2xl border-2 border-primary-solid bg-primary-bg px-3.5 py-2 text-primary-text shadow-soft"
+                className="relative flex min-h-[54px] items-center gap-2 overflow-hidden rounded-xl border border-primary-solid/40 bg-surface py-2 pl-4 pr-3 text-primary-text shadow-island"
                 role="status"
               >
-                <Armchair size={20} className="shrink-0" aria-hidden />
-                <p className="min-w-0 flex-1 text-xs font-semibold">
+                <span aria-hidden className="absolute inset-y-0 left-0 w-[3.5px] bg-primary-solid" />
+                <Armchair size={18} className="shrink-0" aria-hidden />
+                <p className="min-w-0 flex-1 text-xs font-semibold text-ink">
                   Mode Pilih:{' '}
-                  <span className="font-bold">
+                  <span className="font-bold text-primary-text">
                     {activeLooseRow ? `Kursi Tanpa Meja · ${activeLooseRow.label}` : 'Kursi Tanpa Meja'}
                   </span>
-                  <span className="ml-1 font-normal tabular-nums">
+                  <span className="ml-1 font-normal tabular-nums text-mute">
                     (sisa {activeLooseRow ? activeLooseRow.freeSeats : looseSummary.freeSeats} dudukan kosong)
                   </span>
                 </p>
@@ -1445,13 +1451,14 @@ export default function Tables({
               </div>
             ) : active ? (
               <div
-                className="flex min-h-[56px] items-center gap-2 rounded-2xl border-2 border-primary-solid bg-primary-bg px-3.5 py-2 text-primary-text shadow-soft"
+                className="relative flex min-h-[54px] items-center gap-2 overflow-hidden rounded-xl border border-primary-solid/40 bg-surface py-2 pl-4 pr-3 text-primary-text shadow-island"
                 role="status"
               >
-                <CheckCircle2 size={20} className="shrink-0" aria-hidden />
-                <p className="min-w-0 flex-1 text-xs font-semibold">
-                  Mode Pilih: <span className="font-bold">{active.table.name}</span>
-                  <span className="ml-1 font-normal tabular-nums">(sisa {Math.max(0, active.remaining)} kursi)</span>
+                <span aria-hidden className="absolute inset-y-0 left-0 w-[3.5px] bg-primary-solid" />
+                <CheckCircle2 size={18} className="shrink-0" aria-hidden />
+                <p className="min-w-0 flex-1 text-xs font-semibold text-ink">
+                  Mode Pilih: <span className="font-bold text-primary-text">{active.table.name}</span>
+                  <span className="ml-1 font-normal tabular-nums text-mute">(sisa {Math.max(0, active.remaining)} kursi)</span>
                 </p>
                 <button
                   type="button"
@@ -1472,14 +1479,15 @@ export default function Tables({
           </div>
         </div>
 
-        {/* Lanskap/lebar: status tetap sebaris agar ruang daftar tidak bergeser. */}
+        {/* Lanskap/lebar: status tetap sebaris dengan aksen bilah kiri khas NERO. */}
         <div className="hidden md:landscape:block lg:block">
           {isLooseActive ? (
             <div
-              className="flex min-h-[56px] shrink-0 items-center gap-3 rounded-2xl border-2 border-primary-solid bg-primary-bg px-4 py-2.5 text-primary-text"
+              className="relative flex min-h-[52px] shrink-0 items-center gap-3 overflow-hidden rounded-xl border border-primary-solid/40 bg-primary-bg/65 py-2 pl-4 pr-3.5 text-primary-text"
               role="status"
             >
-              <Armchair size={20} className="shrink-0" aria-hidden />
+              <span aria-hidden className="absolute inset-y-0 left-0 w-[3.5px] bg-primary-solid" />
+              <Armchair size={18} className="shrink-0" aria-hidden />
               <p className="min-w-0 flex-1 text-sm font-semibold">
                 Mode Pilih:{' '}
                 <span className="font-bold">
@@ -1491,7 +1499,7 @@ export default function Tables({
               </p>
               <button
                 type="button"
-                className="btn-soft !min-h-[38px] shrink-0 !px-3 text-xs"
+                className="btn-soft !min-h-[36px] shrink-0 !px-3 text-xs"
                 onClick={() => setActiveId(null)}
               >
                 <X size={15} aria-hidden /> Selesai
@@ -1499,17 +1507,18 @@ export default function Tables({
             </div>
           ) : active ? (
             <div
-              className="flex min-h-[56px] shrink-0 items-center gap-3 rounded-2xl border-2 border-primary-solid bg-primary-bg px-4 py-2.5 text-primary-text"
+              className="relative flex min-h-[52px] shrink-0 items-center gap-3 overflow-hidden rounded-xl border border-primary-solid/40 bg-primary-bg/65 py-2 pl-4 pr-3.5 text-primary-text"
               role="status"
             >
-              <CheckCircle2 size={20} className="shrink-0" aria-hidden />
+              <span aria-hidden className="absolute inset-y-0 left-0 w-[3.5px] bg-primary-solid" />
+              <CheckCircle2 size={18} className="shrink-0" aria-hidden />
               <p className="min-w-0 flex-1 text-sm font-semibold">
                 Mode Pilih: <span className="font-bold">{active.table.name}</span>
                 <span className="ml-1 font-normal tabular-nums">(sisa {Math.max(0, active.remaining)} kursi)</span>
               </p>
               <button
                 type="button"
-                className="btn-soft !min-h-[38px] shrink-0 !px-3 text-xs"
+                className="btn-soft !min-h-[36px] shrink-0 !px-3 text-xs"
                 onClick={() => setActiveId(null)}
               >
                 <X size={15} aria-hidden /> Selesai
@@ -1518,7 +1527,7 @@ export default function Tables({
           ) : (
             (tables.length > 0 || looseSummary.showCard) &&
             !editing && (
-              <p className="flex min-h-[56px] items-center rounded-2xl border-2 border-transparent bg-subtle px-4 py-2.5 text-xs font-medium text-mute">
+              <p className="flex min-h-[52px] items-center rounded-xl border border-line/75 bg-subtle/65 px-4 py-2 text-xs font-medium text-mute">
                 Ketuk kartu meja atau Kursi Tanpa Meja untuk mengaktifkan penempatan 1-ketukan dari daftar tamu di sebelah kiri.
               </p>
             )
@@ -1544,16 +1553,19 @@ export default function Tables({
             return (
               <div
                 data-drop-bucket={LOOSE_TARGET_ID}
-                className={`overflow-hidden rounded-2xl border-2 border-dashed transition-colors ${
+                className={`relative overflow-hidden rounded-xl border border-dashed shadow-soft transition-colors ${
                   hiddenInPortrait ? 'hidden md:landscape:block lg:block' : ''
                 } ${
                   isLooseTarget
-                    ? 'border-primary-solid bg-primary-bg/35 ring-2 ring-primary-solid'
+                    ? 'border-primary-solid bg-primary-bg/25'
                     : isLooseActive
-                      ? 'border-primary-solid bg-primary-bg/20 ring-2 ring-primary-solid'
-                      : 'border-primary-solid/45 bg-canvas/90'
-                } shadow-soft`}
+                      ? 'border-primary-solid/55 bg-primary-bg/15'
+                      : 'border-primary-solid/40 bg-surface'
+                }`}
               >
+                {(isLooseActive || isLooseTarget) && (
+                  <span aria-hidden className="absolute inset-y-0 left-0 z-10 w-[3.5px] bg-primary-solid" />
+                )}
                 <div className="flex min-h-[64px] items-center gap-2 px-4 py-2.5">
                   <button
                     type="button"
@@ -1627,9 +1639,9 @@ export default function Tables({
                 </div>
 
                 {!isCollapsed && (
-                  <div className="space-y-2 px-4 pb-3.5 pt-3">
+                  <div className="mt-2.5 border-t border-line">
                     {looseSummary.rowSections.length > 0 ? (
-                      <div className="space-y-2">
+                      <div className="divide-y divide-line">
                         {looseSummary.rowSections.map(({ group, visibleEntries: rowEntries }) => {
                           const rowTargetId = `${LOOSE_ROW_PREFIX}${group.key}`
                           const isRowSelected = activeId === rowTargetId
@@ -1639,12 +1651,13 @@ export default function Tables({
                             <div
                               key={group.key}
                               data-drop-bucket={rowTargetId}
-                              className={`rounded-xl border transition-colors ${
-                                isRowDrop || isRowSelected
-                                  ? 'border-primary-solid bg-primary-bg/35 ring-1 ring-primary-solid'
-                                  : 'border-line bg-surface'
+                              className={`relative transition-colors ${
+                                isRowDrop || isRowSelected ? 'bg-primary-bg/20' : 'bg-surface'
                               }`}
                             >
+                              {(isRowDrop || isRowSelected) && (
+                                <span aria-hidden className="absolute inset-y-0 left-0 z-10 w-[3px] bg-primary-solid" />
+                              )}
                               <button
                                 type="button"
                                 aria-pressed={isRowSelected}
@@ -1657,7 +1670,7 @@ export default function Tables({
                                     flashNotice(`${group.label} sudah penuh — pilih baris lain atau lepas tamu`)
                                   }
                                 }}
-                                className="flex min-h-[42px] w-full select-none items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition-colors hover:bg-subtle/60"
+                                className="flex min-h-[44px] w-full select-none items-center justify-between gap-2 px-4 py-2.5 text-left transition-colors hover:bg-subtle/50"
                               >
                                 <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                                   <span className="text-sm font-bold text-ink">{group.label}</span>
@@ -1674,7 +1687,7 @@ export default function Tables({
                                       ? 'bg-primary-bg text-primary-text'
                                       : isRowSelected
                                         ? 'bg-primary-solid text-white'
-                                        : 'bg-canvas text-primary-text ring-1 ring-primary-solid/30'
+                                        : 'bg-canvas text-primary-text ring-1 ring-primary-solid/25'
                                   }`}
                                 >
                                   {rowFull ? 'Penuh' : isRowSelected ? 'Dipilih' : `Sisa ${group.freeSeats}`}
@@ -1682,11 +1695,11 @@ export default function Tables({
                               </button>
 
                               {rowEntries.length > 0 && (
-                                <ul className="space-y-1.5 border-t border-line/80 px-2.5 py-2">
+                                <ul className="divide-y divide-line/70 border-t border-line/70 bg-canvas/35">
                                   {rowEntries.map(({ guest: g, seatsInRow, rowChairSummary, roomLabels }) => {
                                     const isMovingThis = movePick?.guest.id === g.id && movePick.fromTableId === null
                                     return (
-                                      <li key={`${group.key}:${g.id}`} className="space-y-2 rounded-xl border border-line/80 bg-canvas/70 px-3 py-2">
+                                      <li key={`${group.key}:${g.id}`} className="space-y-2 px-4 py-2.5 transition-colors hover:bg-subtle/40">
                                         <div className="flex min-h-[40px] flex-wrap items-center gap-2">
                                           <div className="min-w-0 flex-1">
                                             <div className="flex flex-wrap items-center gap-1.5">
@@ -1717,29 +1730,33 @@ export default function Tables({
                                             disabled={g.attendanceStatus === 'tidak_hadir'}
                                             onChange={(next) => setGuestSeated(g.id, next)}
                                           />
-                                          <button
-                                            type="button"
-                                            aria-expanded={isMovingThis}
-                                            className={`btn-soft !min-h-[36px] !px-2.5 text-xs ${
-                                              isMovingThis ? 'border-primary-solid bg-primary-bg text-primary-text' : ''
-                                            }`}
-                                            onClick={() => {
-                                              if (isMovingThis) setMovePick(null)
-                                              else openMovePick(g, null)
-                                            }}
-                                          >
-                                            <ArrowRightLeft size={14} aria-hidden /> Pindah
-                                          </button>
-                                          <button
-                                            type="button"
-                                            className="btn-soft !min-h-[36px] !px-2.5 text-xs"
-                                            onClick={async () => {
-                                              const res = await unseatGuestFromTable({ chairs, guests, tables }, g.id, null)
-                                              flashNotice(res.message)
-                                            }}
-                                          >
-                                            <UserMinus size={14} aria-hidden /> Lepas
-                                          </button>
+                                          <div className="flex shrink-0 items-center gap-0.5">
+                                            <button
+                                              type="button"
+                                              aria-expanded={isMovingThis}
+                                              className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition-colors active:scale-[0.97] ${
+                                                isMovingThis
+                                                  ? 'border-primary-solid/45 bg-primary-bg text-primary-text'
+                                                  : 'border-transparent bg-transparent text-mute hover:border-line hover:bg-subtle hover:text-ink'
+                                              }`}
+                                              onClick={() => {
+                                                if (isMovingThis) setMovePick(null)
+                                                else openMovePick(g, null)
+                                              }}
+                                            >
+                                              <ArrowRightLeft size={13} aria-hidden /> Pindah
+                                            </button>
+                                            <button
+                                              type="button"
+                                              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-transparent bg-transparent px-2 text-[11px] font-semibold text-mute transition-colors hover:border-line hover:bg-subtle hover:text-absent-text active:scale-[0.97]"
+                                              onClick={async () => {
+                                                const res = await unseatGuestFromTable({ chairs, guests, tables }, g.id, null)
+                                                flashNotice(res.message)
+                                              }}
+                                            >
+                                              <UserMinus size={13} aria-hidden /> Lepas
+                                            </button>
+                                          </div>
                                         </div>
 
                                         {isMovingThis && renderMovePickPanel(null)}
@@ -1753,13 +1770,13 @@ export default function Tables({
                         })}
                       </div>
                     ) : (
-                      <p className="rounded-xl bg-surface/80 px-3 py-2 text-xs text-mute">
+                      <p className="px-4 py-3 text-xs text-mute">
                         Tidak ada baris kursi mandiri yang cocok.
                       </p>
                     )}
 
                     {looseSummary.entries.length === 0 && looseSummary.freeSeats > 0 && (
-                      <p className="px-1 text-[11px] font-medium text-mute">
+                      <p className="border-t border-line/70 px-4 py-2 text-[11px] font-medium text-mute">
                         Ketuk baris di atas lalu ketuk tamu di kiri untuk menempatkan 1-ketukan.
                       </p>
                     )}
@@ -1793,16 +1810,19 @@ export default function Tables({
                   else cardRefs.current.delete(l.table.id)
                 }}
                 data-meja-table={l.table.id}
-                className={`card overflow-hidden transition-colors ${
+                className={`card relative overflow-hidden transition-colors ${
                   hiddenInPortrait ? 'hidden md:landscape:block lg:block' : ''
                 } ${
                   isActive
-                    ? 'border-primary-solid bg-subtle ring-2 ring-primary-solid'
+                    ? 'border-primary-solid/55 bg-primary-bg/15'
                     : dragging?.targetTableId === l.table.id
-                      ? 'border-primary-solid ring-2 ring-primary-solid'
+                      ? 'border-primary-solid bg-primary-bg/25'
                       : ''
                 }`}
               >
+                {(isActive || dragging?.targetTableId === l.table.id) && (
+                  <span aria-hidden className="absolute inset-y-0 left-0 z-10 w-[3.5px] bg-primary-solid" />
+                )}
                 <div className="flex min-h-[64px] items-center gap-2 px-4 py-2.5">
                   <button
                     type="button"
@@ -1878,14 +1898,14 @@ export default function Tables({
 
                 {!isCollapsed && (
                   <>
-                    <ul className="space-y-2 px-4 pt-3">
+                    <ul className="mt-2.5 divide-y divide-line/80 border-t border-line">
                       {l.visibleGuests.map(({ guest: g, seatsHere }) => {
                         const isMovingThis =
                           movePick?.guest.id === g.id && movePick.fromTableId === l.table.id
                         return (
                           <li
                             key={g.id}
-                            className="space-y-2 rounded-xl border border-line bg-surface px-3 py-2"
+                            className="space-y-2 px-4 py-2.5 transition-colors hover:bg-subtle/35"
                           >
                             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
                               <div className="min-w-0 flex-1">
@@ -1928,30 +1948,30 @@ export default function Tables({
                                     </button>
                                   )
                                 ))}
-                              <div className="flex shrink-0 items-center gap-1">
+                              <div className="flex shrink-0 items-center gap-0.5">
                                 <button
                                   type="button"
                                   aria-expanded={isMovingThis}
                                   aria-label={`Pindahkan ${fullName(g)}`}
                                   title="Pindah ke meja lain"
-                                  className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold ring-1 transition-colors ${
+                                  className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition-colors active:scale-[0.97] ${
                                     isMovingThis
-                                      ? 'bg-primary-bg text-primary-text ring-primary-solid'
-                                      : 'bg-surface text-ink ring-line hover:bg-subtle'
+                                      ? 'border-primary-solid/45 bg-primary-bg text-primary-text'
+                                      : 'border-transparent bg-transparent text-mute hover:border-line hover:bg-subtle hover:text-ink'
                                   }`}
                                   onClick={() => {
                                     if (isMovingThis) setMovePick(null)
                                     else openMovePick(g, l.table.id)
                                   }}
                                 >
-                                  <ArrowRightLeft size={14} aria-hidden />
+                                  <ArrowRightLeft size={13} aria-hidden />
                                   <span className="hidden sm:inline">Pindah</span>
                                 </button>
                                 <button
                                   type="button"
                                   aria-label={`Lepas kursi ${fullName(g)}`}
                                   title="Kosongkan kursi tamu di meja ini saja"
-                                  className="inline-flex min-h-[38px] items-center gap-1 rounded-xl bg-surface px-2.5 text-[11px] font-bold text-ink ring-1 ring-line transition-colors hover:bg-subtle"
+                                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-transparent bg-transparent px-2 text-[11px] font-semibold text-mute transition-colors hover:border-line hover:bg-subtle hover:text-absent-text active:scale-[0.97]"
                                   onClick={async () => {
                                     const res = await unseatGuestFromTable(
                                       { chairs, guests, tables },
@@ -1961,7 +1981,7 @@ export default function Tables({
                                     flashNotice(res.message)
                                   }}
                                 >
-                                  <UserMinus size={14} aria-hidden />
+                                  <UserMinus size={13} aria-hidden />
                                   <span className="hidden sm:inline">Lepas</span>
                                 </button>
                               </div>
@@ -1972,22 +1992,22 @@ export default function Tables({
                         )
                       })}
                       {l.guests.length === 0 && (
-                        <li className="py-1 text-sm text-mute">Belum ada tamu di meja ini.</li>
+                        <li className="px-4 py-3 text-sm text-mute">Belum ada tamu di meja ini.</li>
                       )}
                       {l.guests.length > 0 && l.visibleGuests.length === 0 && (
-                        <li className="py-1 text-xs font-semibold text-mute">
+                        <li className="px-4 py-3 text-xs font-semibold text-mute">
                           Tidak ada tamu yang cocok dengan filter status duduk di meja ini.
                         </li>
                       )}
                     </ul>
 
-                    <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3">
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-line/70 bg-canvas/35 px-4 py-2">
                       <button
                         type="button"
-                        className="btn-soft !min-h-[38px] !px-3.5 text-xs"
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-xs font-semibold text-mute transition-colors hover:border-line hover:bg-surface hover:text-ink active:scale-[0.97]"
                         onClick={() => setEditing(l.table)}
                       >
-                        <Pencil size={15} aria-hidden /> Ubah Meja
+                        <Pencil size={14} aria-hidden /> Ubah Meja
                       </button>
 
                       {isConfirmingDelete ? (
@@ -2020,10 +2040,10 @@ export default function Tables({
                       ) : (
                         <button
                           type="button"
-                          className="btn-danger !min-h-[38px] !px-3.5 text-xs"
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-xs font-semibold text-mute transition-colors hover:border-warn-text/30 hover:bg-warn-bg hover:text-warn-text active:scale-[0.97]"
                           onClick={() => setConfirmDeleteTableId(l.table.id)}
                         >
-                          <Trash2 size={15} aria-hidden /> Hapus Meja
+                          <Trash2 size={14} aria-hidden /> Hapus Meja
                         </button>
                       )}
                     </div>

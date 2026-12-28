@@ -598,38 +598,54 @@ export default function Guests({
       </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3">
-        <div className="min-h-0 space-y-2 overflow-y-auto pb-2 [overscroll-behavior:contain]">
-          {list.map((g) => {
-            const isTidakHadir = g.attendanceStatus === 'tidak_hadir'
-            const arrived = isTidakHadir ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
-            const isArrived = !isTidakHadir && (arrived > 0 || g.attendanceStatus === 'hadir')
-            const latestArrival = !isTidakHadir ? latestArrivalByGuest.get(g.id) : undefined
-            const arrivedAt = arrived > 0 ? latestArrival?.arrivedAt : undefined
-            const tName = g.tableId ? tableNameById.get(g.tableId) : undefined
-            const myChairs = chairsByGuest.get(g.id) ?? []
-            const tableNames = Array.from(
-              new Set([
-                ...(tName ? [tName] : []),
-                ...myChairs.map((c) => (c.tableId ? tableNameById.get(c.tableId) : undefined)).filter((n): n is string => Boolean(n)),
-              ]),
-            )
-            const looseLabels = myChairs.filter((c) => !c.tableId).map((c) => c.label)
-            const seatedState = getGuestSeatedSummary(g)
-            const primaryTableName = tableNames[0]
-            const roomId = hasMultiRoom ? getGuestRoomId(g) : null
-            const roomLabel = roomId ? roomNameById.get(roomId) : undefined
-            const canTrackSeat = canSeatedTracking && seatedTrackingEnabled && myChairs.length > 0 && isArrived
-            const activeConfirm = confirmAction?.guestId === g.id ? confirmAction.type : null
-            const remainingToArrive = Math.max(1, g.peopleInvited - arrived)
-            const showActionBar =
-              (isTidakHadir && canMarkTidakHadir) ||
-              (!isTidakHadir && canCheckIn) ||
-              (canMarkTidakHadir && !isTidakHadir) ||
-              canTrackSeat ||
-              canEditGuests
+        <div className="min-h-0 overflow-y-auto pb-2 [overscroll-behavior:contain]">
+          {list.length > 0 && (
+            <div className="card divide-y divide-line overflow-hidden">
+              {list.map((g) => {
+                const isTidakHadir = g.attendanceStatus === 'tidak_hadir'
+                const arrived = isTidakHadir ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
+                const isArrived = !isTidakHadir && (arrived > 0 || g.attendanceStatus === 'hadir')
+                const latestArrival = !isTidakHadir ? latestArrivalByGuest.get(g.id) : undefined
+                const arrivedAt = arrived > 0 ? latestArrival?.arrivedAt : undefined
+                const tName = g.tableId ? tableNameById.get(g.tableId) : undefined
+                const myChairs = chairsByGuest.get(g.id) ?? []
+                const tableNames = Array.from(
+                  new Set([
+                    ...(tName ? [tName] : []),
+                    ...myChairs.map((c) => (c.tableId ? tableNameById.get(c.tableId) : undefined)).filter((n): n is string => Boolean(n)),
+                  ]),
+                )
+                const looseLabels = myChairs.filter((c) => !c.tableId).map((c) => c.label)
+                const seatedState = getGuestSeatedSummary(g)
+                const primaryTableName = tableNames[0]
+                const roomId = hasMultiRoom ? getGuestRoomId(g) : null
+                const roomLabel = roomId ? roomNameById.get(roomId) : undefined
+                const canTrackSeat = canSeatedTracking && seatedTrackingEnabled && myChairs.length > 0 && isArrived
+                const activeConfirm = confirmAction?.guestId === g.id ? confirmAction.type : null
+                const remainingToArrive = Math.max(1, g.peopleInvited - arrived)
+                const showActionBar =
+                  (isTidakHadir && canMarkTidakHadir) ||
+                  (!isTidakHadir && canCheckIn) ||
+                  (canMarkTidakHadir && !isTidakHadir) ||
+                  canTrackSeat ||
+                  canEditGuests
 
-            return (
-              <div key={g.id} className={`card cv-row px-4 py-3 ${isTidakHadir ? 'border-absent-text/45 bg-absent-bg/30' : ''}`}>
+                return (
+                  <div
+                    key={g.id}
+                    className={`cv-row relative px-4 py-3 transition-colors ${
+                      isTidakHadir
+                        ? 'bg-absent-bg/20'
+                        : activeConfirm
+                          ? 'bg-primary-bg/15'
+                          : 'bg-surface hover:bg-subtle/35'
+                    }`}
+                  >
+                    {isTidakHadir ? (
+                      <span aria-hidden className="absolute inset-y-0 left-0 w-[3px] bg-absent-solid" />
+                    ) : activeConfirm ? (
+                      <span aria-hidden className="absolute inset-y-0 left-0 w-[3px] bg-primary-solid" />
+                    ) : null}
                 <div className="flex items-start gap-2 sm:gap-2.5">
                   <div className="min-w-0 flex-1 overflow-hidden">
                     <p
@@ -809,21 +825,23 @@ export default function Guests({
                             />
                           )}
                         </div>
-                        <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
+                        <div className="ml-auto flex shrink-0 items-center justify-end gap-1">
                           {canEditGuests && g.inviteToken && (
                             <button
                               type="button"
-                              className={`h-10 w-10 !min-h-[40px] !min-w-[40px] !px-0 ${
-                                copiedGuestId === g.id ? 'btn-tint' : 'btn-soft'
+                              className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border transition-colors active:scale-[0.96] ${
+                                copiedGuestId === g.id
+                                  ? 'border-primary-solid/40 bg-primary-bg text-primary-text'
+                                  : 'border-transparent bg-transparent text-mute hover:border-line hover:bg-subtle hover:text-ink'
                               }`}
                               aria-label="Salin link kartu QR"
                               title={copiedGuestId === g.id ? 'Link tersalin' : 'Salin link kartu QR'}
                               onClick={() => void copyInviteLink(g)}
                             >
                               {copiedGuestId === g.id ? (
-                                <Check size={17} className="text-primary-text" aria-hidden />
+                                <Check size={16} className="text-primary-text" aria-hidden />
                               ) : (
-                                <Link2 size={17} aria-hidden />
+                                <Link2 size={16} aria-hidden />
                               )}
                             </button>
                           )}
@@ -853,20 +871,20 @@ export default function Guests({
                                 href={waLink.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className={`btn relative h-10 w-10 !min-h-[40px] !min-w-[40px] !px-0 border transition-colors ${
+                                className={`relative inline-flex h-9 w-9 items-center justify-center rounded-lg border transition-colors active:scale-[0.96] ${
                                   hasValidWa
-                                    ? 'border-[#25D366]/45 bg-[#25D366]/12 text-[#1DA851] hover:bg-[#25D366]/20'
-                                    : 'border-line bg-surface text-[#1DA851] hover:border-[#25D366]/45 hover:bg-[#25D366]/10'
+                                    ? 'border-[#25D366]/35 bg-[#25D366]/10 text-[#1DA851] hover:bg-[#25D366]/18'
+                                    : 'border-transparent bg-transparent text-[#1DA851] hover:border-[#25D366]/35 hover:bg-[#25D366]/10'
                                 }`}
                                 aria-label={waLabel}
                                 title={waLabel}
                                 onClick={() => handleWhatsAppInviteClick(g, hasValidWa)}
                               >
-                                <WhatsAppIcon size={18} />
+                                <WhatsAppIcon size={17} />
                                 {sent && (
                                   <span
                                     aria-hidden
-                                    className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-[#25D366]"
+                                    className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full border border-surface bg-[#25D366]"
                                   />
                                 )}
                               </a>
@@ -875,23 +893,23 @@ export default function Guests({
                           {canEditGuests && g.inviteToken && (
                             <button
                               type="button"
-                              className="btn-soft h-10 w-10 !min-h-[40px] !min-w-[40px] !px-0"
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-transparent bg-transparent text-mute transition-colors hover:border-line hover:bg-subtle hover:text-ink active:scale-[0.96]"
                               aria-label={`Cetak kartu QR (${printPresetLabel})`}
                               title={`Cetak kartu QR (${printPresetLabel} · atur ukuran di Panel Admin)`}
                               onClick={() => void quickPrintGuestQr(g, primaryTableName)}
                             >
-                              <Printer size={17} aria-hidden />
+                              <Printer size={16} aria-hidden />
                             </button>
                           )}
                           {canEditGuests && g.inviteToken && (
                             <button
                               type="button"
-                              className="btn-soft h-10 w-10 !min-h-[40px] !min-w-[40px] !px-0"
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-transparent bg-transparent text-mute transition-colors hover:border-line hover:bg-subtle hover:text-ink active:scale-[0.96]"
                               aria-label="Unduh kartu QR"
                               title="Unduh kartu QR (PNG)"
                               onClick={() => void downloadGuestQr(g, primaryTableName)}
                             >
-                              <Download size={17} aria-hidden />
+                              <Download size={16} aria-hidden />
                             </button>
                           )}
                           {canEditGuests && (
@@ -901,22 +919,22 @@ export default function Guests({
                                 setImporting(false)
                                 setEditing(g)
                               }}
-                              className="btn-soft h-10 w-10 !min-h-[40px] !min-w-[40px] !px-0"
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-transparent bg-transparent text-mute transition-colors hover:border-line hover:bg-subtle hover:text-ink active:scale-[0.96]"
                               aria-label="Ubah tamu"
                               title="Ubah"
                             >
-                              <Pencil size={17} aria-hidden />
+                              <Pencil size={16} aria-hidden />
                             </button>
                           )}
                           {canEditGuests && canSeatedTracking && (
                             <button
                               type="button"
                               onClick={() => setConfirmAction({ guestId: g.id, type: 'hapus' })}
-                              className="btn-danger h-10 w-10 !min-h-[40px] !min-w-[40px] !px-0"
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-transparent bg-transparent text-mute transition-colors hover:border-warn-text/30 hover:bg-warn-bg hover:text-warn-text active:scale-[0.96]"
                               aria-label="Hapus tamu"
                               title="Hapus"
                             >
-                              <Trash2 size={17} aria-hidden />
+                              <Trash2 size={16} aria-hidden />
                             </button>
                           )}
                         </div>
@@ -924,9 +942,11 @@ export default function Guests({
                     )}
                   </div>
                 )}
-              </div>
-            )
-          })}
+                  </div>
+                )
+              })}
+            </div>
+          )}
 
           {list.length === 0 && (
             <EmptyState

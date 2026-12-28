@@ -38,7 +38,7 @@ import { formatDateShort, initials } from '../lib/format'
 import { GateIcon, LeadUsherIcon, RingsIcon, RoundTableIcon } from '../icons'
 import { ThemeToggleButton } from './ThemeToggle'
 
-export type Tab = 'pintu' | 'tamu' | 'meja' | 'denah' | 'rundown' | 'ringkasan'
+export type Tab = 'pintu' | 'tamu' | 'meja' | 'ringkasan' | 'denah' | 'rundown'
 
 export interface NavSpec {
   id: Tab
@@ -75,16 +75,16 @@ export const NAV_SPECS: NavSpec[] = [
     Icon: LayoutGrid,
   },
   {
-    id: 'rundown',
-    label: 'Rundown',
-    sub: 'Susunan acara, PIC, dan sesi berjalan',
-    Icon: CalendarClock,
-  },
-  {
     id: 'denah',
     label: 'Denah',
     sub: 'Tata letak ruangan dan kondisi kursi',
     Icon: MapIcon,
+  },
+  {
+    id: 'rundown',
+    label: 'Rundown',
+    sub: 'Susunan acara, PIC, dan sesi berjalan',
+    Icon: CalendarClock,
   },
 ]
 
@@ -194,7 +194,7 @@ export function EventRail({
   return (
     <aside
       aria-label="Navigasi utama"
-      className={`no-print hidden shrink-0 flex-col overflow-hidden border-r border-line bg-canvas transition-[width] duration-200 md:landscape:flex lg:flex ${
+      className={`no-print hidden shrink-0 flex-col overflow-hidden border-r border-line bg-transparent transition-[width] duration-200 md:landscape:flex lg:flex ${
         collapsed ? 'w-[80px]' : 'md:landscape:w-[232px] lg:w-[272px]'
       }`}
       style={{ transitionTimingFunction: 'var(--ease-out)' }}

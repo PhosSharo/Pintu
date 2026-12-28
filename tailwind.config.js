@@ -30,7 +30,7 @@ export default {
         DEFAULT: 'cubic-bezier(0.23, 1, 0.32, 1)',
         out: 'cubic-bezier(0.23, 1, 0.32, 1)',
       },
-      boxShadow: { soft: 'var(--shadow-soft)' },
+      boxShadow: { soft: 'var(--shadow-soft)', island: 'var(--shadow-island)' },
     },
   },
   plugins: [],

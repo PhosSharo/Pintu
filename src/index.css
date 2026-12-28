@@ -33,11 +33,16 @@
   --text-primary: #1F1D1B;
   --text-secondary: #5B544F;
 
-  /* Fokus, bayangan, lapisan gelap dialog & kontrol UI */
+  /* Fokus, bayangan rapat + double-tone edge, lapisan gelap dialog & kontrol UI */
   --focus-ring: #4E8A6E;
   --scrim-backdrop: rgb(31 29 27 / 0.44);
-  --shadow-soft: 0 1px 2px rgb(60 40 30 / 0.05), 0 4px 14px rgb(60 40 30 / 0.05);
-  --shadow-island: 0 1px 2px rgb(31 29 27 / 0.06), 0 6px 18px -4px rgb(31 29 27 / 0.10);
+  --shadow-soft: inset 0 1px 0 rgb(255 255 255 / 0.7), 0 1px 2px rgb(46 36 28 / 0.05), 0 3px 8px -2px rgb(46 36 28 / 0.04);
+  --shadow-island: inset 0 1px 0 rgb(255 255 255 / 0.75), 0 1px 2px rgb(31 29 27 / 0.06), 0 8px 20px -6px rgb(31 29 27 / 0.10);
+
+  /* Tanda taktil kanvas luar: serat kertas SVG inline + cahaya ambien atas halus (nol jaringan) */
+  --canvas-wash: radial-gradient(ellipse 92% 54% at 50% -12%, rgb(186 164 128 / 0.042) 0%, rgb(78 138 110 / 0.028) 46%, transparent 76%);
+  --canvas-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --canvas-grain-opacity: 0.022;
   --scrollbar-thumb: #C4B9AD;
   --scrollbar-thumb-hover: #9A8E80;
   --scrollbar-thumb-active: #6A6158;
@@ -89,12 +94,12 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  /* Latar gelap slate-olive tenang */
-  --bg-canvas: #111513;
-  --bg-surface: #181E1B;
-  --bg-subtle: #222A26;
-  --border-soft: #2B3530;
-  --border-hover: #3D4B44;
+  /* Latar gelap arang-slate tenang & permukaan matte tajam (#171918) */
+  --bg-canvas: #111413;
+  --bg-surface: #171918;
+  --bg-subtle: #202422;
+  --border-soft: #2A302D;
+  --border-hover: #3B4440;
 
   /* Sage bercahaya yang nyaman dibaca di ruang gelap resepsi */
   --accent-primary-bg: #1B3329;
@@ -118,11 +123,13 @@
   --text-primary: #F2EFE9;
   --text-secondary: #A3ADA7;
 
-  /* Fokus, bayangan, scrim & kontrol */
+  /* Fokus, bayangan rapat + double-tone edge gelap, scrim & kontrol */
   --focus-ring: #5DA385;
   --scrim-backdrop: rgb(0 0 0 / 0.68);
-  --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.34), 0 6px 18px rgb(0 0 0 / 0.28);
-  --shadow-island: 0 2px 4px rgb(0 0 0 / 0.44), 0 10px 24px -4px rgb(0 0 0 / 0.48);
+  --shadow-soft: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 1px 2px rgb(0 0 0 / 0.36), 0 4px 10px -2px rgb(0 0 0 / 0.24);
+  --shadow-island: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 2px 4px rgb(0 0 0 / 0.44), 0 10px 22px -6px rgb(0 0 0 / 0.44);
+  --canvas-wash: radial-gradient(ellipse 92% 54% at 50% -12%, rgb(166 140 104 / 0.052) 0%, rgb(75 139 112 / 0.025) 46%, transparent 76%);
+  --canvas-grain-opacity: 0.03;
   --scrollbar-thumb: #39453F;
   --scrollbar-thumb-hover: #4E5E56;
   --scrollbar-thumb-active: #64786E;
@@ -163,16 +170,37 @@
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
     color-scheme: light;
+    background-color: var(--bg-canvas);
   }
   html, body, #root {
     min-height: 100dvh;
   }
   body {
     @apply bg-canvas font-sans text-ink antialiased;
+    position: relative;
+    background-image: var(--canvas-wash);
+    background-attachment: fixed;
     overscroll-behavior: none;
     /* Aman untuk PWA layar penuh dengan poni/tepi bulat */
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
+  }
+  /* Serat kertas taktil hanya pada kanvas luar — berada di bawah #root sehingga
+     tidak pernah menutupi input teks, tabel data rapat, atau permukaan kartu. */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image: var(--canvas-grain);
+    background-repeat: repeat;
+    background-size: 180px 180px;
+    opacity: var(--canvas-grain-opacity);
+  }
+  #root {
+    position: relative;
+    z-index: 1;
   }
   button, [role='button'], select, input {
     touch-action: manipulation;
@@ -271,7 +299,7 @@
 
 @layer components {
   .card {
-    @apply rounded-2xl border border-line bg-surface shadow-soft;
+    @apply rounded-xl border border-line bg-surface shadow-soft;
   }
   .field {
     @apply min-h-[52px] w-full min-w-0 max-w-full rounded-xl border border-line bg-surface px-4 text-base text-ink transition-[border-color,background-color] duration-150 placeholder:text-mute/80 hover:border-[var(--border-hover)];
@@ -635,8 +663,12 @@
 
   body {
     background: #FFFFFF !important;
+    background-image: none !important;
     color: #1F1D1B !important;
     padding: 0 !important;
+  }
+  body::before {
+    display: none !important;
   }
 
   .print-board-grid {

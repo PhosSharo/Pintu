@@ -834,7 +834,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`animate-pop card flex max-h-[90dvh] w-full flex-col overflow-hidden outline-none ${wide ? 'max-w-2xl' : 'max-w-lg'}`}
+        className={`animate-pop card !rounded-2xl flex max-h-[90dvh] w-full flex-col overflow-hidden outline-none ${wide ? 'max-w-2xl' : 'max-w-lg'}`}
       >
         <div className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-5 py-3.5 sm:px-6">
           <h2 className="font-display text-xl font-semibold text-ink">{title}</h2>

@@ -899,10 +899,9 @@ describe('evaluateRoleAvailability (ketersediaan peran 0 vs >0 petugas)', () => 
   })
 })
 
-describe('6 tab ruang kerja utama tetap utuh', () => {
-  it('mempertahankan Pintu, Tamu, Meja, Denah, Rundown, dan Ringkasan tanpa penggabungan/penghapusan', () => {
+describe('6 tab ruang kerja utama tetap utuh dan berurutan', () => {
+  it('mempertahankan urutan Pintu -> Tamu -> Meja -> Ringkasan -> Denah -> Rundown tanpa penggabungan/penghapusan', () => {
     const ids = NAV_SPECS.map((t) => t.id)
-    expect(ids).toHaveLength(6)
-    expect(new Set(ids)).toEqual(new Set(['pintu', 'tamu', 'meja', 'denah', 'rundown', 'ringkasan']))
+    expect(ids).toEqual(['pintu', 'tamu', 'meja', 'ringkasan', 'denah', 'rundown'])
   })
 })
