@@ -93,33 +93,21 @@ function tierSoftFill(
   }
 }
 
-export function TierBadge({
-  name,
-  color,
-  priority = false,
-  variant = 'pill',
-  className = '',
-}: {
+export function TierBadge({ name, color, priority = false, className = '' }: {
   name?: string | null
   color?: string | null
   priority?: boolean
-  /** 'pill' = kapsul standar; 'tag' = tag persegi panjang lembut ringkas untuk pemindaian cepat di Pintu. */
-  variant?: 'pill' | 'tag'
   className?: string
 }) {
   if (!name) return null
   const neutral = tierIsNeutral(name, priority)
   const softStandard = tierIsSoftStandard(name, priority)
   const soft = tierSoftFill(color, priority, neutral, softStandard)
-  const shapeClasses =
-    variant === 'tag'
-      ? 'rounded-[5px] px-1.5 py-[2px] text-[11px] font-bold leading-tight'
-      : 'rounded-full px-2.5 py-0.5 text-xs font-bold'
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap border tabular-nums ${shapeClasses} ${
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-bold tabular-nums ${
         priority
-          ? 'border-vip-text/20 bg-vip-bg text-vip-text'
+          ? 'border-vip-text/25 bg-vip-bg text-vip-text'
           : neutral
             ? 'border-transparent bg-subtle text-mute'
             : softStandard
@@ -185,24 +173,18 @@ export function AttendanceBadge({
 export function PaxCountBadge({
   arrived = 0,
   invited,
-  compact = false,
   className = '',
 }: {
   arrived?: number
   invited: number
-  compact?: boolean
   className?: string
 }) {
   const label = arrived > 0 ? `${arrived}/${invited}` : `${invited} orang`
   return (
     <span
-      className={`inline-flex shrink-0 items-center whitespace-nowrap tabular-nums text-ink ${
-        compact
-          ? 'gap-1 rounded-md bg-subtle/90 px-2 py-0.5 text-[11px] font-semibold leading-4'
-          : 'gap-1.5 rounded-full bg-subtle px-2.5 py-1 text-xs font-bold'
-      } ${className}`}
+      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-subtle px-2.5 py-1 text-xs font-bold tabular-nums text-ink ${className}`}
     >
-      <Users size={compact ? 11 : 13} className="shrink-0 text-mute" aria-hidden />
+      <Users size={13} className="shrink-0 text-mute" aria-hidden />
       {label}
     </span>
   )

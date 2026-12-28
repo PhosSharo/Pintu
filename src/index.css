@@ -35,7 +35,6 @@
 
   /* Fokus, bayangan rapat + double-tone edge, lapisan gelap dialog & kontrol UI */
   --focus-ring: #4E8A6E;
-  --pintu-arrived-bar: #23533E;
   --scrim-backdrop: rgb(31 29 27 / 0.44);
   --shadow-soft: inset 0 1px 0 rgb(255 255 255 / 0.7), 0 1px 2px rgb(46 36 28 / 0.05), 0 3px 8px -2px rgb(46 36 28 / 0.04);
   --shadow-island: inset 0 1px 0 rgb(255 255 255 / 0.75), 0 1px 2px rgb(31 29 27 / 0.06), 0 8px 20px -6px rgb(31 29 27 / 0.10);
@@ -126,7 +125,6 @@
 
   /* Fokus, bayangan rapat + double-tone edge gelap, scrim & kontrol */
   --focus-ring: #5DA385;
-  --pintu-arrived-bar: #4B8B70;
   --scrim-backdrop: rgb(0 0 0 / 0.68);
   --shadow-soft: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 1px 2px rgb(0 0 0 / 0.36), 0 4px 10px -2px rgb(0 0 0 / 0.24);
   --shadow-island: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 2px 4px rgb(0 0 0 / 0.44), 0 10px 22px -6px rgb(0 0 0 / 0.44);
@@ -429,30 +427,41 @@
   .notion-row-settled {
     animation: notion-row-settle 1100ms var(--ease-out);
   }
-  /* Daftar tamu Pintu: kontainer responsif agar klaster kanan tetap satu baris rapi di tablet/desktop */
-  .pintu-list-container {
+  /* Bilah alat atas tabel tamu: satu baris sejajar saat wadah cukup lebar, bertumpuk rapi saat sempit */
+  .notion-toolbar-top {
     container-type: inline-size;
-    container-name: pintu-list;
+    container-name: notion-toolbar;
   }
-  .pintu-right-cluster {
+  .notion-toolbar-row {
     display: flex;
     flex-direction: column;
-    align-items: flex-end;
-    gap: 0.2rem;
+    gap: 0.5rem;
   }
-  .pintu-right-timestamp {
-    display: none;
+  .notion-toolbar-search {
+    width: 100%;
+    min-width: 0;
   }
-  @container pintu-list (min-width: 350px) {
-    .pintu-right-cluster {
+  .notion-toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  @container notion-toolbar (min-width: 48.5rem) {
+    .notion-toolbar-row {
       flex-direction: row;
       align-items: center;
-      gap: 0.5rem;
+      justify-content: space-between;
+      gap: 0.75rem;
     }
-  }
-  @container pintu-list (min-width: 440px) {
-    .pintu-right-timestamp {
-      display: inline;
+    .notion-toolbar-search {
+      flex: 1 1 14rem;
+      max-width: 24rem;
+    }
+    .notion-toolbar-actions {
+      flex-shrink: 0;
+      flex-wrap: nowrap;
+      justify-content: flex-end;
     }
   }
   /* Kerangka muat: denyut lembut pada warna panel, bukan putih menyala. */
