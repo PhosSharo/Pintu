@@ -456,6 +456,7 @@ export function SelectDropdown<T extends string = string>({
   variant = 'default',
   tone,
   noTruncate = false,
+  singleLine = false,
   insetFocus = false,
   className = '',
   leadingIcon,
@@ -476,6 +477,8 @@ export function SelectDropdown<T extends string = string>({
   tone?: SelectTone
   /** Pastikan teks tombol pemicu selalu tampil utuh dalam satu baris tanpa terpotong elipsis. */
   noTruncate?: boolean
+  /** Jaga tombol pemicu tetap satu baris rapi (elipsis bila teks melebihi lebar kolom). */
+  singleLine?: boolean
   /** Gunakan cincin fokus inset agar tidak terpotong di dalam tabel `overflow-hidden`. */
   insetFocus?: boolean
   className?: string
@@ -673,6 +676,7 @@ export function SelectDropdown<T extends string = string>({
         type="button"
         disabled={disabled}
         aria-label={ariaLabel}
+        title={singleLine && selected ? selected.label : undefined}
         aria-haspopup="listbox"
         aria-expanded={open}
         data-cell-row={dataCellRow}
@@ -707,7 +711,9 @@ export function SelectDropdown<T extends string = string>({
             className={`${
               noTruncate
                 ? 'whitespace-nowrap'
-                : 'whitespace-normal break-words leading-snug'
+                : singleLine
+                  ? 'truncate whitespace-nowrap'
+                  : 'whitespace-normal break-words leading-snug'
             } ${selected ? '' : 'font-medium text-mute'}`}
           >
             {selected ? selected.label : placeholder}

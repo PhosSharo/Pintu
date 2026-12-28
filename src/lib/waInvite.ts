@@ -180,6 +180,8 @@ export function buildWhatsAppInviteUrl(
   }
 }
 
+export type WaStatusFilter = 'all' | 'unsent' | 'sent' | 'failed'
+
 export function isWaInviteSent(
   guest: { waInviteStatus?: WaInviteStatus | null; waSentAt?: string | null },
 ): boolean {
@@ -188,4 +190,21 @@ export function isWaInviteSent(
     guest.waInviteStatus === 'sent_blast' ||
     Boolean(guest.waSentAt)
   )
+}
+
+/**
+ * Predikat filter Status WA untuk layar Tamu:
+ * - 'all'    -> semua tamu
+ * - 'sent'   -> tamu sudah ditandai Terkirim WA (manual / blast / waSentAt)
+ * - 'unsent' -> tamu belum pernah dikirim WA
+ * - 'failed' -> tamu gagal kirim WA blast (bila ada status 'failed' di data)
+ */
+export function matchesWaStatusFilter(
+  guest: { waInviteStatus?: WaInviteStatus | null; waSentAt?: string | null },
+  filter: WaStatusFilter,
+): boolean {
+  if (filter === 'all') return true
+  if (filter === 'sent') return isWaInviteSent(guest)
+  if (filter === 'failed') return !isWaInviteSent(guest) && guest.waInviteStatus === 'failed'
+  return !isWaInviteSent(guest)
 }

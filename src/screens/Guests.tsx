@@ -42,12 +42,20 @@ import { getChairSlots } from '../data/geometry'
 import { useCan } from '../lib/permissions'
 import { useEventSnapshot } from '../data/hooks'
 import { updateEvent } from '../data/mutations'
-import { computeSeatedStats, computeStats, fullName, matchesQuery } from '../lib/guests'
+import {
+  computeSeatedStats,
+  computeStats,
+  fullName,
+  matchesTamuFilters,
+  type TamuAttendanceFilter,
+  type TamuSeatFilter,
+} from '../lib/guests'
 import { buildGuestInvitationUrl, resolveEventVanitySlug } from '../lib/invitationUrl'
 import {
   buildWhatsAppInviteUrl,
   isWaInviteSent,
   renderWaInviteMessage,
+  type WaStatusFilter,
 } from '../lib/waInvite'
 import { formatDate, relativeTime } from '../lib/format'
 import {
@@ -73,8 +81,8 @@ const CsvImportModal = lazy(() => import('../components/CsvImportModal'))
 
 const ALL = 'all'
 
-type AttendanceFilter = 'all' | 'arrived' | 'pending' | 'absent'
-type SeatFilter = 'all' | 'assigned' | 'unassigned' | 'seated_duduk' | 'seated_pergi' | 'seated_belum'
+type AttendanceFilter = TamuAttendanceFilter
+type SeatFilter = TamuSeatFilter
 type GuestConfirmKind = 'hadir' | 'tidak_hadir' | 'batal_hadir' | 'hapus'
 
 export default function Guests({
@@ -108,6 +116,7 @@ export default function Guests({
   const [categoryTab, setCategoryTab] = useState<string>(ALL)
   const [attendanceFilter, setAttendanceFilter] = useState<AttendanceFilter>('all')
   const [seatFilter, setSeatFilter] = useState<SeatFilter>('all')
+  const [waFilter, setWaFilter] = useState<WaStatusFilter>('all')
   const [tierFilter, setTierFilter] = useState<string>(ALL)
   const [areaFilter, setAreaFilter] = useState<string | null>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
@@ -320,37 +329,26 @@ export default function Guests({
 
   const list = useMemo(
     () =>
-      guests.filter((g) => {
-        if (categoryTab !== ALL && g.categoryId !== categoryTab) return false
-
-        const tLabel = g.tableId ? (tableNameById.get(g.tableId) ?? '') : ''
-        const cLabels = (chairsByGuest.get(g.id) ?? []).map((c) => c.label).join(' ')
-        if (!matchesQuery(g, deferredQuery, `${tLabel} ${cLabels}`)) return false
-
-        if (tierFilter !== ALL && g.tierId !== tierFilter) return false
-        if (areaFilter && g.areaId !== areaFilter) return false
-
-        const isAbsent = g.attendanceStatus === 'tidak_hadir'
-        const arrived = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
-        if (attendanceFilter === 'arrived' && (isAbsent || arrived === 0)) return false
-        if (attendanceFilter === 'pending' && (isAbsent || arrived > 0)) return false
-        if (attendanceFilter === 'absent' && !isAbsent) return false
-
-        if (seatFilter !== 'all') {
-          const myChairs = chairsByGuest.get(g.id) ?? []
-          const mySlots = myChairs.flatMap((c) => getChairSlots(c).filter((s) => s.guestId === g.id))
-          const hasSeat = myChairs.length > 0 || Boolean(g.tableId)
-          if (seatFilter === 'assigned' && !hasSeat) return false
-          if (seatFilter === 'unassigned' && hasSeat) return false
-          if (seatFilter === 'seated_duduk' && !mySlots.some((s) => s.seatedState === 'duduk')) return false
-          if (seatFilter === 'seated_pergi' && !mySlots.some((s) => s.seatedState === 'sedang_pergi')) return false
-          if (seatFilter === 'seated_belum') {
-            if (isAbsent || arrived === 0) return false
-            if (mySlots.some((s) => s.seatedState === 'duduk')) return false
-          }
-        }
-        return true
-      }),
+      guests.filter((g) =>
+        matchesTamuFilters(
+          g,
+          {
+            tableName: g.tableId ? tableNameById.get(g.tableId) : undefined,
+            guestChairs: chairsByGuest.get(g.id),
+            arrivedCount: stats.arrivedByGuest.get(g.id) ?? 0,
+          },
+          {
+            query: deferredQuery,
+            categoryId: categoryTab,
+            tierId: tierFilter,
+            areaId: areaFilter,
+            attendance: attendanceFilter,
+            seat: seatFilter,
+            waStatus: waFilter,
+            allToken: ALL,
+          },
+        ),
+      ),
     [
       guests,
       deferredQuery,
@@ -359,6 +357,7 @@ export default function Guests({
       areaFilter,
       attendanceFilter,
       seatFilter,
+      waFilter,
       tableNameById,
       chairsByGuest,
       stats.arrivedByGuest,
@@ -401,6 +400,20 @@ export default function Guests({
       ] satisfies { value: SeatFilter; label: string }[],
     [seatedTrackingEnabled],
   )
+  const hasFailedWaGuests = useMemo(
+    () => guests.some((g) => !isWaInviteSent(g) && g.waInviteStatus === 'failed'),
+    [guests],
+  )
+  const waFilterOptions = useMemo(
+    () =>
+      [
+        { value: 'all' as const, label: 'Semua WA' },
+        { value: 'unsent' as const, label: 'Belum Dikirim' },
+        { value: 'sent' as const, label: 'Terkirim WA' },
+        ...(hasFailedWaGuests ? [{ value: 'failed' as const, label: 'Gagal' }] : []),
+      ] satisfies { value: WaStatusFilter; label: string }[],
+    [hasFailedWaGuests],
+  )
   const printPresetLabel = useMemo(
     () => QR_PRINT_PRESETS.find((p) => p.id === printPreset)?.label ?? printPreset,
     [printPreset],
@@ -411,9 +424,20 @@ export default function Guests({
     if (tierFilter !== ALL) n++
     if (attendanceFilter !== 'all') n++
     if (seatFilter !== 'all') n++
+    if (waFilter !== 'all') n++
     if (areaFilter) n++
     return n
-  }, [categoryTab, tierFilter, attendanceFilter, seatFilter, areaFilter])
+  }, [categoryTab, tierFilter, attendanceFilter, seatFilter, waFilter, areaFilter])
+
+  const resetAllFilters = () => {
+    setQuery('')
+    setCategoryTab(ALL)
+    setTierFilter(ALL)
+    setAttendanceFilter('all')
+    setSeatFilter('all')
+    setWaFilter('all')
+    setAreaFilter(null)
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
@@ -527,12 +551,13 @@ export default function Guests({
           </button>
         </div>
         {filtersOpen && (
-          <div className="grid grid-cols-2 gap-2 md:landscape:grid-cols-4 lg:hidden">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:landscape:grid-cols-5 lg:hidden">
             <SelectDropdown
               value={tierFilter}
               onChange={setTierFilter}
               ariaLabel="Filter tipe tamu"
               compact
+              singleLine
               className="min-w-0"
               options={tierFilterOptions}
             />
@@ -541,6 +566,7 @@ export default function Guests({
               onChange={setCategoryTab}
               ariaLabel="Filter kategori tamu"
               compact
+              singleLine
               className="min-w-0"
               options={categoryFilterOptions}
             />
@@ -549,6 +575,7 @@ export default function Guests({
               onChange={setAttendanceFilter}
               ariaLabel="Filter kehadiran"
               compact
+              singleLine
               className="min-w-0"
               options={attendanceFilterOptions}
             />
@@ -557,26 +584,37 @@ export default function Guests({
               onChange={setSeatFilter}
               ariaLabel="Filter tempat duduk"
               compact
+              singleLine
               className="min-w-0"
               options={seatFilterOptions}
+            />
+            <SelectDropdown<WaStatusFilter>
+              value={waFilter}
+              onChange={setWaFilter}
+              ariaLabel="Filter status WhatsApp"
+              compact
+              singleLine
+              className="col-span-2 min-w-0 sm:col-span-1"
+              options={waFilterOptions}
             />
           </div>
         )}
 
-        <div className="hidden items-center gap-2 lg:flex">
+        <div className="hidden flex-wrap items-center gap-2 lg:flex xl:flex-nowrap">
           <SearchBar
             compact
-            className="min-w-0 flex-[1.35]"
+            className="min-w-[13rem] flex-1 xl:flex-[1.1]"
             value={query}
             onChange={setQuery}
             placeholder="Cari nama tamu, meja, kursi, kategori, atau catatan…"
           />
-          <div className="grid min-w-0 flex-[2.65] grid-cols-4 gap-2">
+          <div className="grid w-full grid-cols-5 gap-2 xl:w-auto xl:min-w-0 xl:flex-[3.1]">
             <SelectDropdown
               value={tierFilter}
               onChange={setTierFilter}
               ariaLabel="Filter tipe tamu"
               compact
+              singleLine
               className="min-w-0"
               options={tierFilterOptions}
             />
@@ -585,6 +623,7 @@ export default function Guests({
               onChange={setCategoryTab}
               ariaLabel="Filter kategori tamu"
               compact
+              singleLine
               className="min-w-0"
               options={categoryFilterOptions}
             />
@@ -593,6 +632,7 @@ export default function Guests({
               onChange={setAttendanceFilter}
               ariaLabel="Filter kehadiran"
               compact
+              singleLine
               className="min-w-0"
               options={attendanceFilterOptions}
             />
@@ -601,8 +641,18 @@ export default function Guests({
               onChange={setSeatFilter}
               ariaLabel="Filter tempat duduk"
               compact
+              singleLine
               className="min-w-0"
               options={seatFilterOptions}
+            />
+            <SelectDropdown<WaStatusFilter>
+              value={waFilter}
+              onChange={setWaFilter}
+              ariaLabel="Filter status WhatsApp"
+              compact
+              singleLine
+              className="min-w-0"
+              options={waFilterOptions}
             />
           </div>
         </div>
@@ -969,7 +1019,17 @@ export default function Guests({
                     ? 'Ketuk Tambah Tamu atau Impor CSV untuk memulai.'
                     : 'Daftar tamu akan muncul setelah ditambahkan oleh Meja Registrasi atau Admin.'
               }
-            />
+            >
+              {guests.length > 0 && (activeFilterCount > 0 || query.trim().length > 0) && (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="btn-soft !min-h-[44px] !px-4 text-sm font-bold"
+                >
+                  <RotateCcw size={15} aria-hidden /> Reset Filter
+                </button>
+              )}
+            </EmptyState>
           )}
         </div>
 

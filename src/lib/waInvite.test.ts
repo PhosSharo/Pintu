@@ -3,6 +3,7 @@ import {
   DEFAULT_WA_INVITE_TEMPLATE,
   buildWhatsAppInviteUrl,
   isWaInviteSent,
+  matchesWaStatusFilter,
   normalizeIndonesianPhone,
   renderWaInviteMessage,
 } from './waInvite'
@@ -119,5 +120,33 @@ describe('Helper Undangan WhatsApp (waInvite)', () => {
     expect(isWaInviteSent({ waInviteStatus: 'unsent', waSentAt: null })).toBe(false)
     expect(isWaInviteSent({ waInviteStatus: 'queued', waSentAt: null })).toBe(false)
     expect(isWaInviteSent({ waInviteStatus: 'failed', waSentAt: null })).toBe(false)
+  })
+
+  it('memfilter status WA (all, unsent, sent, failed) secara akurat', () => {
+    const unsent = { waInviteStatus: 'unsent' as const, waSentAt: null }
+    const sentManual = { waInviteStatus: 'sent_manual' as const, waSentAt: '2026-12-28T07:00:00Z' }
+    const sentBlast = { waInviteStatus: 'sent_blast' as const, waSentAt: null }
+    const legacySent = { waInviteStatus: 'unsent' as const, waSentAt: '2026-12-28T07:05:00Z' }
+    const failed = { waInviteStatus: 'failed' as const, waSentAt: null }
+
+    for (const g of [unsent, sentManual, sentBlast, legacySent, failed]) {
+      expect(matchesWaStatusFilter(g, 'all')).toBe(true)
+    }
+
+    expect(matchesWaStatusFilter(unsent, 'unsent')).toBe(true)
+    expect(matchesWaStatusFilter(failed, 'unsent')).toBe(true)
+    expect(matchesWaStatusFilter(sentManual, 'unsent')).toBe(false)
+    expect(matchesWaStatusFilter(sentBlast, 'unsent')).toBe(false)
+    expect(matchesWaStatusFilter(legacySent, 'unsent')).toBe(false)
+
+    expect(matchesWaStatusFilter(sentManual, 'sent')).toBe(true)
+    expect(matchesWaStatusFilter(sentBlast, 'sent')).toBe(true)
+    expect(matchesWaStatusFilter(legacySent, 'sent')).toBe(true)
+    expect(matchesWaStatusFilter(unsent, 'sent')).toBe(false)
+    expect(matchesWaStatusFilter(failed, 'sent')).toBe(false)
+
+    expect(matchesWaStatusFilter(failed, 'failed')).toBe(true)
+    expect(matchesWaStatusFilter(unsent, 'failed')).toBe(false)
+    expect(matchesWaStatusFilter(sentManual, 'failed')).toBe(false)
   })
 })

@@ -35,6 +35,7 @@
 
   /* Fokus, bayangan rapat + double-tone edge, lapisan gelap dialog & kontrol UI */
   --focus-ring: #4E8A6E;
+  --pintu-arrived-bar: #23533E;
   --scrim-backdrop: rgb(31 29 27 / 0.44);
   --shadow-soft: inset 0 1px 0 rgb(255 255 255 / 0.7), 0 1px 2px rgb(46 36 28 / 0.05), 0 3px 8px -2px rgb(46 36 28 / 0.04);
   --shadow-island: inset 0 1px 0 rgb(255 255 255 / 0.75), 0 1px 2px rgb(31 29 27 / 0.06), 0 8px 20px -6px rgb(31 29 27 / 0.10);
@@ -125,6 +126,7 @@
 
   /* Fokus, bayangan rapat + double-tone edge gelap, scrim & kontrol */
   --focus-ring: #5DA385;
+  --pintu-arrived-bar: #4B8B70;
   --scrim-backdrop: rgb(0 0 0 / 0.68);
   --shadow-soft: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 1px 2px rgb(0 0 0 / 0.36), 0 4px 10px -2px rgb(0 0 0 / 0.24);
   --shadow-island: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 2px 4px rgb(0 0 0 / 0.44), 0 10px 22px -6px rgb(0 0 0 / 0.44);
@@ -415,6 +417,44 @@
   .notion-col-resizer[data-resizing='true']::before {
     opacity: 1;
   }
+  /* Sorotan tenang sesaat setelah baris draf baru menetap di posisi alfabetisnya */
+  @keyframes notion-row-settle {
+    0% {
+      background-color: color-mix(in srgb, var(--accent-primary-bg) 82%, var(--bg-surface));
+    }
+    100% {
+      background-color: var(--bg-surface);
+    }
+  }
+  .notion-row-settled {
+    animation: notion-row-settle 1100ms var(--ease-out);
+  }
+  /* Daftar tamu Pintu: kontainer responsif agar klaster kanan tetap satu baris rapi di tablet/desktop */
+  .pintu-list-container {
+    container-type: inline-size;
+    container-name: pintu-list;
+  }
+  .pintu-right-cluster {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.2rem;
+  }
+  .pintu-right-timestamp {
+    display: none;
+  }
+  @container pintu-list (min-width: 350px) {
+    .pintu-right-cluster {
+      flex-direction: row;
+      align-items: center;
+      gap: 0.5rem;
+    }
+  }
+  @container pintu-list (min-width: 440px) {
+    .pintu-right-timestamp {
+      display: inline;
+    }
+  }
   /* Kerangka muat: denyut lembut pada warna panel, bukan putih menyala. */
   .skeleton {
     background-color: color-mix(in srgb, var(--bg-subtle) 78%, transparent);
@@ -676,6 +716,10 @@
   .skeleton { animation: none; }
   .toast { transform: none; }
   .btn:active, .sheet-panel { transform: none; }
+  .notion-row-settled {
+    animation: none;
+    box-shadow: inset 3px 0 0 var(--accent-primary-solid);
+  }
 }
 
 /* Kontras tinggi: pertegas tepi semua permukaan melayang. */

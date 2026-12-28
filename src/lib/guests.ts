@@ -1,5 +1,6 @@
 import type { Arrival, AttendanceStatus, Chair, Guest, SeatTable } from '../data/repository'
 import { getChairSlots } from '../data/geometry'
+import { matchesWaStatusFilter, type WaStatusFilter } from './waInvite'
 
 export interface TableLoadGuest {
   guest: Guest
@@ -124,6 +125,100 @@ export function getGuestAttendance(g: Guest, arrivedCount: number): AttendanceSt
   if (g.attendanceStatus === 'tidak_hadir') return 'tidak_hadir'
   if (arrivedCount > 0 || g.attendanceStatus === 'hadir') return 'hadir'
   return 'belum_hadir'
+}
+
+export type TamuAttendanceFilter = 'all' | 'arrived' | 'pending' | 'absent'
+export type TamuSeatFilter =
+  | 'all'
+  | 'assigned'
+  | 'unassigned'
+  | 'seated_duduk'
+  | 'seated_pergi'
+  | 'seated_belum'
+
+export interface TamuGuestFilters {
+  query: string
+  categoryId: string
+  tierId: string
+  areaId: string | null
+  attendance: TamuAttendanceFilter
+  seat: TamuSeatFilter
+  waStatus: WaStatusFilter
+  allToken?: string
+}
+
+export interface TamuFilterContext {
+  tableName?: string
+  guestChairs?: readonly Chair[]
+  arrivedCount: number
+}
+
+/**
+ * Predikat filter gabungan untuk layar Tamu (pencarian, Tipe, Kategori,
+ * Kehadiran, Kursi, Area, dan Status WA).
+ */
+export function matchesTamuFilters(
+  g: Guest,
+  ctx: TamuFilterContext,
+  filters: TamuGuestFilters,
+): boolean {
+  const allToken = filters.allToken ?? 'all'
+  if (filters.categoryId !== allToken && g.categoryId !== filters.categoryId) return false
+
+  const myChairs = ctx.guestChairs ?? []
+  const tLabel = ctx.tableName ?? ''
+  const cLabels = myChairs.map((c) => c.label).join(' ')
+  if (!matchesQuery(g, filters.query, `${tLabel} ${cLabels}`)) return false
+
+  if (filters.tierId !== allToken && g.tierId !== filters.tierId) return false
+  if (filters.areaId && g.areaId !== filters.areaId) return false
+
+  const isAbsent = g.attendanceStatus === 'tidak_hadir'
+  const arrived = isAbsent ? 0 : ctx.arrivedCount
+  if (filters.attendance === 'arrived' && (isAbsent || arrived === 0)) return false
+  if (filters.attendance === 'pending' && (isAbsent || arrived > 0)) return false
+  if (filters.attendance === 'absent' && !isAbsent) return false
+
+  if (filters.seat !== 'all') {
+    const mySlots = myChairs.flatMap((c) => getChairSlots(c).filter((s) => s.guestId === g.id))
+    const hasSeat = myChairs.length > 0 || Boolean(g.tableId)
+    if (filters.seat === 'assigned' && !hasSeat) return false
+    if (filters.seat === 'unassigned' && hasSeat) return false
+    if (filters.seat === 'seated_duduk' && !mySlots.some((s) => s.seatedState === 'duduk')) {
+      return false
+    }
+    if (filters.seat === 'seated_pergi' && !mySlots.some((s) => s.seatedState === 'sedang_pergi')) {
+      return false
+    }
+    if (filters.seat === 'seated_belum') {
+      if (isAbsent || arrived === 0) return false
+      if (mySlots.some((s) => s.seatedState === 'duduk')) return false
+    }
+  }
+
+  if (!matchesWaStatusFilter(g, filters.waStatus)) return false
+
+  return true
+}
+
+export type SeatAlertTone = 'assigned' | 'warning' | 'neutral'
+
+/**
+ * Kejujuran warna operasional pada indikator kursi/meja di layar Pintu:
+ * - Sudah ada kursi/meja          -> 'assigned' (tenang & kontras tinggi)
+ * - Hadir + Kosong                -> 'warning'  (sorotan merah/terakota: tamu sudah di pintu tanpa kursi!)
+ * - Belum Hadir / Tidak Hadir + Kosong -> 'neutral' (batu netral tenang agar tidak tampak seperti galat)
+ */
+export function resolveSeatAlertTone(params: {
+  hasSeat: boolean
+  attendanceStatus: AttendanceStatus
+  arrivedCount?: number
+}): SeatAlertTone {
+  if (params.hasSeat) return 'assigned'
+  const isArrived =
+    params.attendanceStatus !== 'tidak_hadir' &&
+    ((params.arrivedCount ?? 0) > 0 || params.attendanceStatus === 'hadir')
+  return isArrived ? 'warning' : 'neutral'
 }
 
 export interface GuestStats {

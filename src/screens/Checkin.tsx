@@ -54,14 +54,21 @@ import { createWalkIn, seatGuestAtLooseChairs, seatGuestAtTable, seatGuestOnChai
 import { useTapGuard } from '../lib/useTapGuard'
 import { getChairFreeSlotCount } from '../data/geometry'
 import { useCan } from '../lib/permissions'
-import { computeStats, computeTableLoads, fullName, greetingAddress, matchesQuery } from '../lib/guests'
+import {
+  computeStats,
+  computeTableLoads,
+  fullName,
+  greetingAddress,
+  matchesQuery,
+  resolveSeatAlertTone,
+} from '../lib/guests'
 import { formatTime, relativeTime } from '../lib/format'
 import { scanner, type ScannerSource } from '../services/scanner'
 import { extractInviteToken } from '../lib/inviteToken'
 import type { CameraStatus, DockPill, ScanBanner } from '../components/CameraQrScanner'
 
 const CameraQrScanner = lazy(() => import('../components/CameraQrScanner'))
-import { CategoryBadge, MetaText, TierBadge, AttendanceBadge, PaxCountBadge } from '../components/badges'
+import { CategoryBadge, TierBadge, AttendanceBadge, PaxCountBadge } from '../components/badges'
 import {
   EmptyState,
   EventStatsStrip,
@@ -1317,65 +1324,39 @@ export default function Checkin({
             </div>
 
             <div
-              className={`min-h-0 flex-1 space-y-2 overflow-y-auto p-3 [overscroll-behavior:contain] sm:p-3.5 ${
+              className={`min-h-0 flex-1 overflow-y-auto p-3 [overscroll-behavior:contain] sm:p-3.5 ${
                 lastBarHidden ? 'pb-14 sm:pb-14' : ''
               }`}
             >
-              {list.map((g) => {
-                const isAbsent = g.attendanceStatus === 'tidak_hadir'
-                const a = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
-                const tb = g.tableId ? tableName.get(g.tableId) : undefined
-                const looseLabels = guestLooseChairLabels(g, chairById)
-                const roomLbl = guestRoomLabel(g, hasMultiRoom, tableById, chairById, roomNameById, firstRoomId)
-                return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    data-guest-card
-                    onClick={() => {
-                      setSelectionDismissed(false)
-                      setWalkIn(null)
-                      setSelectedId(g.id)
-                      clearCount()
-                    }}
-                    className={`cv-row flex min-h-[70px] w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-[transform,background-color,border-color] duration-150 active:scale-[0.99] ${
-                      isAbsent
-                        ? 'border-absent-text/40 bg-absent-bg/30 hover:bg-absent-bg/50'
-                        : 'border-line bg-surface hover:bg-subtle'
-                    }`}
-                  >
-                    <div className="min-w-0 flex-1 overflow-hidden">
-                      <p
-                        className="min-w-0 truncate text-base font-semibold leading-snug"
-                        title={`${fullName(g)}${g.category ? ` · ${g.category}` : ''}`}
-                      >
-                        <span className="align-middle">{fullName(g)}</span>
-                        {g.category ? (
-                          <CategoryBadge
-                            className="ml-2 shrink-0 align-middle !inline-flex"
-                            name={g.category}
-                            color={g.categoryColor}
-                            vip={Boolean(g.isVip && !g.tierIsPriority)}
-                          />
-                        ) : null}
-                      </p>
-                      <CheckinGuestMeta
-                        g={g}
+              {list.length > 0 && (
+                <div className="pintu-list-container divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
+                  {list.map((g) => {
+                    const isAbsent = g.attendanceStatus === 'tidak_hadir'
+                    const a = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
+                    const tb = g.tableId ? tableName.get(g.tableId) : undefined
+                    const looseLabels = guestLooseChairLabels(g, chairById)
+                    const roomLbl = guestRoomLabel(g, hasMultiRoom, tableById, chairById, roomNameById, firstRoomId)
+                    return (
+                      <PintuGuestRow
+                        key={g.id}
+                        guest={g}
+                        arrived={a}
+                        arrivedAt={a > 0 ? lastArrivedAt.get(g.id) : undefined}
                         tableName={tb}
                         looseLabels={looseLabels}
                         roomLabel={roomLbl}
                         showRoom={hasMultiRoom}
+                        onSelect={() => {
+                          setSelectionDismissed(false)
+                          setWalkIn(null)
+                          setSelectedId(g.id)
+                          clearCount()
+                        }}
                       />
-                    </div>
-                    <CheckinStatusColumn
-                      g={g}
-                      arrived={a}
-                      arrivedAt={a > 0 ? lastArrivedAt.get(g.id) : undefined}
-                    />
-                    <ChevronRight className="shrink-0 text-mute" size={19} aria-hidden />
-                  </button>
-                )
-              })}
+                    )
+                  })}
+                </div>
+              )}
 
               {list.length === 0 && guests.length > 0 && (
                 <>
@@ -1629,76 +1610,48 @@ export default function Checkin({
               )}
 
               <div
-                className="min-h-0 flex-1 space-y-1 overflow-y-auto pt-0.5 pr-2.5 [overscroll-behavior:contain] [scroll-padding-top:0.35rem] portrait:max-h-[13.5rem] md:landscape:max-h-none md:landscape:pr-1.5"
+                className="min-h-0 flex-1 overflow-y-auto pt-0.5 pr-1.5 [overscroll-behavior:contain] [scroll-padding-top:0.35rem] portrait:max-h-[13.5rem] md:landscape:max-h-none md:landscape:pr-1.5"
                 onClick={(e) => {
                   if ((e.target as HTMLElement).closest('[data-guest-card]')) return
                   clearGuestSelection()
                 }}
               >
-                {list.map((g) => {
-                  const isAbsent = g.attendanceStatus === 'tidak_hadir'
-                  const a = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
-                  const active = g.id === selected?.id && walkIn === null
-                  const tb = g.tableId ? tableName.get(g.tableId) : undefined
-                  const looseLabels = guestLooseChairLabels(g, chairById)
-                  const roomLbl = guestRoomLabel(g, hasMultiRoom, tableById, chairById, roomNameById, firstRoomId)
-                  return (
-                    <button
-                      key={g.id}
-                      type="button"
-                      data-guest-card
-                      onClick={() => {
-                        if (active) {
-                          clearGuestSelection()
-                          return
-                        }
-                        setSelectionDismissed(false)
-                        setWalkIn(null)
-                        setSelectedId(g.id)
-                        clearCount()
-                        dropGreeting()
-                      }}
-                      aria-pressed={active}
-                      className={`cv-row flex min-h-[64px] w-full items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-[transform,background-color,border-color,box-shadow] duration-150 active:scale-[0.99] portrait:h-16 portrait:min-h-16 portrait:max-h-16 portrait:gap-2 portrait:px-2.5 portrait:py-1 md:landscape:h-auto md:landscape:min-h-[72px] md:landscape:max-h-none md:landscape:gap-2.5 md:landscape:px-3 md:landscape:py-2.5 ${
-                        active
-                          ? 'border-primary-solid bg-subtle shadow-[inset_0_0_0_2px_var(--color-primary-solid)]'
-                          : isAbsent
-                            ? 'border-absent-text/40 bg-absent-bg/30 hover:bg-absent-bg/50'
-                            : 'border-line bg-surface hover:bg-subtle'
-                      }`}
-                    >
-                      <div className="min-w-0 flex-1 overflow-hidden">
-                        <p
-                          className="min-w-0 truncate text-[15px] font-semibold leading-snug md:landscape:text-base"
-                          title={`${fullName(g)}${g.category ? ` · ${g.category}` : ''}`}
-                        >
-                          <span className="align-middle">{fullName(g)}</span>
-                          {g.category ? (
-                            <CategoryBadge
-                              className="ml-2 shrink-0 align-middle !inline-flex"
-                              name={g.category}
-                              color={g.categoryColor}
-                              vip={Boolean(g.isVip && !g.tierIsPriority)}
-                            />
-                          ) : null}
-                        </p>
-                        <CheckinGuestMeta
-                          g={g}
+                {list.length > 0 && (
+                  <div className="pintu-list-container divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
+                    {list.map((g) => {
+                      const isAbsent = g.attendanceStatus === 'tidak_hadir'
+                      const a = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
+                      const active = g.id === selected?.id && walkIn === null
+                      const tb = g.tableId ? tableName.get(g.tableId) : undefined
+                      const looseLabels = guestLooseChairLabels(g, chairById)
+                      const roomLbl = guestRoomLabel(g, hasMultiRoom, tableById, chairById, roomNameById, firstRoomId)
+                      return (
+                        <PintuGuestRow
+                          key={g.id}
+                          guest={g}
+                          arrived={a}
+                          arrivedAt={a > 0 ? lastArrivedAt.get(g.id) : undefined}
                           tableName={tb}
                           looseLabels={looseLabels}
                           roomLabel={roomLbl}
                           showRoom={hasMultiRoom}
+                          active={active}
+                          onSelect={() => {
+                            if (active) {
+                              clearGuestSelection()
+                              return
+                            }
+                            setSelectionDismissed(false)
+                            setWalkIn(null)
+                            setSelectedId(g.id)
+                            clearCount()
+                            dropGreeting()
+                          }}
                         />
-                      </div>
-                      <CheckinStatusColumn
-                        g={g}
-                        arrived={a}
-                        arrivedAt={a > 0 ? lastArrivedAt.get(g.id) : undefined}
-                      />
-                      <ChevronRight className="hidden shrink-0 text-mute sm:block" size={18} aria-hidden />
-                    </button>
-                  )
-                })}
+                      )
+                    })}
+                  </div>
+                )}
 
                 {list.length === 0 && guests.length > 0 && (
                   <>
@@ -2431,23 +2384,127 @@ function checkinTableSelectOptions(
   })
 }
 
-function CheckinGuestMeta({
-  g,
+function PintuGuestRow({
+  guest: g,
+  arrived,
+  arrivedAt,
   tableName,
   looseLabels,
   roomLabel,
   showRoom,
+  active = false,
+  onSelect,
 }: {
-  g: Guest
+  guest: Guest
+  arrived: number
+  arrivedAt?: string
   tableName?: string
   looseLabels: string[]
   roomLabel: string | null
   showRoom: boolean
+  active?: boolean
+  onSelect: () => void
 }) {
+  const isAbsent = g.attendanceStatus === 'tidak_hadir'
+  const isArrived = !isAbsent && (arrived > 0 || g.attendanceStatus === 'hadir')
+  const rowBgClass = active
+    ? 'bg-primary-bg/35 hover:bg-primary-bg/45 active:bg-primary-bg/55'
+    : isAbsent
+      ? 'bg-absent-bg/20 hover:bg-absent-bg/35 active:bg-absent-bg/45'
+      : 'bg-surface hover:bg-subtle/60 active:bg-subtle'
+
   return (
-    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+    <button
+      type="button"
+      data-guest-card
+      aria-pressed={active ? true : undefined}
+      onClick={onSelect}
+      className={`cv-row focus-inset group relative flex min-h-[64px] w-full items-center gap-2.5 px-3.5 py-2.5 text-left transition-colors duration-150 ${rowBgClass}`}
+    >
+      {isAbsent ? (
+        <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-absent-solid" />
+      ) : isArrived || active ? (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-[var(--pintu-arrived-bar)]"
+        />
+      ) : null}
+
+      <div className="min-w-0 flex-1 overflow-hidden">
+        <div
+          className="flex min-w-0 items-center gap-2"
+          title={`${fullName(g)}${g.category ? ` · ${g.category}` : ''}`}
+        >
+          <span className="min-w-0 truncate text-[15px] font-semibold leading-snug text-ink">
+            {fullName(g)}
+          </span>
+          {g.category ? (
+            <CategoryBadge
+              className="shrink-0 !text-mute"
+              name={g.category}
+              color={g.categoryColor}
+              vip={Boolean(g.isVip && !g.tierIsPriority)}
+            />
+          ) : null}
+        </div>
+        <CheckinGuestMeta
+          g={g}
+          arrived={arrived}
+          tableName={tableName}
+          looseLabels={looseLabels}
+          roomLabel={roomLabel}
+          showRoom={showRoom}
+          compactTier
+        />
+      </div>
+
+      <CheckinStatusColumn g={g} arrived={arrived} arrivedAt={arrivedAt} />
+      <ChevronRight
+        size={17}
+        aria-hidden
+        className={`shrink-0 transition-opacity duration-150 ${
+          active
+            ? 'text-primary-text opacity-85'
+            : 'text-mute opacity-40 group-hover:opacity-90'
+        }`}
+      />
+    </button>
+  )
+}
+
+function CheckinGuestMeta({
+  g,
+  arrived = 0,
+  tableName,
+  looseLabels,
+  roomLabel,
+  showRoom,
+  compactTier = false,
+}: {
+  g: Guest
+  arrived?: number
+  tableName?: string
+  looseLabels: string[]
+  roomLabel: string | null
+  showRoom: boolean
+  compactTier?: boolean
+}) {
+  const hasSeat = Boolean(tableName) || looseLabels.length > 0
+  const seatTone = resolveSeatAlertTone({
+    hasSeat,
+    attendanceStatus: g.attendanceStatus,
+    arrivedCount: arrived,
+  })
+
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
       {g.tier ? (
-        <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
+        <TierBadge
+          name={g.tier}
+          color={g.tierColor}
+          priority={g.tierIsPriority}
+          variant={compactTier ? 'tag' : 'pill'}
+        />
       ) : null}
       <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
         {tableName ? (
@@ -2457,14 +2514,22 @@ function CheckinGuestMeta({
             <SeatIcon size={13} className="shrink-0 text-mute" aria-hidden />
             <span className="truncate">{looseLabels.join(', ')}</span>
           </span>
+        ) : seatTone === 'warning' ? (
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] bg-absent-bg/70 px-1.5 py-[1px] text-[11px] font-bold text-absent-text">
+            <SeatIcon size={12} className="shrink-0" aria-hidden />
+            Kosong
+          </span>
         ) : (
-          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-semibold text-absent-text">
-            <SeatIcon size={13} className="shrink-0" aria-hidden />
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium text-mute">
+            <SeatIcon size={12} className="shrink-0 opacity-65" aria-hidden />
             Kosong
           </span>
         )}
         {showRoom && roomLabel ? (
-          <span className="shrink-0 text-[11px] font-semibold text-mute">{roomLabel}</span>
+          <span className="shrink-0 text-[11px] font-medium text-mute">{roomLabel}</span>
+        ) : null}
+        {g.isWalkIn ? (
+          <span className="shrink-0 text-[11px] font-medium text-mute">· Walk-in</span>
         ) : null}
       </span>
     </div>
@@ -2483,19 +2548,22 @@ function CheckinStatusColumn({
   const isAbsent = g.attendanceStatus === 'tidak_hadir'
   const status = isAbsent ? 'tidak_hadir' : arrived > 0 ? 'hadir' : 'belum_hadir'
   return (
-    <div className="flex shrink-0 flex-col items-end gap-0.5 pl-1">
-      <div className="flex items-center gap-3">
-        {status === 'hadir' && arrivedAt && (
-          <span className="text-[10px] font-normal tabular-nums text-mute/75">{relativeTime(arrivedAt)}</span>
-        )}
-        <AttendanceBadge status={status} arrived={arrived} invited={g.peopleInvited} />
-      </div>
-      {!isAbsent && (
-        <div className="flex items-center gap-2">
-          {g.isWalkIn && <MetaText className="text-[10px] font-medium text-mute/80">Walk-in</MetaText>}
-          <PaxCountBadge arrived={arrived} invited={g.peopleInvited} />
-        </div>
+    <div className="pintu-right-cluster shrink-0 pl-1">
+      {status === 'hadir' && arrivedAt && (
+        <span className="pintu-right-timestamp whitespace-nowrap text-[11px] font-normal tabular-nums text-mute/75">
+          {relativeTime(arrivedAt)}
+        </span>
       )}
+      {!isAbsent && (
+        <PaxCountBadge compact arrived={arrived} invited={g.peopleInvited} />
+      )}
+      <AttendanceBadge
+        status={status}
+        arrived={arrived}
+        invited={g.peopleInvited}
+        compact
+        className="!px-2.5 !py-0.5 !text-[11px] leading-4"
+      />
     </div>
   )
 }
@@ -2644,10 +2712,12 @@ function GuestPanel({
             </h2>
             <CheckinGuestMeta
               g={guest}
+              arrived={arrived}
               tableName={tableName}
               looseLabels={looseLabels}
               roomLabel={roomLabel}
               showRoom={showRoom}
+              compactTier
             />
             {(areaLabel || guest.rsvpStatus !== 'pending') && (
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -2689,10 +2759,12 @@ function GuestPanel({
             </h2>
             <CheckinGuestMeta
               g={guest}
+              arrived={arrived}
               tableName={tableName}
               looseLabels={looseLabels}
               roomLabel={roomLabel}
               showRoom={showRoom}
+              compactTier
             />
             {(areaLabel || guest.rsvpStatus !== 'pending') && (
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -2804,13 +2876,26 @@ function GuestPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <p className="text-[11px] font-semibold text-mute">Arahkan tamu (baca saja)</p>
-              <p
-                className={`font-display text-xl font-bold ${
-                  tableName || looseLabels.length > 0 ? 'text-ink' : 'text-absent-text'
-                }`}
-              >
-                {tableName ?? (looseLabels.length > 0 ? looseLabels.join(', ') : 'Kosong')}
-              </p>
+              {(() => {
+                const tone = resolveSeatAlertTone({
+                  hasSeat: Boolean(tableName) || looseLabels.length > 0,
+                  attendanceStatus: guest.attendanceStatus,
+                  arrivedCount: arrived,
+                })
+                return (
+                  <p
+                    className={`font-display text-xl font-bold ${
+                      tone === 'assigned'
+                        ? 'text-ink'
+                        : tone === 'warning'
+                          ? 'text-absent-text'
+                          : 'text-mute'
+                    }`}
+                  >
+                    {tableName ?? (looseLabels.length > 0 ? looseLabels.join(', ') : 'Kosong')}
+                  </p>
+                )
+              })()}
               {showRoom && roomLabel ? (
                 <p className="text-[11px] font-semibold text-mute">{roomLabel}</p>
               ) : null}

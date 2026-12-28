@@ -47,13 +47,13 @@ export const NOTION_COLUMN_ORDER: readonly NotionColumnId[] = [
 ]
 
 const BASE_SPECS: Record<NotionColumnId, NotionColumnSpec> = {
-  name: { id: 'name', minWidth: 176, defaultWidth: 236, maxWidth: 480 },
-  title: { id: 'title', minWidth: 118, defaultWidth: 132, maxWidth: 260 },
-  pax: { id: 'pax', minWidth: 112, defaultWidth: 124, maxWidth: 184 },
-  category: { id: 'category', minWidth: 152, defaultWidth: 176, maxWidth: 320 },
-  tier: { id: 'tier', minWidth: 120, defaultWidth: 136, maxWidth: 260 },
-  phoneWa: { id: 'phoneWa', minWidth: 148, defaultWidth: 164, maxWidth: 260 },
-  status: { id: 'status', minWidth: 140, defaultWidth: 158, maxWidth: 320 },
+  name: { id: 'name', minWidth: 168, defaultWidth: 192, maxWidth: 480 },
+  title: { id: 'title', minWidth: 118, defaultWidth: 118, maxWidth: 260 },
+  pax: { id: 'pax', minWidth: 100, defaultWidth: 104, maxWidth: 184 },
+  category: { id: 'category', minWidth: 136, defaultWidth: 144, maxWidth: 320 },
+  tier: { id: 'tier', minWidth: 98, defaultWidth: 104, maxWidth: 260 },
+  phoneWa: { id: 'phoneWa', minWidth: 124, defaultWidth: 128, maxWidth: 260 },
+  status: { id: 'status', minWidth: 116, defaultWidth: 120, maxWidth: 320 },
 }
 
 const MERGE_STATUS_SPEC: NotionColumnSpec = {

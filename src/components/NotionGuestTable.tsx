@@ -26,6 +26,7 @@ import {
   type ReactNode,
 } from 'react'
 import {
+  Check,
   ChevronDown,
   Columns3,
   Download,
@@ -59,6 +60,7 @@ import {
   type NotionColumnWidths,
   type NotionTableVariant,
 } from '../lib/notionTableColumns'
+import { filterAndOrderNotionGuestRows } from '../lib/notionTableRows'
 import { SearchBar, SelectDropdown, useToast, type SelectOption } from './ui'
 
 export type NotionGuestBadgeTone = 'live' | 'new' | 'edited' | 'warn' | 'danger' | 'neutral'
@@ -114,6 +116,8 @@ export interface NotionGuestTableProps {
   allowExport?: boolean
   /** Label kolom aksi/status di kanan (mis. untuk pemilih resolusi duplikat Admin). */
   statusColumnLabel?: string
+  /** Urutkan baris otomatis secara alfabetis (bawaan aktif kecuali pada tinjauan merge). */
+  autoSort?: boolean
   emptyTitle?: string
   emptyHint?: string
   toolbarExtra?: ReactNode
@@ -126,6 +130,15 @@ export interface NotionGuestTableProps {
 }
 
 type EditableCol = 'name' | 'title' | 'pax' | 'category' | 'tier' | 'phoneWa'
+
+const EDITABLE_COL_ORDER: readonly EditableCol[] = [
+  'name',
+  'title',
+  'pax',
+  'category',
+  'tier',
+  'phoneWa',
+]
 
 const ALL = '__all__'
 
@@ -197,6 +210,7 @@ export default function NotionGuestTable({
   allowTemplateDownload = true,
   allowExport = true,
   statusColumnLabel = 'Status',
+  autoSort,
   emptyTitle = 'Belum ada daftar tamu',
   emptyHint = 'Klik "+ Tambah Baris", tempel langsung dari Excel/Google Sheets, atau impor berkas .xlsx/.csv.',
   toolbarExtra,
@@ -218,6 +232,7 @@ export default function NotionGuestTable({
 
   const resolvedVariant: NotionTableVariant =
     tableVariant ?? (renderRowAction ? 'merge-review' : 'guest-list')
+  const resolvedAutoSort = autoSort ?? resolvedVariant !== 'merge-review'
 
   const [query, setQuery] = useState('')
   const deferredQuery = useDeferredValue(query)
@@ -231,10 +246,16 @@ export default function NotionGuestTable({
   const [colWidths, setColWidths] = useState<NotionColumnWidths>(() =>
     loadPersistedNotionColumnWidths(resolvedVariant),
   )
+  const [pinnedTopRowId, setPinnedTopRowId] = useState<string | null>(null)
+  const [pinnedBottomRowId, setPinnedBottomRowId] = useState<string | null>(null)
+  const [frozenSortNameById, setFrozenSortNameById] = useState<Record<string, string>>({})
+  const [settledRowId, setSettledRowId] = useState<string | null>(null)
+  const settleTimerRef = useRef<number | null>(null)
   const [pendingFocus, setPendingFocus] = useState<{
     rowId?: string
     col: EditableCol
     focusLast?: boolean
+    scrollToTop?: boolean
   } | null>(null)
 
   // Muat ulang lebar kolom bila varian tabel berganti.
@@ -307,25 +328,124 @@ export default function NotionGuestTable({
     [tierChoices, tierColors],
   )
 
-  const visibleRows = useMemo(() => {
-    const q = deferredQuery.trim().toLowerCase()
-    return rows.filter((row) => {
-      if (categoryFilter !== ALL) {
-        if (categoryFilter === '__empty__') {
-          if (row.category.trim()) return false
-        } else if (row.category.trim().toLowerCase() !== categoryFilter.toLowerCase()) {
-          return false
+  const visibleRows = useMemo(
+    () =>
+      filterAndOrderNotionGuestRows(rows, {
+        query: deferredQuery,
+        categoryFilter,
+        tierFilter,
+        allToken: ALL,
+        emptyCategoryToken: '__empty__',
+        autoSort: resolvedAutoSort,
+        pinnedTopRowId,
+        pinnedBottomRowId,
+        frozenSortNameById,
+      }),
+    [
+      rows,
+      deferredQuery,
+      categoryFilter,
+      tierFilter,
+      resolvedAutoSort,
+      pinnedTopRowId,
+      pinnedBottomRowId,
+      frozenSortNameById,
+    ],
+  )
+
+  const pinnedTopRow = useMemo(
+    () => (pinnedTopRowId ? rows.find((r) => r.id === pinnedTopRowId) ?? null : null),
+    [rows, pinnedTopRowId],
+  )
+  const pinnedBottomRow = useMemo(
+    () => (pinnedBottomRowId ? rows.find((r) => r.id === pinnedBottomRowId) ?? null : null),
+    [rows, pinnedBottomRowId],
+  )
+
+  // Bersihkan ID paku yang sudah tidak ada di daftar (mis. selesai disimpan atau dibatalkan).
+  useEffect(() => {
+    if (pinnedTopRowId && !rows.some((r) => r.id === pinnedTopRowId)) {
+      setPinnedTopRowId(null)
+    }
+    if (pinnedBottomRowId && !rows.some((r) => r.id === pinnedBottomRowId)) {
+      setPinnedBottomRowId(null)
+    }
+  }, [rows, pinnedTopRowId, pinnedBottomRowId])
+
+  useEffect(() => {
+    return () => {
+      if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current)
+    }
+  }, [])
+
+  const triggerSettledFlash = useCallback((rowId: string) => {
+    if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current)
+    setSettledRowId(rowId)
+    settleTimerRef.current = window.setTimeout(() => {
+      settleTimerRef.current = null
+      setSettledRowId((cur) => (cur === rowId ? null : cur))
+    }, 1150)
+  }, [])
+
+  const commitPinnedTopRow = useCallback(() => {
+    if (!pinnedTopRow || pinnedTopRow.name.trim().length === 0) return false
+    const committedId = pinnedTopRow.id
+    setPinnedTopRowId(null)
+    triggerSettledFlash(committedId)
+    return true
+  }, [pinnedTopRow, triggerSettledFlash])
+
+  const cancelEmptyPinnedTopRow = useCallback(() => {
+    if (!pinnedTopRow || pinnedTopRow.name.trim().length > 0) return false
+    const cancelledId = pinnedTopRow.id
+    setPinnedTopRowId(null)
+    onDeleteRow?.(cancelledId)
+    return true
+  }, [pinnedTopRow, onDeleteRow])
+
+  const commitPinnedBottomRow = useCallback(() => {
+    if (!pinnedBottomRow || pinnedBottomRow.name.trim().length === 0) return false
+    const committedId = pinnedBottomRow.id
+    setPinnedBottomRowId(null)
+    triggerSettledFlash(committedId)
+    return true
+  }, [pinnedBottomRow, triggerSettledFlash])
+
+  // Klik di luar baris draf aktif: bila Nama sudah diisi, lepaskan paku & urutkan otomatis.
+  useEffect(() => {
+    if (!pinnedTopRowId && !pinnedBottomRowId) return
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null
+      if (!target) return
+      // Jangan commit saat memilih opsi di popover SelectDropdown atau menekan tombol + Tambah Baris.
+      if (target.closest('[role="listbox"]') || target.closest('[data-top-add-row-btn="true"]')) {
+        return
+      }
+      if (pinnedTopRowId) {
+        const insidePinnedTop = target.closest(`[data-pinned-top-row="${CSS.escape(pinnedTopRowId)}"]`)
+        if (!insidePinnedTop && pinnedTopRow && pinnedTopRow.name.trim().length > 0) {
+          commitPinnedTopRow()
         }
       }
-      if (tierFilter !== ALL && row.tier.trim().toLowerCase() !== tierFilter.toLowerCase()) {
-        return false
+      if (pinnedBottomRowId) {
+        const insidePinnedBottom = target.closest(
+          `[data-pinned-bottom-row="${CSS.escape(pinnedBottomRowId)}"]`,
+        )
+        if (!insidePinnedBottom && pinnedBottomRow && pinnedBottomRow.name.trim().length > 0) {
+          commitPinnedBottomRow()
+        }
       }
-      if (!q) return true
-      const hay =
-        `${row.title} ${row.name} ${row.category} ${row.tier} ${row.phoneWa} ${row.badgeLabel ?? ''}`.toLowerCase()
-      return hay.includes(q)
-    })
-  }, [rows, deferredQuery, categoryFilter, tierFilter])
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    return () => window.removeEventListener('pointerdown', onPointerDown)
+  }, [
+    pinnedTopRowId,
+    pinnedBottomRowId,
+    pinnedTopRow,
+    pinnedBottomRow,
+    commitPinnedTopRow,
+    commitPinnedBottomRow,
+  ])
 
   const isFiltered = Boolean(deferredQuery.trim()) || categoryFilter !== ALL || tierFilter !== ALL
   const showStatusCol = Boolean(
@@ -381,6 +501,20 @@ export default function NotionGuestTable({
       setPendingFocus(null)
       return
     }
+    if (pendingFocus.scrollToTop) {
+      if (scrollWrapRef.current) {
+        scrollWrapRef.current.scrollTop = 0
+        scrollWrapRef.current.scrollLeft = 0
+      }
+      const reduceMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      tableElRef.current?.scrollIntoView({
+        block: 'nearest',
+        behavior: reduceMotion ? 'auto' : 'smooth',
+      })
+    }
     let targetRowId = pendingFocus.rowId
     if (!targetRowId && pendingFocus.focusLast && visibleRows.length > 0) {
       targetRowId = visibleRows[visibleRows.length - 1].id
@@ -399,14 +533,19 @@ export default function NotionGuestTable({
     setPendingFocus(null)
   }, [pendingFocus, visibleRows])
 
-  const focusCellAt = (rowIndex: number, col: EditableCol) => {
-    const targetRow = visibleRows[rowIndex]
+  const focusCellByRowId = (rowId: string, col: EditableCol) => {
     const container = tableContainerRef.current
-    if (!targetRow || !container) return
-    const selector = `[data-cell-row="${CSS.escape(targetRow.id)}"][data-cell-col="${col}"]`
+    if (!container) return
+    const selector = `[data-cell-row="${CSS.escape(rowId)}"][data-cell-col="${col}"]`
     const candidates = Array.from(container.querySelectorAll<HTMLElement>(selector))
     const el = candidates.find((node) => node.offsetParent !== null) ?? candidates[0]
     el?.focus()
+  }
+
+  const focusCellAt = (rowIndex: number, col: EditableCol) => {
+    const targetRow = visibleRows[rowIndex]
+    if (!targetRow) return
+    focusCellByRowId(targetRow.id, col)
   }
 
   const handleCellKeyDown = (
@@ -414,6 +553,15 @@ export default function NotionGuestTable({
     rowIndex: number,
     col: EditableCol,
   ) => {
+    const currentRow = visibleRows[rowIndex]
+    const isPinnedTop = Boolean(currentRow && currentRow.id === pinnedTopRowId)
+    const isPinnedBottom = Boolean(currentRow && currentRow.id === pinnedBottomRowId)
+
+    if (e.key === 'Escape' && isPinnedTop && currentRow && currentRow.name.trim().length === 0) {
+      e.preventDefault()
+      cancelEmptyPinnedTopRow()
+      return
+    }
     if (e.key === 'ArrowUp') {
       if (rowIndex > 0) {
         e.preventDefault()
@@ -424,18 +572,45 @@ export default function NotionGuestTable({
     if (e.key === 'ArrowDown') {
       if (rowIndex < visibleRows.length - 1) {
         e.preventDefault()
+        if (isPinnedTop && currentRow && currentRow.name.trim().length > 0) {
+          commitPinnedTopRow()
+        }
         focusCellAt(rowIndex + 1, col)
       }
       return
     }
     if (e.key !== 'Enter') return
     e.preventDefault()
+
+    // Pada baris draf aktif yang dipaku: Enter maju ke kolom berikutnya; pada kolom terakhir (No HP), commit & urutkan.
+    if ((isPinnedTop || isPinnedBottom) && currentRow) {
+      const colIdx = EDITABLE_COL_ORDER.indexOf(col)
+      if (colIdx >= 0 && colIdx < EDITABLE_COL_ORDER.length - 1) {
+        focusCellByRowId(currentRow.id, EDITABLE_COL_ORDER[colIdx + 1])
+        return
+      }
+      if (currentRow.name.trim().length === 0) {
+        focusCellByRowId(currentRow.id, 'name')
+        return
+      }
+      if (isPinnedTop) {
+        commitPinnedTopRow()
+      } else {
+        commitPinnedBottomRow()
+      }
+      ;(e.currentTarget as HTMLElement).blur()
+      return
+    }
+
     if (rowIndex < visibleRows.length - 1) {
       focusCellAt(rowIndex + 1, col)
       return
     }
     if (!readOnly && allowAddRow && onAddBlankRow) {
       const createdId = onAddBlankRow()
+      if (typeof createdId === 'string') {
+        setPinnedBottomRowId(createdId)
+      }
       setPendingFocus({
         rowId: typeof createdId === 'string' ? createdId : undefined,
         col: 'name',
@@ -663,13 +838,68 @@ export default function NotionGuestTable({
     toast('Template Excel NERO diunduh')
   }
 
-  const handleAddRowClick = () => {
+  const handleAddTopRowClick = () => {
     if (readOnly || !onAddBlankRow) return
+    // Bila sudah ada baris draf kosong di atas, langsung fokuskan kembali tanpa menumpuk baris kosong.
+    if (pinnedTopRow && pinnedTopRow.name.trim().length === 0) {
+      setPendingFocus({
+        rowId: pinnedTopRow.id,
+        col: 'name',
+        scrollToTop: true,
+      })
+      return
+    }
+    // Bila baris draf atas sebelumnya sudah terisi Nama, selesaikan dulu agar turun rapi ke posisi alfabetis.
+    if (pinnedTopRow && pinnedTopRow.name.trim().length > 0) {
+      commitPinnedTopRow()
+    }
     const createdId = onAddBlankRow()
+    if (typeof createdId === 'string') {
+      setPinnedTopRowId(createdId)
+    }
     setPendingFocus({
       rowId: typeof createdId === 'string' ? createdId : undefined,
       col: 'name',
       focusLast: typeof createdId !== 'string',
+      scrollToTop: true,
+    })
+  }
+
+  const handleAddBottomRowClick = () => {
+    if (readOnly || !onAddBlankRow) return
+    if (pinnedBottomRow && pinnedBottomRow.name.trim().length > 0) {
+      commitPinnedBottomRow()
+    }
+    const createdId = onAddBlankRow()
+    if (typeof createdId === 'string') {
+      setPinnedBottomRowId(createdId)
+    }
+    setPendingFocus({
+      rowId: typeof createdId === 'string' ? createdId : undefined,
+      col: 'name',
+      focusLast: typeof createdId !== 'string',
+    })
+  }
+
+  const handleDeleteRowClick = (rowId: string) => {
+    if (rowId === pinnedTopRowId) setPinnedTopRowId(null)
+    if (rowId === pinnedBottomRowId) setPinnedBottomRowId(null)
+    onDeleteRow?.(rowId)
+  }
+
+  const handleNameFocus = (row: NotionGuestRow) => {
+    if (!resolvedAutoSort || row.id === pinnedTopRowId || row.id === pinnedBottomRowId) return
+    setFrozenSortNameById((prev) =>
+      Object.prototype.hasOwnProperty.call(prev, row.id) ? prev : { ...prev, [row.id]: row.name },
+    )
+  }
+
+  const handleNameBlur = (rowId: string) => {
+    setFrozenSortNameById((prev) => {
+      if (!Object.prototype.hasOwnProperty.call(prev, rowId)) return prev
+      const copy = { ...prev }
+      delete copy[rowId]
+      return copy
     })
   }
 
@@ -787,6 +1017,18 @@ export default function NotionGuestTable({
           </div>
 
           {toolbarExtra}
+
+          {!readOnly && allowAddRow && onAddBlankRow && (
+            <button
+              type="button"
+              data-top-add-row-btn="true"
+              onClick={handleAddTopRowClick}
+              className="btn-primary !min-h-[40px] !px-3 text-xs font-bold"
+            >
+              <Plus size={14} aria-hidden />
+              <span>Tambah Baris</span>
+            </button>
+          )}
 
           {allowTemplateDownload && (
             <button
@@ -906,16 +1148,27 @@ export default function NotionGuestTable({
               const isPriorityTier = isVipTierName(row.tier)
               const isRowLocked = readOnly || Boolean(row.rowReadOnly)
               const isMarkedDelete = Boolean(row.deleteMarked)
+              const isPinnedTop = row.id === pinnedTopRowId
+              const isPinnedBottom = row.id === pinnedBottomRowId
+              const isPinnedDraft = isPinnedTop || isPinnedBottom
+              const isSettled = row.id === settledRowId
+              const canCommitDraft = !readOnly && isPinnedDraft && row.name.trim().length > 0
               const customAction = renderRowAction?.(row)
               return (
                 <article
                   key={row.id}
+                  data-pinned-top-row={isPinnedTop ? row.id : undefined}
+                  data-pinned-bottom-row={isPinnedBottom ? row.id : undefined}
                   className={`card space-y-2.5 p-3.5 ${
                     isMarkedDelete
                       ? 'border-absent-text/30 bg-absent-bg/25 opacity-80'
-                      : row.dimmed
-                        ? 'opacity-65'
-                        : ''
+                      : isPinnedTop
+                        ? 'border-primary-solid/55 bg-primary-bg/15'
+                        : isSettled
+                          ? 'notion-row-settled'
+                          : row.dimmed
+                            ? 'opacity-65'
+                            : ''
                   }`}
                 >
                   {/* Baris Nama + Tag + Aksi Baris */}
@@ -929,7 +1182,10 @@ export default function NotionGuestTable({
                         value={row.name}
                         readOnly={isRowLocked}
                         placeholder="Nama lengkap tamu…"
+                        onFocus={() => handleNameFocus(row)}
+                        onBlur={() => handleNameBlur(row.id)}
                         onChange={(e) => onUpdateRow?.(row.id, { name: e.target.value })}
+                        onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'name')}
                         onPaste={handleCellPaste}
                         className={`focus-inset min-h-[42px] w-full rounded-lg border border-line/80 bg-canvas px-3 text-base font-semibold text-ink placeholder:font-normal placeholder:text-mute/65 read-only:cursor-default ${
                           isMarkedDelete ? 'line-through text-mute' : ''
@@ -956,6 +1212,19 @@ export default function NotionGuestTable({
                           {row.badgeLabel}
                         </span>
                       )}
+                      {canCommitDraft && (
+                        <button
+                          type="button"
+                          title="Selesai isi baris ini (urutkan otomatis)"
+                          aria-label={`Selesai isi baris ${row.name}`}
+                          onClick={() =>
+                            isPinnedTop ? commitPinnedTopRow() : commitPinnedBottomRow()
+                          }
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-primary-solid/45 bg-primary-bg text-primary-text transition-[background-color,transform] duration-150 hover:brightness-95 active:scale-[0.96]"
+                        >
+                          <Check size={15} aria-hidden />
+                        </button>
+                      )}
                       {!readOnly && row.canRevert && onRevertRow && (
                         <button
                           type="button"
@@ -972,7 +1241,7 @@ export default function NotionGuestTable({
                           type="button"
                           title={row.deleteTitle ?? 'Hapus baris'}
                           aria-label={`${row.deleteTitle ?? 'Hapus baris'} ${row.name || `baris ${rowIndex + 1}`}`}
-                          onClick={() => onDeleteRow(row.id)}
+                          onClick={() => handleDeleteRowClick(row.id)}
                           className="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-canvas text-mute hover:text-absent-text active:scale-[0.96]"
                         >
                           <Trash2 size={15} aria-hidden />
@@ -994,6 +1263,7 @@ export default function NotionGuestTable({
                         readOnly={isRowLocked}
                         placeholder="Bapak / Ibu"
                         onChange={(e) => onUpdateRow?.(row.id, { title: e.target.value })}
+                        onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'title')}
                         className="focus-inset min-h-[42px] w-full rounded-lg border border-line/80 bg-canvas px-3 text-base text-ink placeholder:text-mute/55 read-only:cursor-default"
                       />
                     </div>
@@ -1032,6 +1302,7 @@ export default function NotionGuestTable({
                             })
                           }}
                           onFocus={(e) => !isRowLocked && e.target.select()}
+                          onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'pax')}
                           className="focus-inset h-[40px] w-11 border-x border-line/60 bg-transparent text-center text-base font-bold tabular-nums text-ink"
                         />
                         {!isRowLocked && (
@@ -1112,6 +1383,7 @@ export default function NotionGuestTable({
                             onUpdateRow?.(row.id, { phoneWa: normalized })
                           }
                         }}
+                        onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'phoneWa')}
                         className="focus-inset min-h-[42px] w-full rounded-lg border border-line/80 bg-canvas px-3 text-base tabular-nums text-ink placeholder:text-mute/55 read-only:cursor-default"
                       />
                     </div>
@@ -1131,7 +1403,7 @@ export default function NotionGuestTable({
           {!readOnly && allowAddRow && onAddBlankRow && (
             <button
               type="button"
-              onClick={handleAddRowClick}
+              onClick={handleAddBottomRowClick}
               className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-none border border-dashed border-primary-solid/50 bg-primary-bg/25 px-4 text-sm font-bold text-primary-text transition-[transform,background-color] duration-150 active:scale-[0.98]"
             >
               <Plus size={16} aria-hidden />
@@ -1141,7 +1413,7 @@ export default function NotionGuestTable({
         </div>
       )}
 
-      {/* Grid Database Bergaya Notion — sudut tajam 0px, kolom dapat diubah lebar, Nama lengket kiri */}
+      {/* Grid Database Bergaya Notion — sudut tajam 0px, header lengket, kolom dapat diubah lebar, Nama lengket kiri */}
       <div
         className={`rounded-none border border-line bg-surface ${
           mobileLayout === 'cards' ? 'hidden md:block' : 'block'
@@ -1151,7 +1423,7 @@ export default function NotionGuestTable({
           ref={scrollWrapRef}
           data-scrolled-x={scrolledX ? 'true' : 'false'}
           onScroll={syncHorizontalScroll}
-          className={`notion-table-scroll overflow-x-auto [overscroll-behavior-x:contain] ${
+          className={`notion-table-scroll max-h-[min(68vh,40rem)] overflow-auto [overscroll-behavior:contain] ${
             resizingCol ? 'select-none cursor-col-resize' : ''
           }`}
         >
@@ -1211,7 +1483,7 @@ export default function NotionGuestTable({
               <tr className="bg-subtle text-[12px] font-semibold tracking-[-0.005em] text-mute">
                 <th
                   scope="col"
-                  className="notion-sticky-col sticky left-0 z-20 border-b border-r border-line bg-subtle px-3 py-2 text-ink"
+                  className="notion-sticky-col sticky left-0 top-0 z-30 border-b border-r border-line bg-subtle px-3 py-2 text-ink"
                 >
                   <span className="block truncate">
                     Nama <span className="text-absent-text" aria-hidden>*</span>
@@ -1220,35 +1492,35 @@ export default function NotionGuestTable({
                 </th>
                 <th
                   scope="col"
-                  className="relative border-b border-r border-line bg-subtle px-3 py-2"
+                  className="sticky top-0 z-20 border-b border-r border-line bg-subtle px-3 py-2"
                 >
                   <span className="block truncate">Gelar</span>
                   {renderResizeHandle('title', 'Gelar')}
                 </th>
                 <th
                   scope="col"
-                  className="relative border-b border-r border-line bg-subtle px-2.5 py-2 text-center"
+                  className="sticky top-0 z-20 border-b border-r border-line bg-subtle px-2 py-2 text-center"
                 >
                   <span className="block truncate">Jumlah Orang</span>
                   {renderResizeHandle('pax', 'Jumlah Orang')}
                 </th>
                 <th
                   scope="col"
-                  className="relative border-b border-r border-line bg-subtle px-3 py-2"
+                  className="sticky top-0 z-20 border-b border-r border-line bg-subtle px-2.5 py-2"
                 >
                   <span className="block truncate">Kategori</span>
                   {renderResizeHandle('category', 'Kategori')}
                 </th>
                 <th
                   scope="col"
-                  className="relative border-b border-r border-line bg-subtle px-3 py-2"
+                  className="sticky top-0 z-20 border-b border-r border-line bg-subtle px-2.5 py-2"
                 >
                   <span className="block truncate">Tipe</span>
                   {renderResizeHandle('tier', 'Tipe')}
                 </th>
                 <th
                   scope="col"
-                  className={`relative border-b bg-subtle px-3 py-2 ${
+                  className={`sticky top-0 z-20 border-b bg-subtle px-2.5 py-2 ${
                     showStatusCol ? 'border-r border-line' : ''
                   }`}
                 >
@@ -1258,7 +1530,7 @@ export default function NotionGuestTable({
                 {showStatusCol && (
                   <th
                     scope="col"
-                    className="relative border-b border-line bg-subtle px-3 py-2"
+                    className="sticky top-0 z-20 border-b border-line bg-subtle px-2.5 py-2"
                   >
                     <span className="block truncate">{statusColumnLabel}</span>
                     {renderResizeHandle('status', statusColumnLabel)}
@@ -1290,25 +1562,40 @@ export default function NotionGuestTable({
                   const isPriorityTier = isVipTierName(row.tier)
                   const isRowLocked = readOnly || Boolean(row.rowReadOnly)
                   const isMarkedDelete = Boolean(row.deleteMarked)
+                  const isPinnedTop = row.id === pinnedTopRowId
+                  const isPinnedBottom = row.id === pinnedBottomRowId
+                  const isPinnedDraft = isPinnedTop || isPinnedBottom
+                  const isSettled = row.id === settledRowId
+                  const canCommitDraft = !readOnly && isPinnedDraft && row.name.trim().length > 0
                   const rowBgClass = isMarkedDelete
-                    ? 'bg-[color-mix(in_srgb,var(--absent-bg)_55%,var(--bg-surface))] opacity-80'
-                    : row.dimmed
-                      ? 'bg-[color-mix(in_srgb,var(--bg-subtle)_50%,var(--bg-surface))] opacity-70'
-                      : 'bg-surface'
+                    ? 'bg-[color-mix(in_srgb,var(--accent-absent-bg)_55%,var(--bg-surface))] opacity-80'
+                    : isPinnedTop
+                      ? 'bg-[color-mix(in_srgb,var(--accent-primary-bg)_32%,var(--bg-surface))]'
+                      : row.dimmed
+                        ? 'bg-[color-mix(in_srgb,var(--bg-subtle)_50%,var(--bg-surface))] opacity-70'
+                        : 'bg-surface'
                   const stickyBgClass = isMarkedDelete
-                    ? 'bg-[color-mix(in_srgb,var(--absent-bg)_55%,var(--bg-surface))]'
-                    : row.dimmed
-                      ? 'bg-[color-mix(in_srgb,var(--bg-subtle)_50%,var(--bg-surface))]'
-                      : 'bg-surface group-hover:bg-[color-mix(in_srgb,var(--bg-subtle)_48%,var(--bg-surface))]'
+                    ? 'bg-[color-mix(in_srgb,var(--accent-absent-bg)_55%,var(--bg-surface))]'
+                    : isPinnedTop
+                      ? 'bg-[color-mix(in_srgb,var(--accent-primary-bg)_32%,var(--bg-surface))] shadow-[inset_3px_0_0_var(--accent-primary-solid)]'
+                      : row.dimmed
+                        ? 'bg-[color-mix(in_srgb,var(--bg-subtle)_50%,var(--bg-surface))]'
+                        : 'bg-surface group-hover:bg-[color-mix(in_srgb,var(--bg-subtle)_48%,var(--bg-surface))]'
 
                   return (
                     <tr
                       key={row.id}
-                      className={`group transition-colors duration-100 hover:bg-[color-mix(in_srgb,var(--bg-subtle)_48%,var(--bg-surface))] ${rowBgClass}`}
+                      data-pinned-top-row={isPinnedTop ? row.id : undefined}
+                      data-pinned-bottom-row={isPinnedBottom ? row.id : undefined}
+                      className={`group transition-colors duration-100 hover:bg-[color-mix(in_srgb,var(--bg-subtle)_48%,var(--bg-surface))] ${rowBgClass} ${
+                        isSettled ? 'notion-row-settled' : ''
+                      }`}
                     >
                       {/* 1. Nama (kolom lengket kiri dengan latar solid anti-tembus & bayangan kanan saat gulir) */}
                       <td
-                        className={`notion-sticky-col sticky left-0 z-10 border-r border-line p-0 align-top transition-colors duration-100 ${bottomBorder} ${stickyBgClass}`}
+                        className={`notion-sticky-col sticky left-0 z-10 border-r border-line p-0 align-top transition-colors duration-100 ${bottomBorder} ${stickyBgClass} ${
+                          isSettled ? 'notion-row-settled' : ''
+                        }`}
                       >
                         <div className="flex min-h-[40px] flex-col justify-center">
                           <input
@@ -1319,6 +1606,8 @@ export default function NotionGuestTable({
                             value={row.name}
                             readOnly={isRowLocked}
                             placeholder="Nama lengkap tamu…"
+                            onFocus={() => handleNameFocus(row)}
+                            onBlur={() => handleNameBlur(row.id)}
                             onChange={(e) => onUpdateRow?.(row.id, { name: e.target.value })}
                             onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'name')}
                             onPaste={handleCellPaste}
@@ -1351,7 +1640,7 @@ export default function NotionGuestTable({
                           onChange={(e) => onUpdateRow?.(row.id, { title: e.target.value })}
                           onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'title')}
                           onPaste={handleCellPaste}
-                          className="notion-cell-focus block min-h-[40px] w-full rounded-none border-0 bg-transparent px-3 py-2 text-[13.5px] leading-snug text-ink placeholder:text-mute/50 read-only:cursor-default"
+                          className="notion-cell-focus block min-h-[40px] w-full rounded-none border-0 bg-transparent px-2.5 py-2 text-[13.5px] leading-snug text-ink placeholder:text-mute/50 read-only:cursor-default"
                         />
                       </td>
 
@@ -1367,7 +1656,7 @@ export default function NotionGuestTable({
                               onClick={() =>
                                 onUpdateRow?.(row.id, { pax: Math.max(1, row.pax - 1) })
                               }
-                              className="flex w-8 shrink-0 items-center justify-center rounded-none text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-95 disabled:pointer-events-none disabled:opacity-25"
+                              className="flex w-7 shrink-0 items-center justify-center rounded-none text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-95 disabled:pointer-events-none disabled:opacity-25"
                             >
                               <Minus size={13} aria-hidden />
                             </button>
@@ -1403,7 +1692,7 @@ export default function NotionGuestTable({
                               onClick={() =>
                                 onUpdateRow?.(row.id, { pax: Math.min(999, row.pax + 1) })
                               }
-                              className="flex w-8 shrink-0 items-center justify-center rounded-none text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-95 disabled:pointer-events-none disabled:opacity-25"
+                              className="flex w-7 shrink-0 items-center justify-center rounded-none text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-95 disabled:pointer-events-none disabled:opacity-25"
                             >
                               <Plus size={13} aria-hidden />
                             </button>
@@ -1412,7 +1701,7 @@ export default function NotionGuestTable({
                       </td>
 
                       {/* 4. Kategori (tag datar bergaya Notion rounded-[3px]) */}
-                      <td className={`border-r border-line px-2 py-1.5 align-middle ${bottomBorder}`}>
+                      <td className={`border-r border-line px-1.5 py-1.5 align-middle ${bottomBorder}`}>
                         <SelectDropdown
                           variant="tag"
                           compact
@@ -1430,7 +1719,7 @@ export default function NotionGuestTable({
                       </td>
 
                       {/* 5. Tipe (tag datar bergaya Notion rounded-[3px]) */}
-                      <td className={`border-r border-line px-2 py-1.5 align-middle ${bottomBorder}`}>
+                      <td className={`border-r border-line px-1.5 py-1.5 align-middle ${bottomBorder}`}>
                         <SelectDropdown
                           variant="tag"
                           compact
@@ -1471,17 +1760,17 @@ export default function NotionGuestTable({
                           }}
                           onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'phoneWa')}
                           onPaste={handleCellPaste}
-                          className="notion-cell-focus block min-h-[40px] w-full rounded-none border-0 bg-transparent px-3 py-2 text-[13.5px] tabular-nums leading-snug text-ink placeholder:text-mute/50 read-only:cursor-default"
+                          className="notion-cell-focus block min-h-[40px] w-full rounded-none border-0 bg-transparent px-2.5 py-2 text-[13.5px] tabular-nums leading-snug text-ink placeholder:text-mute/50 read-only:cursor-default"
                         />
                       </td>
 
                       {/* 7. Status / Deteksi & Keputusan */}
                       {showStatusCol && (
-                        <td className={`px-2.5 py-1.5 align-middle ${bottomBorder}`}>
+                        <td className={`px-2 py-1.5 align-middle ${bottomBorder}`}>
                           <div
                             data-grid-status-content="true"
-                            className={`flex items-center justify-between gap-2 ${
-                              renderRowAction ? 'flex-nowrap' : 'flex-wrap'
+                            className={`flex items-center justify-between gap-1.5 ${
+                              renderRowAction || isPinnedDraft ? 'flex-nowrap' : 'flex-wrap'
                             }`}
                           >
                             {row.badgeLabel && (
@@ -1494,7 +1783,20 @@ export default function NotionGuestTable({
                               </span>
                             )}
 
-                            <div className="ml-auto flex shrink-0 items-center gap-1">
+                            <div className="ml-auto flex shrink-0 items-center gap-0.5">
+                              {canCommitDraft && (
+                                <button
+                                  type="button"
+                                  title="Selesai isi baris ini (urutkan otomatis)"
+                                  aria-label={`Selesai isi baris ${row.name}`}
+                                  onClick={() =>
+                                    isPinnedTop ? commitPinnedTopRow() : commitPinnedBottomRow()
+                                  }
+                                  className="flex h-7 w-7 items-center justify-center rounded-[3px] bg-primary-bg text-primary-text transition-[background-color,transform] duration-150 hover:brightness-95 active:scale-95"
+                                >
+                                  <Check size={13} aria-hidden />
+                                </button>
+                              )}
                               {renderRowAction?.(row)}
                               {!readOnly && row.canRevert && onRevertRow && (
                                 <button
@@ -1512,7 +1814,7 @@ export default function NotionGuestTable({
                                   type="button"
                                   title={row.deleteTitle ?? 'Hapus baris'}
                                   aria-label={`${row.deleteTitle ?? 'Hapus baris'} ${row.name || `baris ${rowIndex + 1}`}`}
-                                  onClick={() => onDeleteRow(row.id)}
+                                  onClick={() => handleDeleteRowClick(row.id)}
                                   className="flex h-7 w-7 items-center justify-center rounded-[3px] text-mute transition-colors hover:bg-absent-bg hover:text-absent-text"
                                 >
                                   <Trash2 size={13} aria-hidden />
@@ -1535,7 +1837,7 @@ export default function NotionGuestTable({
                   <td colSpan={showStatusCol ? 7 : 6} className="p-0">
                     <button
                       type="button"
-                      onClick={handleAddRowClick}
+                      onClick={handleAddBottomRowClick}
                       className="notion-cell-focus flex min-h-[40px] w-full items-center gap-2 rounded-none px-3 text-left text-xs font-semibold text-primary-text transition-colors hover:bg-primary-bg/40"
                     >
                       <Plus size={14} aria-hidden />
