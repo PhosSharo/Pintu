@@ -2,7 +2,7 @@
  * Skema Undangan Digital NERO (v2) — kompatibel mundur 100% dengan `invitation_config` lama.
  *
  * Mencakup:
- * - Katalog template terkurasi (2 Basic aktif: Ivory Editorial & Keraton Royal + slot Premium mendatang)
+ * - Katalog template terkurasi (2 Basic aktif: Ivory Editorial & Keraton Royal + 1 Premium 2.5D: Palembang Royal Papercut)
  * - Fallback aman untuk ID template legacy (`sage-botanika` -> `ivory-editorial`)
  * - Hidrasi cerdas dari JSON kosong `{}` maupun field v1 (`coupleNames`, `venueName`, dll.)
  * - Validasi hak akses template, kuota foto galeri, & mode video
@@ -13,7 +13,10 @@
 import { formatDate } from '../../lib/format'
 import type { InvitationConfig, InvitationVideoMode } from '../../data/types'
 
-export type InvitationTemplateId = 'ivory-editorial' | 'keraton-noir-25d'
+export type InvitationTemplateId =
+  | 'ivory-editorial'
+  | 'keraton-noir-25d'
+  | 'palembang-papercut'
 
 export type InvitationTemplateTier = 'basic' | 'premium'
 
@@ -67,6 +70,7 @@ export const BASIC_TEMPLATE_IDS: readonly InvitationTemplateId[] = [
 export const ALL_TEMPLATE_IDS: readonly InvitationTemplateId[] = [
   'ivory-editorial',
   'keraton-noir-25d',
+  'palembang-papercut',
 ]
 
 export interface TemplateShowcaseMedia {
@@ -164,6 +168,45 @@ export const TEMPLATE_SHOWCASE_MEDIA: Record<InvitationTemplateId, TemplateShowc
       },
     ],
   },
+  'palembang-papercut': {
+    thumbnail: '/templates/palembang-papercut/11-bg-desktop-panorama.webp',
+    hero: '/templates/palembang-papercut/15-hero-hands-palembang.webp',
+    secondary: '/templates/palembang-papercut/10-bg-maroon-songket.webp',
+    desktopBackdrop: '/templates/palembang-papercut/11-bg-desktop-panorama.webp',
+    bride: '/placeholder-bride-photo/potrait-2.jpg',
+    groom: '/placeholder-bride-photo/potrait-1.jpg',
+    storyPhotos: [
+      '/placeholder-bride-photo/lanscape-1.jpg',
+      '/placeholder-bride-photo/potrait-2.jpg',
+      '/placeholder-bride-photo/lanscape-3.jpg',
+    ],
+    gallery: [
+      {
+        id: 'showcase-plg-1',
+        url: '/placeholder-bride-photo/potrait-2.jpg',
+        caption: 'Langkah anggun berbalut kehangatan adat',
+        aspect: 'portrait',
+      },
+      {
+        id: 'showcase-plg-2',
+        url: '/placeholder-bride-photo/lanscape-3.jpg',
+        caption: 'Cahaya keemasan di malam resepsi',
+        aspect: 'landscape',
+      },
+      {
+        id: 'showcase-plg-3',
+        url: '/placeholder-bride-photo/potrait-4.jpg',
+        caption: 'Janji suci dalam teduhnya doa keluarga',
+        aspect: 'portrait',
+      },
+      {
+        id: 'showcase-plg-4',
+        url: '/placeholder-bride-photo/lanscape-2.jpg',
+        caption: 'Tawa bahagia bersama sahabat terdekat',
+        aspect: 'landscape',
+      },
+    ],
+  },
 }
 
 export const INVITATION_TEMPLATES: readonly InvitationTemplateMeta[] = [
@@ -209,6 +252,27 @@ export const INVITATION_TEMPLATES: readonly InvitationTemplateMeta[] = [
       { id: 'amber-bronze', label: 'Perunggu Keraton', hex: '#C98F5B' },
     ],
     supports25dAssets: true,
+  },
+  {
+    id: 'palembang-papercut',
+    name: 'Palembang Royal Papercut',
+    tier: 'premium',
+    tagline: 'Panggung 2.5D adat Palembang berlapis — Rumah Limas, Ampera & Aesan Gede',
+    description:
+      'Panggung 2.5D adat Palembang berlapis — Rumah Limas, Ampera, Aesan Gede & ukiran kertas emas',
+    defaultAccent: '#C9A25B',
+    swatches: {
+      canvas: '#F2EBD9',
+      surface: '#FAF5E9',
+      ink: '#4A1619',
+      accent: '#C9A25B',
+    },
+    accentPresets: [
+      { id: 'emas-aesan', label: 'Emas Aesan', hex: '#C9A25B' },
+      { id: 'marun-songket', label: 'Marun Songket', hex: '#5E1F22' },
+      { id: 'perunggu-limas', label: 'Perunggu Limas', hex: '#8C6239' },
+      { id: 'zamrud-musi', label: 'Zamrud Musi', hex: '#24473A' },
+    ],
   },
 ] as const
 
@@ -452,7 +516,11 @@ export const DEFAULT_INVITATION_ENTITLEMENTS: InvitationEntitlements = {
 }
 
 export function isValidTemplateId(value: unknown): value is InvitationTemplateId {
-  return value === 'ivory-editorial' || value === 'keraton-noir-25d'
+  return (
+    value === 'ivory-editorial' ||
+    value === 'keraton-noir-25d' ||
+    value === 'palembang-papercut'
+  )
 }
 
 /**
@@ -492,8 +560,10 @@ export function getEffectiveTemplateId(
 /**
  * Resolusi foto latar panggung kiri desktop/lanskap (gaya Viding):
  * 1. `config.desktopBackdropUrl` eksplisit (bila diunggah di Studio)
- * 2. Daftar foto galeri yang diunggah pasangan (lintas-pudar halus tiap 8 detik bila > 1 foto)
- * 3. Foto lanskap bawaan template (`lanscape-1.jpg` untuk Ivory Editorial, `lanscape-3.jpg` untuk Keraton Royal)
+ * 2. Untuk template diorama bespoke (`palembang-papercut`), selalu tampilkan panorama
+ *    16:9 Ampera & Rumah Limas bawaan kecuali pasangan mengunggah `desktopBackdropUrl` khusus.
+ * 3. Untuk template fotografi Basic, gunakan daftar foto galeri pasangan (lintas-pudar tiap 8 detik)
+ *    lalu jatuh ke foto lanskap bawaan template.
  */
 export function resolveDesktopBackdropUrls(
   config: Pick<InvitationStudioConfig, 'desktopBackdropUrl' | 'gallery'>,
@@ -501,6 +571,11 @@ export function resolveDesktopBackdropUrls(
 ): string[] {
   const explicit = sanitizeAssetUrl(config.desktopBackdropUrl)
   if (explicit) return [explicit]
+
+  const resolved = resolveTemplateId(templateId)
+  if (resolved === 'palembang-papercut') {
+    return [TEMPLATE_SHOWCASE_MEDIA['palembang-papercut'].desktopBackdrop]
+  }
 
   const galleryUrls: string[] = []
   const seen = new Set<string>()
@@ -513,7 +588,6 @@ export function resolveDesktopBackdropUrls(
   }
   if (galleryUrls.length > 0) return galleryUrls
 
-  const resolved = resolveTemplateId(templateId)
   return [TEMPLATE_SHOWCASE_MEDIA[resolved].desktopBackdrop]
 }
 

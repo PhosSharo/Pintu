@@ -16,6 +16,7 @@ import InvitationDesktopStage from './InvitationDesktopStage'
 
 const IvoryEditorialTemplate = lazy(() => import('./templates/IvoryEditorialTemplate'))
 const KeratonNoir25dTemplate = lazy(() => import('./templates/KeratonNoir25dTemplate'))
+const PalembangPapercutTemplate = lazy(() => import('./templates/PalembangPapercutTemplate'))
 
 const DESKTOP_STAGE_MEDIA = '(min-width: 900px)'
 
@@ -57,14 +58,15 @@ function TemplateLoadingFallback({
   contained?: boolean
 }) {
   const dark = templateId === 'keraton-noir-25d'
+  const palembang = templateId === 'palembang-papercut'
   return (
     <div
       className={`flex w-full items-center justify-center p-6 ${
         contained ? 'min-h-full' : 'min-h-[100dvh]'
       }`}
       style={{
-        backgroundColor: dark ? '#090B0A' : '#FAF7F4',
-        color: dark ? '#D8B779' : '#5B544F',
+        backgroundColor: dark ? '#090B0A' : palembang ? '#F2EBD9' : '#FAF7F4',
+        color: dark ? '#D8B779' : palembang ? '#541B1E' : '#5B544F',
       }}
       role="status"
       aria-busy="true"
@@ -124,7 +126,19 @@ export default function InvitationRenderer({
         />
       }
     >
-      {resolvedTemplateId === 'keraton-noir-25d' ? (
+      {resolvedTemplateId === 'palembang-papercut' ? (
+        <PalembangPapercutTemplate
+          {...rest}
+          config={config}
+          editMode={editMode}
+          previewInStudio={previewInStudio}
+          isDesktopStage={useDesktopStage}
+          audioController={sharedAudio}
+          onOpenedChange={handleOpenedChange}
+          forceOpened={forceOpened}
+          scrollContainerRef={activeScrollRef}
+        />
+      ) : resolvedTemplateId === 'keraton-noir-25d' ? (
         <KeratonNoir25dTemplate
           {...rest}
           config={config}

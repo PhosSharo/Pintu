@@ -124,20 +124,67 @@ describe('Realignment Template Basic, fallback legacy sage-botanika, & entitleme
     videoMode: 'embed_and_upload',
   }
 
-  it('mengklasifikasikan ivory-editorial & keraton-noir-25d (Keraton Royal) sebagai Basic aktif', () => {
-    expect(INVITATION_TEMPLATES).toHaveLength(2)
+  it('mengklasifikasikan ivory-editorial & keraton-noir-25d sebagai Basic serta palembang-papercut sebagai Premium 2.5D', () => {
+    expect(INVITATION_TEMPLATES).toHaveLength(3)
     expect(BASIC_TEMPLATE_IDS).toEqual(['ivory-editorial', 'keraton-noir-25d'])
-    expect(INVITATION_TEMPLATES.every((t) => t.tier === 'basic')).toBe(true)
+    expect(ALL_TEMPLATE_IDS).toEqual([
+      'ivory-editorial',
+      'keraton-noir-25d',
+      'palembang-papercut',
+    ])
 
     const ivory = getTemplateMeta('ivory-editorial')
     const keraton = getTemplateMeta('keraton-noir-25d')
+    const palembang = getTemplateMeta('palembang-papercut')
+
     expect(ivory.name).toBe('Ivory Editorial')
     expect(ivory.tier).toBe('basic')
     expect(keraton.name).toBe('Keraton Royal')
     expect(keraton.tier).toBe('basic')
+    expect(palembang.name).toBe('Palembang Royal Papercut')
+    expect(palembang.tier).toBe('premium')
+    expect(palembang.defaultAccent).toBe('#C9A25B')
+    expect(palembang.accentPresets.map((p) => p.hex)).toEqual([
+      '#C9A25B',
+      '#5E1F22',
+      '#8C6239',
+      '#24473A',
+    ])
+    expect(isValidTemplateId('palembang-papercut')).toBe(true)
 
     expect(isTemplateAllowed('ivory-editorial', basicEntitlements.allowedTemplates)).toBe(true)
     expect(isTemplateAllowed('keraton-noir-25d', basicEntitlements.allowedTemplates)).toBe(true)
+    expect(isTemplateAllowed('palembang-papercut', basicEntitlements.allowedTemplates)).toBe(false)
+    expect(isTemplateAllowed('palembang-papercut', expandedEntitlements.allowedTemplates)).toBe(
+      true,
+    )
+  })
+
+  it('mengunci palembang-papercut pada Paket Basic dan membukanya pada Paket Premium', () => {
+    const cfg = hydrateInvitationConfig({}, { templateId: 'palembang-papercut' })
+    expect(cfg.style.accentColor).toBe('#C9A25B')
+
+    const lockedOnBasic = validateInvitationAgainstEntitlements({
+      templateId: 'palembang-papercut',
+      config: cfg,
+      entitlements: basicEntitlements,
+    })
+    expect(lockedOnBasic.ok).toBe(false)
+    if (!lockedOnBasic.ok) expect(lockedOnBasic.code).toBe('TEMPLATE_LOCKED')
+
+    expect(getEffectiveTemplateId('palembang-papercut', basicEntitlements.allowedTemplates)).toBe(
+      'ivory-editorial',
+    )
+
+    const unlockedOnPremium = validateInvitationAgainstEntitlements({
+      templateId: 'palembang-papercut',
+      config: cfg,
+      entitlements: expandedEntitlements,
+    })
+    expect(unlockedOnPremium.ok).toBe(true)
+    expect(getEffectiveTemplateId('palembang-papercut', expandedEntitlements.allowedTemplates)).toBe(
+      'palembang-papercut',
+    )
   })
 
   it('memetakan template pensiun sage-botanika secara aman ke ivory-editorial tanpa galat', () => {
@@ -297,6 +344,34 @@ describe('Resolusi foto latar desktop / lanskap (resolveDesktopBackdropUrls)', (
 
     expect(resolveDesktopBackdropUrls(emptyCfg, 'sage-botanika')).toEqual([
       '/placeholder-bride-photo/lanscape-1.jpg',
+    ])
+  })
+
+  it('memakai panorama 16:9 Palembang untuk palembang-papercut kecuali desktopBackdropUrl diisi khusus', () => {
+    const withGallery = hydrateInvitationConfig({
+      version: 2,
+      gallery: {
+        photos: [
+          { id: 'g1', url: 'https://cdn.example.com/gallery-1.webp', caption: '' },
+        ],
+      },
+    })
+
+    expect(resolveDesktopBackdropUrls(withGallery, 'palembang-papercut')).toEqual([
+      '/templates/palembang-papercut/11-bg-desktop-panorama.webp',
+    ])
+    expect(TEMPLATE_SHOWCASE_MEDIA['palembang-papercut'].desktopBackdrop).toBe(
+      '/templates/palembang-papercut/11-bg-desktop-panorama.webp',
+    )
+
+    const withExplicitDesktop = hydrateInvitationConfig({
+      version: 2,
+      desktopBackdropUrl: 'https://cdn.example.com/custom-palembang-stage.webp',
+      gallery: withGallery.gallery,
+    })
+
+    expect(resolveDesktopBackdropUrls(withExplicitDesktop, 'palembang-papercut')).toEqual([
+      'https://cdn.example.com/custom-palembang-stage.webp',
     ])
   })
 })

@@ -2168,16 +2168,19 @@ function TenantInvitationPlanSection({
         </div>
       </div>
 
-      {/* Checklist Template (2 Basic Aktif + 1 Slot Premium Mendatang) */}
+      {/* Checklist Template (2 Basic Aktif + Flagship Premium 2.5D) */}
       <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
         {INVITATION_TEMPLATES.map((tpl) => {
           const checked = templates.includes(tpl.id)
+          const isPremium = tpl.tier === 'premium'
           return (
             <label
               key={tpl.id}
               className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 text-xs ${
                 checked
-                  ? 'border-primary-solid/55 bg-primary-bg/30 text-ink'
+                  ? isPremium
+                    ? 'border-primary-solid/55 bg-vip-bg/35 text-ink'
+                    : 'border-primary-solid/55 bg-primary-bg/30 text-ink'
                   : 'border-line bg-canvas text-mute'
               }`}
             >
@@ -2192,13 +2195,14 @@ function TenantInvitationPlanSection({
                 <span className="flex flex-wrap items-center gap-1.5 font-bold text-ink">
                   {tpl.name}
                   <span
-                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                      tpl.tier === 'premium'
+                    className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                      isPremium
                         ? 'bg-vip-bg text-vip-text'
                         : 'bg-subtle text-mute'
                     }`}
                   >
-                    {tpl.tier === 'premium' ? 'Premium' : 'Basic'}
+                    {isPremium && <Crown size={9} aria-hidden />}
+                    {isPremium ? 'Premium 2.5D' : 'Basic'}
                   </span>
                 </span>
                 <span className="mt-0.5 block text-[11px] text-mute">{tpl.tagline}</span>
@@ -2206,24 +2210,6 @@ function TenantInvitationPlanSection({
             </label>
           )
         })}
-
-        <div
-          aria-disabled="true"
-          className="flex items-start gap-2.5 rounded-xl border border-dashed border-line bg-canvas/60 px-3 py-2.5 text-xs text-mute"
-        >
-          <Crown size={14} className="mt-0.5 shrink-0 text-vip-text" aria-hidden />
-          <span className="min-w-0">
-            <span className="flex flex-wrap items-center gap-1.5 font-bold text-ink">
-              Koleksi Premium
-              <span className="rounded-full bg-vip-bg px-1.5 py-0.5 text-[10px] font-bold text-vip-text">
-                Segera Hadir
-              </span>
-            </span>
-            <span className="mt-0.5 block text-[11px] text-mute">
-              Template eksklusif paket Premium akan muncul otomatis di sini.
-            </span>
-          </span>
-        </div>
       </div>
 
       {/* Kuota Foto & Mode Video */}
@@ -2532,12 +2518,15 @@ function EventInvitationPlanControl({
           <div className="flex flex-wrap gap-2">
             {INVITATION_TEMPLATES.map((tpl) => {
               const checked = templates.includes(tpl.id)
+              const isPremium = tpl.tier === 'premium'
               return (
                 <label
                   key={tpl.id}
                   className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
                     checked
-                      ? 'border-primary-solid/55 bg-primary-bg/30 text-ink'
+                      ? isPremium
+                        ? 'border-primary-solid/55 bg-vip-bg/35 text-ink'
+                        : 'border-primary-solid/55 bg-primary-bg/30 text-ink'
                       : 'border-line bg-canvas text-mute'
                   }`}
                 >
@@ -2549,8 +2538,8 @@ function EventInvitationPlanControl({
                     className="h-3.5 w-3.5 accent-[#4E8A6E]"
                   />
                   <span>{tpl.name}</span>
-                  <span className="text-[10px] opacity-75">
-                    ({tpl.tier === 'premium' ? 'Premium' : 'Basic'})
+                  <span className="text-[10px] opacity-80">
+                    ({isPremium ? 'Premium 2.5D' : 'Basic'})
                   </span>
                 </label>
               )

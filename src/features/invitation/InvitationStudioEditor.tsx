@@ -563,7 +563,7 @@ export default function InvitationStudioEditor({
           {/* 1. TAB TEMA & GAYA */}
           {leftTab === 'tema' && (
             <div className="space-y-5">
-              {/* Pemilih 2 Template Basic Aktif + 1 Slot Teaser Koleksi Premium */}
+              {/* Pemilih 2 Template Basic Aktif + Flagship Premium 2.5D */}
               <div className="space-y-3">
                 <p className="text-xs font-bold uppercase tracking-[0.14em] text-mute">
                   Pilih Template Undangan
@@ -574,6 +574,7 @@ export default function InvitationStudioEditor({
                     const allowed = isTemplateAllowed(tpl.id, entitlements.allowedTemplates)
                     const media = TEMPLATE_SHOWCASE_MEDIA[tpl.id]
                     const isRoyal = tpl.id === 'keraton-noir-25d'
+                    const isPalembang = tpl.id === 'palembang-papercut'
 
                     return (
                       <button
@@ -586,82 +587,168 @@ export default function InvitationStudioEditor({
                             : 'border-line bg-canvas hover:border-[var(--border-hover)]'
                         }`}
                       >
-                        {/* Art-Directed Real Photography Mini Cover Thumbnail */}
-                        <div
-                          className="relative aspect-[3/4] w-full overflow-hidden"
-                          style={{ backgroundColor: tpl.swatches.canvas }}
-                        >
-                          <img
-                            src={media.thumbnail}
-                            alt={tpl.name}
-                            loading="lazy"
-                            className="h-full w-full object-cover object-[50%_36%] transition-transform duration-500 group-hover:scale-[1.05]"
-                          />
+                        {isPalembang ? (
+                          /* Live Layered Palembang Royal Papercut Mini-Cover Thumbnail */
                           <div
-                            aria-hidden
-                            className="absolute inset-0"
-                            style={{
-                              background: isRoyal
-                                ? 'linear-gradient(180deg, rgb(9 11 10 / 0.58) 0%, rgb(9 11 10 / 0.14) 40%, rgb(9 11 10 / 0.94) 100%)'
-                                : 'linear-gradient(180deg, rgb(20 18 16 / 0.42) 0%, rgb(20 18 16 / 0.08) 42%, rgb(15 14 12 / 0.88) 100%)',
-                            }}
-                          />
-                          {isRoyal && (
+                            className="relative aspect-[3/4] w-full overflow-hidden"
+                            style={{ backgroundColor: '#EFE7D6' }}
+                          >
+                            <img
+                              src="/templates/palembang-papercut/01-bg-parchment.webp"
+                              alt=""
+                              loading="lazy"
+                              className="absolute inset-0 h-full w-full object-cover"
+                            />
+                            <img
+                              src="/templates/palembang-papercut/02-top-arch.webp"
+                              alt=""
+                              loading="lazy"
+                              className="pointer-events-none absolute -left-[6%] -top-1 z-10 w-[112%] max-w-none object-contain transition-transform duration-500 group-hover:scale-[1.03]"
+                            />
+                            <img
+                              src="/templates/palembang-papercut/05-bottom-limas.webp"
+                              alt=""
+                              loading="lazy"
+                              className="pointer-events-none absolute -left-[2%] bottom-0 z-10 w-[104%] max-w-none object-contain transition-transform duration-500 group-hover:scale-[1.03]"
+                            />
                             <div
                               aria-hidden
-                              className="pointer-events-none absolute inset-2.5 border"
-                              style={{ borderColor: 'rgb(216 183 121 / 0.48)' }}
+                              className="pointer-events-none absolute inset-2 z-10 border"
+                              style={{ borderColor: 'rgb(201 162 91 / 0.42)' }}
                             />
-                          )}
 
-                          {/* Top badges */}
-                          <div className="absolute inset-x-2.5 top-2.5 flex items-center justify-between gap-1">
-                            <span
-                              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px] font-bold shadow-soft"
-                              style={{
-                                backgroundColor: isRoyal ? '#D8B779' : '#F8F5F0',
-                                color: '#121312',
-                              }}
-                            >
-                              <span>{tpl.tier === 'premium' ? 'Premium' : 'Basic'}</span>
-                            </span>
-
-                            {!allowed ? (
-                              <span className="inline-flex items-center gap-0.5 rounded-full bg-black/75 px-2 py-0.5 text-[9.5px] font-bold text-white">
-                                <Lock size={9} aria-hidden /> Pratinjau
-                              </span>
-                            ) : selected ? (
-                              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary-solid text-white">
-                                <Check size={11} aria-hidden />
-                              </span>
-                            ) : null}
-                          </div>
-
-                          {/* Editorial Typography Overlay */}
-                          <div className="absolute inset-x-3 bottom-3 text-left text-[#F8F5F0]">
-                            <p
-                              className="text-[8px] font-bold uppercase tracking-[0.24em]"
-                              style={{ color: isRoyal ? '#D8B779' : '#E6D6B8' }}
-                            >
-                              {isRoyal ? 'Keraton Royal' : 'The Wedding Issue'}
-                            </p>
-                            <p
-                              className="mt-0.5 text-lg leading-[1.05]"
-                              style={{
-                                fontFamily: "'Bodoni Moda', 'Cormorant Garamond', Georgia, serif",
-                              }}
-                            >
-                              Adinda{' '}
+                            {/* Top badges */}
+                            <div className="absolute inset-x-2.5 top-2.5 z-20 flex items-center justify-between gap-1">
                               <span
-                                className="italic font-light"
-                                style={{ color: isRoyal ? '#D8B779' : '#DEC89F' }}
+                                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px] font-bold shadow-soft"
+                                style={{
+                                  backgroundColor: '#C9A25B',
+                                  color: '#2B0E11',
+                                }}
                               >
-                                &amp;
-                              </span>{' '}
-                              Raka
-                            </p>
+                                <Crown size={9} aria-hidden />
+                                <span>Premium 2.5D</span>
+                              </span>
+
+                              {!allowed ? (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-[#3A1114]/90 px-2 py-0.5 text-[9.5px] font-bold text-[#FAF3E6]">
+                                  <Lock size={9} aria-hidden /> Pratinjau
+                                </span>
+                              ) : selected ? (
+                                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary-solid text-white">
+                                  <Check size={11} aria-hidden />
+                                </span>
+                              ) : null}
+                            </div>
+
+                            {/* Center Hands Emblem + Couple Names nestled between Arch & Rumah Limas */}
+                            <div className="absolute inset-x-3 top-[27%] bottom-[26%] z-20 flex flex-col items-center justify-center text-center">
+                              <img
+                                src="/templates/palembang-papercut/15-hero-hands-palembang.webp"
+                                alt={tpl.name}
+                                loading="lazy"
+                                className="w-[74%] max-w-[140px] object-contain transition-transform duration-500 group-hover:scale-[1.04]"
+                              />
+                              <p
+                                className="mt-1 text-[7.5px] font-bold uppercase tracking-[0.22em]"
+                                style={{ color: '#7D4B24' }}
+                              >
+                                The Wedding of
+                              </p>
+                              <p
+                                className="mt-0.5 text-base leading-[1.05]"
+                                style={{
+                                  fontFamily: "'Cormorant Garamond', 'Bodoni Moda', Georgia, serif",
+                                  fontWeight: 600,
+                                  color: '#4A1619',
+                                }}
+                              >
+                                Adinda{' '}
+                                <span className="italic font-normal" style={{ color: '#9D6E2E' }}>
+                                  &amp;
+                                </span>{' '}
+                                Raka
+                              </p>
+                            </div>
                           </div>
-                        </div>
+                        ) : (
+                          /* Art-Directed Real Photography Mini Cover Thumbnail */
+                          <div
+                            className="relative aspect-[3/4] w-full overflow-hidden"
+                            style={{ backgroundColor: tpl.swatches.canvas }}
+                          >
+                            <img
+                              src={media.thumbnail}
+                              alt={tpl.name}
+                              loading="lazy"
+                              className="h-full w-full object-cover object-[50%_36%] transition-transform duration-500 group-hover:scale-[1.05]"
+                            />
+                            <div
+                              aria-hidden
+                              className="absolute inset-0"
+                              style={{
+                                background: isRoyal
+                                  ? 'linear-gradient(180deg, rgb(9 11 10 / 0.58) 0%, rgb(9 11 10 / 0.14) 40%, rgb(9 11 10 / 0.94) 100%)'
+                                  : 'linear-gradient(180deg, rgb(20 18 16 / 0.42) 0%, rgb(20 18 16 / 0.08) 42%, rgb(15 14 12 / 0.88) 100%)',
+                              }}
+                            />
+                            {isRoyal && (
+                              <div
+                                aria-hidden
+                                className="pointer-events-none absolute inset-2.5 border"
+                                style={{ borderColor: 'rgb(216 183 121 / 0.48)' }}
+                              />
+                            )}
+
+                            {/* Top badges */}
+                            <div className="absolute inset-x-2.5 top-2.5 flex items-center justify-between gap-1">
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px] font-bold shadow-soft"
+                                style={{
+                                  backgroundColor: isRoyal ? '#D8B779' : '#F8F5F0',
+                                  color: '#121312',
+                                }}
+                              >
+                                <span>{tpl.tier === 'premium' ? 'Premium' : 'Basic'}</span>
+                              </span>
+
+                              {!allowed ? (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-black/75 px-2 py-0.5 text-[9.5px] font-bold text-white">
+                                  <Lock size={9} aria-hidden /> Pratinjau
+                                </span>
+                              ) : selected ? (
+                                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary-solid text-white">
+                                  <Check size={11} aria-hidden />
+                                </span>
+                              ) : null}
+                            </div>
+
+                            {/* Editorial Typography Overlay */}
+                            <div className="absolute inset-x-3 bottom-3 text-left text-[#F8F5F0]">
+                              <p
+                                className="text-[8px] font-bold uppercase tracking-[0.24em]"
+                                style={{ color: isRoyal ? '#D8B779' : '#E6D6B8' }}
+                              >
+                                {isRoyal ? 'Keraton Royal' : 'The Wedding Issue'}
+                              </p>
+                              <p
+                                className="mt-0.5 text-lg leading-[1.05]"
+                                style={{
+                                  fontFamily: "'Bodoni Moda', 'Cormorant Garamond', Georgia, serif",
+                                }}
+                              >
+                                Adinda{' '}
+                                <span
+                                  className="italic font-light"
+                                  style={{ color: isRoyal ? '#D8B779' : '#DEC89F' }}
+                                >
+                                  &amp;
+                                </span>{' '}
+                                Raka
+                              </p>
+                            </div>
+                          </div>
+                        )}
 
                         {/* Footer info */}
                         <div className="flex flex-1 flex-col justify-between p-3">
@@ -675,66 +762,6 @@ export default function InvitationStudioEditor({
                       </button>
                     )
                   })}
-
-                  {/* Slot ke-3: Teaser Koleksi Premium (non-selectable) */}
-                  <div
-                    aria-disabled="true"
-                    className="flex flex-col overflow-hidden rounded-2xl border border-dashed border-line bg-canvas/70 text-left opacity-90 select-none"
-                  >
-                    <div
-                      className="relative flex aspect-[3/4] w-full flex-col justify-between overflow-hidden p-3"
-                      style={{
-                        background:
-                          'linear-gradient(160deg, #171A18 0%, #101211 55%, #1E1912 100%)',
-                      }}
-                    >
-                      <div
-                        aria-hidden
-                        className="pointer-events-none absolute inset-2.5 border border-[#D8B779]/30"
-                      />
-                      <div className="relative z-10 flex items-center justify-between gap-1">
-                        <span className="inline-flex items-center gap-1 rounded-full border border-[#D8B779]/40 bg-[#1B1813] px-2 py-0.5 text-[9.5px] font-bold text-[#E6CE9E]">
-                          <Crown size={9} aria-hidden />
-                          <span>Premium</span>
-                        </span>
-                        <span className="rounded-full bg-white/10 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-white/75">
-                          Segera
-                        </span>
-                      </div>
-
-                      <div className="relative z-10 my-auto flex flex-col items-center text-center px-2">
-                        <span className="flex h-10 w-10 items-center justify-center rounded-full border border-[#D8B779]/40 bg-[#D8B779]/10 text-[#D8B779]">
-                          <Sparkles size={16} aria-hidden />
-                        </span>
-                        <p
-                          className="mt-3 text-base leading-snug text-[#F5EFE4]"
-                          style={{
-                            fontFamily: "'Bodoni Moda', 'Cormorant Garamond', Georgia, serif",
-                          }}
-                        >
-                          Koleksi Premium
-                        </p>
-                        <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#D8B779]/85">
-                          Segera Hadir
-                        </p>
-                      </div>
-
-                      <div className="relative z-10 text-center">
-                        <span className="inline-block h-px w-10 bg-[#D8B779]/35" aria-hidden />
-                      </div>
-                    </div>
-
-                    <div className="flex flex-1 flex-col justify-between p-3">
-                      <div>
-                        <p className="text-xs font-bold text-ink">
-                          Koleksi Premium · Segera Hadir
-                        </p>
-                        <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-mute">
-                          Panggung undangan eksklusif dengan pengalaman interaktif generasi baru.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
                 </div>
               </div>
 

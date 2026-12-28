@@ -24,7 +24,7 @@ update public.tenants
 set allowed_invitation_templates = coalesce(
   (
     select array_agg(
-      distinct mapped
+      mapped
       order by
         case mapped
           when 'ivory-editorial' then 1
@@ -33,7 +33,7 @@ set allowed_invitation_templates = coalesce(
         end
     )
     from (
-      select
+      select distinct
         case
           when item = 'sage-botanika' then 'keraton-noir-25d'
           else item
@@ -50,7 +50,7 @@ update public.events
 set allowed_invitation_templates = coalesce(
   (
     select array_agg(
-      distinct mapped
+      mapped
       order by
         case mapped
           when 'ivory-editorial' then 1
@@ -59,7 +59,7 @@ set allowed_invitation_templates = coalesce(
         end
     )
     from (
-      select
+      select distinct
         case
           when item = 'sage-botanika' then 'keraton-noir-25d'
           else item

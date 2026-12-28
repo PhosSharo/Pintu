@@ -143,6 +143,118 @@
   background: linear-gradient(155deg, #171B19 0%, #0E1110 52%, #19150E 100%);
 }
 
+/* ==================== Palembang Royal Papercut 2.5D Motion (GPU-only) ==================== */
+
+@keyframes inv-palembang-cloud-drift {
+  0%, 100% {
+    transform: translate3d(-4%, 0, 0);
+  }
+  50% {
+    transform: translate3d(4%, 0, 0);
+  }
+}
+.inv-palembang-cloud-drift {
+  animation: inv-palembang-cloud-drift 26s ease-in-out infinite;
+}
+
+@keyframes inv-palembang-tassel-l {
+  0%, 100% {
+    transform: rotate(-2.1deg);
+  }
+  50% {
+    transform: rotate(2.5deg);
+  }
+}
+@keyframes inv-palembang-tassel-r {
+  0%, 100% {
+    transform: rotate(2.3deg);
+  }
+  50% {
+    transform: rotate(-1.9deg);
+  }
+}
+.inv-palembang-tassel-l {
+  transform-origin: top center;
+  animation: inv-palembang-tassel-l 5.8s ease-in-out infinite;
+}
+.inv-palembang-tassel-r {
+  transform-origin: top center;
+  animation: inv-palembang-tassel-r 7.1s ease-in-out -2.1s infinite;
+}
+
+@keyframes inv-palembang-flora-l {
+  0%, 100% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(1.6deg) scale(1.018);
+  }
+}
+@keyframes inv-palembang-flora-r {
+  0%, 100% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(-1.5deg) scale(1.018);
+  }
+}
+.inv-palembang-flora-l {
+  transform-origin: bottom left;
+  animation: inv-palembang-flora-l 6.4s ease-in-out infinite;
+}
+.inv-palembang-flora-r {
+  transform-origin: bottom right;
+  animation: inv-palembang-flora-r 7.6s ease-in-out -1.8s infinite;
+}
+
+@keyframes inv-palembang-float {
+  0%, 100% {
+    transform: translate3d(0, 0px, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+.inv-palembang-float {
+  animation: inv-palembang-float 5.4s ease-in-out infinite;
+}
+
+@keyframes inv-palembang-petal {
+  0% {
+    transform: translate3d(0, -18px, 0) rotate(0deg) scale(0.92);
+    opacity: 0;
+  }
+  14% {
+    opacity: 0.78;
+  }
+  55% {
+    transform: translate3d(var(--petal-dx, 16px), 52px, 0) rotate(var(--petal-rot, 24deg)) scale(1);
+    opacity: 0.68;
+  }
+  88% {
+    opacity: 0.35;
+  }
+  100% {
+    transform: translate3d(calc(var(--petal-dx, 16px) * -0.5), 118px, 0) rotate(calc(var(--petal-rot, 24deg) * 1.8)) scale(0.94);
+    opacity: 0;
+  }
+}
+.inv-palembang-petal {
+  animation: inv-palembang-petal var(--petal-dur, 15s) ease-in-out var(--petal-delay, 0s) infinite;
+}
+
+@keyframes inv-palembang-panorama-breathe {
+  0%, 100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.045) translate3d(-0.8%, -0.4%, 0);
+  }
+}
+.inv-palembang-panorama-breathe {
+  animation: inv-palembang-panorama-breathe 24s ease-in-out infinite;
+}
+
 /* Tactile press feedback */
 .inv-press {
   transition:
@@ -181,7 +293,15 @@
   .inv-gold-dust,
   .inv-eq-bar--1,
   .inv-eq-bar--2,
-  .inv-eq-bar--3 {
+  .inv-eq-bar--3,
+  .inv-palembang-cloud-drift,
+  .inv-palembang-tassel-l,
+  .inv-palembang-tassel-r,
+  .inv-palembang-flora-l,
+  .inv-palembang-flora-r,
+  .inv-palembang-float,
+  .inv-palembang-petal,
+  .inv-palembang-panorama-breathe {
     animation: none;
   }
   .inv-press:active {

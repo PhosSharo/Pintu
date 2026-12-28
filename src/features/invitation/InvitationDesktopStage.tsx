@@ -84,41 +84,59 @@ export default function InvitationDesktopStage({
   }, [backdropUrls.length])
 
   const isRoyal = templateId === 'keraton-noir-25d'
-  const accent = config.style.accentColor || (isRoyal ? '#D8B779' : '#9E8356')
+  const isPalembang = templateId === 'palembang-papercut'
+  const accent =
+    config.style.accentColor || (isPalembang ? '#C9A25B' : isRoyal ? '#D8B779' : '#9E8356')
+  const palembangGold = '#E0BF7B'
   const fontClass = `inv-font-${config.style.fontPairing}`
 
   const dockTokens: TemplateVisualTokens = useMemo(
     () =>
-      isRoyal
+      isPalembang
         ? {
-            isDark: true,
-            canvasBg: '#090B0A',
-            surfaceBg: '#141715',
-            elevatedBg: '#1B1F1C',
-            inkColor: '#F5EFE4',
-            mutedColor: '#B4AA99',
-            borderColor: `color-mix(in srgb, ${accent} 32%, transparent)`,
-            accentColor: accent,
-            accentTextOnSolid: '#090B0A',
-            accentSoftBg: `color-mix(in srgb, ${accent} 14%, #141715)`,
-            cardRadius: '16px',
+            isDark: false,
+            canvasBg: '#F2EBD9',
+            surfaceBg: '#FAF5E9',
+            elevatedBg: '#EFE5CE',
+            inkColor: '#4A1619',
+            mutedColor: '#73564D',
+            borderColor: 'rgb(201 162 91 / 0.55)',
+            accentColor: '#541B1E',
+            accentTextOnSolid: '#FAF3E6',
+            accentSoftBg: 'rgb(201 162 91 / 0.16)',
+            cardRadius: '14px',
             qrCardVariant: 'royal-vip',
           }
-        : {
-            isDark: false,
-            canvasBg: '#F8F5F0',
-            surfaceBg: '#FFFFFF',
-            elevatedBg: '#F1ECE3',
-            inkColor: '#161513',
-            mutedColor: '#6A635A',
-            borderColor: '#DDD5C8',
-            accentColor: accent,
-            accentTextOnSolid: '#F8F5F0',
-            accentSoftBg: `color-mix(in srgb, ${accent} 11%, #FFFFFF)`,
-            cardRadius: '6px',
-            qrCardVariant: 'editorial',
-          },
-    [accent, isRoyal],
+        : isRoyal
+          ? {
+              isDark: true,
+              canvasBg: '#090B0A',
+              surfaceBg: '#141715',
+              elevatedBg: '#1B1F1C',
+              inkColor: '#F5EFE4',
+              mutedColor: '#B4AA99',
+              borderColor: `color-mix(in srgb, ${accent} 32%, transparent)`,
+              accentColor: accent,
+              accentTextOnSolid: '#090B0A',
+              accentSoftBg: `color-mix(in srgb, ${accent} 14%, #141715)`,
+              cardRadius: '16px',
+              qrCardVariant: 'royal-vip',
+            }
+          : {
+              isDark: false,
+              canvasBg: '#F8F5F0',
+              surfaceBg: '#FFFFFF',
+              elevatedBg: '#F1ECE3',
+              inkColor: '#161513',
+              mutedColor: '#6A635A',
+              borderColor: '#DDD5C8',
+              accentColor: accent,
+              accentTextOnSolid: '#F8F5F0',
+              accentSoftBg: `color-mix(in srgb, ${accent} 11%, #FFFFFF)`,
+              cardRadius: '6px',
+              qrCardVariant: 'editorial',
+            },
+    [accent, isPalembang, isRoyal],
   )
 
   const visibleIds: InvitationSectionId[] = useMemo(
@@ -127,6 +145,8 @@ export default function InvitationDesktopStage({
   )
 
   const currentBackdrop = backdropUrls[slideIdx % backdropUrls.length] ?? backdropUrls[0]
+  const isDefaultPalembangDiorama =
+    isPalembang && currentBackdrop === '/templates/palembang-papercut/11-bg-desktop-panorama.webp'
   const songLabel = config.music.title.trim() || 'Musik Latar'
 
   return (
@@ -134,14 +154,15 @@ export default function InvitationDesktopStage({
       className={`${fontClass} inv-body flex w-full flex-col overflow-hidden ${
         previewInStudio ? 'h-[640px]' : fillContainer ? 'h-full' : 'h-[100dvh]'
       }`}
-      style={{ backgroundColor: isRoyal ? '#070908' : '#151412' }}
+      style={{ backgroundColor: isPalembang ? '#2B1012' : isRoyal ? '#070908' : '#151412' }}
     >
       {/* ==================== MAIN SPLIT ROW ==================== */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* LEFT ATMOSPHERIC PHOTOGRAPHY STAGE (~62%–68%) */}
+        {/* LEFT ATMOSPHERIC PHOTOGRAPHY / PALEMBANG DIORAMA STAGE (~62%–68%) */}
         <aside
           aria-label="Latar fotografi undangan"
-          className="relative flex-1 overflow-hidden bg-[#0E0F0E]"
+          className="relative flex-1 overflow-hidden"
+          style={{ backgroundColor: isPalembang ? '#EFE6D4' : '#0E0F0E' }}
         >
           <AnimatePresence initial={false} mode="sync">
             <motion.img
@@ -152,17 +173,34 @@ export default function InvitationDesktopStage({
               animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: reducedMotion ? 0.3 : 1.15, ease: LUXURY_EASE }}
-              className="absolute inset-0 h-full w-full object-cover object-center"
+              className={`absolute inset-0 h-full w-full object-cover object-center ${
+                isDefaultPalembangDiorama && !reducedMotion
+                  ? 'inv-palembang-panorama-breathe'
+                  : ''
+              }`}
             />
           </AnimatePresence>
 
-          {/* Subtle architectural vignette so photography breathes while copy stays WCAG-crisp */}
+          {/* Ambient drifting traditional clouds over the Palembang sky diorama */}
+          {isDefaultPalembangDiorama && (
+            <img
+              src="/templates/palembang-papercut/12-clouds-awan.webp"
+              alt=""
+              aria-hidden
+              className={`pointer-events-none absolute -left-[12%] top-[7%] w-[124%] max-w-none object-contain opacity-35 ${
+                reducedMotion ? '' : 'inv-palembang-cloud-drift'
+              }`}
+            />
+          )}
+
+          {/* Subtle architectural vignette so photography/diorama breathes while copy stays WCAG-crisp */}
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0"
             style={{
-              background:
-                'linear-gradient(180deg, rgb(12 11 10 / 0.46) 0%, rgb(12 11 10 / 0.06) 28%, rgb(12 11 10 / 0.08) 56%, rgb(9 9 8 / 0.82) 100%)',
+              background: isDefaultPalembangDiorama
+                ? 'linear-gradient(180deg, rgb(64 24 26 / 0.24) 0%, rgb(64 24 26 / 0.02) 24%, rgb(58 20 23 / 0.04) 58%, rgb(48 15 18 / 0.84) 100%)'
+                : 'linear-gradient(180deg, rgb(12 11 10 / 0.46) 0%, rgb(12 11 10 / 0.06) 28%, rgb(12 11 10 / 0.08) 56%, rgb(9 9 8 / 0.82) 100%)',
             }}
           />
 
@@ -173,7 +211,11 @@ export default function InvitationDesktopStage({
               previewInStudio ? 'inset-3.5' : 'inset-5'
             }`}
             style={{
-              borderColor: isRoyal ? `color-mix(in srgb, ${accent} 28%, transparent)` : 'rgb(255 255 255 / 0.16)',
+              borderColor: isPalembang
+                ? 'rgb(201 162 91 / 0.52)'
+                : isRoyal
+                  ? `color-mix(in srgb, ${accent} 28%, transparent)`
+                  : 'rgb(255 255 255 / 0.16)',
             }}
           />
 
@@ -183,11 +225,32 @@ export default function InvitationDesktopStage({
               previewInStudio ? 'top-6' : 'top-8'
             }`}
           >
-            <span className="h-px w-7 bg-white/30" aria-hidden />
-            <span className="text-[10px] font-bold uppercase tracking-[0.42em] text-white/80">
+            <span
+              className="h-px w-7"
+              style={{
+                backgroundColor: isDefaultPalembangDiorama
+                  ? 'rgb(74 22 25 / 0.35)'
+                  : 'rgb(255 255 255 / 0.3)',
+              }}
+              aria-hidden
+            />
+            <span
+              className="text-[10px] font-bold uppercase tracking-[0.42em]"
+              style={{
+                color: isDefaultPalembangDiorama ? '#4A1619' : 'rgb(255 255 255 / 0.8)',
+              }}
+            >
               NERO
             </span>
-            <span className="h-px w-7 bg-white/30" aria-hidden />
+            <span
+              className="h-px w-7"
+              style={{
+                backgroundColor: isDefaultPalembangDiorama
+                  ? 'rgb(74 22 25 / 0.35)'
+                  : 'rgb(255 255 255 / 0.3)',
+              }}
+              aria-hidden
+            />
           </div>
 
           {/* Bottom-left quiet editorial caption */}
@@ -199,13 +262,13 @@ export default function InvitationDesktopStage({
             {config.cover.eyebrow && (
               <p
                 className="text-[10px] font-bold uppercase tracking-[0.28em]"
-                style={{ color: isRoyal ? accent : '#E6D6B8' }}
+                style={{ color: isPalembang ? palembangGold : isRoyal ? accent : '#E6D6B8' }}
               >
                 {config.cover.eyebrow}
               </p>
             )}
             <p
-              className={`inv-display mt-1.5 font-normal leading-[1.04] text-[#F8F5F0] ${
+              className={`inv-display mt-1.5 font-normal leading-[1.04] text-[#FAF3E6] ${
                 previewInStudio ? 'text-2xl' : 'text-3xl xl:text-4xl'
               }`}
             >
@@ -216,9 +279,9 @@ export default function InvitationDesktopStage({
                 <span
                   aria-hidden
                   className="h-px w-7 shrink-0"
-                  style={{ backgroundColor: accent }}
+                  style={{ backgroundColor: isPalembang ? palembangGold : accent }}
                 />
-                <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-white/80">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#FAF3E6]/85">
                   {config.cover.dateLabel}
                 </p>
               </div>
@@ -257,10 +320,12 @@ export default function InvitationDesktopStage({
             previewInStudio ? 'w-[344px] 2xl:w-[390px]' : 'w-[430px] xl:w-[460px]'
           }`}
           style={{
-            backgroundColor: isRoyal ? '#090B0A' : '#F8F5F0',
-            borderColor: isRoyal
-              ? `color-mix(in srgb, ${accent} 26%, transparent)`
-              : 'rgb(255 255 255 / 0.14)',
+            backgroundColor: isPalembang ? '#F2EBD9' : isRoyal ? '#090B0A' : '#F8F5F0',
+            borderColor: isPalembang
+              ? 'rgb(201 162 91 / 0.42)'
+              : isRoyal
+                ? `color-mix(in srgb, ${accent} 26%, transparent)`
+                : 'rgb(255 255 255 / 0.14)',
           }}
         >
           <div
@@ -295,12 +360,12 @@ export default function InvitationDesktopStage({
       <footer
         className="flex h-9 shrink-0 items-center justify-between gap-3 border-t px-4 sm:px-5"
         style={{
-          backgroundColor: isRoyal ? '#0A0C0B' : '#141311',
-          borderColor: 'rgb(255 255 255 / 0.1)',
+          backgroundColor: isPalembang ? '#3B1316' : isRoyal ? '#0A0C0B' : '#141311',
+          borderColor: isPalembang ? 'rgb(201 162 91 / 0.3)' : 'rgb(255 255 255 / 0.1)',
           color: '#E7E0D5',
         }}
       >
-        <p className="truncate text-[11px] font-medium tracking-wide text-white/70">
+        <p className="truncate text-[11px] font-medium tracking-wide text-white/75">
           Undangan Digital oleh{' '}
           <span className="font-bold tracking-[0.14em] text-white/95">NERO</span> · Hemat kertas
           untuk bumi yang lebih baik
@@ -318,14 +383,21 @@ export default function InvitationDesktopStage({
             title={`${audio.playing ? 'Jeda' : 'Putar'} · ${songLabel}`}
             className="inv-press inline-flex h-7 shrink-0 items-center gap-2 rounded-full border px-2.5 text-[11px] font-semibold"
             style={{
-              backgroundColor: '#1B1D1C',
-              borderColor: audio.playing ? accent : 'rgb(255 255 255 / 0.18)',
-              color: '#F5EFE4',
+              backgroundColor: isPalembang ? '#501A1E' : '#1B1D1C',
+              borderColor: audio.playing
+                ? isPalembang
+                  ? palembangGold
+                  : accent
+                : 'rgb(255 255 255 / 0.18)',
+              color: '#FAF3E6',
             }}
           >
             <span
               className="flex h-4 w-4 items-center justify-center rounded-full"
-              style={{ backgroundColor: accent, color: '#0E100F' }}
+              style={{
+                backgroundColor: isPalembang ? palembangGold : accent,
+                color: isPalembang ? '#2B0E11' : '#0E100F',
+              }}
             >
               {audio.playing ? (
                 <Pause size={9} fill="currentColor" aria-hidden />
@@ -336,10 +408,14 @@ export default function InvitationDesktopStage({
             <span className="hidden max-w-[160px] truncate text-[11px] text-white/85 sm:inline">
               {songLabel}
             </span>
-            <MusicEqualizerBars playing={audio.playing} color={accent} className="!h-2.5" />
+            <MusicEqualizerBars
+              playing={audio.playing}
+              color={isPalembang ? palembangGold : accent}
+              className="!h-2.5"
+            />
           </button>
         ) : (
-          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.2em] text-white/45">
+          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.2em] text-white/50">
             NERO Studio
           </span>
         )}
