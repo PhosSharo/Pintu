@@ -3306,7 +3306,6 @@ export function AmbientHeroMedia({
   alt = '',
   className = '',
   reducedMotion = false,
-  eager = false,
   decorative = false,
 }: AmbientHeroMediaProps) {
   const safePoster = useMemo(() => sanitizeAssetUrl(posterUrl), [posterUrl])
@@ -3326,12 +3325,13 @@ export function AmbientHeroMedia({
       className={`${positionClass} h-full w-full overflow-hidden ${className}`.trim()}
       {...(decorative ? { 'aria-hidden': true } : (alt ? { role: 'img', 'aria-label': alt } : {}))}
     >
-      {/* Poster selalu ada di bawah video: tampil instan saat `poster` dimuat & jadi fallback diam. */}
+      {/* Poster selalu ada di bawah video: tampil instan dengan prioritas tinggi (LCP) & jadi fallback diam. */}
       {safePoster && (
         <img
           src={safePoster}
           alt=""
-          loading={eager ? 'eager' : 'lazy'}
+          loading="eager"
+          fetchPriority="high"
           decoding="async"
           draggable={false}
           className="absolute inset-0 h-full w-full object-cover"

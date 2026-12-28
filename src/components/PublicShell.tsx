@@ -6,9 +6,9 @@ const PublicInvitation = lazy(() => import('../screens/PublicInvitation'))
 const LayarSapa = lazy(() => import('../screens/LayarSapa'))
 const PublicAlbumScreen = lazy(() => import('../features/album/PublicAlbumScreen'))
 const AlbumWallScreen = lazy(() => import('../features/album/AlbumWallScreen'))
-const CouplePortalGate = lazy(() => import('../features/couple/CouplePortalGate'))
+const CouplePortalEntry = lazy(() => import('../features/couple/CouplePortalEntry'))
 
-type ShellRoute =
+export type ShellRoute =
   | PublicRouteMatch
   | { kind: 'couple-portal'; slug: string; source: 'subdomain' | 'path' }
 
@@ -16,6 +16,26 @@ function PublicFallback() {
   return (
     <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
       <p className="text-mute">Memuat…</p>
+    </main>
+  )
+}
+
+function InvitationFallback() {
+  return (
+    <main
+      className="flex min-h-[100dvh] items-center justify-center p-6"
+      style={{ backgroundColor: '#FAF7F4', color: '#6A635A' }}
+      role="status"
+      aria-label="Menyiapkan undangan digital"
+      aria-busy="true"
+    >
+      <div className="flex flex-col items-center gap-3 text-center">
+        <span
+          className="h-7 w-7 animate-spin rounded-full border-2 border-[#DDD5C8] border-t-[#9E8356]"
+          aria-hidden
+        />
+        <p className="font-display text-sm italic tracking-wide">Menyiapkan undangan…</p>
+      </div>
     </main>
   )
 }
@@ -95,9 +115,13 @@ function sameShellRoute(a: ShellRoute | null, b: ShellRoute | null): boolean {
   return false
 }
 
-function readCurrentShellRoute(): ShellRoute | null {
+export function readCurrentShellRoute(): ShellRoute | null {
   if (typeof window === 'undefined') return null
-  const publicMatch = parsePublicRoute(window.location.pathname, window.location.search)
+  const publicMatch = parsePublicRoute(
+    window.location.pathname,
+    window.location.search,
+    window.location.hash,
+  )
   if (publicMatch) return publicMatch
 
   const coupleMatch = resolveCouplePortalRoute({
@@ -114,13 +138,13 @@ function renderShellRoute(route: ShellRoute) {
   if (route.kind === 'couple-portal') {
     return (
       <Suspense fallback={<PublicFallback />}>
-        <CouplePortalGate key={route.slug} slug={route.slug} source={route.source} />
+        <CouplePortalEntry key={route.slug} slug={route.slug} source={route.source} />
       </Suspense>
     )
   }
   if (route.kind === 'invitation') {
     return (
-      <Suspense fallback={<main className="min-h-dvh bg-canvas" aria-busy="true" />}>
+      <Suspense fallback={<InvitationFallback />}>
         <PublicInvitation key={route.token} token={route.token} />
       </Suspense>
     )
@@ -150,16 +174,27 @@ function renderShellRoute(route: ShellRoute) {
   )
 }
 
-/** Rute publik undangan (`/i/:token`, `/<guest>/i/:token`, `/<couple>/<guest>/i/:token`), `/a/:slug`, `/a/:slug/layar`, `/sapa`, dan Couple Portal (`/bride/:slug` & `<slug>.nero.com`) di luar LoginGate & MobileBlocker. */
-export default function PublicShell({ children }: { children: ReactNode }) {
-  const [route, setRoute] = useState<ShellRoute | null>(() => readCurrentShellRoute())
+/**
+ * Rute publik undangan (`/i/:token`, `/<guest>/i/:token`, `/<couple>/<guest>/i/:token`),
+ * `/a/:slug`, `/a/:slug/layar`, `/sapa`, dan Couple Portal (`/bride/:slug` & `<slug>.nero.com`)
+ * terisolasi penuh di luar `StaffAppRoot` & `LoginGate` ("Masuk Kode").
+ */
+export default function PublicShell({
+  initialRoute,
+  children,
+}: {
+  initialRoute?: ShellRoute | null
+  children?: ReactNode
+}) {
+  const [route, setRoute] = useState<ShellRoute | null>(() =>
+    initialRoute !== undefined ? initialRoute : readCurrentShellRoute(),
+  )
 
   useEffect(() => {
     const sync = () => {
       const next = readCurrentShellRoute()
       setRoute((prev) => (sameShellRoute(prev, next) ? prev : next))
     }
-    sync()
     window.addEventListener('popstate', sync)
     window.addEventListener('hashchange', sync)
     window.addEventListener('pageshow', sync)
@@ -171,5 +206,5 @@ export default function PublicShell({ children }: { children: ReactNode }) {
   }, [])
 
   if (route) return renderShellRoute(route)
-  return children
+  return children ?? null
 }

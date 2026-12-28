@@ -3,6 +3,11 @@
  * pemuatan satu potret lengkap keadaan acara.
  */
 import { getSupabase } from '../lib/supabase'
+import {
+  mapInvitationConfig,
+  mapInvitationVideoMode,
+  mapWelcomeBackdropUrls,
+} from './invitationMappers'
 import type {
   Arrival,
   AuditLogEntry,
@@ -13,8 +18,6 @@ import type {
   Guest,
   GuestCategory,
   GuestTier,
-  InvitationConfig,
-  InvitationVideoMode,
   Room,
   RundownItem,
   RsvpStatus,
@@ -24,38 +27,14 @@ import type {
   WaInviteStatus,
 } from './types'
 
+export { mapInvitationConfig, mapInvitationVideoMode, mapWelcomeBackdropUrls }
+
 type Raw = Record<string, unknown>
 
 const num = (v: unknown, fallback = 0): number =>
   typeof v === 'number' ? v : Number(v ?? fallback) || fallback
 
 const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback)
-
-export const mapInvitationConfig = (raw: unknown): InvitationConfig => {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
-  const r = raw as Record<string, unknown>
-  const opt = (key: keyof InvitationConfig) => {
-    const v = r[key]
-    return typeof v === 'string' && v.trim() ? v.trim() : undefined
-  }
-  return {
-    ...r,
-    coupleNames: opt('coupleNames'),
-    eventDate: opt('eventDate'),
-    eventTime: opt('eventTime'),
-    venueName: opt('venueName'),
-    venueAddress: opt('venueAddress'),
-    mapsUrl: opt('mapsUrl'),
-    dressCode: opt('dressCode'),
-    welcomeNote: opt('welcomeNote'),
-    giftBankInfo: opt('giftBankInfo'),
-  }
-}
-
-export const mapInvitationVideoMode = (raw: unknown): InvitationVideoMode | null => {
-  if (raw === 'none' || raw === 'embed' || raw === 'embed_and_upload') return raw
-  return null
-}
 
 const mapStringArrayOrNull = (raw: unknown): string[] | null => {
   if (!Array.isArray(raw)) return null
@@ -85,14 +64,6 @@ export const mapWaInviteStatus = (status: unknown, waSentAt: unknown): WaInviteS
     return status
   }
   return waSentAt ? 'sent_manual' : 'unsent'
-}
-
-export const mapWelcomeBackdropUrls = (raw: unknown): string[] => {
-  if (!Array.isArray(raw)) return []
-  return raw
-    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-    .map((item) => item.trim())
-    .slice(0, 8)
 }
 
 export const mapWelcomeSlideshowSeconds = (raw: unknown): number => {

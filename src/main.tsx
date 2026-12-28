@@ -1,138 +1,94 @@
-import { StrictMode } from 'react'
+/**
+ * Titik masuk tipis NERO — memecah jalur publik tamu dari aplikasi operasional staf.
+ *
+ * Manfaat utama di ponsel tamu:
+ * 1. Saat membuka Undangan Digital (`/i/:token`, `/<guest>/i/:token`, `/<couple>/<guest>/i/:token`),
+ *    `StaffAppRoot` & `LoginGate` ("Masuk Kode Acara") TIDAK pernah diunduh atau dipasang,
+ *    sehingga mustahil berkedip ke layar Masuk Kode dan ukuran bundel awal turun drastis.
+ * 2. Pada t = 0ms, pra-muat RPC `fetch_public_invitation` (via `fetch()` native, nol
+ *    `@supabase/supabase-js`) berjalan paralel dengan pengunduhan chunk `PublicInvitation`
+ *    & `InvitationRenderer`, lalu langsung mempra-muat template aktif + foto sampul hero.
+ */
+import { StrictMode, Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { registerSW } from 'virtual:pwa-register'
 import '@fontsource-variable/fraunces'
 import '@fontsource-variable/plus-jakarta-sans'
 import './index.css'
-import App from './App'
-import LoginGate from './components/LoginGate'
-import PublicShell from './components/PublicShell'
-import { ToastProvider, FullScreenProvider } from './components/ui'
-import { hydratePairedDevice } from './data/device'
-import { registerSnapshotBridge } from './data/cache'
-import { registerDataRefresher } from './data/refresh'
-import { startSessionListener } from './lib/session'
-import { startConsoleSessionListener, syncSupportSession } from './lib/console'
-import { isSupabaseConfigured } from './lib/supabase'
-import SetupNotice from './components/SetupNotice'
+import PublicShell, { readCurrentShellRoute } from './components/PublicShell'
 import { ErrorBoundary } from './components/ErrorBoundary'
-import ConnectionPill from './components/ConnectionPill'
 import { initTheme } from './lib/theme'
+import { prefetchPublicInvitation } from './data/public-invitation'
+import {
+  preloadInvitationHeroAsset,
+  preloadInvitationTemplateChunk,
+} from './features/invitation/preloadTemplate'
 
-initTheme()
+const StaffAppRoot = lazy(() => import('./StaffAppRoot'))
 
-registerSW({
-  immediate: true,
-  onRegisteredSW(_swUrl, registration) {
-    if (!registration) return
-    void registration.update()
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-          void registration.update()
-        }
-      })
-    }
-  },
-})
-
-// PWA shell tetap di-cache agar aplikasi dapat dibuka cepat di tablet, namun
-// data acara selalu berasal dari Postgres — tidak ada basis data lokal.
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 10_000,
-      retry: 1,
-      // Potret acara sudah ditambal optimistis oleh mutasi dan oleh siaran
-      // baris Realtime; pemuatan ulang otomatis pada fokus jendela hanya akan
-      // menimpa tambalan dengan data yang lebih tua di jaringan tenda.
-      refetchOnReconnect: true,
-      refetchOnWindowFocus: false,
-    },
-  },
-})
-
-/**
- * Semua entri potret acara yang sedang dipakai layar. Setiap layar meminta
- * variannya sendiri (`{ s, a }` untuk includeStaff/includeAudit), jadi tambalan
- * harus mengenai **semua** entri — kalau hanya satu, layar lain tetap menampilkan
- * data lama (penyebab status "duduk/pergi" terasa tertunda di Denah).
- */
-function snapshotKeys(): (readonly unknown[])[] {
-  return queryClient
-    .getQueryCache()
-    .getAll()
-    .filter((q) => Array.isArray(q.queryKey) && q.queryKey[0] === 'event' && q.queryKey[2] === 'snapshot')
-    .map((q) => q.queryKey as readonly unknown[])
+function isQuickQrSearch(): boolean {
+  if (typeof window === 'undefined') return false
+  const raw = new URLSearchParams(window.location.search).get('qr')
+  return raw === '1' || raw === 'true'
 }
 
-async function bootstrap() {
-  // Tulisan yang berhasil menambal potret seketika; penyegaran server yang
-  // menjamin kebenaran akhir digabung supaya tidak membanjiri jaringan.
-  registerSnapshotBridge({
-    read: () => {
-      const keys = snapshotKeys()
-      for (const key of keys) {
-        const data = queryClient.getQueryData(key)
-        if (data) return data as never
-      }
-      return undefined
-    },
-    patch: (updater) => {
-      const keys = snapshotKeys()
-      if (keys.length === 0) return
-      // setQueryData menerima updater yang mengembalikan data lama bila kosong,
-      // sehingga entri yang belum terisi tidak berubah bentuk.
-      for (const key of keys) {
-        queryClient.setQueryData(key, (prev: unknown) => (prev ? updater(prev as never) : prev))
-      }
-    },
-    invalidate: () => {
-      void queryClient.invalidateQueries({ queryKey: ['event'] })
-    },
-    ensureFresh: async () => {
-      // Hanya dipakai bila cache kosong (tambalan pertama sebelum potret tiba);
-      // memuat ulang semua varian sekaligus agar layar mana pun siap ditambal.
-      await queryClient.refetchQueries({ queryKey: ['event'], type: 'all' })
-    },
-  })
-  registerDataRefresher(() => queryClient.invalidateQueries({ queryKey: ['event'] }))
+function bootstrap() {
+  const initialRoute = readCurrentShellRoute()
+  const isInvitationRoute = initialRoute?.kind === 'invitation'
 
-  await hydratePairedDevice()
+  // Pada Undangan Digital tamu, biarkan palet gading/tema template yang mengatur warna layar
+  // agar tamu tidak melihat kilasan tema gelap aplikasi tablet.
+  if (!isInvitationRoute) {
+    initTheme()
+  }
 
-  if (isSupabaseConfigured) {
-    startSessionListener()
-    // Sesi Mode Dukungan: tanpa catatan sah di perangkat, sesi bayangan diakhiri
-    // agar tidak pernah ada akses admin ke acara pelanggan tanpa banner.
-    void syncSupportSession()
-    startConsoleSessionListener()
+  // Jalur cepat Undangan Digital: jalankan RPC, chunk UI, template aktif, & gambar hero secara paralel!
+  if (isInvitationRoute) {
+    const quickQr = isQuickQrSearch()
+    void import('./screens/PublicInvitation')
+    if (!quickQr) {
+      void import('./features/invitation/InvitationRenderer')
+    }
+    void prefetchPublicInvitation(initialRoute.token).then((res) => {
+      if (!res.ok || quickQr) return
+      preloadInvitationTemplateChunk(res.data.event.invitationTemplate)
+      preloadInvitationHeroAsset(res.data)
+    })
+
+    // Jika ponsel sebelumnya pernah memasang Service Worker lama (mis. saat memakai aplikasi NERO),
+    // segarkan SW secara diam-diam saat idle agar cache lama segera terganti tanpa pernah mendaftarkan
+    // SW baru pada ponsel tamu.
+    if (typeof navigator !== 'undefined' && navigator.serviceWorker?.controller) {
+      window.setTimeout(() => {
+        void navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => Promise.all(regs.map((r) => r.update())))
+          .catch(() => undefined)
+      }, 4000)
+    }
   }
 
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <ErrorBoundary>
-        <QueryClientProvider client={queryClient}>
-          <ToastProvider>
-            <FullScreenProvider>
-              {isSupabaseConfigured ? (
-                <PublicShell>
-                  <LoginGate>
-                    <App />
-                  </LoginGate>
-                </PublicShell>
-              ) : (
-                <SetupNotice />
-              )}
-              {/* Penanda koneksi hidup di luar layar mana pun: tidak pernah
-                  ikut ter-unmount saat berpindah tab, dan tidak menggeser tata letak. */}
-              {isSupabaseConfigured && <ConnectionPill />}
-            </FullScreenProvider>
-          </ToastProvider>
-        </QueryClientProvider>
+        {initialRoute ? (
+          <PublicShell initialRoute={initialRoute} />
+        ) : (
+          <PublicShell initialRoute={null}>
+            <Suspense
+              fallback={
+                <div
+                  className="flex min-h-dvh items-center justify-center bg-canvas"
+                  aria-busy="true"
+                />
+              }
+            >
+              <StaffAppRoot />
+            </Suspense>
+          </PublicShell>
+        )}
       </ErrorBoundary>
     </StrictMode>,
   )
 }
 
-void bootstrap()
+bootstrap()

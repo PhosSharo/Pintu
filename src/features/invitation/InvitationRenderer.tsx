@@ -12,8 +12,8 @@ import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import './invitation.css'
 import { resolveTemplateId, type InvitationTemplateId } from './schema'
 import { useInvitationAudio, type InvitationTemplateProps } from './widgets'
-import InvitationDesktopStage from './InvitationDesktopStage'
 
+const InvitationDesktopStage = lazy(() => import('./InvitationDesktopStage'))
 const IvoryEditorialTemplate = lazy(() => import('./templates/IvoryEditorialTemplate'))
 const KeratonNoir25dTemplate = lazy(() => import('./templates/KeratonNoir25dTemplate'))
 const PalembangPapercutTemplate = lazy(() => import('./templates/PalembangPapercutTemplate'))
@@ -171,17 +171,23 @@ export default function InvitationRenderer({
   }
 
   return (
-    <InvitationDesktopStage
-      templateId={resolvedTemplateId}
-      config={config}
-      audio={sharedAudio}
-      isOpened={effectiveOpened}
-      editMode={editMode}
-      previewInStudio={previewInStudio}
-      fillContainer={fillContainer}
-      scrollContainerRef={desktopScrollRef}
+    <Suspense
+      fallback={
+        <TemplateLoadingFallback templateId={resolvedTemplateId} contained={previewInStudio} />
+      }
     >
-      {templateNode}
-    </InvitationDesktopStage>
+      <InvitationDesktopStage
+        templateId={resolvedTemplateId}
+        config={config}
+        audio={sharedAudio}
+        isOpened={effectiveOpened}
+        editMode={editMode}
+        previewInStudio={previewInStudio}
+        fillContainer={fillContainer}
+        scrollContainerRef={desktopScrollRef}
+      >
+        {templateNode}
+      </InvitationDesktopStage>
+    </Suspense>
   )
 }

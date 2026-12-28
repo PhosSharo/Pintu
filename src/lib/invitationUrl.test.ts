@@ -14,9 +14,17 @@ import {
 import { extractInvitationRoute, parsePublicRoute } from './publicRoutes'
 import { resolveCouplePortalRoute } from './coupleRouting'
 import { renderWaInviteMessage } from './waInvite'
+import {
+  clearPrefetchedInvitation,
+  fetchPublicInvitation,
+  getPrefetchedInvitation,
+  prefetchPublicInvitation,
+} from '../data/public-invitation'
 
 afterEach(() => {
   vi.unstubAllEnvs()
+  vi.restoreAllMocks()
+  clearPrefetchedInvitation()
 })
 
 describe('slugifySegment (nama tamu & segmen URL)', () => {
@@ -337,5 +345,139 @@ describe('Universal Route Matcher (extractInvitationRoute & parsePublicRoute)', 
       slug: 'zhaky-paul',
       source: 'subdomain',
     })
+  })
+
+  it('menangani fallback hash undangan & garis miring ganda tanpa pernah jatuh ke LoginGate', () => {
+    expect(parsePublicRoute('/', '', '#/i/5cPbeE82')).toEqual({
+      kind: 'invitation',
+      token: '5cPbeE82',
+    })
+    expect(parsePublicRoute('/', '', '#/budi-santoso/i/5cPbeE82')).toEqual({
+      kind: 'invitation',
+      token: '5cPbeE82',
+    })
+    expect(parsePublicRoute('/index.html', '', '#/zhaky-paul/budi-santoso/i/5cPbeE82')).toEqual({
+      kind: 'invitation',
+      token: '5cPbeE82',
+    })
+    expect(parsePublicRoute('//i/5cPbeE82', '')).toEqual({
+      kind: 'invitation',
+      token: '5cPbeE82',
+    })
+
+    // Rute staf berbasis hash tetap mengembalikan null agar masuk StaffAppRoot
+    expect(parsePublicRoute('/', '', '#/pintu')).toBeNull()
+    expect(parsePublicRoute('/', '', '#/admin')).toBeNull()
+    expect(parsePublicRoute('/', '', '#/console')).toBeNull()
+  })
+})
+
+describe('prefetchPublicInvitation & jalur RPC publik ringan', () => {
+  it('mendeduplikasi permintaan paralel/berurutan dalam TTL dan menyediakan pembacaan sinkron', async () => {
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://demo.supabase.co')
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon-test-key')
+
+    const mockPayload = {
+      guest: {
+        id: 'g-1',
+        title: 'Bpk.',
+        name: 'Budi Santoso',
+        people_invited: 2,
+        invite_token: '5cPbeE82',
+        rsvp_status: 'pending',
+        rsvp_pax: null,
+        rsvp_note: null,
+        rsvp_at: null,
+        table_name: 'Melati 1',
+      },
+      event: {
+        id: 'evt-1',
+        name: 'Resepsi Adi & Suci',
+        date: '2026-12-28',
+        invitation_template: 'ivory-editorial',
+        invitation_config: null,
+        invitation_video_mode: 'embed',
+        max_invitation_photos: 8,
+        welcome_backdrop_urls: [],
+        album_slug: 'adi-suci',
+      },
+    }
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(mockPayload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+
+    // Panggilan paralel dari main.tsx + PublicInvitation hanya memicu 1 POST RPC
+    const [resA, resB] = await Promise.all([
+      prefetchPublicInvitation('5cPbeE82'),
+      fetchPublicInvitation('5cPbeE82'),
+    ])
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+      'https://demo.supabase.co/rest/v1/rpc/fetch_public_invitation',
+    )
+    expect(resA.ok).toBe(true)
+    expect(resB.ok).toBe(true)
+
+    // Pembacaan sinkron langsung mengembalikan data tanpa menunggu effect React
+    const syncHit = getPrefetchedInvitation('5cPbeE82')
+    expect(syncHit?.guest.name).toBe('Budi Santoso')
+    expect(syncHit?.event.albumSlug).toBe('adi-suci')
+
+    // Panggilan ulang dalam TTL tetap memakai hasil prefetch
+    const resC = await fetchPublicInvitation('5cPbeE82')
+    expect(resC.ok).toBe(true)
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('tidak meng-cache kegagalan jaringan sehingga tombol Coba Lagi benar-benar mengambil ulang', async () => {
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://demo.supabase.co')
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon-test-key')
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            guest: {
+              id: 'g-2',
+              title: null,
+              name: 'Siti Rahma',
+              people_invited: 1,
+              invite_token: 'RETRY99',
+              rsvp_status: 'attending',
+              rsvp_pax: 2,
+              rsvp_note: null,
+              rsvp_at: null,
+              table_name: null,
+            },
+            event: {
+              id: 'evt-2',
+              name: 'Resepsi Zhaky & Paul',
+              date: '2026-12-30',
+              invitation_template: 'keraton-noir-25d',
+              invitation_config: null,
+              invitation_video_mode: 'embed',
+              max_invitation_photos: 8,
+              welcome_backdrop_urls: [],
+              album_slug: null,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+
+    const failed = await prefetchPublicInvitation('RETRY99')
+    expect(failed).toEqual({ ok: false, reason: 'network' })
+    expect(getPrefetchedInvitation('RETRY99')).toBeNull()
+
+    const recovered = await fetchPublicInvitation('RETRY99')
+    expect(recovered.ok).toBe(true)
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
   })
 })

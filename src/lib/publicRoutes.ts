@@ -30,13 +30,16 @@ function extractCleanPathname(pathnameOrUrl: string): string {
   if (/^https?:\/\//i.test(trimmed)) {
     try {
       const parsed = new URL(trimmed)
-      return parsed.pathname.replace(/\/+$/, '') || '/'
+      return parsed.pathname.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/'
     } catch {
       /* fallback ke parsing path langsung */
     }
   }
   const withoutQuery = trimmed.split(/[?#]/)[0] ?? '/'
-  const normalized = withoutQuery.startsWith('/') ? withoutQuery : `/${withoutQuery}`
+  const normalized = (withoutQuery.startsWith('/') ? withoutQuery : `/${withoutQuery}`).replace(
+    /\/{2,}/g,
+    '/',
+  )
   return normalized.replace(/\/+$/, '') || '/'
 }
 
@@ -102,6 +105,7 @@ export function extractInvitationRoute(pathnameOrUrl: string): InvitationRouteMa
 export function parsePublicRoute(
   pathname?: string,
   search?: string,
+  hash?: string,
 ): PublicRouteMatch | null {
   const loc =
     typeof window !== 'undefined'
@@ -112,10 +116,20 @@ export function parsePublicRoute(
   if (pathname === undefined && !loc) return null
   const rawPath = pathname ?? loc?.pathname ?? '/'
   const rawSearch = search ?? loc?.search ?? ''
+  const rawHash = hash ?? loc?.hash ?? ''
   const path = extractCleanPathname(rawPath)
 
   const invite = extractInvitationRoute(path)
   if (invite) return { kind: 'invitation', token: invite.token }
+
+  // Fallback defensif bila tautan undangan terbuka dengan awalan hash (`/#/i/:token` atau `/#/<guest>/i/:token`)
+  if ((path === '/' || path === '/index.html') && rawHash) {
+    const hashPath = rawHash.replace(/^#/, '').split('?')[0] ?? ''
+    if (hashPath) {
+      const hashInvite = extractInvitationRoute(hashPath)
+      if (hashInvite) return { kind: 'invitation', token: hashInvite.token }
+    }
+  }
 
   const albumWall = path.match(/^\/a\/([^/]+)\/layar$/i)
   if (albumWall) {

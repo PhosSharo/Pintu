@@ -12,20 +12,25 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { ArrowRight, Download, QrCode, RefreshCw, Users } from 'lucide-react'
 import {
   fetchPublicInvitation,
+  fetchPublicWishesLite,
+  getPrefetchedInvitation,
   submitPublicRsvp,
+  submitPublicWishLite,
   type PublicInvitationData,
   type PublicRsvpDecision,
-} from '../data/repository'
+} from '../data/public-invitation'
 import type { EventWish } from '../data/types'
-import { fetchPublicWishes, submitEventWish } from '../data/wishes'
 import { buildInvitationAlbumUrl } from '../features/album/inviteMeta'
+import {
+  preloadInvitationHeroAsset,
+  preloadInvitationTemplateChunk,
+} from '../features/invitation/preloadTemplate'
 import {
   hydrateInvitationConfig,
   resolveLiveEventDisplay,
   resolveTemplateId,
   type InvitationTemplateId,
 } from '../features/invitation/schema'
-import { downloadQrPassCard, drawQrToCanvas } from '../lib/qrPassCard'
 import { publicInvitationPath, qrPassPayload } from '../lib/inviteToken'
 import { extractInvitationRoute } from '../lib/publicRoutes'
 import { fullName } from '../lib/guests'
@@ -43,9 +48,10 @@ function readQuickQrQuery(): boolean {
 }
 
 export default function PublicInvitation({ token }: { token: string }) {
-  const [loading, setLoading] = useState(true)
+  const initialPrefetched = getPrefetchedInvitation(token)
+  const [loading, setLoading] = useState(!initialPrefetched)
   const [errorReason, setErrorReason] = useState<LoadError>(null)
-  const [data, setData] = useState<PublicInvitationData | null>(null)
+  const [data, setData] = useState<PublicInvitationData | null>(initialPrefetched)
   const [qrDownloaded, setQrDownloaded] = useState(false)
   const [quickQrMode, setQuickQrMode] = useState<boolean>(() => readQuickQrQuery())
   const qrRef = useRef<HTMLCanvasElement>(null)
@@ -54,21 +60,41 @@ export default function PublicInvitation({ token }: { token: string }) {
   const [wishes, setWishes] = useState<EventWish[]>([])
   const [wishesLoading, setWishesLoading] = useState(false)
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    setErrorReason(null)
-    const res = await fetchPublicInvitation(token)
-    if (!res.ok) {
-      setErrorReason(res.reason)
-      setData(null)
-    } else {
-      setData(res.data)
-    }
-    setLoading(false)
-  }, [token])
+  const load = useCallback(
+    async (fresh = false) => {
+      if (!fresh) {
+        const hit = getPrefetchedInvitation(token)
+        if (hit) {
+          setData(hit)
+          setErrorReason(null)
+          setLoading(false)
+          if (!readQuickQrQuery()) {
+            preloadInvitationTemplateChunk(hit.event.invitationTemplate)
+            preloadInvitationHeroAsset(hit)
+          }
+          return
+        }
+      }
+      setLoading(true)
+      setErrorReason(null)
+      const res = await fetchPublicInvitation(token, { fresh })
+      if (!res.ok) {
+        setErrorReason(res.reason)
+        setData(null)
+      } else {
+        setData(res.data)
+        if (!readQuickQrQuery()) {
+          preloadInvitationTemplateChunk(res.data.event.invitationTemplate)
+          preloadInvitationHeroAsset(res.data)
+        }
+      }
+      setLoading(false)
+    },
+    [token],
+  )
 
   useEffect(() => {
-    void load()
+    void load(false)
   }, [load])
 
   useEffect(() => {
@@ -80,12 +106,12 @@ export default function PublicInvitation({ token }: { token: string }) {
   const guest = data?.guest
   const isFailed = Boolean(!loading && (errorReason || !data || !guest))
 
-  // Muat ucapan yang sudah disetujui admin saat membuka undangan lengkap
+  // Muat ucapan yang sudah disetujui admin saat membuka undangan lengkap (jalur ringan)
   useEffect(() => {
     if (quickQrMode || !data?.event.id) return
     let cancelled = false
     setWishesLoading(true)
-    void fetchPublicWishes({
+    void fetchPublicWishesLite({
       eventId: data.event.id,
       inviteToken: guest?.inviteToken || token,
       limit: 60,
@@ -107,20 +133,46 @@ export default function PublicInvitation({ token }: { token: string }) {
 
   useEffect(() => {
     if (!quickQrMode || !guest) return
-    const canvas = qrRef.current
-    if (!canvas) return
-    drawQrToCanvas(canvas, qrPassPayload(guest.inviteToken), {
-      modulePx: 7,
-      padModules: 2,
-      dark: '#1F1D1B',
-      light: '#FFFFFF',
+    let cancelled = false
+    void import('../lib/qrPassCard').then(({ drawQrToCanvas }) => {
+      if (cancelled) return
+      const canvas = qrRef.current
+      if (!canvas) return
+      drawQrToCanvas(canvas, qrPassPayload(guest.inviteToken), {
+        modulePx: 7,
+        padModules: 2,
+        dark: '#1F1D1B',
+        light: '#FFFFFF',
+      })
     })
+    return () => {
+      cancelled = true
+    }
   }, [guest, quickQrMode])
 
   const activeTemplateId: InvitationTemplateId = useMemo(
     () => resolveTemplateId(data?.event.invitationTemplate),
     [data?.event.invitationTemplate],
   )
+
+  const liveDisplay = useMemo(
+    () =>
+      resolveLiveEventDisplay({
+        eventName: data?.event.name,
+        eventDate: data?.event.date,
+        invitationConfig: data?.event.invitationConfig,
+      }),
+    [data?.event.date, data?.event.invitationConfig, data?.event.name],
+  )
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    if (liveDisplay.coupleNames) {
+      document.title = `${liveDisplay.coupleNames} — Undangan Digital`
+    } else {
+      document.title = 'Undangan Digital'
+    }
+  }, [liveDisplay.coupleNames])
 
   const hydratedConfig = useMemo(() => {
     if (!data) return null
@@ -137,7 +189,7 @@ export default function PublicInvitation({ token }: { token: string }) {
       if (!guest) {
         return { ok: false as const, message: 'Undangan tidak valid.' }
       }
-      const res = await submitEventWish({
+      const res = await submitPublicWishLite({
         inviteToken: guest.inviteToken || token,
         authorName: input.authorName,
         message: input.message,
@@ -195,7 +247,7 @@ export default function PublicInvitation({ token }: { token: string }) {
                 : 'Tautan tidak ditemukan atau belum diaktifkan oleh penyelenggara acara.'}
             </p>
             {isNetwork && (
-              <button type="button" className="btn-primary mx-auto" onClick={() => void load()}>
+              <button type="button" className="btn-primary mx-auto" onClick={() => void load(true)}>
                 <RefreshCw size={17} aria-hidden /> Coba Lagi
               </button>
             )}
@@ -205,11 +257,6 @@ export default function PublicInvitation({ token }: { token: string }) {
     )
   }
 
-  const liveDisplay = resolveLiveEventDisplay({
-    eventName: data?.event.name,
-    eventDate: data?.event.date,
-    invitationConfig: data?.event.invitationConfig,
-  })
   const couple = liveDisplay.coupleNames || 'Kartu Akses Tamu'
   const displayDate = liveDisplay.eventDateLabel
   const venueName = liveDisplay.venueName
@@ -231,19 +278,21 @@ export default function PublicInvitation({ token }: { token: string }) {
 
   const triggerDownloadQr = () => {
     if (!guest) return
-    downloadQrPassCard({
-      inviteToken: guest.inviteToken,
-      guestTitle: guest.title,
-      guestName: guest.name,
-      pax: displayPax,
-      tableName: guest.tableName,
-      coupleNames: couple,
-      eventDate: displayDate || undefined,
-      venueName: venueName || undefined,
+    void import('../lib/qrPassCard').then(({ downloadQrPassCard }) => {
+      downloadQrPassCard({
+        inviteToken: guest.inviteToken,
+        guestTitle: guest.title,
+        guestName: guest.name,
+        pax: displayPax,
+        tableName: guest.tableName,
+        coupleNames: couple,
+        eventDate: displayDate || undefined,
+        venueName: venueName || undefined,
+      })
+      setQrDownloaded(true)
+      if (qrTimerRef.current !== null) window.clearTimeout(qrTimerRef.current)
+      qrTimerRef.current = window.setTimeout(() => setQrDownloaded(false), 3000)
     })
-    setQrDownloaded(true)
-    if (qrTimerRef.current !== null) window.clearTimeout(qrTimerRef.current)
-    qrTimerRef.current = window.setTimeout(() => setQrDownloaded(false), 3000)
   }
 
   const openFullInvitation = () => {
@@ -355,30 +404,29 @@ export default function PublicInvitation({ token }: { token: string }) {
   }
 
   /* ==================== UNDANGAN DIGITAL LENGKAP (LAZY TEMPLATE) ==================== */
+  const warmLoadingShell = (
+    <main
+      className="flex min-h-[100dvh] items-center justify-center p-6"
+      style={{ backgroundColor: '#FAF7F4', color: '#6A635A' }}
+      role="status"
+      aria-busy="true"
+    >
+      <div className="flex flex-col items-center gap-3 text-center">
+        <span
+          className="h-7 w-7 animate-spin rounded-full border-2 border-[#DDD5C8] border-t-[#9E8356]"
+          aria-hidden
+        />
+        <p className="font-display text-sm italic tracking-wide">Menyiapkan undangan…</p>
+      </div>
+    </main>
+  )
+
   if (loading || !data || !guest || !hydratedConfig) {
-    return (
-      <main
-        className="flex min-h-[100dvh] items-center justify-center bg-canvas p-6"
-        role="status"
-        aria-busy="true"
-      >
-        <p className="font-display text-base italic text-mute">Menyiapkan undangan Anda…</p>
-      </main>
-    )
+    return warmLoadingShell
   }
 
   return (
-    <Suspense
-      fallback={
-        <main
-          className="flex min-h-[100dvh] items-center justify-center bg-canvas p-6"
-          role="status"
-          aria-busy="true"
-        >
-          <p className="font-display text-base italic text-mute">Menyiapkan undangan Anda…</p>
-        </main>
-      }
-    >
+    <Suspense fallback={warmLoadingShell}>
       <InvitationRenderer
         templateId={activeTemplateId}
         config={hydratedConfig}

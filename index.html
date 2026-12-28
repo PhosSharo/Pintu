@@ -8,27 +8,57 @@
     <title>NERO - Penataan Tamu &amp; Check-in Resepsi</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- Muat font dekoratif secara non-blocking agar HP tamu tidak tertahan render awal -->
     <link
+      rel="preload"
+      as="style"
       href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..700;1,6..96,400..600&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600;1,700&family=Pinyon+Script&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600&display=swap"
-      rel="stylesheet"
+      onload="this.onload=null;this.rel='stylesheet'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..700;1,6..96,400..600&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600;1,700&family=Pinyon+Script&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
     <!--
-      Terapkan tema (Terang / Gelap, bawaan Terang) sebelum CSS & React dimuat
-      agar tablet tidak pernah berkedip terang saat dibuka kembali dalam mode gelap.
+      Deteksi rute Undangan Digital & tema (Terang / Gelap) sebelum CSS & React dimuat:
+      - Pada tautan undangan tamu (`/i/:token`, `/<guest>/i/:token`, `/<couple>/<guest>/i/:token`),
+        paksa latar gading hangat `#FAF7F4` + spinner tenang tanpa kilasan mode gelap maupun
+        logo aplikasi tablet NERO.
+      - Pada aplikasi staf/tablet, terapkan preferensi tema agar tidak berkedip terang.
     -->
     <script>
       (function () {
         try {
+          var root = document.documentElement;
+          var path = (location.pathname || '/').replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/';
+          var inviteRe = /^\/(?:[^/]+\/)?(?:[^/]+\/)?i\/[^/]+$/i;
+          var hashPath = (location.hash || '').replace(/^#/, '').split('?')[0].replace(/\/{2,}/g, '/').replace(/\/+$/, '');
+          var isInvite =
+            inviteRe.test(path) ||
+            ((path === '/' || path === '/index.html') && Boolean(hashPath) && inviteRe.test(hashPath));
+
+          var meta = document.querySelector('meta[name="theme-color"]');
+
+          if (isInvite) {
+            root.dataset.route = 'invitation';
+            root.dataset.theme = 'light';
+            root.style.backgroundColor = '#FAF7F4';
+            root.style.colorScheme = 'light';
+            if (meta) meta.setAttribute('content', '#FAF7F4');
+            document.title = 'Undangan Digital';
+            return;
+          }
+
           var raw = localStorage.getItem('nero:theme:v1');
           if (raw === 'system') {
             localStorage.setItem('nero:theme:v1', 'light');
           }
           var dark = raw === 'dark';
-          var root = document.documentElement;
           root.dataset.theme = dark ? 'dark' : 'light';
           root.style.backgroundColor = dark ? '#111513' : '#FAF7F4';
           root.style.colorScheme = dark ? 'dark' : 'light';
-          var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', dark ? '#111513' : '#4E8A6E');
         } catch (e) {}
       })();
@@ -70,11 +100,29 @@
       html[data-theme='dark'] #root > .boot svg {
         color: #5DA385;
       }
+      /* Pada rute Undangan Digital, ganti ikon aplikasi staf dengan spinner gading hangat */
+      html[data-route='invitation'] #root > .boot svg {
+        display: none;
+      }
+      html[data-route='invitation'] #root > .boot::after {
+        content: '';
+        width: 28px;
+        height: 28px;
+        border-radius: 9999px;
+        border: 2px solid #DDD5C8;
+        border-top-color: #9E8356;
+        animation: nero-boot-spin 0.8s linear infinite;
+      }
+      @keyframes nero-boot-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
     </style>
   </head>
   <body>
     <div id="root">
-      <div class="boot" role="status" aria-label="Menyiapkan aplikasi NERO">
+      <div class="boot" role="status" aria-label="Menyiapkan halaman">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
           <circle cx="9" cy="14" r="4.2" />
           <circle cx="15" cy="14" r="4.2" />
