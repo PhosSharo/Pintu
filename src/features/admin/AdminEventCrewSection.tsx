@@ -5,7 +5,7 @@
  * - Akses Portal Pengantin (slug portal, tautan pengantin, & akun login pengantin)
  */
 import { useEffect, useMemo, useState } from 'react'
-import { Building2, Check, ChevronDown, X } from 'lucide-react'
+import { Building2, Check, ChevronDown, Globe, Sparkles, X } from 'lucide-react'
 import {
   EVENT_TYPE_PRESETS,
   updateEvent,
@@ -13,6 +13,14 @@ import {
   useEventId,
   type EventType,
 } from '../../data/repository'
+import {
+  buildEventSubdomainPreviewUrl,
+  buildGuestInvitationUrl,
+  generateEventSlug,
+  isValidEventSlug,
+  normalizeEventSlug,
+  resolveEventVanitySlug,
+} from '../../lib/invitationUrl'
 import { useCan } from '../../lib/permissions'
 import { useAdminEvents } from '../../lib/adminEvents'
 import { AdminConsole } from '../../components/OnboardingFlow'
@@ -144,6 +152,7 @@ function EventIdentityCard() {
   const [name, setName] = useState('')
   const [date, setDate] = useState('')
   const [type, setType] = useState<EventType>('pernikahan')
+  const [slugDraft, setSlugDraft] = useState('')
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -151,33 +160,65 @@ function EventIdentityCard() {
     setName(event.name)
     setDate(event.date ?? '')
     setType(event.type)
-  }, [event?.id, event?.name, event?.date, event?.type]) // eslint-disable-line react-hooks/exhaustive-deps
+    setSlugDraft(event.slug ?? resolveEventVanitySlug(event) ?? '')
+  }, [event?.id, event?.name, event?.date, event?.type, event?.slug, event?.portalSlug]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const normalizedSlug = useMemo(() => normalizeEventSlug(slugDraft), [slugDraft])
+  const slugValid = isValidEventSlug(normalizedSlug)
 
   if (!event) return null
 
-  const dirty = name.trim() !== event.name || (date || null) !== (event.date ?? null) || type !== event.type
+  const savedSlug = event.slug ?? ''
+  const slugDirty = normalizedSlug !== savedSlug
+  const dirty =
+    name.trim() !== event.name ||
+    (date || null) !== (event.date ?? null) ||
+    type !== event.type ||
+    slugDirty
+
+  const previewSlug = slugValid
+    ? normalizedSlug
+    : (resolveEventVanitySlug(event) ?? 'slug-acara')
+  const subdomainPreviewUrl = buildEventSubdomainPreviewUrl(previewSlug, {
+    guestSlug: 'nama-tamu',
+    sampleToken: '5cPbeE82',
+  })
+  const activeGuestPreviewUrl = buildGuestInvitationUrl({
+    token: '5cPbeE82',
+    eventSlug: previewSlug,
+    guestName: 'nama-tamu',
+  })
+  const showFallbackPreview = activeGuestPreviewUrl !== subdomainPreviewUrl
 
   const save = async () => {
-    if (!eventId || busy) return
+    if (!eventId || busy || !slugValid) return
     const nextName = name.trim() || event.name
     const nextDate = date || null
+    const nextSlug = normalizedSlug || generateEventSlug(nextName)
     setBusy(true)
     const res = await updateEvent(eventId, {
       name: nextName,
       date: nextDate,
       type,
+      slug: nextSlug,
     })
     setBusy(false)
     if (res.ok) {
+      setSlugDraft(nextSlug)
       upsertEvent({
         ...event,
         name: nextName,
         date: nextDate,
         type,
+        slug: nextSlug,
       })
       toast('Identitas acara disimpan & disinkronkan ke Undangan Digital')
     } else {
-      toast(res.message)
+      toast(
+        res.code === 'DUPLICATE'
+          ? 'Slug subdomain undangan ini sudah dipakai acara lain. Pilih nama lain.'
+          : res.message,
+      )
     }
   }
 
@@ -218,6 +259,74 @@ function EventIdentityCard() {
           </div>
         </div>
 
+        {/* Slug Subdomain Undangan */}
+        <div className="space-y-2.5 rounded-2xl border border-line bg-canvas p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="label !mb-0 flex items-center gap-1.5" htmlFor="ev-vanity-slug">
+                <Globe size={14} className="text-primary-text" aria-hidden />
+                <span>Slug Subdomain Undangan</span>
+              </label>
+              {!event.slug && (
+                <span className="rounded-full bg-primary-bg px-2 py-0.5 text-[10.5px] font-bold text-primary-text">
+                  Otomatis
+                </span>
+              )}
+            </div>
+            {canManageEvent && (
+              <button
+                type="button"
+                onClick={() => setSlugDraft(generateEventSlug(name || event.name))}
+                className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-[11px] font-semibold text-ink transition-colors hover:bg-subtle active:scale-[0.98]"
+              >
+                <Sparkles size={12} className="text-primary-text" aria-hidden />
+                <span>Ambil dari Nama Acara</span>
+              </button>
+            )}
+          </div>
+
+          <input
+            id="ev-vanity-slug"
+            name="slug-subdomain-undangan"
+            type="text"
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            className="field !min-h-[46px] font-mono text-sm"
+            value={slugDraft}
+            onChange={(e) => setSlugDraft(e.target.value)}
+            placeholder="adi-suci"
+            disabled={!canManageEvent || busy}
+          />
+
+          {!slugValid && (
+            <p role="alert" className="text-xs font-semibold text-warn-text">
+              Gunakan huruf kecil, angka, dan tanda hubung (2–64 karakter, contoh: zhaky-paul; hindari kata tercadang seperti www, admin, app, api).
+            </p>
+          )}
+
+          <div className="space-y-1.5 rounded-xl border border-line bg-surface px-3.5 py-2.5">
+            <p className="text-[11px] font-semibold text-mute">
+              Pratinjau Tautan Undangan Tamu
+            </p>
+            <p
+              title={subdomainPreviewUrl}
+              className="truncate font-mono text-xs font-semibold text-primary-text"
+            >
+              {subdomainPreviewUrl}
+            </p>
+            {showFallbackPreview && (
+              <p
+                title={activeGuestPreviewUrl}
+                className="truncate font-mono text-[11px] text-mute"
+              >
+                Aktif saat ini: {activeGuestPreviewUrl}
+              </p>
+            )}
+          </div>
+        </div>
+
         <div>
           <span className="label">Jenis Acara</span>
           <div className="grid grid-cols-2 gap-2 sm:max-w-md" role="group" aria-label="Jenis acara">
@@ -243,7 +352,11 @@ function EventIdentityCard() {
 
         {canManageEvent && (
           <div className="flex flex-wrap items-center gap-3">
-            <button type="submit" className="btn-primary !min-h-[46px]" disabled={!dirty || busy}>
+            <button
+              type="submit"
+              className="btn-primary !min-h-[46px]"
+              disabled={!dirty || busy || !slugValid}
+            >
               <Check size={18} aria-hidden /> {busy ? 'Menyimpan…' : 'Simpan Identitas'}
             </button>
             {dirty && (

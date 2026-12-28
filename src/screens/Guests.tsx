@@ -43,7 +43,7 @@ import { useCan } from '../lib/permissions'
 import { useEventSnapshot } from '../data/hooks'
 import { updateEvent } from '../data/mutations'
 import { computeSeatedStats, computeStats, fullName, matchesQuery } from '../lib/guests'
-import { publicInvitationUrl } from '../lib/inviteToken'
+import { buildGuestInvitationUrl, resolveEventVanitySlug } from '../lib/invitationUrl'
 import {
   buildWhatsAppInviteUrl,
   isWaInviteSent,
@@ -124,6 +124,10 @@ export default function Guests({
 
   const invitationActive = Boolean(snapshot?.event.moduleFlags?.invitation)
   const eventDisplayName = snapshot?.event.name?.trim() || 'Acara'
+  const eventVanitySlug = useMemo(
+    () => resolveEventVanitySlug(snapshot?.event),
+    [snapshot?.event],
+  )
   const invitationTitle =
     snapshot?.event.invitationConfig?.coupleNames?.trim() || eventDisplayName
   const waInviteTemplate = snapshot?.event.waInviteTemplate ?? null
@@ -177,7 +181,11 @@ export default function Guests({
   }
 
   const copyInviteLink = async (g: Guest) => {
-    const url = publicInvitationUrl(g.inviteToken)
+    const url = buildGuestInvitationUrl({
+      token: g.inviteToken,
+      eventSlug: eventVanitySlug,
+      guestName: g.name,
+    })
     let copied = false
     try {
       if (navigator.clipboard?.writeText) {
@@ -854,7 +862,7 @@ export default function Guests({
                                 inviteToken: g.inviteToken,
                                 tableName: primaryTableName ?? null,
                               },
-                              { name: eventDisplayName },
+                              { name: eventDisplayName, slug: eventVanitySlug },
                             )
                             const waLink = buildWhatsAppInviteUrl(g.phoneWa, waMessage)
                             const hasValidWa = Boolean(waLink.phone)

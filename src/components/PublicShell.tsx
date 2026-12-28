@@ -150,7 +150,7 @@ function renderShellRoute(route: ShellRoute) {
   )
 }
 
-/** Rute publik `/i/:token`, `/a/:slug`, `/a/:slug/layar`, `/sapa`, dan Couple Portal (`/bride/:slug` & `<slug>.nero.com`) di luar LoginGate & MobileBlocker. */
+/** Rute publik undangan (`/i/:token`, `/<guest>/i/:token`, `/<couple>/<guest>/i/:token`), `/a/:slug`, `/a/:slug/layar`, `/sapa`, dan Couple Portal (`/bride/:slug` & `<slug>.nero.com`) di luar LoginGate & MobileBlocker. */
 export default function PublicShell({ children }: { children: ReactNode }) {
   const [route, setRoute] = useState<ShellRoute | null>(() => readCurrentShellRoute())
 

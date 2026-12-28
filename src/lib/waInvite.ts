@@ -3,6 +3,7 @@
  * penggantian placeholder, dan pembentukan tautan `https://wa.me/...` yang aman.
  */
 import type { WaInviteStatus } from '../data/types'
+import { buildGuestInvitationUrl, buildGuestQrUrl } from './invitationUrl'
 
 export const DEFAULT_WA_INVITE_TEMPLATE = [
   'Assalamualaikum [nama tamu],',
@@ -39,6 +40,8 @@ export interface WaInviteGuestInput {
 
 export interface WaInviteEventInput {
   name: string
+  slug?: string | null
+  portalSlug?: string | null
 }
 
 export const SAMPLE_WA_PREVIEW_GUEST: WaInviteGuestInput = {
@@ -87,15 +90,42 @@ function cleanOrigin(origin?: string): string {
   return ''
 }
 
-export function buildPublicInvitationUrl(inviteToken: string | null | undefined, origin?: string): string {
+export function buildPublicInvitationUrl(
+  inviteToken: string | null | undefined,
+  origin?: string,
+  options?: {
+    eventSlug?: string | null
+    guestName?: string | null
+    publicRootDomain?: string | null
+  },
+): string {
   const token = (inviteToken ?? '').trim()
-  const base = cleanOrigin(origin)
-  const path = token ? `/i/${encodeURIComponent(token)}` : '/i/'
-  return `${base}${path}`
+  if (!token) return `${cleanOrigin(origin)}/i/`
+  return buildGuestInvitationUrl({
+    token,
+    eventSlug: options?.eventSlug ?? null,
+    guestName: options?.guestName ?? null,
+    origin,
+    publicRootDomain: options?.publicRootDomain,
+  })
 }
 
-export function buildPublicQrUrl(inviteToken: string | null | undefined, origin?: string): string {
-  return `${buildPublicInvitationUrl(inviteToken, origin)}?qr=1`
+export function buildPublicQrUrl(
+  inviteToken: string | null | undefined,
+  origin?: string,
+  options?: {
+    eventSlug?: string | null
+    publicRootDomain?: string | null
+  },
+): string {
+  const token = (inviteToken ?? '').trim()
+  if (!token) return `${cleanOrigin(origin)}/i/?qr=1`
+  return buildGuestQrUrl({
+    token,
+    eventSlug: options?.eventSlug ?? null,
+    origin,
+    publicRootDomain: options?.publicRootDomain,
+  })
 }
 
 /**
@@ -108,12 +138,21 @@ export function renderWaInviteMessage(
   guest: WaInviteGuestInput,
   event: WaInviteEventInput,
   origin?: string,
+  publicRootDomain?: string | null,
 ): string {
   const source = template && template.trim().length > 0 ? template : DEFAULT_WA_INVITE_TEMPLATE
   const guestName = formatWaGuestName(guest)
   const eventName = (event.name ?? '').trim() || 'Acara'
-  const inviteUrl = buildPublicInvitationUrl(guest.inviteToken, origin)
-  const qrUrl = buildPublicQrUrl(guest.inviteToken, origin)
+  const eventSlug = (event.slug ?? event.portalSlug ?? '').trim() || null
+  const inviteUrl = buildPublicInvitationUrl(guest.inviteToken, origin, {
+    eventSlug,
+    guestName: guest.name || guestName,
+    publicRootDomain,
+  })
+  const qrUrl = buildPublicQrUrl(guest.inviteToken, origin, {
+    eventSlug,
+    publicRootDomain,
+  })
   const tableName = (guest.tableName ?? '').trim() || '-'
 
   return source

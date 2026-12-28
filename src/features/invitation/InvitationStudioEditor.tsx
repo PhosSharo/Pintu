@@ -56,7 +56,7 @@ import {
   saveInvitationStudio,
 } from '../../data/couplePortal'
 import { uploadStudioMedia } from '../../lib/mediaStorage'
-import { publicInvitationUrl } from '../../lib/inviteToken'
+import { buildGuestInvitationUrl, resolveEventVanitySlug } from '../../lib/invitationUrl'
 import { formatDate } from '../../lib/format'
 import { ThemeToggleButton } from '../../components/ThemeToggle'
 import { useToast } from '../../components/ui'
@@ -741,15 +741,29 @@ export default function InvitationStudioEditor({
 
   const albumHref = albumSlug ? `/a/${encodeURIComponent(albumSlug)}` : '/a/album-acara'
 
-  const liveInvitePath = sampleGuest?.inviteToken
-    ? publicInvitationUrl(sampleGuest.inviteToken)
-    : null
+  const eventVanitySlug = useMemo(() => resolveEventVanitySlug(event), [event])
+  const liveInviteUrl = useMemo(() => {
+    if (!sampleGuest?.inviteToken) return null
+    return buildGuestInvitationUrl({
+      token: sampleGuest.inviteToken,
+      eventSlug: eventVanitySlug,
+      guestName: sampleGuest.name,
+    })
+  }, [sampleGuest?.inviteToken, sampleGuest?.name, eventVanitySlug])
+
   const displayInviteUrl = useMemo(() => {
-    if (liveInvitePath && typeof window !== 'undefined' && window.location?.origin) {
-      return `${window.location.origin}${liveInvitePath}`
-    }
-    return `https://nero.id/i/${previewGuest.inviteToken}`
-  }, [liveInvitePath, previewGuest.inviteToken])
+    if (liveInviteUrl) return liveInviteUrl
+    return buildGuestInvitationUrl({
+      token: previewGuest.inviteToken,
+      eventSlug: eventVanitySlug,
+      guestName: previewGuest.name,
+    })
+  }, [liveInviteUrl, previewGuest.inviteToken, previewGuest.name, eventVanitySlug])
+
+  const desktopAddressBarLabel = useMemo(
+    () => displayInviteUrl.replace(/^https?:\/\//i, ''),
+    [displayInviteUrl],
+  )
 
   const liveEventDateIso = normalizeEventDateIso(event.date)
   const liveEventDateBadge = liveEventDateIso ? formatDate(liveEventDateIso) : null
@@ -1994,9 +2008,9 @@ export default function InvitationStudioEditor({
                 {copiedUrl ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
                 <span>{copiedUrl ? 'Tersalin' : 'Salin'}</span>
               </button>
-              {liveInvitePath && event.moduleFlags.invitation ? (
+              {liveInviteUrl && event.moduleFlags.invitation ? (
                 <a
-                  href={liveInvitePath}
+                  href={liveInviteUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-primary-bg px-3 text-[11px] font-bold text-primary-text transition-[filter,transform] duration-150 hover:brightness-95 active:scale-[0.97]"
@@ -2249,8 +2263,8 @@ export default function InvitationStudioEditor({
                       <span className="h-2.5 w-2.5 rounded-full bg-white/25" />
                       <span className="h-2.5 w-2.5 rounded-full bg-white/25" />
                     </div>
-                    <span className="rounded-md bg-white/10 px-3.5 py-0.5 font-mono text-[11px] text-white/75">
-                      nero.id/i/{previewGuest.inviteToken}
+                    <span className="max-w-[560px] truncate rounded-md bg-white/10 px-3.5 py-0.5 font-mono text-[11px] text-white/75">
+                      {desktopAddressBarLabel}
                     </span>
                     <span className="w-10" />
                   </div>

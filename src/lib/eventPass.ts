@@ -22,6 +22,7 @@ import { getAuthSnapshot, signOut } from './session'
 import { setAdminEvent, setPairedDevice } from '../data/device'
 import { readLocalSync } from '../services/storage'
 import { normalizeAlbumSlug } from '../features/album/slug'
+import { generateEventSlug } from './invitationUrl'
 import type { EventType, InvitationConfig, ModuleFlags } from '../data/types'
 import type { AlbumFilterId, AlbumRevealMode } from '../features/album/types'
 
@@ -299,6 +300,7 @@ export interface ZeroConfigEventDefaults {
   name: string
   date: string | null
   type: EventType
+  slug: string
   eventCode: string
   albumSlug: string
   moduleFlags: ModuleFlags
@@ -327,6 +329,7 @@ export function buildZeroConfigEventDefaults(input: {
   const cleanName = input.name.trim()
   const cleanDate = input.date?.trim() ? input.date.trim() : null
   const type: EventType = input.type ?? 'pernikahan'
+  const slug = generateEventSlug(cleanName)
   const eventCode = generateEventCode(cleanName, cleanDate, input.randomSuffix)
   const albumSlug = normalizeAlbumSlug(cleanName) || 'album-acara'
   const formattedDate = cleanDate ? formatDate(cleanDate) : ''
@@ -339,6 +342,7 @@ export function buildZeroConfigEventDefaults(input: {
     name: cleanName,
     date: cleanDate,
     type,
+    slug,
     eventCode,
     albumSlug,
     moduleFlags: {

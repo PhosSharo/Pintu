@@ -27,6 +27,7 @@ import {
 } from '../features/invitation/schema'
 import { downloadQrPassCard, drawQrToCanvas } from '../lib/qrPassCard'
 import { publicInvitationPath, qrPassPayload } from '../lib/inviteToken'
+import { extractInvitationRoute } from '../lib/publicRoutes'
 import { fullName } from '../lib/guests'
 import { formatTableBadgeLabel } from '../lib/format'
 
@@ -216,7 +217,17 @@ export default function PublicInvitation({ token }: { token: string }) {
   const tableBadge = formatTableBadgeLabel(guest?.tableName)
   const albumHref =
     data && guest ? buildInvitationAlbumUrl(data.event.albumSlug, guest.inviteToken || token) : null
-  const fullInvitationHref = publicInvitationPath(guest?.inviteToken || token)
+  const fullInvitationHref = (() => {
+    const cleanToken = guest?.inviteToken || token
+    if (typeof window !== 'undefined' && window.location?.pathname) {
+      const matched = extractInvitationRoute(window.location.pathname)
+      if (matched) {
+        const cleanPath = window.location.pathname.replace(/\/+$/, '')
+        if (cleanPath) return cleanPath
+      }
+    }
+    return publicInvitationPath(cleanToken)
+  })()
 
   const triggerDownloadQr = () => {
     if (!guest) return

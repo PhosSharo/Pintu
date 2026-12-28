@@ -25,7 +25,7 @@ import {
   useTables,
 } from '../../data/repository'
 import { useCan } from '../../lib/permissions'
-import { publicInvitationUrl } from '../../lib/inviteToken'
+import { buildGuestInvitationUrl, resolveEventVanitySlug } from '../../lib/invitationUrl'
 import { resolveLiveEventDisplay } from '../invitation/schema'
 import {
   DEFAULT_WA_INVITE_TEMPLATE,
@@ -48,6 +48,7 @@ import { SelectDropdown, useToast } from '../../components/ui'
 function WaTemplateCard({
   eventId,
   eventName,
+  eventSlug,
   savedTemplate,
   waBlastQuota,
   waBlastUsed,
@@ -56,6 +57,7 @@ function WaTemplateCard({
 }: {
   eventId: string
   eventName: string
+  eventSlug: string | null
   savedTemplate: string | null
   waBlastQuota: number
   waBlastUsed: number
@@ -85,8 +87,8 @@ function WaTemplateCard({
     : `${formatWaGuestName(SAMPLE_WA_PREVIEW_GUEST)} (contoh)`
 
   const renderedPreview = useMemo(
-    () => renderWaInviteMessage(draft, sample, { name: eventName }),
-    [draft, sample, eventName],
+    () => renderWaInviteMessage(draft, sample, { name: eventName, slug: eventSlug }),
+    [draft, sample, eventName, eventSlug],
   )
 
   const insertPlaceholder = (token: string) => {
@@ -324,6 +326,7 @@ export default function AdminInvitationWaSection({
   const [flagBusy, setFlagBusy] = useState(false)
   const [printPreset, setPrintPresetState] = useState<QrPrintPreset>(() => getQrPrintPreset())
 
+  const eventVanitySlug = useMemo(() => resolveEventVanitySlug(event), [event])
   const sampleGuest = useMemo(() => guests.find((g) => Boolean(g.inviteToken)), [guests])
   const sampleTableName = useMemo(
     () =>
@@ -462,7 +465,11 @@ export default function AdminInvitationWaSection({
               )}
               {sampleGuest ? (
                 <a
-                  href={publicInvitationUrl(sampleGuest.inviteToken)}
+                  href={buildGuestInvitationUrl({
+                    token: sampleGuest.inviteToken,
+                    eventSlug: eventVanitySlug,
+                    guestName: sampleGuest.name,
+                  })}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="btn-tint !min-h-[40px] !px-3.5 text-xs font-bold"
@@ -507,6 +514,7 @@ export default function AdminInvitationWaSection({
       <WaTemplateCard
         eventId={event.id}
         eventName={event.name}
+        eventSlug={eventVanitySlug}
         savedTemplate={event.waInviteTemplate}
         waBlastQuota={event.waBlastQuota}
         waBlastUsed={event.waBlastUsed}

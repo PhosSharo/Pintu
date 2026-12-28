@@ -16,6 +16,7 @@ import { planTableSeating, slotsOfGuest } from './seating'
 import { mapEvent, type EventSnapshot } from './queries'
 import { buildZeroConfigEventDefaults, normalizeEventCode } from '../lib/eventPass'
 import { normalizePortalSlug } from '../lib/coupleRouting'
+import { normalizeEventSlug } from '../lib/invitationUrl'
 import { syncInvitationConfigWithEvent } from '../features/invitation/schema'
 import type {
   AttendanceStatus,
@@ -137,6 +138,7 @@ export async function updateEvent(
   patch: Partial<{
     name: string
     date: string | null
+    slug: string | null
     portalSlug: string | null
     type: EventType
     status: EventStatus
@@ -152,6 +154,13 @@ export async function updateEvent(
   const body: Record<string, unknown> = {}
   if (patch.name !== undefined) body.name = patch.name.trim()
   if (patch.date !== undefined) body.date = patch.date || null
+  const normalizedSlug =
+    patch.slug === undefined
+      ? undefined
+      : patch.slug && normalizeEventSlug(patch.slug)
+        ? normalizeEventSlug(patch.slug)
+        : null
+  if (normalizedSlug !== undefined) body.slug = normalizedSlug
   const normalizedPortalSlug =
     patch.portalSlug === undefined
       ? undefined
@@ -260,6 +269,7 @@ export async function updateEvent(
       ...snapshot.event,
       ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
       ...(patch.date !== undefined ? { date: patch.date || null } : {}),
+      ...(normalizedSlug !== undefined ? { slug: normalizedSlug } : {}),
       ...(normalizedPortalSlug !== undefined ? { portalSlug: normalizedPortalSlug } : {}),
       ...(patch.type !== undefined ? { type: patch.type } : {}),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
@@ -287,6 +297,7 @@ export async function createEvent(input: {
   name: string
   date?: string | null
   type?: EventType
+  slug?: string | null
   invitationEnabled?: boolean
   albumEnabled?: boolean
   eventCode?: string
@@ -297,23 +308,49 @@ export async function createEvent(input: {
     type: input.type,
   })
   const candidateCode = input.eventCode ? normalizeEventCode(input.eventCode) : defaults.eventCode
+  const candidateSlug =
+    input.slug && normalizeEventSlug(input.slug)
+      ? normalizeEventSlug(input.slug)
+      : defaults.slug
 
-  const { data, error } = await getSupabase()
+  const basePayload = {
+    name: defaults.name,
+    date: defaults.date,
+    type: defaults.type,
+    event_code: candidateCode || defaults.eventCode,
+    module_flags: {
+      invitation: input.invitationEnabled ?? defaults.moduleFlags.invitation,
+      album: input.albumEnabled ?? defaults.moduleFlags.album,
+      tips: defaults.moduleFlags.tips,
+    },
+    invitation_config: defaults.invitationConfig,
+  }
+
+  let { data, error } = await getSupabase()
     .from('events')
     .insert({
-      name: defaults.name,
-      date: defaults.date,
-      type: defaults.type,
-      event_code: candidateCode || defaults.eventCode,
-      module_flags: {
-        invitation: input.invitationEnabled ?? defaults.moduleFlags.invitation,
-        album: input.albumEnabled ?? defaults.moduleFlags.album,
-        tips: defaults.moduleFlags.tips,
-      },
-      invitation_config: defaults.invitationConfig,
+      ...basePayload,
+      slug: candidateSlug,
     })
     .select('*')
     .single()
+
+  // Fallback kompatibilitas bila migrasi trigger auto-unique slug belum di-push ke DB.
+  if (error && error.code === '23505' && /events_slug_unique|\bslug\b/i.test(error.message ?? '')) {
+    const suffix = (candidateCode || defaults.eventCode).slice(-4).toLowerCase()
+    const fallbackSlug = `${candidateSlug.slice(0, 58)}-${suffix}`
+    const retry = await getSupabase()
+      .from('events')
+      .insert({
+        ...basePayload,
+        slug: fallbackSlug,
+      })
+      .select('*')
+      .single()
+    data = retry.data
+    error = retry.error
+  }
+
   if (error) return fail(error)
   const event = mapEvent(data as Record<string, unknown>)
   return done({ id: event.id, event })
