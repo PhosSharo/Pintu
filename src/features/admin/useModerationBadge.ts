@@ -1,8 +1,8 @@
 /**
- * Hook bersama untuk jumlah antrean moderasi tertunda
- * (`album_photos` + `event_wishes` + `guest_merge_requests`)
- * yang selalu hidup via Supabase Realtime sehingga lencana `Moderasi` di sidebar
- * Panel Admin langsung memperbarui angka tanpa menyegarkan halaman.
+ * Hook bersama untuk jumlah antrean tertunda di Panel Admin via Supabase Realtime:
+ * - `Moderasi`: `pendingPhotos` + `pendingWishes` (`pendingModerationTotal`)
+ * - `Daftar Tamu`: `pendingMerges` (`guest_merge_requests` pending)
+ * - `pendingTotal`: total keseluruhan untuk penanda tombol menu tablet potret.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getSupabase } from '../../lib/supabase'
@@ -11,19 +11,24 @@ import { countPendingEventWishes } from '../../data/wishes'
 import { countPendingGuestMergeRequests } from '../../data/couplePortal'
 import type { PendingModerationSummary } from '../../lib/moderation'
 
-export interface AdminModerationBadgeCounts extends PendingModerationSummary {
+export interface AdminBadgeCounts {
+  pendingPhotos: number
+  pendingWishes: number
+  pendingModerationTotal: number
   pendingMerges: number
+  pendingTotal: number
 }
 
-const EMPTY_COUNTS: AdminModerationBadgeCounts = {
+const EMPTY_COUNTS: AdminBadgeCounts = {
   pendingPhotos: 0,
   pendingWishes: 0,
+  pendingModerationTotal: 0,
   pendingMerges: 0,
   pendingTotal: 0,
 }
 
 export function useModerationPendingCounts(eventId: string | null | undefined) {
-  const [counts, setCounts] = useState<AdminModerationBadgeCounts>(EMPTY_COUNTS)
+  const [counts, setCounts] = useState<AdminBadgeCounts>(EMPTY_COUNTS)
   const mountedRef = useRef(true)
   const seqRef = useRef(0)
 
@@ -39,13 +44,37 @@ export function useModerationPendingCounts(eventId: string | null | undefined) {
       countPendingGuestMergeRequests(eventId),
     ])
     if (!mountedRef.current || seqRef.current !== seq) return
+    const pendingModerationTotal = pendingPhotos + pendingWishes
     setCounts({
       pendingPhotos,
       pendingWishes,
+      pendingModerationTotal,
       pendingMerges,
-      pendingTotal: pendingPhotos + pendingWishes + pendingMerges,
+      pendingTotal: pendingModerationTotal + pendingMerges,
     })
   }, [eventId])
+
+  const setModerationCounts = useCallback((summary: PendingModerationSummary) => {
+    setCounts((prev) => {
+      const pendingModerationTotal = summary.pendingPhotos + summary.pendingWishes
+      return {
+        ...prev,
+        pendingPhotos: summary.pendingPhotos,
+        pendingWishes: summary.pendingWishes,
+        pendingModerationTotal,
+        pendingTotal: pendingModerationTotal + prev.pendingMerges,
+      }
+    })
+  }, [])
+
+  const setMergeCount = useCallback((pendingMerges: number) => {
+    const safeMerges = Math.max(0, pendingMerges)
+    setCounts((prev) => ({
+      ...prev,
+      pendingMerges: safeMerges,
+      pendingTotal: prev.pendingModerationTotal + safeMerges,
+    }))
+  }, [])
 
   useEffect(() => {
     mountedRef.current = true
@@ -94,7 +123,8 @@ export function useModerationPendingCounts(eventId: string | null | undefined) {
 
   return {
     ...counts,
-    setCounts,
+    setModerationCounts,
+    setMergeCount,
     refresh,
   }
 }

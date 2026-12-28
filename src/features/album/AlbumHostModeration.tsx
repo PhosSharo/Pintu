@@ -976,12 +976,12 @@ export default function AlbumHostModeration({
           <div className="flex flex-wrap items-center gap-2.5">
             {contributors.length > 1 && (
               <SelectDropdown<string>
-                compact
+                variant="pill"
                 ariaLabel="Filter berdasarkan tamu"
                 value={contributorFilter}
                 options={contributorOptions}
+                tone={contributorFilter !== 'all' ? 'primary' : 'default'}
                 leadingIcon={<Users size={14} aria-hidden />}
-                className="min-w-[12.5rem]"
                 onChange={setContributorFilter}
               />
             )}

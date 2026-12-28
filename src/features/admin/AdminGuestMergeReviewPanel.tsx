@@ -49,7 +49,7 @@ import NotionGuestTable, {
   type NotionGuestBadgeTone,
   type NotionGuestRow,
 } from '../../components/NotionGuestTable'
-import { useToast } from '../../components/ui'
+import { SelectDropdown, useToast, type SelectOption } from '../../components/ui'
 
 function mapModerationToMergeStatus(status: ModerationStatus): GuestMergeRequestStatus {
   if (status === 'approved') return 'merged'
@@ -103,6 +103,8 @@ interface PendingMergeBatchCardProps {
   existingRefs: readonly ExistingGuestMatchRef[]
   categoryNames: readonly string[]
   tierNames: readonly string[]
+  categoryColors: Readonly<Record<string, string>>
+  tierColors: Readonly<Record<string, string>>
   defaultTierName: string
   eventName?: string
   onResolved: (requestId: string, nextStatus: 'merged' | 'rejected', summary?: { inserted?: number; updated?: number; skipped?: number; reason?: string | null }) => void
@@ -113,6 +115,8 @@ function PendingMergeBatchCard({
   existingRefs,
   categoryNames,
   tierNames,
+  categoryColors,
+  tierColors,
   defaultTierName,
   eventName,
   onResolved,
@@ -257,6 +261,8 @@ function PendingMergeBatchCard({
         rows={tableRows}
         categories={categoryNames}
         tiers={tierNames}
+        categoryColors={categoryColors}
+        tierColors={tierColors}
         defaultTier={defaultTierName}
         eventName={eventName}
         allowAddRow={false}
@@ -270,26 +276,43 @@ function PendingMergeBatchCard({
           if (!info) return null
           const canUpdateTarget = Boolean(info.matchedGuest || info.row.targetGuestId)
           const value = decisions[row.id] ?? info.defaultDecision
+          const decisionOptions: SelectOption<MergeResolutionDecision>[] = [
+            {
+              value: 'insert',
+              label: 'Tetap Tambah Baru',
+              sub: 'Simpan sebagai tamu baru di daftar acara',
+              tone: 'primary',
+            },
+            ...(canUpdateTarget
+              ? [
+                  {
+                    value: 'update' as const,
+                    label: 'Perbarui Data Lama',
+                    sub: 'Ubah detail tanpa mengubah status hadir & kursi',
+                    tone: 'vip' as const,
+                  },
+                ]
+              : []),
+            {
+              value: 'skip',
+              label: 'Lewati',
+              sub: 'Abaikan baris ini saat penggabungan',
+              tone: 'muted',
+            },
+          ]
           return (
-            <select
-              aria-label={`Keputusan untuk ${row.name || 'baris ini'}`}
+            <SelectDropdown<MergeResolutionDecision>
+              variant="pill"
+              compact
+              noTruncate
+              insetFocus
+              ariaLabel={`Keputusan untuk ${row.name || 'baris ini'}`}
               value={value}
-              onChange={(e) => {
-                const next = e.target.value as MergeResolutionDecision
+              options={decisionOptions}
+              onChange={(next) => {
                 setDecisions((prev) => ({ ...prev, [row.id]: next }))
               }}
-              className={`focus-inset min-h-[34px] rounded-xl border pl-2.5 text-xs font-bold ${
-                value === 'skip'
-                  ? 'border-line bg-subtle text-mute'
-                  : value === 'update'
-                    ? 'border-vip-text/30 bg-vip-bg text-vip-text'
-                    : 'border-primary-solid/35 bg-primary-bg text-primary-text'
-              }`}
-            >
-              <option value="insert">Tetap Tambah Baru</option>
-              {canUpdateTarget && <option value="update">Perbarui Data Lama</option>}
-              <option value="skip">Lewati</option>
-            </select>
+            />
           )
         }}
       />
@@ -416,6 +439,14 @@ export default function AdminGuestMergeReviewPanel({
 
   const categoryNames = useMemo(() => categories.map((c) => c.name), [categories])
   const tierNames = useMemo(() => tiers.map((t) => t.name), [tiers])
+  const categoryColors = useMemo(
+    () => Object.fromEntries(categories.map((c) => [c.name, c.color])),
+    [categories],
+  )
+  const tierColors = useMemo(
+    () => Object.fromEntries(tiers.map((t) => [t.name, t.color])),
+    [tiers],
+  )
   const defaultTierName = useMemo(
     () => tiers.find((t) => t.isDefault)?.name ?? tiers[0]?.name ?? 'Reguler',
     [tiers],
@@ -451,6 +482,8 @@ export default function AdminGuestMergeReviewPanel({
             existingRefs={existingRefs}
             categoryNames={categoryNames}
             tierNames={tierNames}
+            categoryColors={categoryColors}
+            tierColors={tierColors}
             defaultTierName={defaultTierName}
             eventName={eventName}
             onResolved={onResolved}

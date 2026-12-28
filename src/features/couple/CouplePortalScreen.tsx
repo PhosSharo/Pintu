@@ -270,6 +270,14 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
     () => (workspace?.tiers ?? []).map((t) => t.name),
     [workspace?.tiers],
   )
+  const categoryColors = useMemo(
+    () => Object.fromEntries((workspace?.categories ?? []).map((c) => [c.name, c.color])),
+    [workspace?.categories],
+  )
+  const tierColors = useMemo(
+    () => Object.fromEntries((workspace?.tiers ?? []).map((t) => [t.name, t.color])),
+    [workspace?.tiers],
+  )
   const defaultTierName = useMemo(
     () =>
       workspace?.tiers.find((t) => t.isDefault)?.name ??
@@ -1070,6 +1078,8 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
               rows={tableRows}
               categories={categoryNames}
               tiers={tierNames}
+              categoryColors={categoryColors}
+              tierColors={tierColors}
               defaultTier={defaultTierName}
               eventName={displayTitle}
               statusColumnLabel="Status"

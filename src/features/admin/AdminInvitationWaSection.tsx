@@ -46,7 +46,6 @@ import {
   type QrPrintPreset,
 } from '../../lib/qrPrint'
 import { SelectDropdown, useToast } from '../../components/ui'
-import AdminGuestTableSection from './AdminGuestTableSection'
 
 const INVITATION_ALL_KEYS: readonly (keyof InvitationConfig)[] = [
   'coupleNames',
@@ -431,7 +430,7 @@ export default function AdminInvitationWaSection() {
     return (
       <div className="mx-auto max-w-4xl">
         <div className="card p-6 text-center text-sm text-mute">
-          Pilih atau buat acara terlebih dahulu di tab <strong className="text-ink">Acara &amp; Kru</strong>.
+          Pilih atau buat acara terlebih dahulu di tab <strong className="text-ink">Acara</strong>.
         </div>
       </div>
     )
@@ -597,11 +596,11 @@ export default function AdminInvitationWaSection() {
 
             <div className="flex flex-wrap items-center gap-2">
               <SelectDropdown<QrPrintPreset>
-                compact
+                variant="pill"
+                noTruncate
                 ariaLabel="Ukuran cetak QR"
                 value={printPreset}
                 options={printPresetOptions}
-                className="min-w-[11.5rem]"
                 onChange={(next) => {
                   setPrintPresetState(next)
                   setQrPrintPreset(next)
@@ -758,8 +757,6 @@ export default function AdminInvitationWaSection() {
           )}
         </form>
       </section>
-      {/* 3. Tabel Tamu Bergaya Spreadsheet Notion & Ekspor Excel/CSV */}
-      <AdminGuestTableSection />
     </div>
   )
 }

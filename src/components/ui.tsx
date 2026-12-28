@@ -1,4 +1,14 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { createPortal } from 'react-dom'
 import {
   AlertTriangle,
@@ -305,52 +315,173 @@ export function FilterPills<T extends string>({ options, value, onChange }: { op
 
 /* ------------------------- Custom Select Dropdown ------------------------- */
 
+export type SelectTone = 'default' | 'primary' | 'vip' | 'warn' | 'muted'
+
 export interface SelectOption<T extends string = string> {
   value: T
   label: string
   sub?: string
   badge?: string
+  /** Warna indikator titik halus (mis. warna kategori/tipe tamu dari palet NERO). */
+  dotColor?: string
+  /** Nada semantik opsional untuk pewarnaan item & pill terpilih. */
+  tone?: SelectTone
+}
+
+function selectTriggerToneClasses(tone: SelectTone, open: boolean, isPill: boolean): string {
+  switch (tone) {
+    case 'primary':
+      return open
+        ? 'border-primary-solid bg-primary-bg text-primary-text ring-2 ring-primary-solid/20'
+        : 'border-primary-solid/40 bg-primary-bg text-primary-text hover:border-primary-solid/70 hover:brightness-95'
+    case 'vip':
+      return open
+        ? 'border-vip-text bg-vip-bg text-vip-text ring-2 ring-vip-text/20'
+        : 'border-vip-text/35 bg-vip-bg text-vip-text hover:border-vip-text/60 hover:brightness-95'
+    case 'warn':
+      return open
+        ? 'border-warn-text bg-warn-bg text-warn-text ring-2 ring-warn-text/20'
+        : 'border-warn-text/35 bg-warn-bg text-warn-text hover:border-warn-text/60 hover:brightness-95'
+    case 'muted':
+      return open
+        ? 'border-primary-solid bg-subtle text-ink ring-2 ring-primary-solid/20'
+        : 'border-line/85 bg-subtle/75 text-mute hover:border-[var(--border-hover)] hover:bg-subtle hover:text-ink'
+    default:
+      return open
+        ? 'border-primary-solid bg-surface text-ink ring-2 ring-primary-solid/20'
+        : isPill
+          ? 'border-line bg-canvas text-ink hover:border-[var(--border-hover)] hover:bg-subtle/60'
+          : 'border-line bg-surface text-ink hover:border-[var(--border-hover)] hover:bg-subtle/40'
+  }
+}
+
+function selectOptionActiveClasses(tone?: SelectTone): string {
+  switch (tone) {
+    case 'vip':
+      return 'bg-vip-bg font-bold text-vip-text'
+    case 'warn':
+      return 'bg-warn-bg font-bold text-warn-text'
+    case 'muted':
+      return 'bg-subtle font-bold text-ink'
+    default:
+      return 'bg-primary-bg font-bold text-primary-text'
+  }
+}
+
+function selectCheckBadgeClasses(tone?: SelectTone): string {
+  switch (tone) {
+    case 'vip':
+      return 'bg-vip-text/15 text-vip-text'
+    case 'warn':
+      return 'bg-warn-text/15 text-warn-text'
+    case 'muted':
+      return 'bg-ink/10 text-ink'
+    default:
+      return 'bg-primary-solid/15 text-primary-text'
+  }
+}
+
+function selectToneDotClass(tone?: SelectTone): string | null {
+  switch (tone) {
+    case 'primary':
+      return 'bg-primary-solid'
+    case 'vip':
+      return 'bg-vip-text'
+    case 'warn':
+      return 'bg-warn-text'
+    case 'muted':
+      return 'bg-mute/50'
+    default:
+      return null
+  }
 }
 
 /**
  * Dropdown kustom bergaya penuh (menggantikan kotak <select> bawaan sistem operasi yang kaku)
- * dengan daftar bergulir halus, tanda centang aktif, navigasi tombol panah/Escape, dan ramah sentuhan tablet.
+ * dengan daftar bergulir halus, tanda centang aktif, indikator warna/nada semantik,
+ * anti-terpotong (label pemicu & opsi selalu terbaca utuh), navigasi tombol panah/Escape,
+ * dan ramah sentuhan tablet.
  */
 export function SelectDropdown<T extends string = string>({
+  id,
   value,
   onChange,
   options,
   ariaLabel,
   placeholder = 'Pilih…',
   compact = false,
+  variant = 'default',
+  tone,
+  noTruncate = false,
+  insetFocus = false,
   className = '',
   leadingIcon,
   disabled = false,
   fitTrigger = false,
+  dataCellRow,
+  dataCellCol,
+  onTriggerKeyDown,
 }: {
+  id?: string
   value: T
   onChange: (next: T) => void
   options: SelectOption<T>[]
   ariaLabel: string
   placeholder?: string
   compact?: boolean
+  variant?: 'default' | 'pill'
+  tone?: SelectTone
+  /** Pastikan teks tombol pemicu selalu tampil utuh dalam satu baris tanpa terpotong elipsis. */
+  noTruncate?: boolean
+  /** Gunakan cincin fokus inset agar tidak terpotong di dalam tabel `overflow-hidden`. */
+  insetFocus?: boolean
   className?: string
   leadingIcon?: ReactNode
   disabled?: boolean
   fitTrigger?: boolean
+  dataCellRow?: string
+  dataCellCol?: string
+  onTriggerKeyDown?: (e: ReactKeyboardEvent<HTMLButtonElement>) => void
 }) {
   const [menuPos, setMenuPos] = useState<{
     left: number
     top?: number
     bottom?: number
-    width: number
     minWidth: number
+    flipUp: boolean
   } | null>(null)
+  const [activeIdx, setActiveIdx] = useState<number>(-1)
   const rootRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([])
   const open = menuPos !== null
 
-  const selected = options.find((o) => o.value === value)
+  const selectedIndex = options.findIndex((o) => o.value === value)
+  const selected = selectedIndex >= 0 ? options[selectedIndex] : undefined
+  const isPill = variant === 'pill'
+  const resolvedTone: SelectTone = tone ?? (isPill && selected?.tone ? selected.tone : 'default')
+  const triggerDotColor = selected?.dotColor
+  const triggerToneDot = !triggerDotColor && isPill && resolvedTone !== 'default'
+    ? selectToneDotClass(resolvedTone)
+    : null
+  const pillAutoWidth = isPill && !className.includes('w-full')
+
+  const openMenu = () => {
+    if (disabled) return
+    const rect = rootRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const minWidth = fitTrigger ? Math.max(rect.width, 136) : Math.max(rect.width, 196)
+    const spaceBelow = window.innerHeight - rect.bottom
+    const flipUp = spaceBelow < 240 && rect.top > 240
+    setActiveIdx(selectedIndex >= 0 ? selectedIndex : 0)
+    setMenuPos({
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - minWidth - 8)),
+      minWidth,
+      flipUp,
+      ...(flipUp ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
+    })
+  }
 
   const toggleOpen = () => {
     if (disabled) return
@@ -358,18 +489,49 @@ export function SelectDropdown<T extends string = string>({
       setMenuPos(null)
       return
     }
-    const rect = rootRef.current?.getBoundingClientRect()
-    if (!rect) return
-    const minWidth = fitTrigger ? rect.width : Math.max(rect.width, 200)
-    const spaceBelow = window.innerHeight - rect.bottom
-    const flipUp = spaceBelow < 240 && rect.top > 260
-    setMenuPos({
-      left: Math.max(8, Math.min(rect.left, window.innerWidth - minWidth - 8)),
-      width: rect.width,
-      minWidth,
-      ...(flipUp ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
-    })
+    openMenu()
   }
+
+  // Sesuaikan posisi horizontal & vertikal setelah menu terukur agar tidak pernah terpotong tepi layar.
+  useLayoutEffect(() => {
+    if (!open || !menuPos || !menuRef.current || !rootRef.current) return
+    const menuRect = menuRef.current.getBoundingClientRect()
+    const triggerRect = rootRef.current.getBoundingClientRect()
+    const margin = 8
+
+    let nextLeft = menuPos.left
+    if (menuRect.right > window.innerWidth - margin) {
+      const rightAligned = triggerRect.right - menuRect.width
+      nextLeft = Math.max(margin, Math.min(rightAligned, window.innerWidth - menuRect.width - margin))
+    }
+    if (nextLeft < margin) nextLeft = margin
+
+    let nextTop = menuPos.top
+    let nextBottom = menuPos.bottom
+    let nextFlipUp = menuPos.flipUp
+    if (
+      !menuPos.flipUp &&
+      menuRect.bottom > window.innerHeight - margin &&
+      triggerRect.top > menuRect.height + 14
+    ) {
+      nextTop = undefined
+      nextBottom = window.innerHeight - triggerRect.top + 6
+      nextFlipUp = true
+    }
+
+    if (
+      Math.abs(nextLeft - menuPos.left) > 0.5 ||
+      nextTop !== menuPos.top ||
+      nextBottom !== menuPos.bottom ||
+      nextFlipUp !== menuPos.flipUp
+    ) {
+      setMenuPos((prev) =>
+        prev
+          ? { ...prev, left: nextLeft, top: nextTop, bottom: nextBottom, flipUp: nextFlipUp }
+          : prev,
+      )
+    }
+  }, [open, menuPos, options.length])
 
   useEffect(() => {
     if (!open) return
@@ -380,52 +542,135 @@ export function SelectDropdown<T extends string = string>({
       setMenuPos(null)
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuPos(null)
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        setMenuPos(null)
+        triggerRef.current?.focus()
+        return
+      }
+      if (e.key === 'Tab') {
+        setMenuPos(null)
+        return
+      }
+      if (options.length === 0) return
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        setActiveIdx((prev) => {
+          const next = prev < 0 ? 0 : (prev + 1) % options.length
+          optionRefs.current[next]?.scrollIntoView({ block: 'nearest' })
+          return next
+        })
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        setActiveIdx((prev) => {
+          const next = prev <= 0 ? options.length - 1 : prev - 1
+          optionRefs.current[next]?.scrollIntoView({ block: 'nearest' })
+          return next
+        })
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        e.stopPropagation()
+        const picked = options[activeIdx]
+        if (picked) {
+          onChange(picked.value)
+        }
+        setMenuPos(null)
+        triggerRef.current?.focus()
+      }
     }
     const onScrollOrResize = (e: Event) => {
       if (e.type === 'scroll' && menuRef.current?.contains(e.target as Node)) return
       setMenuPos(null)
     }
     window.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('scroll', onScrollOrResize, true)
     window.addEventListener('resize', onScrollOrResize)
     return () => {
       window.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('scroll', onScrollOrResize, true)
       window.removeEventListener('resize', onScrollOrResize)
     }
-  }, [open])
+  }, [open, options, activeIdx, onChange])
+
+  const triggerSizeClasses = isPill
+    ? compact
+      ? 'min-h-[34px] rounded-full pl-3 pr-2.5 py-1 text-xs font-bold'
+      : 'min-h-[38px] rounded-full pl-3.5 pr-2.5 py-1.5 text-xs font-bold'
+    : compact
+      ? 'min-h-[42px] rounded-xl px-3 py-1.5 text-sm font-semibold'
+      : 'min-h-[48px] rounded-xl px-3.5 py-2 text-sm font-semibold xl:text-base'
+
+  const chevronToneClass = open
+    ? resolvedTone === 'vip'
+      ? 'rotate-180 text-vip-text'
+      : resolvedTone === 'warn'
+        ? 'rotate-180 text-warn-text'
+        : 'rotate-180 text-primary-text'
+    : resolvedTone === 'default' || resolvedTone === 'muted'
+      ? 'text-mute'
+      : 'text-current opacity-75'
 
   return (
-    <div ref={rootRef} className={`relative ${className}`}>
+    <div
+      ref={rootRef}
+      className={`relative ${pillAutoWidth ? 'inline-block max-w-full align-middle' : ''} ${className}`}
+    >
       <button
+        ref={triggerRef}
+        id={id}
         type="button"
         disabled={disabled}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
+        data-cell-row={dataCellRow}
+        data-cell-col={dataCellCol}
         onClick={toggleOpen}
-        className={`flex w-full select-none items-center justify-between gap-2 rounded-xl border bg-surface text-left font-semibold text-ink transition-[border-color,background-color,box-shadow] duration-150 disabled:pointer-events-none disabled:opacity-45 ${
-          compact ? 'min-h-[42px] px-3 py-1.5 text-sm' : 'min-h-[48px] px-3.5 py-2 text-sm xl:text-base'
-        } ${
-          open
-            ? 'border-primary-solid ring-2 ring-primary-solid/20'
-            : 'border-line hover:border-[var(--border-hover)] hover:bg-subtle/35'
-        }`}
+        onKeyDown={(e) => {
+          if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+            e.preventDefault()
+            openMenu()
+            return
+          }
+          onTriggerKeyDown?.(e)
+        }}
+        className={`flex select-none items-center justify-between gap-2 border text-left transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.985] disabled:pointer-events-none ${
+          isPill ? 'disabled:opacity-80' : 'disabled:opacity-45'
+        } ${pillAutoWidth ? (noTruncate ? 'w-max' : 'w-max max-w-full') : 'w-full'} ${
+          insetFocus ? 'focus-inset' : ''
+        } ${triggerSizeClasses} ${selectTriggerToneClasses(resolvedTone, open, isPill)}`}
       >
-        <span className="flex min-w-0 flex-1 items-center gap-2">
+        <span className={`flex items-center gap-2 ${noTruncate ? 'shrink-0' : 'min-w-0 flex-1'}`}>
           {leadingIcon && <span className="shrink-0 text-primary-text">{leadingIcon}</span>}
-          <span className={`truncate ${selected ? 'text-ink' : 'text-mute'}`}>
+          {triggerDotColor ? (
+            <span
+              aria-hidden
+              className="h-2 w-2 shrink-0 rounded-full border border-ink/15"
+              style={{ backgroundColor: triggerDotColor }}
+            />
+          ) : triggerToneDot ? (
+            <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${triggerToneDot}`} />
+          ) : null}
+          <span
+            className={`${
+              noTruncate
+                ? 'whitespace-nowrap'
+                : 'whitespace-normal break-words leading-snug'
+            } ${selected ? '' : 'font-medium text-mute'}`}
+          >
             {selected ? selected.label : placeholder}
           </span>
         </span>
-        <ChevronDown
-          size={17}
-          aria-hidden
-          className={`shrink-0 text-mute transition-transform duration-150 ${open ? 'rotate-180 text-primary-text' : ''}`}
-        />
+        {!disabled && (
+          <ChevronDown
+            size={isPill ? 14 : 16}
+            aria-hidden
+            className={`shrink-0 transition-transform duration-150 ${chevronToneClass}`}
+          />
+        )}
       </button>
 
       {open &&
@@ -441,45 +686,83 @@ export function SelectDropdown<T extends string = string>({
               left: menuPos.left,
               top: menuPos.top,
               bottom: menuPos.bottom,
-              width: menuPos.width,
+              width: 'max-content',
               minWidth: menuPos.minWidth,
+              maxWidth: 'min(24rem, calc(100vw - 16px))',
               zIndex: 120,
             }}
-            className="animate-pop max-h-[17rem] overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-soft [overscroll-behavior:contain]"
+            className={`animate-pop max-h-[18rem] space-y-0.5 overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-island [overscroll-behavior:contain] ${
+              menuPos.flipUp ? 'origin-bottom' : 'origin-top'
+            }`}
           >
-            {options.map((opt) => {
+            {options.map((opt, idx) => {
               const active = opt.value === value
+              const highlighted = idx === activeIdx && !active
+              const toneDot = !opt.dotColor ? selectToneDotClass(opt.tone) : null
               return (
                 <button
                   key={opt.value}
+                  ref={(el) => {
+                    optionRefs.current[idx] = el
+                  }}
                   type="button"
                   role="option"
                   aria-selected={active}
+                  onPointerEnter={() => setActiveIdx(idx)}
                   onClick={() => {
                     onChange(opt.value)
                     setMenuPos(null)
+                    triggerRef.current?.focus()
                   }}
-                className={`flex min-h-[40px] w-full select-none items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors ${
-                  active
-                    ? 'bg-primary-bg font-bold text-primary-text'
-                    : 'font-medium text-ink hover:bg-subtle'
-                }`}
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate">{opt.label}</p>
-                  {opt.sub && <p className="truncate text-xs font-normal text-mute">{opt.sub}</p>}
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {opt.badge && (
-                    <span className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-bold tabular-nums text-mute">
-                      {opt.badge}
-                    </span>
-                  )}
-                  {active && <Check size={16} className="text-primary-text" aria-hidden />}
-                </div>
-              </button>
-            )
-          })}
+                  className={`flex min-h-[40px] w-full select-none items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm transition-[background-color,color,transform] duration-150 active:scale-[0.985] ${
+                    active
+                      ? selectOptionActiveClasses(opt.tone)
+                      : highlighted
+                        ? 'bg-subtle font-medium text-ink'
+                        : 'font-medium text-ink hover:bg-subtle/80'
+                  }`}
+                >
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    {opt.dotColor ? (
+                      <span
+                        aria-hidden
+                        className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full border border-ink/15"
+                        style={{ backgroundColor: opt.dotColor }}
+                      />
+                    ) : toneDot ? (
+                      <span aria-hidden className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${toneDot}`} />
+                    ) : null}
+                    <div className="min-w-0 flex-1">
+                      <p className="whitespace-normal break-words leading-snug">{opt.label}</p>
+                      {opt.sub && (
+                        <p className="mt-0.5 whitespace-normal break-words text-xs font-normal leading-snug text-mute">
+                          {opt.sub}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {opt.badge && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+                          active ? 'bg-surface/80 text-current' : 'bg-subtle text-mute'
+                        }`}
+                      >
+                        {opt.badge}
+                      </span>
+                    )}
+                    {active && (
+                      <span
+                        aria-hidden
+                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${selectCheckBadgeClasses(opt.tone)}`}
+                      >
+                        <Check size={13} strokeWidth={2.6} />
+                      </span>
+                    )}
+                  </div>
+                </button>
+              )
+            })}
           </div>,
           document.body,
         )}

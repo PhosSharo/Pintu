@@ -132,7 +132,7 @@ export default function AdminDisplayAlbumSection() {
     return (
       <div className="mx-auto max-w-4xl">
         <div className="card p-6 text-center text-sm text-mute">
-          Pilih atau buat acara terlebih dahulu di tab <strong className="text-ink">Acara &amp; Kru</strong>.
+          Pilih atau buat acara terlebih dahulu di tab <strong className="text-ink">Acara</strong>.
         </div>
       </div>
     )

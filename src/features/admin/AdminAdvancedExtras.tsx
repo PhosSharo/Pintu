@@ -40,7 +40,7 @@ import {
 import { useCan } from '../../lib/permissions'
 import { roleLabel } from '../../lib/session'
 import { formatTime } from '../../lib/guests'
-import { Modal, useToast } from '../../components/ui'
+import { Modal, SelectDropdown, useToast } from '../../components/ui'
 
 function SubCard({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -392,20 +392,18 @@ function DeleteCategoryDialog({
               <label className="label" htmlFor="cat-target">
                 Pindahkan ke
               </label>
-              <select
+              <SelectDropdown
                 id="cat-target"
-                className="field"
+                ariaLabel="Pindahkan tamu ke kategori tujuan"
+                placeholder="Pilih kategori tujuan…"
                 value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                required
-              >
-                <option value="">Pilih kategori tujuan…</option>
-                {others.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+                options={others.map((c) => ({
+                  value: c.id,
+                  label: c.name,
+                  dotColor: c.color,
+                }))}
+                onChange={setTarget}
+              />
             </div>
           </>
         ) : (
@@ -799,20 +797,19 @@ function DeleteTierDialog({
               <label className="label" htmlFor="tier-target">
                 Pindahkan ke
               </label>
-              <select
+              <SelectDropdown
                 id="tier-target"
-                className="field"
+                ariaLabel="Pindahkan tamu ke tipe tujuan"
+                placeholder="Pilih tipe tujuan…"
                 value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                required
-              >
-                <option value="">Pilih tipe tujuan…</option>
-                {others.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
+                options={others.map((t) => ({
+                  value: t.id,
+                  label: t.name,
+                  dotColor: t.color,
+                  tone: t.name.trim().toLowerCase().includes('vip') ? 'vip' : undefined,
+                }))}
+                onChange={setTarget}
+              />
             </div>
           </>
         ) : (

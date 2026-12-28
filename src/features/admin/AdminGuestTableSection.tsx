@@ -72,6 +72,14 @@ export default function AdminGuestTableSection() {
 
   const categoryNames = useMemo(() => categories.map((c) => c.name), [categories])
   const tierNames = useMemo(() => tiers.map((t) => t.name), [tiers])
+  const categoryColors = useMemo(
+    () => Object.fromEntries(categories.map((c) => [c.name, c.color])),
+    [categories],
+  )
+  const tierColors = useMemo(
+    () => Object.fromEntries(tiers.map((t) => [t.name, t.color])),
+    [tiers],
+  )
   const defaultTier = useMemo(
     () => tiers.find((t) => t.isDefault) ?? tiers[0] ?? null,
     [tiers],
@@ -368,6 +376,8 @@ export default function AdminGuestTableSection() {
         rows={tableRows}
         categories={categoryNames}
         tiers={tierNames}
+        categoryColors={categoryColors}
+        tierColors={tierColors}
         defaultTier={defaultTierName}
         eventName={event.name}
         readOnly={!canEditGuests}

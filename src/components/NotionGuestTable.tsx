@@ -42,7 +42,7 @@ import {
   downloadGuestXlsx,
   parsePastedGuestRows,
 } from '../lib/guestExport'
-import { SearchBar, useToast } from './ui'
+import { SearchBar, SelectDropdown, useToast, type SelectOption } from './ui'
 
 export type NotionGuestBadgeTone = 'live' | 'new' | 'edited' | 'warn' | 'danger' | 'neutral'
 
@@ -76,6 +76,10 @@ export interface NotionGuestTableProps {
   rows: readonly NotionGuestRow[]
   categories: readonly string[]
   tiers: readonly string[]
+  /** Peta warna opsional per nama kategori (untuk titik warna pada pill & daftar dropdown). */
+  categoryColors?: Readonly<Record<string, string>>
+  /** Peta warna opsional per nama tipe (untuk titik warna pada pill & daftar dropdown). */
+  tierColors?: Readonly<Record<string, string>>
   defaultTier?: string
   eventName?: string
   readOnly?: boolean
@@ -126,10 +130,16 @@ function normalizePhoneOnBlur(raw: string): string {
   return `0${canonical.slice(2)}`
 }
 
+function isVipTierName(tier: string): boolean {
+  return tier.trim().toLowerCase().includes('vip')
+}
+
 export default function NotionGuestTable({
   rows,
   categories,
   tiers,
+  categoryColors,
+  tierColors,
   defaultTier,
   eventName,
   readOnly = false,
@@ -178,6 +188,55 @@ export default function NotionGuestTable({
     for (const r of rows) if (r.tier.trim()) set.add(r.tier.trim())
     return Array.from(set)
   }, [tiers, rows])
+
+  const categoryFilterOptions = useMemo<SelectOption<string>[]>(
+    () => [
+      { value: ALL, label: 'Semua Kategori' },
+      ...categoryChoices.map((c) => ({
+        value: c,
+        label: c,
+        dotColor: categoryColors?.[c],
+      })),
+      { value: '__empty__', label: 'Tanpa Kategori', tone: 'muted' },
+    ],
+    [categoryChoices, categoryColors],
+  )
+
+  const tierFilterOptions = useMemo<SelectOption<string>[]>(
+    () => [
+      { value: ALL, label: 'Semua Tipe' },
+      ...tierChoices.map((t): SelectOption<string> => ({
+        value: t,
+        label: t,
+        dotColor: tierColors?.[t],
+        tone: isVipTierName(t) ? 'vip' : undefined,
+      })),
+    ],
+    [tierChoices, tierColors],
+  )
+
+  const rowCategoryOptions = useMemo<SelectOption<string>[]>(
+    () => [
+      { value: '', label: 'Tanpa Kategori', tone: 'muted' },
+      ...categoryChoices.map((cat) => ({
+        value: cat,
+        label: cat,
+        dotColor: categoryColors?.[cat],
+      })),
+    ],
+    [categoryChoices, categoryColors],
+  )
+
+  const rowTierOptions = useMemo<SelectOption<string>[]>(
+    () =>
+      tierChoices.map((tier): SelectOption<string> => ({
+        value: tier,
+        label: tier,
+        dotColor: tierColors?.[tier],
+        tone: isVipTierName(tier) ? 'vip' : undefined,
+      })),
+    [tierChoices, tierColors],
+  )
 
   const visibleRows = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase()
@@ -256,7 +315,7 @@ export default function NotionGuestTable({
   }
 
   const handleCellKeyDown = (
-    e: KeyboardEvent<HTMLInputElement | HTMLSelectElement>,
+    e: KeyboardEvent<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>,
     rowIndex: number,
     col: EditableCol,
   ) => {
@@ -391,35 +450,36 @@ export default function NotionGuestTable({
             className="w-full sm:min-w-[12rem] sm:max-w-xs sm:flex-1"
           />
 
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
-            <select
-              aria-label="Filter kategori"
+          <div className="flex flex-wrap items-center gap-2">
+            <SelectDropdown
+              variant="pill"
+              ariaLabel="Filter kategori"
               value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-              className="min-h-[42px] w-full rounded-xl border border-line bg-surface pl-3 text-xs font-semibold text-ink sm:w-auto"
-            >
-              <option value={ALL}>Semua Kategori</option>
-              {categoryChoices.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-              <option value="__empty__">Tanpa Kategori</option>
-            </select>
+              options={categoryFilterOptions}
+              tone={
+                categoryFilter === '__empty__'
+                  ? 'muted'
+                  : categoryFilter !== ALL
+                    ? 'primary'
+                    : 'default'
+              }
+              onChange={setCategoryFilter}
+            />
 
-            <select
-              aria-label="Filter tipe tamu"
+            <SelectDropdown
+              variant="pill"
+              ariaLabel="Filter tipe tamu"
               value={tierFilter}
-              onChange={(e) => setTierFilter(e.target.value)}
-              className="min-h-[42px] w-full rounded-xl border border-line bg-surface pl-3 text-xs font-semibold text-ink sm:w-auto"
-            >
-              <option value={ALL}>Semua Tipe</option>
-              {tierChoices.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
+              options={tierFilterOptions}
+              tone={
+                tierFilter !== ALL
+                  ? isVipTierName(tierFilter)
+                    ? 'vip'
+                    : 'primary'
+                  : 'default'
+              }
+              onChange={setTierFilter}
+            />
           </div>
         </div>
 
@@ -520,25 +580,39 @@ export default function NotionGuestTable({
                 <div
                   role="menu"
                   aria-label="Format ekspor daftar tamu"
-                  className="animate-pop absolute left-0 top-[calc(100%+0.35rem)] z-40 w-48 origin-top-left rounded-2xl border border-line bg-surface p-1.5 shadow-soft sm:left-auto sm:right-0 sm:w-52 sm:origin-top-right"
+                  className="animate-pop absolute left-0 top-[calc(100%+0.35rem)] z-40 w-max min-w-[14.5rem] max-w-[calc(100vw-1rem)] origin-top-left space-y-0.5 rounded-2xl border border-line bg-surface p-1.5 shadow-island sm:left-auto sm:right-0 sm:origin-top-right"
                 >
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => handleExport('xlsx')}
-                    className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-ink transition-colors hover:bg-subtle"
+                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-[background-color,transform] duration-150 hover:bg-subtle active:scale-[0.985]"
                   >
-                    <FileSpreadsheet size={15} className="shrink-0 text-primary-text" aria-hidden />
-                    <span>Excel (.xlsx)</span>
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary-bg text-primary-text">
+                      <FileSpreadsheet size={15} aria-hidden />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block whitespace-nowrap text-xs font-bold text-ink">Excel (.xlsx)</span>
+                      <span className="block whitespace-nowrap text-[11px] font-normal text-mute">
+                        Template resmi NERO
+                      </span>
+                    </span>
                   </button>
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => handleExport('csv')}
-                    className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-ink transition-colors hover:bg-subtle"
+                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-[background-color,transform] duration-150 hover:bg-subtle active:scale-[0.985]"
                   >
-                    <FileText size={15} className="shrink-0 text-mute" aria-hidden />
-                    <span>CSV (.csv)</span>
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-subtle text-mute">
+                      <FileText size={15} aria-hidden />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block whitespace-nowrap text-xs font-bold text-ink">CSV (.csv)</span>
+                      <span className="block whitespace-nowrap text-[11px] font-normal text-mute">
+                        Teks terpisah koma
+                      </span>
+                    </span>
                   </button>
                 </div>
               )}
@@ -561,7 +635,7 @@ export default function NotionGuestTable({
             </div>
           ) : (
             visibleRows.map((row, rowIndex) => {
-              const isPriorityTier = row.tier.trim().toLowerCase() === 'vip'
+              const isPriorityTier = isVipTierName(row.tier)
               const customAction = renderRowAction?.(row)
               return (
                 <article
@@ -699,46 +773,37 @@ export default function NotionGuestTable({
                   <div className="grid grid-cols-2 gap-2">
                     <div className="min-w-0">
                       <label className="mb-1 block text-[11px] font-semibold text-mute">Kategori</label>
-                      <select
-                        data-cell-row={row.id}
-                        data-cell-col="category"
-                        aria-label={`Kategori ${row.name || `baris ${rowIndex + 1}`}`}
+                      <SelectDropdown
+                        variant="pill"
+                        insetFocus
+                        dataCellRow={row.id}
+                        dataCellCol="category"
+                        ariaLabel={`Kategori ${row.name || `baris ${rowIndex + 1}`}`}
                         value={row.category}
                         disabled={readOnly}
-                        onChange={(e) => onUpdateRow?.(row.id, { category: e.target.value })}
-                        className="focus-inset min-h-[42px] w-full rounded-xl border border-line/80 bg-canvas pl-3 text-sm font-semibold text-ink disabled:opacity-80"
-                      >
-                        <option value="">Tanpa Kategori</option>
-                        {categoryChoices.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
-                          </option>
-                        ))}
-                      </select>
+                        options={rowCategoryOptions}
+                        tone={row.category ? 'default' : 'muted'}
+                        className="w-full"
+                        onChange={(next) => onUpdateRow?.(row.id, { category: next })}
+                      />
                     </div>
 
                     <div className="min-w-0">
                       <label className="mb-1 block text-[11px] font-semibold text-mute">Tipe</label>
-                      <select
-                        data-cell-row={row.id}
-                        data-cell-col="tier"
-                        aria-label={`Tipe ${row.name || `baris ${rowIndex + 1}`}`}
+                      <SelectDropdown
+                        variant="pill"
+                        insetFocus
+                        dataCellRow={row.id}
+                        dataCellCol="tier"
+                        ariaLabel={`Tipe ${row.name || `baris ${rowIndex + 1}`}`}
+                        placeholder="Pilih Tipe"
                         value={row.tier}
                         disabled={readOnly}
-                        onChange={(e) => onUpdateRow?.(row.id, { tier: e.target.value })}
-                        className={`focus-inset min-h-[42px] w-full rounded-xl border pl-3 text-sm font-bold disabled:opacity-80 ${
-                          isPriorityTier
-                            ? 'border-vip-text/30 bg-vip-bg text-vip-text'
-                            : 'border-line/80 bg-canvas text-ink'
-                        }`}
-                      >
-                        {!row.tier && <option value="">Pilih Tipe</option>}
-                        {tierChoices.map((tier) => (
-                          <option key={tier} value={tier}>
-                            {tier}
-                          </option>
-                        ))}
-                      </select>
+                        options={rowTierOptions}
+                        tone={isPriorityTier ? 'vip' : row.tier ? 'default' : 'muted'}
+                        className="w-full"
+                        onChange={(next) => onUpdateRow?.(row.id, { tier: next })}
+                      />
                     </div>
                   </div>
 
@@ -816,17 +881,20 @@ export default function NotionGuestTable({
                 <th scope="col" className="w-[126px] border-r border-line/70 px-2.5 py-2.5 text-center">
                   Jumlah Orang
                 </th>
-                <th scope="col" className="w-[160px] border-r border-line/70 px-2.5 py-2.5">
+                <th scope="col" className="min-w-[168px] border-r border-line/70 px-2.5 py-2.5">
                   Kategori
                 </th>
-                <th scope="col" className="w-[132px] border-r border-line/70 px-2.5 py-2.5">
+                <th scope="col" className="min-w-[128px] border-r border-line/70 px-2.5 py-2.5">
                   Tipe
                 </th>
-                <th scope="col" className="w-[164px] border-r border-line/70 px-2.5 py-2.5">
+                <th scope="col" className="min-w-[156px] border-r border-line/70 px-2.5 py-2.5">
                   No HP
                 </th>
                 {showStatusCol && (
-                  <th scope="col" className="min-w-[160px] px-3 py-2.5">
+                  <th
+                    scope="col"
+                    className={`px-3 py-2.5 ${renderRowAction ? 'min-w-[310px]' : 'min-w-[164px]'}`}
+                  >
                     {statusColumnLabel}
                   </th>
                 )}
@@ -848,7 +916,7 @@ export default function NotionGuestTable({
               ) : (
                 visibleRows.map((row, rowIndex) => {
                   const rowBg = row.dimmed ? 'bg-subtle/40 opacity-65' : 'bg-surface'
-                  const isPriorityTier = row.tier.trim().toLowerCase() === 'vip'
+                  const isPriorityTier = isVipTierName(row.tier)
                   return (
                     <tr
                       key={row.id}
@@ -949,49 +1017,42 @@ export default function NotionGuestTable({
                       </td>
 
                       {/* 4. Kategori */}
-                      <td className="border-r border-line/60 px-2 py-1">
-                        <select
-                          data-cell-row={row.id}
-                          data-cell-col="category"
-                          aria-label={`Kategori ${row.name || `baris ${rowIndex + 1}`}`}
+                      <td className="border-r border-line/60 px-2 py-1.5 align-middle">
+                        <SelectDropdown
+                          variant="pill"
+                          compact
+                          noTruncate
+                          insetFocus
+                          dataCellRow={row.id}
+                          dataCellCol="category"
+                          ariaLabel={`Kategori ${row.name || `baris ${rowIndex + 1}`}`}
                           value={row.category}
                           disabled={readOnly}
-                          onChange={(e) => onUpdateRow?.(row.id, { category: e.target.value })}
-                          onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'category')}
-                          className="focus-inset min-h-[34px] w-full rounded-full border border-line/80 bg-canvas pl-3 text-xs font-semibold text-ink disabled:cursor-default disabled:opacity-80"
-                        >
-                          <option value="">— Tanpa Kategori —</option>
-                          {categoryChoices.map((cat) => (
-                            <option key={cat} value={cat}>
-                              {cat}
-                            </option>
-                          ))}
-                        </select>
+                          options={rowCategoryOptions}
+                          tone={row.category ? 'default' : 'muted'}
+                          onChange={(next) => onUpdateRow?.(row.id, { category: next })}
+                          onTriggerKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'category')}
+                        />
                       </td>
 
                       {/* 5. Tipe */}
-                      <td className="border-r border-line/60 px-2 py-1">
-                        <select
-                          data-cell-row={row.id}
-                          data-cell-col="tier"
-                          aria-label={`Tipe ${row.name || `baris ${rowIndex + 1}`}`}
+                      <td className="border-r border-line/60 px-2 py-1.5 align-middle">
+                        <SelectDropdown
+                          variant="pill"
+                          compact
+                          noTruncate
+                          insetFocus
+                          dataCellRow={row.id}
+                          dataCellCol="tier"
+                          ariaLabel={`Tipe ${row.name || `baris ${rowIndex + 1}`}`}
+                          placeholder="Pilih Tipe"
                           value={row.tier}
                           disabled={readOnly}
-                          onChange={(e) => onUpdateRow?.(row.id, { tier: e.target.value })}
-                          onKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'tier')}
-                          className={`focus-inset min-h-[34px] w-full rounded-full border pl-3 text-xs font-bold disabled:cursor-default disabled:opacity-80 ${
-                            isPriorityTier
-                              ? 'border-vip-text/30 bg-vip-bg text-vip-text'
-                              : 'border-line/80 bg-canvas text-ink'
-                          }`}
-                        >
-                          {!row.tier && <option value="">Pilih Tipe</option>}
-                          {tierChoices.map((tier) => (
-                            <option key={tier} value={tier}>
-                              {tier}
-                            </option>
-                          ))}
-                        </select>
+                          options={rowTierOptions}
+                          tone={isPriorityTier ? 'vip' : row.tier ? 'default' : 'muted'}
+                          onChange={(next) => onUpdateRow?.(row.id, { tier: next })}
+                          onTriggerKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'tier')}
+                        />
                       </td>
 
                       {/* 6. No HP */}
@@ -1021,11 +1082,15 @@ export default function NotionGuestTable({
 
                       {/* 7. Status & Aksi */}
                       {showStatusCol && (
-                        <td className="px-2.5 py-1.5">
-                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <td className="px-2.5 py-1.5 align-middle">
+                          <div
+                            className={`flex items-center justify-between gap-2 ${
+                              renderRowAction ? 'flex-nowrap' : 'flex-wrap'
+                            }`}
+                          >
                             {row.badgeLabel && (
                               <span
-                                className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${badgeClasses(
+                                className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold leading-none ${badgeClasses(
                                   row.badgeTone,
                                 )}`}
                               >

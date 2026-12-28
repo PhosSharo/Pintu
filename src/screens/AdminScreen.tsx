@@ -1,12 +1,14 @@
 /**
  * Shell Panel Admin NERO yang ramping dan modular.
  *
- * 5 seksi terfokus di sidebar:
- * 1. Acara & Kru      -> Kelola acara, Akses Kru Hari-H, PIN Admin, Daftar Staf & PIN
- * 2. Moderasi         -> Antrean 2-langkah Foto Album & Ucapan / Wish (+ lencana live)
- * 3. Undangan & WA    -> Template WA, Kuota Blast WA, Undangan Digital & Kartu QR
- * 4. Album & Layar TV -> Album Acara, Latar Layar Sapa TV, 1-ketuk TV & Proyektor
- * 5. Akun & Tampilan  -> Akun Login Nomor HP & Tema (Terang | Gelap)
+ * 7 seksi terfokus di sidebar:
+ * 1. Acara            -> Kelola acara, Identitas acara, & Akses Portal Pengantin
+ * 2. Kru              -> Akses Kru Hari-H, PIN Admin, Tambah/Daftar Staf, Tangga Peran, & Pengaturan Tambahan
+ * 3. Daftar Tamu      -> Tabel Tamu & Ekspor (Notion) + Pengajuan Tamu dari Pengantin (+ lencana live)
+ * 4. Moderasi         -> Antrean 2-langkah Foto Album & Ucapan / Wish (+ lencana live)
+ * 5. Undangan & WA    -> Template WA, Kuota Blast WA, Undangan Digital & Kartu QR
+ * 6. Album & Layar TV -> Album Acara, Latar Layar Sapa TV, 1-ketuk TV & Proyektor
+ * 7. Akun & Tampilan  -> Akun Login Nomor HP & Tema (Terang | Gelap)
  *
  * Footer sidebar bersih: HANYA `← Ke Layar Petugas` dan `Keluar dari akun`.
  */
@@ -22,7 +24,9 @@ import {
   Monitor,
   ShieldCheck,
   Sparkles,
+  Table2,
   UserCircle2,
+  Users,
   X,
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -34,13 +38,15 @@ import { useAdminEvents } from '../lib/adminEvents'
 import { formatDate } from '../lib/guests'
 import { LoadingBlock } from '../components/ui'
 import AdminEventCrewSection from '../features/admin/AdminEventCrewSection'
+import AdminCrewSection from '../features/admin/AdminCrewSection'
+import AdminGuestsTabSection from '../features/admin/AdminGuestsTabSection'
 import AdminModerationSection from '../features/admin/AdminModerationSection'
 import AdminInvitationWaSection from '../features/admin/AdminInvitationWaSection'
 import AdminDisplayAlbumSection from '../features/admin/AdminDisplayAlbumSection'
 import AdminAccountSection from '../features/admin/AdminAccountSection'
 import { useModerationPendingCounts } from '../features/admin/useModerationBadge'
 
-type AdminSectionId = 'acara' | 'moderasi' | 'undangan' | 'layar' | 'akun'
+type AdminSectionId = 'acara' | 'kru' | 'tamu' | 'moderasi' | 'undangan' | 'layar' | 'akun'
 
 const ADMIN_SECTIONS: {
   id: AdminSectionId
@@ -48,9 +54,11 @@ const ADMIN_SECTIONS: {
   hint: string
   Icon: React.ComponentType<{ size?: number }>
 }[] = [
-  { id: 'acara', label: 'Acara & Kru', hint: 'Acara, kru, portal pengantin & staf', Icon: Building2 },
-  { id: 'moderasi', label: 'Moderasi', hint: 'Foto, ucapan & pengajuan tamu', Icon: Sparkles },
-  { id: 'undangan', label: 'Undangan & WA', hint: 'Template WA, QR & tabel tamu', Icon: MessageSquareText },
+  { id: 'acara', label: 'Acara', hint: 'Kelola acara, identitas & pengantin', Icon: Building2 },
+  { id: 'kru', label: 'Kru', hint: 'Akses kru, PIN, staf & tambahan', Icon: Users },
+  { id: 'tamu', label: 'Daftar Tamu', hint: 'Tabel tamu, ekspor & pengajuan', Icon: Table2 },
+  { id: 'moderasi', label: 'Moderasi', hint: 'Foto album & ucapan tamu', Icon: Sparkles },
+  { id: 'undangan', label: 'Undangan & WA', hint: 'Template WA, kuota & kartu QR', Icon: MessageSquareText },
   { id: 'layar', label: 'Album & Layar TV', hint: 'Album, latar TV & proyektor', Icon: Monitor },
   { id: 'akun', label: 'Akun & Tampilan', hint: 'Login nomor HP & tema', Icon: UserCircle2 },
 ]
@@ -130,11 +138,18 @@ export default function AdminScreen() {
 
   const activeMeta = ADMIN_SECTIONS.find((s) => s.id === section) ?? ADMIN_SECTIONS[0]
 
+  const badgeCountFor = (id: AdminSectionId): number => {
+    if (id === 'tamu') return moderationBadge.pendingMerges
+    if (id === 'moderasi') return moderationBadge.pendingModerationTotal
+    return 0
+  }
+
   const renderSidebarNav = () => (
     <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 py-3 [overscroll-behavior:contain]">
       {ADMIN_SECTIONS.map((item) => {
         const isCurrent = section === item.id
-        const showBadge = item.id === 'moderasi' && moderationBadge.pendingTotal > 0
+        const badgeCount = badgeCountFor(item.id)
+        const showBadge = badgeCount > 0
         return (
           <button
             key={item.id}
@@ -157,9 +172,9 @@ export default function AdminScreen() {
                 {showBadge && (
                   <span
                     className="inline-flex min-w-[22px] shrink-0 items-center justify-center rounded-full bg-warn-bg px-1.5 py-0.5 text-[11px] font-bold tabular-nums leading-none text-warn-text"
-                    aria-label={`${moderationBadge.pendingTotal} menunggu persetujuan`}
+                    aria-label={`${badgeCount} menunggu konfirmasi`}
                   >
-                    {moderationBadge.pendingTotal > 99 ? '99+' : moderationBadge.pendingTotal}
+                    {badgeCount > 99 ? '99+' : badgeCount}
                   </span>
                 )}
               </span>
@@ -303,14 +318,15 @@ export default function AdminScreen() {
             </div>
           </div>
 
-          {/* Bilah cepat 5 seksi untuk tablet potret */}
+          {/* Bilah cepat 6 seksi untuk tablet potret */}
           <nav
             aria-label="Bagian Panel Admin"
             className="-mx-3 mt-2 flex gap-1.5 overflow-x-auto px-3 pb-0.5 [scrollbar-width:none] lg:hidden [&::-webkit-scrollbar]:hidden"
           >
             {ADMIN_SECTIONS.map((item) => {
               const isCurrent = section === item.id
-              const showBadge = item.id === 'moderasi' && moderationBadge.pendingTotal > 0
+              const badgeCount = badgeCountFor(item.id)
+              const showBadge = badgeCount > 0
               return (
                 <button
                   key={item.id}
@@ -325,7 +341,7 @@ export default function AdminScreen() {
                   <span>{item.label}</span>
                   {showBadge && (
                     <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-warn-bg px-1.5 py-0.5 text-[10px] font-bold tabular-nums leading-none text-warn-text">
-                      {moderationBadge.pendingTotal > 99 ? '99+' : moderationBadge.pendingTotal}
+                      {badgeCount > 99 ? '99+' : badgeCount}
                     </span>
                   )}
                 </button>
@@ -336,8 +352,12 @@ export default function AdminScreen() {
 
         <main className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 lg:p-5 [overscroll-behavior:contain]">
           {section === 'acara' && <AdminEventCrewSection />}
+          {section === 'kru' && <AdminCrewSection />}
+          {section === 'tamu' && (
+            <AdminGuestsTabSection onPendingMergeCountChange={moderationBadge.setMergeCount} />
+          )}
           {section === 'moderasi' && (
-            <AdminModerationSection onPendingCountsChange={moderationBadge.setCounts} />
+            <AdminModerationSection onPendingCountsChange={moderationBadge.setModerationCounts} />
           )}
           {section === 'undangan' && <AdminInvitationWaSection />}
           {section === 'layar' && <AdminDisplayAlbumSection />}
