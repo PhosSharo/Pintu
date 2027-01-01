@@ -1,4 +1,14 @@
-import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import {
   Armchair,
   ArrowUpRight,
@@ -398,8 +408,8 @@ export default function Guests({
       ] satisfies { value: WaStatusFilter; label: string }[],
     [hasFailedWaGuests],
   )
-  const printPresetLabel = useMemo(
-    () => QR_PRINT_PRESETS.find((p) => p.id === printPreset)?.label ?? printPreset,
+  const printPresetShortLabel = useMemo(
+    () => QR_PRINT_PRESETS.find((p) => p.id === printPreset)?.shortLabel ?? printPreset,
     [printPreset],
   )
   const activeFilterCount = useMemo(() => {
@@ -645,7 +655,7 @@ export default function Guests({
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3">
         <div className="min-h-0 overflow-y-auto pb-2 [overscroll-behavior:contain]">
           {list.length > 0 && (
-            <div className="card divide-y divide-line overflow-hidden">
+            <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-2 xl:gap-3">
               {list.map((g) => {
                 const isTidakHadir = g.attendanceStatus === 'tidak_hadir'
                 const arrived = isTidakHadir ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
@@ -657,7 +667,9 @@ export default function Guests({
                 const tableNames = Array.from(
                   new Set([
                     ...(tName ? [tName] : []),
-                    ...myChairs.map((c) => (c.tableId ? tableNameById.get(c.tableId) : undefined)).filter((n): n is string => Boolean(n)),
+                    ...myChairs
+                      .map((c) => (c.tableId ? tableNameById.get(c.tableId) : undefined))
+                      .filter((n): n is string => Boolean(n)),
                   ]),
                 )
                 const looseLabels = myChairs.filter((c) => !c.tableId).map((c) => c.label)
@@ -666,7 +678,8 @@ export default function Guests({
                 const roomLabel = roomId ? roomNameById.get(roomId) : undefined
                 const activeConfirm = confirmAction?.guestId === g.id ? confirmAction.type : null
                 const remainingToArrive = Math.max(1, g.peopleInvited - arrived)
-                const showActionBar =
+                const showFooterBar =
+                  Boolean(activeConfirm) ||
                   (isTidakHadir && canMarkTidakHadir) ||
                   (!isTidakHadir && canCheckIn) ||
                   (canMarkTidakHadir && !isTidakHadir) ||
@@ -707,199 +720,212 @@ export default function Guests({
                   hasInviteToken: Boolean(g.inviteToken),
                 })
 
-                const renderConfirmBanner = () => {
-                  if (!activeConfirm) return null
-                  return (
-                    <div
-                      className={`flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
-                        activeConfirm === 'hadir'
-                          ? 'border-primary-solid/50 bg-primary-bg/40 text-primary-text'
-                          : activeConfirm === 'tidak_hadir'
-                            ? 'border-absent-text/45 bg-absent-bg/50 text-absent-text'
-                            : activeConfirm === 'hapus'
-                              ? 'border-warn-text/45 bg-warn-bg text-warn-text'
-                              : 'border-line bg-subtle text-ink'
-                      }`}
-                      role="alert"
-                    >
-                      <span className="text-xs font-bold">
-                        {activeConfirm === 'hadir'
-                          ? `Tandai ${fullName(g)} hadir (${remainingToArrive} org)?`
-                          : activeConfirm === 'tidak_hadir'
-                            ? `Tandai ${fullName(g)} tidak hadir?`
-                            : activeConfirm === 'batal_hadir'
-                              ? `Batalkan kehadiran ${fullName(g)}?`
-                              : `Hapus tamu ${fullName(g)}?`}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button
-                          type="button"
-                          className="min-h-[40px] rounded-lg px-3 text-xs font-bold text-white transition-[filter,transform] duration-150 hover:brightness-95 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
-                            activeConfirm === 'hapus'
-                              ? 'bg-warn-text'
-                              : activeConfirm === 'tidak_hadir'
-                                ? 'bg-absent-text'
-                                : 'bg-primary-text'
-                          }"
-                          onClick={async () => {
-                            setConfirmAction(null)
-                            if (activeConfirm === 'hadir') {
-                              await tapGuard.once(`checkin:${g.id}`, async () => {
-                                const res = await checkIn({ guests, arrivals }, g.id, remainingToArrive)
-                                flashNotice(res.message)
-                              })
-                            } else if (activeConfirm === 'tidak_hadir') {
-                              const res = await setGuestAttendance(g.id, 'tidak_hadir')
-                              flashNotice(res.message)
-                            } else if (activeConfirm === 'batal_hadir' && latestArrival) {
-                              const res = await undoCheckIn(latestArrival.id)
-                              flashNotice(res.message)
-                            } else if (activeConfirm === 'hapus') {
-                              if (editing !== 'new' && editing?.id === g.id) setEditing(null)
-                              const res = await deleteGuest(g.id)
-                              flashNotice(res.ok ? `Tamu ${g.name} dihapus` : res.message)
-                            }
-                          }}
-                        >
-                          {activeConfirm === 'hadir'
-                            ? 'Ya, Hadir'
-                            : activeConfirm === 'tidak_hadir'
-                              ? 'Ya, Tidak Hadir'
-                              : activeConfirm === 'batal_hadir'
-                                ? 'Ya, Batalkan'
-                                : 'Ya, Hapus'}
-                        </button>
-                        <button
-                          type="button"
-                          className="min-h-[40px] rounded-lg border border-line bg-surface px-3 text-xs font-bold text-ink transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                          onClick={() => setConfirmAction(null)}
-                        >
-                          Batal
-                        </button>
-                      </div>
-                    </div>
-                  )
-                }
-
                 const ghostTidakHadirClass =
-                  'inline-flex h-8 min-h-[32px] items-center rounded-lg px-3 text-xs font-medium text-mute transition-[background-color,color] duration-150 hover:bg-absent-bg/35 hover:text-absent-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus'
+                  'inline-flex h-8 min-h-[32px] shrink-0 items-center rounded-lg px-2.5 text-xs font-medium text-mute transition-[background-color,color,transform] duration-150 hover:bg-absent-bg/45 hover:text-absent-text active:scale-[0.97]'
+                const ghostNeutralClass =
+                  'inline-flex h-8 min-h-[32px] shrink-0 items-center rounded-lg px-2.5 text-xs font-medium text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.97]'
+
+                const cardToneClass = activeConfirm
+                  ? activeConfirm === 'tidak_hadir'
+                    ? 'border-absent-text/45 bg-surface'
+                    : activeConfirm === 'hapus'
+                      ? 'border-warn-text/45 bg-surface'
+                      : 'border-primary-solid/55 bg-surface'
+                  : isTidakHadir
+                    ? 'border-absent-text/35 bg-absent-bg/25 hover:border-absent-text/50'
+                    : 'border-line bg-surface hover:border-[var(--border-hover)]'
+
+                const footerToneClass = isTidakHadir
+                  ? 'border-absent-text/15 bg-absent-bg/15'
+                  : 'border-line/70 bg-subtle/40'
 
                 return (
-                  <div
+                  <article
                     key={g.id}
-                    className={`cv-row relative space-y-2.5 px-4 py-3 transition-colors ${
-                      isTidakHadir
-                        ? 'bg-absent-bg/20'
-                        : activeConfirm
-                          ? 'bg-primary-bg/15'
-                          : 'bg-surface hover:bg-subtle/35'
-                    }`}
+                    className={`cv-row relative flex flex-col justify-between rounded-xl border shadow-soft transition-[border-color,background-color] duration-150 ${cardToneClass}`}
                   >
                     {isTidakHadir ? (
-                      <span aria-hidden className="absolute inset-y-0 left-0 w-[3px] bg-absent-solid" />
-                    ) : activeConfirm ? (
-                      <span aria-hidden className="absolute inset-y-0 left-0 w-[3px] bg-primary-solid" />
+                      <span
+                        aria-hidden
+                        className="pointer-events-none absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-absent-solid"
+                      />
                     ) : null}
 
-                    {activeConfirm ? (
-                      renderConfirmBanner()
-                    ) : (
-                      <>
-                        <div className="flex items-start justify-between gap-4">
-                          <div className="min-w-0 flex-1">
-                            <div
-                              className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5"
-                              title={`${fullName(g)}${g.category ? ` · ${g.category}` : ''}`}
+                    {/* Zona Atas: Identitas Kiri | Pil Status Bertumpuk Kanan (selaras Pintu & Meja) */}
+                    <div className="flex items-start justify-between gap-3 p-4">
+                      <div className="min-w-0 flex-1">
+                        {/* Baris 1: Nama Tamu percaya diri + titik warna pihak */}
+                        <div
+                          className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5"
+                          title={`${fullName(g)}${g.category ? ` · ${g.category}` : ''}`}
+                        >
+                          {canEditGuests ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setImporting(false)
+                                setEditing(g)
+                              }}
+                              className="min-w-0 max-w-full truncate rounded text-left text-[15px] font-semibold leading-snug text-ink transition-colors hover:text-primary-text sm:text-base"
                             >
-                              {canEditGuests ? (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setImporting(false)
-                                    setEditing(g)
-                                  }}
-                                  className="min-w-0 truncate text-left text-sm font-semibold leading-snug text-ink transition-colors hover:text-primary-text sm:text-[15px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                                >
-                                  {fullName(g)}
-                                </button>
-                              ) : (
-                                <span className="min-w-0 truncate text-sm font-semibold leading-snug text-ink sm:text-[15px]">
-                                  {fullName(g)}
-                                </span>
-                              )}
-                              {g.category ? (
-                                <>
-                                  <span aria-hidden className="shrink-0 text-mute/45">
-                                    ·
-                                  </span>
-                                  <span className="shrink-0 text-xs font-medium text-mute">{g.category}</span>
-                                </>
-                              ) : null}
-                            </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                              <TamuGuestMeta
-                                g={g}
-                                arrivedCount={arrived}
-                                tableName={primaryTableName}
-                                looseLabels={looseLabels}
-                                roomLabel={roomLabel ?? null}
-                                showRoom={hasMultiRoom}
-                                onJumpToSeat={onJumpToSeat}
-                              />
-                              {g.rsvpStatus === 'attending' && (
-                                <span className="rounded-full bg-primary-bg px-1.5 py-px text-[10px] font-bold text-primary-text">
-                                  RSVP Hadir{g.rsvpPax != null ? ` (${g.rsvpPax})` : ''}
-                                </span>
-                              )}
-                              {g.rsvpStatus === 'declined' && (
-                                <span className="rounded-full bg-absent-bg px-1.5 py-px text-[10px] font-bold text-absent-text">
-                                  Berhalangan
-                                </span>
-                              )}
-                              {!isTidakHadir && g.isWalkIn && (
-                                <MetaText className="text-[10px] font-medium text-mute/80">Walk-in</MetaText>
-                              )}
-                            </div>
-                          </div>
-                          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-                            {rowStatus === 'hadir' && arrivedAt && (
-                              <span className="whitespace-nowrap text-[10px] tabular-nums text-mute/75">
-                                {relativeTime(arrivedAt)}
-                              </span>
-                            )}
-                            {waSent && (
+                              {fullName(g)}
+                            </button>
+                          ) : (
+                            <span className="min-w-0 max-w-full truncate text-[15px] font-semibold leading-snug text-ink sm:text-base">
+                              {fullName(g)}
+                            </span>
+                          )}
+                          {g.category ? (
+                            <span className="inline-flex min-w-0 max-w-[10rem] shrink-0 items-center gap-1.5 text-xs font-medium text-mute">
                               <span
-                                className="inline-flex items-center gap-0.5 whitespace-nowrap text-[10px] font-medium text-mute"
-                                title={
-                                  g.waSentAt
-                                    ? `Undangan WA dikirim ${relativeTime(g.waSentAt)}`
-                                    : 'Undangan WA telah dikirim'
-                                }
-                              >
-                                <Check size={10} className="shrink-0 text-primary-text/65" aria-hidden />
-                                <span className="hidden sm:inline">Terkirim WA</span>
-                              </span>
-                            )}
-                            <AttendanceBadge
-                              status={rowStatus}
-                              arrived={arrived}
-                              invited={g.peopleInvited}
-                              compact
-                              className="!px-2 !py-0.5 text-[11px]"
-                            />
-                            {!isTidakHadir && (
-                              <PaxCountBadge
-                                arrived={arrived}
-                                invited={g.peopleInvited}
-                                className="!px-2 !py-0.5 text-[11px] tabular-nums"
+                                aria-hidden
+                                className="h-2 w-2 shrink-0 rounded-full ring-1 ring-ink/10"
+                                style={{
+                                  backgroundColor: g.categoryColor || 'var(--accent-primary-solid)',
+                                }}
                               />
-                            )}
-                          </div>
+                              <span className="truncate">{g.category}</span>
+                            </span>
+                          ) : null}
                         </div>
 
-                        {showActionBar && (
-                          <div className="flex items-center justify-between gap-3 pt-0.5">
-                            <div className="flex h-8 min-w-0 flex-1 flex-wrap items-center gap-2 whitespace-nowrap">
+                        {/* Baris 2: Tipe + Tautan Kursi/Meja + indikator sunyi ✓ WA */}
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                          <TamuGuestMeta
+                            g={g}
+                            arrivedCount={arrived}
+                            tableName={primaryTableName}
+                            looseLabels={looseLabels}
+                            roomLabel={roomLabel ?? null}
+                            showRoom={hasMultiRoom}
+                            onJumpToSeat={onJumpToSeat}
+                          />
+                          {waSent ? (
+                            <span
+                              className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-xs font-medium text-primary-text/80"
+                              title={
+                                g.waSentAt
+                                  ? `Undangan WA dikirim ${relativeTime(g.waSentAt)}`
+                                  : 'Undangan WA telah dikirim'
+                              }
+                            >
+                              <Check size={12} strokeWidth={2.3} className="shrink-0" aria-hidden />
+                              <span>WA</span>
+                            </span>
+                          ) : null}
+                          {g.rsvpStatus === 'attending' && (
+                            <span className="rounded-full bg-primary-bg px-2 py-px text-[11px] font-semibold text-primary-text">
+                              RSVP Hadir{g.rsvpPax != null ? ` (${g.rsvpPax})` : ''}
+                            </span>
+                          )}
+                          {g.rsvpStatus === 'declined' && (
+                            <span className="rounded-full bg-absent-bg px-2 py-px text-[11px] font-semibold text-absent-text">
+                              Berhalangan
+                            </span>
+                          )}
+                          {!isTidakHadir && g.isWalkIn && (
+                            <MetaText className="text-[11px] font-medium text-mute/80">Walk-in</MetaText>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Kanan: Pil Kehadiran + Pil Jumlah Orang bertumpuk rapi seperti Pintu & Meja */}
+                      <div className="flex shrink-0 flex-col items-end">
+                        <span title={arrivedAt ? `Hadir ${relativeTime(arrivedAt)}` : undefined}>
+                          <AttendanceBadge
+                            status={rowStatus}
+                            arrived={arrived}
+                            invited={g.peopleInvited}
+                            compact
+                          />
+                        </span>
+                        {!isTidakHadir && (
+                          <div className="mt-1.5">
+                            <PaxCountBadge arrived={arrived} invited={g.peopleInvited} />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Zona Bawah: Strip Aksi Sunyi (atau Konfirmasi Inline) */}
+                    {showFooterBar && (
+                      <div
+                        className={`flex items-center justify-between gap-2 rounded-b-xl border-t px-4 py-2.5 ${footerToneClass}`}
+                      >
+                        {activeConfirm ? (
+                          <div
+                            className="flex w-full flex-wrap items-center justify-between gap-2"
+                            role="alert"
+                          >
+                            <span
+                              className={`text-xs font-semibold ${
+                                activeConfirm === 'tidak_hadir'
+                                  ? 'text-absent-text'
+                                  : activeConfirm === 'hapus'
+                                    ? 'text-warn-text'
+                                    : activeConfirm === 'hadir'
+                                      ? 'text-primary-text'
+                                      : 'text-ink'
+                              }`}
+                            >
+                              {activeConfirm === 'hadir'
+                                ? `Tandai ${fullName(g)} hadir (${remainingToArrive} org)?`
+                                : activeConfirm === 'tidak_hadir'
+                                  ? `Tandai ${fullName(g)} tidak hadir?`
+                                  : activeConfirm === 'batal_hadir'
+                                    ? `Batalkan kehadiran ${fullName(g)}?`
+                                    : `Hapus tamu ${fullName(g)}?`}
+                            </span>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                className={`inline-flex h-8 min-h-[32px] items-center rounded-lg px-3 text-xs font-semibold text-white transition-[filter,transform] duration-150 hover:brightness-95 active:scale-[0.97] ${
+                                  activeConfirm === 'hapus'
+                                    ? 'bg-warn-text'
+                                    : activeConfirm === 'tidak_hadir'
+                                      ? 'bg-absent-text'
+                                      : 'bg-primary-solid'
+                                }`}
+                                onClick={async () => {
+                                  setConfirmAction(null)
+                                  if (activeConfirm === 'hadir') {
+                                    await tapGuard.once(`checkin:${g.id}`, async () => {
+                                      const res = await checkIn({ guests, arrivals }, g.id, remainingToArrive)
+                                      flashNotice(res.message)
+                                    })
+                                  } else if (activeConfirm === 'tidak_hadir') {
+                                    const res = await setGuestAttendance(g.id, 'tidak_hadir')
+                                    flashNotice(res.message)
+                                  } else if (activeConfirm === 'batal_hadir' && latestArrival) {
+                                    const res = await undoCheckIn(latestArrival.id)
+                                    flashNotice(res.message)
+                                  } else if (activeConfirm === 'hapus') {
+                                    if (editing !== 'new' && editing?.id === g.id) setEditing(null)
+                                    const res = await deleteGuest(g.id)
+                                    flashNotice(res.ok ? `Tamu ${g.name} dihapus` : res.message)
+                                  }
+                                }}
+                              >
+                                {activeConfirm === 'hadir'
+                                  ? 'Ya, Hadir'
+                                  : activeConfirm === 'tidak_hadir'
+                                    ? 'Ya, Tidak Hadir'
+                                    : activeConfirm === 'batal_hadir'
+                                      ? 'Ya, Batalkan'
+                                      : 'Ya, Hapus'}
+                              </button>
+                              <button
+                                type="button"
+                                className="inline-flex h-8 min-h-[32px] items-center rounded-lg border border-line bg-surface px-3 text-xs font-semibold text-ink transition-[background-color,transform] duration-150 hover:bg-subtle active:scale-[0.97]"
+                                onClick={() => setConfirmAction(null)}
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 whitespace-nowrap">
                               {isTidakHadir ? (
                                 canMarkTidakHadir && (
                                   <>
@@ -914,7 +940,7 @@ export default function Guests({
                                     )}
                                     <button
                                       type="button"
-                                      className={ghostTidakHadirClass}
+                                      className={ghostNeutralClass}
                                       onClick={async () => {
                                         const res = await setGuestAttendance(g.id, 'belum_hadir')
                                         flashNotice(res.message)
@@ -953,6 +979,11 @@ export default function Guests({
                                       Tidak Hadir
                                     </button>
                                   )}
+                                  {arrivedAt && (
+                                    <span className="ml-1 text-[11px] font-medium tabular-nums text-mute/80">
+                                      {relativeTime(arrivedAt)}
+                                    </span>
+                                  )}
                                 </>
                               ) : (
                                 <>
@@ -977,14 +1008,15 @@ export default function Guests({
                                 </>
                               )}
                             </div>
-                            {(canEditGuests && (g.inviteToken || waLinkInfo || moreMenuActions.length > 0)) && (
+
+                            {canEditGuests && (g.inviteToken || waLinkInfo || moreMenuActions.length > 0) && (
                               <TamuGuestUtilityCluster
                                 guest={g}
                                 copied={copiedGuestId === g.id}
                                 waLinkInfo={waLinkInfo}
                                 waSent={waSent}
                                 moreActions={moreMenuActions}
-                                printPresetLabel={printPresetLabel}
+                                printPresetShortLabel={printPresetShortLabel}
                                 onCopyLink={() => void copyInviteLink(g)}
                                 onWaClick={() => handleWhatsAppInviteClick(g, waLinkInfo?.hasValidWa ?? false)}
                                 onMoreAction={(action) => {
@@ -998,11 +1030,11 @@ export default function Guests({
                                 }}
                               />
                             )}
-                          </div>
+                          </>
                         )}
-                      </>
+                      </div>
                     )}
-                  </div>
+                  </article>
                 )
               })}
             </div>
@@ -1059,7 +1091,6 @@ function TamuGuestMeta({
   looseLabels,
   roomLabel,
   showRoom,
-  compact = false,
   onJumpToSeat,
 }: {
   g: Guest
@@ -1068,7 +1099,6 @@ function TamuGuestMeta({
   looseLabels: string[]
   roomLabel: string | null
   showRoom: boolean
-  compact?: boolean
   onJumpToSeat?: (guest: Guest) => void
 }) {
   const hasSeat = Boolean(tableName) || looseLabels.length > 0
@@ -1104,14 +1134,9 @@ function TamuGuestMeta({
   )
 
   return (
-    <div className={`${compact ? '' : ''} flex flex-wrap items-center gap-x-2 gap-y-0.5`}>
+    <>
       {g.tier ? (
-        <TierBadge
-          name={g.tier}
-          color={g.tierColor}
-          priority={g.tierIsPriority}
-          className={compact ? '!px-2 !py-0 text-[11px]' : ''}
-        />
+        <TierBadge name={g.tier} color={g.tierColor} priority={g.tierIsPriority} />
       ) : null}
       {onJumpToSeat ? (
         <button
@@ -1126,7 +1151,7 @@ function TamuGuestMeta({
       ) : (
         seatContent
       )}
-    </div>
+    </>
   )
 }
 
@@ -1138,7 +1163,7 @@ function TamuGuestUtilityCluster({
   waLinkInfo,
   waSent,
   moreActions,
-  printPresetLabel,
+  printPresetShortLabel,
   onCopyLink,
   onWaClick,
   onMoreAction,
@@ -1148,7 +1173,7 @@ function TamuGuestUtilityCluster({
   waLinkInfo: { url: string; hasValidWa: boolean; waLabel: string } | null
   waSent: boolean
   moreActions: TamuRowMoreActionId[]
-  printPresetLabel: string
+  printPresetShortLabel: string
   onCopyLink: () => void
   onWaClick: () => void
   onMoreAction: (action: TamuRowMoreActionId) => void
@@ -1158,8 +1183,8 @@ function TamuGuestUtilityCluster({
       {guest.inviteToken ? (
         <button
           type="button"
-          className={`inline-flex h-8 w-8 items-center justify-center rounded-lg text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
-            copied ? 'bg-primary-bg/50 text-primary-text' : ''
+          className={`inline-flex h-8 w-8 items-center justify-center rounded-lg text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.96] ${
+            copied ? 'bg-primary-bg/60 text-primary-text' : ''
           }`}
           aria-label={copied ? 'Link tersalin' : 'Salin link undangan'}
           title={copied ? 'Link tersalin' : 'Salin link'}
@@ -1173,7 +1198,7 @@ function TamuGuestUtilityCluster({
           href={waLinkInfo.url}
           target="_blank"
           rel="noopener noreferrer"
-          className={`relative inline-flex h-8 w-8 items-center justify-center rounded-lg transition-[background-color,color,transform] duration-150 hover:bg-subtle active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
+          className={`relative inline-flex h-8 w-8 items-center justify-center rounded-lg transition-[background-color,color,transform] duration-150 hover:bg-subtle active:scale-[0.96] ${
             waSent ? 'text-primary-text/85' : 'text-mute hover:text-ink'
           }`}
           aria-label={waLinkInfo.waLabel}
@@ -1193,7 +1218,7 @@ function TamuGuestUtilityCluster({
         <TamuRowMoreMenu
           guestName={fullName(guest)}
           actions={moreActions}
-          printPresetLabel={printPresetLabel}
+          printPresetShortLabel={printPresetShortLabel}
           onSelect={onMoreAction}
         />
       ) : null}
@@ -1204,44 +1229,67 @@ function TamuGuestUtilityCluster({
 function TamuRowMoreMenu({
   guestName,
   actions,
-  printPresetLabel,
+  printPresetShortLabel,
   onSelect,
 }: {
   guestName: string
   actions: TamuRowMoreActionId[]
-  printPresetLabel: string
+  printPresetShortLabel: string
   onSelect: (action: TamuRowMoreActionId) => void
 }) {
   const [open, setOpen] = useState(false)
   const btnRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
+  const [pos, setPos] = useState<{ top: number; left: number; flippedUp: boolean }>({
+    top: -9999,
+    left: -9999,
+    flippedUp: false,
+  })
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return
     const btn = btnRef.current
-    if (!btn) return
+    const panel = panelRef.current
+    if (!btn || !panel) return
+
     const r = btn.getBoundingClientRect()
-    const width = 184
-    const left = Math.min(Math.max(8, r.right - width), window.innerWidth - width - 8)
-    setPos({ top: r.bottom + 6, left })
-  }, [open])
+    const pr = panel.getBoundingClientRect()
+    const menuWidth = Math.max(220, Math.ceil(pr.width))
+    const menuHeight = Math.max(120, Math.ceil(pr.height))
+    const gap = 6
+    const margin = 8
+
+    const spaceBelow = window.innerHeight - r.bottom - margin
+    const spaceAbove = r.top - margin
+    const flippedUp = spaceBelow < menuHeight + gap && spaceAbove >= menuHeight + gap
+    const top = flippedUp
+      ? Math.max(margin, r.top - gap - menuHeight)
+      : Math.min(r.bottom + gap, Math.max(margin, window.innerHeight - menuHeight - margin))
+    const left = Math.min(Math.max(margin, r.right - menuWidth), window.innerWidth - menuWidth - margin)
+
+    setPos({ top, left, flippedUp })
+  }, [open, actions.length, printPresetShortLabel])
 
   useEffect(() => {
     if (!open) return
+    const close = () => setOpen(false)
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false)
     }
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: PointerEvent) => {
       const t = e.target as Node
       if (btnRef.current?.contains(t) || panelRef.current?.contains(t)) return
       setOpen(false)
     }
     window.addEventListener('keydown', onKey)
-    window.addEventListener('mousedown', onDown)
+    window.addEventListener('pointerdown', onDown)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
     return () => {
       window.removeEventListener('keydown', onKey)
-      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', close)
     }
   }, [open])
 
@@ -1250,9 +1298,9 @@ function TamuRowMoreMenu({
       key={id}
       type="button"
       role="menuitem"
-      className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${
+      className={`focus-inset flex w-full items-center whitespace-nowrap rounded-lg px-3 py-2 text-left text-xs font-medium transition-[background-color,color] duration-150 ${
         destructive
-          ? 'text-warn-text hover:bg-warn-bg/40'
+          ? 'text-warn-text hover:bg-warn-bg/50'
           : 'text-ink hover:bg-subtle'
       }`}
       onClick={() => {
@@ -1269,7 +1317,7 @@ function TamuRowMoreMenu({
       <button
         ref={btnRef}
         type="button"
-        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.96]"
         aria-label={`Menu lainnya untuk ${guestName}`}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -1277,13 +1325,19 @@ function TamuRowMoreMenu({
       >
         <MoreHorizontal size={16} aria-hidden />
       </button>
-      {open && pos
+      {open
         ? createPortal(
             <div
               ref={panelRef}
               role="menu"
-              className="fixed z-[90] rounded-xl border border-line bg-surface p-1 shadow-[0_0_0_1px_rgba(0,0,0,0.04),0_8px_24px_rgba(0,0,0,0.08)] dark:shadow-[0_0_0_1px_rgba(255,255,255,0.08),0_8px_24px_rgba(0,0,0,0.35)]"
-              style={{ top: pos.top, left: pos.left, width: 184 }}
+              className={`fixed z-[90] w-max min-w-[220px] max-w-[calc(100vw-16px)] rounded-xl border border-line bg-surface p-1 shadow-island ${
+                pos.flippedUp ? 'floor-pop-up' : 'dock-in'
+              }`}
+              style={{
+                top: pos.top,
+                left: pos.left,
+                transformOrigin: pos.flippedUp ? 'bottom right' : 'top right',
+              }}
             >
               {actions.map((id, idx) => {
                 const beforeDelete = actions.indexOf('delete')
@@ -1295,24 +1349,26 @@ function TamuRowMoreMenu({
                       id,
                       id === 'print_qr' ? (
                         <>
-                          <Printer size={14} className="mr-2 inline shrink-0 opacity-70" aria-hidden />
-                          {TAMU_ROW_MORE_LABELS[id]}
-                          <span className="ml-1 text-[10px] text-mute">({printPresetLabel})</span>
+                          <Printer size={14} className="mr-2 shrink-0 text-mute" aria-hidden />
+                          <span>{TAMU_ROW_MORE_LABELS[id]}</span>
+                          <span className="ml-1.5 text-[11px] font-normal tabular-nums text-mute">
+                            ({printPresetShortLabel})
+                          </span>
                         </>
                       ) : id === 'download_qr' ? (
                         <>
-                          <Download size={14} className="mr-2 inline shrink-0 opacity-70" aria-hidden />
-                          {TAMU_ROW_MORE_LABELS[id]}
+                          <Download size={14} className="mr-2 shrink-0 text-mute" aria-hidden />
+                          <span>{TAMU_ROW_MORE_LABELS[id]}</span>
                         </>
                       ) : id === 'edit' ? (
                         <>
-                          <Pencil size={14} className="mr-2 inline shrink-0 opacity-70" aria-hidden />
-                          {TAMU_ROW_MORE_LABELS[id]}
+                          <Pencil size={14} className="mr-2 shrink-0 text-mute" aria-hidden />
+                          <span>{TAMU_ROW_MORE_LABELS[id]}</span>
                         </>
                       ) : (
                         <>
-                          <Trash2 size={14} className="mr-2 inline shrink-0 opacity-70" aria-hidden />
-                          {TAMU_ROW_MORE_LABELS[id]}
+                          <Trash2 size={14} className="mr-2 shrink-0 opacity-80" aria-hidden />
+                          <span>{TAMU_ROW_MORE_LABELS[id]}</span>
                         </>
                       ),
                       id === 'delete',
