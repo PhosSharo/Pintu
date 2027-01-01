@@ -1,4 +1,4 @@
-import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Armchair,
   ArrowUpRight,
@@ -14,10 +14,9 @@ import {
   Printer,
   RotateCcw,
   Trash2,
-  Undo2,
-  UserX,
   X,
 } from 'lucide-react'
+import { createPortal } from 'react-dom'
 import {
   checkIn,
   deleteGuest,
@@ -35,9 +34,7 @@ import {
   type AttendanceStatus,
   type Chair,
   type Guest,
-  type SeatedState,
 } from '../data/repository'
-import { setGuestSeatedState } from '../data/actions'
 import { useTapGuard } from '../lib/useTapGuard'
 import { getChairSlots } from '../data/geometry'
 import { useCan } from '../lib/permissions'
@@ -67,7 +64,7 @@ import {
   subscribeQrPrintPreset,
   type QrPrintPreset,
 } from '../lib/qrPrint'
-import { AttendanceBadge, CategoryBadge, MetaText, PaxCountBadge, TierBadge } from '../components/badges'
+import { AttendanceBadge, MetaText, PaxCountBadge, TierBadge } from '../components/badges'
 import { SeatIcon } from '../icons'
 import {
   EmptyState,
@@ -77,7 +74,7 @@ import {
   useToast,
 } from '../components/ui'
 import GuestForm from '../components/GuestForm'
-import { SeatedToggle } from '../features/overview/TableRowControls'
+import { getTamuRowMoreActions, TAMU_ROW_MORE_LABELS, type TamuRowMoreActionId } from '../lib/tamuRowMore'
 
 const CsvImportModal = lazy(() => import('../components/CsvImportModal'))
 
@@ -312,22 +309,7 @@ export default function Guests({
     return m
   }, [chairs])
 
-  const getGuestSeatedSummary = (g: Guest): SeatedState => {
-    const myChairs = chairsByGuest.get(g.id) ?? []
-    if (myChairs.length === 0) return 'untracked'
-    const mySlots = myChairs.flatMap((c) => getChairSlots(c).filter((s) => s.guestId === g.id))
-    if (mySlots.some((s) => s.seatedState === 'duduk')) return 'duduk'
-    if (mySlots.some((s) => s.seatedState === 'sedang_pergi')) return 'sedang_pergi'
-    return 'untracked'
-  }
-
   const tapGuard = useTapGuard()
-
-  // Satu permintaan untuk seluruh rombongan, tampilan berubah pada frame yang sama.
-  // Ketukan ganda pada status yang sama diabaikan selama tulisan pertama berjalan.
-  const setAllGuestChairsSeated = (g: Guest, next: SeatedState) => {
-    tapGuard.run(`seated:${g.id}`, () => setGuestSeatedState(g.id, next))
-  }
 
   const list = useMemo(
     () =>
@@ -679,18 +661,15 @@ export default function Guests({
                   ]),
                 )
                 const looseLabels = myChairs.filter((c) => !c.tableId).map((c) => c.label)
-                const seatedState = getGuestSeatedSummary(g)
                 const primaryTableName = tableNames[0]
                 const roomId = hasMultiRoom ? getGuestRoomId(g) : null
                 const roomLabel = roomId ? roomNameById.get(roomId) : undefined
-                const canTrackSeat = canSeatedTracking && seatedTrackingEnabled && myChairs.length > 0 && isArrived
                 const activeConfirm = confirmAction?.guestId === g.id ? confirmAction.type : null
                 const remainingToArrive = Math.max(1, g.peopleInvited - arrived)
                 const showActionBar =
                   (isTidakHadir && canMarkTidakHadir) ||
                   (!isTidakHadir && canCheckIn) ||
                   (canMarkTidakHadir && !isTidakHadir) ||
-                  canTrackSeat ||
                   canEditGuests
                 const rowStatus: AttendanceStatus = isTidakHadir
                   ? 'tidak_hadir'
@@ -715,22 +694,24 @@ export default function Guests({
                         const hasValidWa = Boolean(waLink.phone)
                         const waLabel = hasValidWa
                           ? waSent
-                            ? 'Kirim via WhatsApp (terkirim)'
-                            : 'Kirim via WhatsApp'
+                            ? 'Kirim WhatsApp (terkirim)'
+                            : 'Kirim WhatsApp'
                           : waSent
-                            ? 'Kirim via WhatsApp — pilih kontak (terkirim)'
-                            : 'Kirim via WhatsApp (pilih kontak di WhatsApp)'
+                            ? 'Kirim WhatsApp — pilih kontak (terkirim)'
+                            : 'Kirim WhatsApp (pilih kontak)'
                         return { url: waLink.url, hasValidWa, waLabel }
                       })()
                     : null
+                const moreMenuActions = getTamuRowMoreActions({
+                  canEditGuests,
+                  hasInviteToken: Boolean(g.inviteToken),
+                })
 
-                const renderConfirmBanner = (compactDesktop: boolean) => {
+                const renderConfirmBanner = () => {
                   if (!activeConfirm) return null
                   return (
                     <div
-                      className={`flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border px-3 ${
-                        compactDesktop ? 'py-1.5' : 'py-2'
-                      } ${
+                      className={`flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
                         activeConfirm === 'hadir'
                           ? 'border-primary-solid/50 bg-primary-bg/40 text-primary-text'
                           : activeConfirm === 'tidak_hadir'
@@ -753,19 +734,16 @@ export default function Guests({
                       <div className="flex shrink-0 items-center gap-1.5">
                         <button
                           type="button"
-                          className={`${
-                            compactDesktop ? 'h-8 min-h-[32px]' : 'min-h-[40px]'
-                          } rounded-lg px-3 text-xs font-bold text-white transition-[filter,transform] duration-150 hover:brightness-95 active:scale-[0.97] ${
+                          className="min-h-[40px] rounded-lg px-3 text-xs font-bold text-white transition-[filter,transform] duration-150 hover:brightness-95 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
                             activeConfirm === 'hapus'
                               ? 'bg-warn-text'
                               : activeConfirm === 'tidak_hadir'
                                 ? 'bg-absent-text'
                                 : 'bg-primary-text'
-                          }`}
+                          }"
                           onClick={async () => {
                             setConfirmAction(null)
                             if (activeConfirm === 'hadir') {
-                              // Satu ketukan konfirmasi = satu catatan kedatangan.
                               await tapGuard.once(`checkin:${g.id}`, async () => {
                                 const res = await checkIn({ guests, arrivals }, g.id, remainingToArrive)
                                 flashNotice(res.message)
@@ -793,9 +771,7 @@ export default function Guests({
                         </button>
                         <button
                           type="button"
-                          className={`${
-                            compactDesktop ? 'h-8 min-h-[32px]' : 'min-h-[40px]'
-                          } rounded-lg border border-line bg-surface px-3 text-xs font-bold text-ink transition-colors hover:bg-subtle`}
+                          className="min-h-[40px] rounded-lg border border-line bg-surface px-3 text-xs font-bold text-ink transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                           onClick={() => setConfirmAction(null)}
                         >
                           Batal
@@ -805,104 +781,13 @@ export default function Guests({
                   )
                 }
 
-                const renderUtilityIcons = (iconBtnSize: string, iconSize: number) => (
-                  <div className="flex shrink-0 items-center justify-end gap-0.5 sm:gap-1">
-                    {canEditGuests && g.inviteToken && (
-                      <button
-                        type="button"
-                        className={`inline-flex ${iconBtnSize} items-center justify-center rounded-lg border transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.96] ${
-                          copiedGuestId === g.id
-                            ? 'border-primary-solid/40 bg-primary-bg text-primary-text'
-                            : 'border-transparent bg-transparent text-mute hover:border-line hover:bg-subtle hover:text-ink'
-                        }`}
-                        aria-label="Salin link kartu QR"
-                        title={copiedGuestId === g.id ? 'Link tersalin' : 'Salin link kartu QR'}
-                        onClick={() => void copyInviteLink(g)}
-                      >
-                        {copiedGuestId === g.id ? (
-                          <Check size={iconSize} className="text-primary-text" aria-hidden />
-                        ) : (
-                          <Link2 size={iconSize} aria-hidden />
-                        )}
-                      </button>
-                    )}
-                    {waLinkInfo && (
-                      <a
-                        href={waLinkInfo.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`relative inline-flex ${iconBtnSize} items-center justify-center rounded-lg border transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.96] ${
-                          waLinkInfo.hasValidWa
-                            ? 'border-[#25D366]/35 bg-[#25D366]/10 text-[#1DA851] hover:bg-[#25D366]/18'
-                            : 'border-transparent bg-transparent text-[#1DA851] hover:border-[#25D366]/35 hover:bg-[#25D366]/10'
-                        }`}
-                        aria-label={waLinkInfo.waLabel}
-                        title={waLinkInfo.waLabel}
-                        onClick={() => handleWhatsAppInviteClick(g, waLinkInfo.hasValidWa)}
-                      >
-                        <WhatsAppIcon size={iconSize + 1} />
-                        {waSent && (
-                          <span
-                            aria-hidden
-                            className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full border border-surface bg-[#25D366]"
-                          />
-                        )}
-                      </a>
-                    )}
-                    {canEditGuests && g.inviteToken && (
-                      <button
-                        type="button"
-                        className={`inline-flex ${iconBtnSize} items-center justify-center rounded-lg border border-transparent bg-transparent text-mute transition-[background-color,border-color,color,transform] duration-150 hover:border-line hover:bg-subtle hover:text-ink active:scale-[0.96]`}
-                        aria-label={`Cetak kartu QR (${printPresetLabel})`}
-                        title={`Cetak kartu QR (${printPresetLabel} · atur ukuran di Panel Admin)`}
-                        onClick={() => void quickPrintGuestQr(g, primaryTableName)}
-                      >
-                        <Printer size={iconSize} aria-hidden />
-                      </button>
-                    )}
-                    {canEditGuests && g.inviteToken && (
-                      <button
-                        type="button"
-                        className={`inline-flex ${iconBtnSize} items-center justify-center rounded-lg border border-transparent bg-transparent text-mute transition-[background-color,border-color,color,transform] duration-150 hover:border-line hover:bg-subtle hover:text-ink active:scale-[0.96]`}
-                        aria-label="Unduh kartu QR"
-                        title="Unduh kartu QR (PNG)"
-                        onClick={() => void downloadGuestQr(g, primaryTableName)}
-                      >
-                        <Download size={iconSize} aria-hidden />
-                      </button>
-                    )}
-                    {canEditGuests && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setImporting(false)
-                          setEditing(g)
-                        }}
-                        className={`inline-flex ${iconBtnSize} items-center justify-center rounded-lg border border-transparent bg-transparent text-mute transition-[background-color,border-color,color,transform] duration-150 hover:border-line hover:bg-subtle hover:text-ink active:scale-[0.96]`}
-                        aria-label="Ubah tamu"
-                        title="Ubah"
-                      >
-                        <Pencil size={iconSize} aria-hidden />
-                      </button>
-                    )}
-                    {canEditGuests && canSeatedTracking && (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmAction({ guestId: g.id, type: 'hapus' })}
-                        className={`inline-flex ${iconBtnSize} items-center justify-center rounded-lg border border-transparent bg-transparent text-mute transition-[background-color,border-color,color,transform] duration-150 hover:border-warn-text/30 hover:bg-warn-bg hover:text-warn-text active:scale-[0.96]`}
-                        aria-label="Hapus tamu"
-                        title="Hapus"
-                      >
-                        <Trash2 size={iconSize} aria-hidden />
-                      </button>
-                    )}
-                  </div>
-                )
+                const ghostTidakHadirClass =
+                  'inline-flex h-8 min-h-[32px] items-center rounded-lg px-3 text-xs font-medium text-mute transition-[background-color,color] duration-150 hover:bg-absent-bg/35 hover:text-absent-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus'
 
                 return (
                   <div
                     key={g.id}
-                    className={`cv-row relative px-4 py-3 transition-colors lg:py-2.5 ${
+                    className={`cv-row relative space-y-2.5 px-4 py-3 transition-colors ${
                       isTidakHadir
                         ? 'bg-absent-bg/20'
                         : activeConfirm
@@ -916,16 +801,14 @@ export default function Guests({
                       <span aria-hidden className="absolute inset-y-0 left-0 w-[3px] bg-primary-solid" />
                     ) : null}
 
-                    {/* ================= DESKTOP (lg+): 1-Pita Rapat 3-Zona (~64px) ================= */}
-                    <div className="hidden lg:block">
-                      {activeConfirm ? (
-                        renderConfirmBanner(true)
-                      ) : (
-                        <div className="flex items-center gap-2.5 xl:gap-4">
-                          {/* Zona 1: Identitas (Nama + Pihak di baris 1, Tipe + Kursi di baris 2) */}
+                    {activeConfirm ? (
+                      renderConfirmBanner()
+                    ) : (
+                      <>
+                        <div className="flex items-start justify-between gap-4">
                           <div className="min-w-0 flex-1">
                             <div
-                              className="flex min-w-0 items-center gap-1.5"
+                              className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5"
                               title={`${fullName(g)}${g.category ? ` · ${g.category}` : ''}`}
                             >
                               {canEditGuests ? (
@@ -935,33 +818,26 @@ export default function Guests({
                                     setImporting(false)
                                     setEditing(g)
                                   }}
-                                  className="min-w-0 truncate text-left text-[14.5px] font-semibold leading-snug text-ink transition-colors hover:text-primary-text"
+                                  className="min-w-0 truncate text-left text-sm font-semibold leading-snug text-ink transition-colors hover:text-primary-text sm:text-[15px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                                 >
                                   {fullName(g)}
                                 </button>
                               ) : (
-                                <span className="min-w-0 truncate text-[14.5px] font-semibold leading-snug text-ink">
+                                <span className="min-w-0 truncate text-sm font-semibold leading-snug text-ink sm:text-[15px]">
                                   {fullName(g)}
                                 </span>
                               )}
                               {g.category ? (
                                 <>
-                                  <span aria-hidden className="shrink-0 text-xs text-mute/50">
+                                  <span aria-hidden className="shrink-0 text-mute/45">
                                     ·
                                   </span>
-                                  <CategoryBadge
-                                    className="shrink-0"
-                                    name={g.category}
-                                    color={g.categoryColor}
-                                    vip={Boolean(g.isVip && !g.tierIsPriority)}
-                                  />
+                                  <span className="shrink-0 text-xs font-medium text-mute">{g.category}</span>
                                 </>
                               ) : null}
                             </div>
-
-                            <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                               <TamuGuestMeta
-                                compact
                                 g={g}
                                 arrivedCount={arrived}
                                 tableName={primaryTableName}
@@ -981,31 +857,72 @@ export default function Guests({
                                 </span>
                               )}
                               {!isTidakHadir && g.isWalkIn && (
-                                <MetaText className="text-[10.5px] font-medium text-mute/80">
-                                  Walk-in
-                                </MetaText>
+                                <MetaText className="text-[10px] font-medium text-mute/80">Walk-in</MetaText>
                               )}
                             </div>
                           </div>
+                          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                            {rowStatus === 'hadir' && arrivedAt && (
+                              <span className="whitespace-nowrap text-[10px] tabular-nums text-mute/75">
+                                {relativeTime(arrivedAt)}
+                              </span>
+                            )}
+                            {waSent && (
+                              <span
+                                className="inline-flex items-center gap-0.5 whitespace-nowrap text-[10px] font-medium text-mute"
+                                title={
+                                  g.waSentAt
+                                    ? `Undangan WA dikirim ${relativeTime(g.waSentAt)}`
+                                    : 'Undangan WA telah dikirim'
+                                }
+                              >
+                                <Check size={10} className="shrink-0 text-primary-text/65" aria-hidden />
+                                <span className="hidden sm:inline">Terkirim WA</span>
+                              </span>
+                            )}
+                            <AttendanceBadge
+                              status={rowStatus}
+                              arrived={arrived}
+                              invited={g.peopleInvited}
+                              compact
+                              className="!px-2 !py-0.5 text-[11px]"
+                            />
+                            {!isTidakHadir && (
+                              <PaxCountBadge
+                                arrived={arrived}
+                                invited={g.peopleInvited}
+                                className="!px-2 !py-0.5 text-[11px] tabular-nums"
+                              />
+                            )}
+                          </div>
+                        </div>
 
-                          {/* Zona 2: Aksi Check-In & Duduk 1-Ketuk (tinggi ringkas h-8) */}
-                          {(isTidakHadir
-                            ? canMarkTidakHadir
-                            : canCheckIn || canMarkTidakHadir || canTrackSeat) && (
-                            <div className="flex shrink-0 items-center gap-1.5">
+                        {showActionBar && (
+                          <div className="flex items-center justify-between gap-3 pt-0.5">
+                            <div className="flex h-8 min-w-0 flex-1 flex-wrap items-center gap-2 whitespace-nowrap">
                               {isTidakHadir ? (
                                 canMarkTidakHadir && (
-                                  <button
-                                    type="button"
-                                    className="btn-soft h-8 !min-h-[32px] !rounded-lg !px-2.5 text-xs font-bold"
-                                    onClick={async () => {
-                                      const res = await setGuestAttendance(g.id, 'belum_hadir')
-                                      flashNotice(res.message)
-                                    }}
-                                  >
-                                    <RotateCcw size={13} aria-hidden />
-                                    <span>Pulihkan</span>
-                                  </button>
+                                  <>
+                                    {canCheckIn && (
+                                      <button
+                                        type="button"
+                                        className="btn-primary !h-8 !min-h-[32px] !rounded-lg !px-3.5 text-xs font-medium"
+                                        onClick={() => setConfirmAction({ guestId: g.id, type: 'hadir' })}
+                                      >
+                                        Tandai Hadir
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      className={ghostTidakHadirClass}
+                                      onClick={async () => {
+                                        const res = await setGuestAttendance(g.id, 'belum_hadir')
+                                        flashNotice(res.message)
+                                      }}
+                                    >
+                                      Batalkan
+                                    </button>
+                                  </>
                                 )
                               ) : isArrived ? (
                                 <>
@@ -1013,227 +930,78 @@ export default function Guests({
                                     <button
                                       type="button"
                                       onClick={() => setConfirmAction({ guestId: g.id, type: 'batal_hadir' })}
-                                      className="btn-soft h-8 !min-h-[32px] !rounded-lg !px-2.5 text-xs font-bold"
+                                      className="btn-soft !h-8 !min-h-[32px] !rounded-lg !px-3 text-xs font-medium"
                                     >
-                                      <Undo2 size={13} aria-hidden />
-                                      <span>Batal Hadir</span>
+                                      Batal Hadir
                                     </button>
                                   )}
                                   {canCheckIn && arrived < g.peopleInvited && (
                                     <button
                                       type="button"
-                                      className="btn-primary h-8 !min-h-[32px] !rounded-lg !px-2.5 text-xs font-bold"
+                                      className="btn-primary !h-8 !min-h-[32px] !rounded-lg !px-3 text-xs font-medium"
                                       onClick={() => setConfirmAction({ guestId: g.id, type: 'hadir' })}
                                     >
-                                      <Check size={13} aria-hidden />
-                                      <span>Hadir (+{remainingToArrive})</span>
+                                      Hadir (+{remainingToArrive})
+                                    </button>
+                                  )}
+                                  {canMarkTidakHadir && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmAction({ guestId: g.id, type: 'tidak_hadir' })}
+                                      className={ghostTidakHadirClass}
+                                    >
+                                      Tidak Hadir
                                     </button>
                                   )}
                                 </>
                               ) : (
-                                canCheckIn && (
-                                  <button
-                                    type="button"
-                                    className="btn-primary h-8 !min-h-[32px] !rounded-lg !px-3 text-xs font-bold"
-                                    onClick={() => setConfirmAction({ guestId: g.id, type: 'hadir' })}
-                                  >
-                                    <Check size={13} aria-hidden />
-                                    <span>Tandai Hadir</span>
-                                  </button>
-                                )
-                              )}
-                              {canMarkTidakHadir && !isTidakHadir && (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmAction({ guestId: g.id, type: 'tidak_hadir' })}
-                                  className="btn-absent h-8 !min-h-[32px] !rounded-lg !px-2.5 text-xs font-bold"
-                                >
-                                  <UserX size={13} aria-hidden />
-                                  <span>Tidak Hadir</span>
-                                </button>
-                              )}
-                              {canTrackSeat && (
-                                <SeatedToggle
-                                  size="xs"
-                                  state={seatedState}
-                                  ariaLabel={`Status duduk ${fullName(g)}`}
-                                  onChange={(next) => void setAllGuestChairsSeated(g, next)}
-                                />
-                              )}
-                            </div>
-                          )}
-
-                          {/* Zona 3: Klaster Status + Pemisah Vertikal Tipis + Aksi Ikon */}
-                          <div className="flex shrink-0 items-center gap-2.5">
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              {waSent && (
-                                <span
-                                  className="inline-flex items-center gap-1 rounded-full border border-line bg-subtle px-2 py-0.5 text-[10.5px] font-bold text-primary-text"
-                                  title={
-                                    g.waSentAt
-                                      ? `Undangan WA dikirim ${relativeTime(g.waSentAt)}`
-                                      : 'Undangan WA telah dikirim'
-                                  }
-                                >
-                                  <Check size={10} aria-hidden />
-                                  <span className="hidden xl:inline">Terkirim WA</span>
-                                  <span className="xl:hidden">WA</span>
-                                </span>
-                              )}
-                              <AttendanceBadge
-                                status={rowStatus}
-                                arrived={arrived}
-                                invited={g.peopleInvited}
-                                compact
-                                className="!px-2 !py-0.5 text-[11px]"
-                              />
-                              {!isTidakHadir && (
-                                <PaxCountBadge
-                                  arrived={arrived}
-                                  invited={g.peopleInvited}
-                                  className="!px-2 !py-0.5 text-[11px]"
-                                />
-                              )}
-                              {rowStatus === 'hadir' && arrivedAt && (
-                                <span className="whitespace-nowrap text-[11px] font-normal tabular-nums text-mute/80">
-                                  {relativeTime(arrivedAt)}
-                                </span>
-                              )}
-                            </div>
-
-                            {canEditGuests && (
-                              <>
-                                <span aria-hidden className="h-5 w-px shrink-0 bg-line" />
-                                {renderUtilityIcons('h-7 w-7 xl:h-8 xl:w-8', 15)}
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* ================= TABLET & MOBILE (< lg): Kartu 2-Baris Ramah Sentuhan ================= */}
-                    <div className="lg:hidden">
-                      <div className="flex items-start gap-2 sm:gap-2.5">
-                        <div className="min-w-0 flex-1 overflow-hidden">
-                          <p
-                            className="min-w-0 truncate text-[15px] font-semibold leading-snug md:text-base"
-                            title={`${fullName(g)}${g.category ? ` · ${g.category}` : ''}`}
-                          >
-                            {canEditGuests ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setImporting(false)
-                                  setEditing(g)
-                                }}
-                                className="max-w-full truncate text-left align-middle transition-colors hover:text-primary-text"
-                              >
-                                {fullName(g)}
-                              </button>
-                            ) : (
-                              <span className="align-middle">{fullName(g)}</span>
-                            )}
-                            {g.category ? (
-                              <CategoryBadge
-                                className="ml-2 shrink-0 align-middle !inline-flex"
-                                name={g.category}
-                                color={g.categoryColor}
-                                vip={Boolean(g.isVip && !g.tierIsPriority)}
-                              />
-                            ) : null}
-                          </p>
-                          <TamuGuestMeta
-                            g={g}
-                            arrivedCount={arrived}
-                            tableName={primaryTableName}
-                            looseLabels={looseLabels}
-                            roomLabel={roomLabel ?? null}
-                            showRoom={hasMultiRoom}
-                            onJumpToSeat={onJumpToSeat}
-                          />
-                        </div>
-                        <TamuGuestStatusColumn g={g} arrived={arrived} arrivedAt={arrivedAt} />
-                      </div>
-
-                      {/* Baris 2 (Aksi Langsung): dropdown status duduk/hadir di kiri, tombol berlabel di kanan, konfirmasi anti-salah-ketuk */}
-                      {showActionBar && (
-                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-2.5">
-                          {activeConfirm ? (
-                            renderConfirmBanner(false)
-                          ) : (
-                            <>
-                              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                                {isTidakHadir ? (
-                                  canMarkTidakHadir && (
+                                <>
+                                  {canCheckIn && (
                                     <button
                                       type="button"
-                                      className="btn-soft !min-h-[44px] !px-3.5 text-xs"
-                                      onClick={async () => {
-                                        const res = await setGuestAttendance(g.id, 'belum_hadir')
-                                        flashNotice(res.message)
-                                      }}
-                                    >
-                                      <RotateCcw size={15} aria-hidden /> Pulihkan
-                                    </button>
-                                  )
-                                ) : isArrived ? (
-                                  <>
-                                    {canCheckIn && latestArrival && (
-                                      <button
-                                        type="button"
-                                        onClick={() => setConfirmAction({ guestId: g.id, type: 'batal_hadir' })}
-                                        className="btn-soft !min-h-[44px] !px-3.5 text-xs"
-                                      >
-                                        <Undo2 size={15} aria-hidden /> Batal Hadir
-                                      </button>
-                                    )}
-                                    {canCheckIn && arrived < g.peopleInvited && (
-                                      <button
-                                        type="button"
-                                        className="btn-primary !min-h-[44px] !px-3 text-xs"
-                                        onClick={() => setConfirmAction({ guestId: g.id, type: 'hadir' })}
-                                      >
-                                        <Check size={15} aria-hidden /> Tandai Hadir (+{remainingToArrive})
-                                      </button>
-                                    )}
-                                  </>
-                                ) : (
-                                  canCheckIn && (
-                                    <button
-                                      type="button"
-                                      className="btn-primary !min-h-[44px] !px-3.5 text-xs"
+                                      className="btn-primary !h-8 !min-h-[32px] !rounded-lg !px-3.5 text-xs font-medium"
                                       onClick={() => setConfirmAction({ guestId: g.id, type: 'hadir' })}
                                     >
-                                      <Check size={15} aria-hidden /> Tandai Hadir
+                                      Tandai Hadir
                                     </button>
-                                  )
-                                )}
-                                {canMarkTidakHadir && !isTidakHadir && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmAction({ guestId: g.id, type: 'tidak_hadir' })}
-                                    className="btn-absent !min-h-[44px] !px-3 text-xs"
-                                  >
-                                    <UserX size={15} aria-hidden /> Tidak Hadir
-                                  </button>
-                                )}
-                                {canTrackSeat && (
-                                  <SeatedToggle
-                                    state={seatedState}
-                                    ariaLabel={`Status duduk ${fullName(g)}`}
-                                    onChange={(next) => void setAllGuestChairsSeated(g, next)}
-                                  />
-                                )}
-                              </div>
-                              <div className="ml-auto shrink-0">
-                                {renderUtilityIcons('h-9 w-9', 16)}
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </div>
+                                  )}
+                                  {canMarkTidakHadir && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmAction({ guestId: g.id, type: 'tidak_hadir' })}
+                                      className={ghostTidakHadirClass}
+                                    >
+                                      Tidak Hadir
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                            {(canEditGuests && (g.inviteToken || waLinkInfo || moreMenuActions.length > 0)) && (
+                              <TamuGuestUtilityCluster
+                                guest={g}
+                                copied={copiedGuestId === g.id}
+                                waLinkInfo={waLinkInfo}
+                                waSent={waSent}
+                                moreActions={moreMenuActions}
+                                printPresetLabel={printPresetLabel}
+                                onCopyLink={() => void copyInviteLink(g)}
+                                onWaClick={() => handleWhatsAppInviteClick(g, waLinkInfo?.hasValidWa ?? false)}
+                                onMoreAction={(action) => {
+                                  if (action === 'print_qr') void quickPrintGuestQr(g, primaryTableName)
+                                  if (action === 'download_qr') void downloadGuestQr(g, primaryTableName)
+                                  if (action === 'edit') {
+                                    setImporting(false)
+                                    setEditing(g)
+                                  }
+                                  if (action === 'delete') setConfirmAction({ guestId: g.id, type: 'hapus' })
+                                }}
+                              />
+                            )}
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
                 )
               })}
@@ -1336,7 +1104,7 @@ function TamuGuestMeta({
   )
 
   return (
-    <div className={`${compact ? '' : 'mt-0.5'} flex flex-wrap items-center gap-x-2 gap-y-0.5`}>
+    <div className={`${compact ? '' : ''} flex flex-wrap items-center gap-x-2 gap-y-0.5`}>
       {g.tier ? (
         <TierBadge
           name={g.tier}
@@ -1362,54 +1130,201 @@ function TamuGuestMeta({
   )
 }
 
-function TamuGuestStatusColumn({
-  g,
-  arrived,
-  arrivedAt,
+
+
+function TamuGuestUtilityCluster({
+  guest,
+  copied,
+  waLinkInfo,
+  waSent,
+  moreActions,
+  printPresetLabel,
+  onCopyLink,
+  onWaClick,
+  onMoreAction,
 }: {
-  g: Guest
-  arrived: number
-  arrivedAt?: string
+  guest: Guest
+  copied: boolean
+  waLinkInfo: { url: string; hasValidWa: boolean; waLabel: string } | null
+  waSent: boolean
+  moreActions: TamuRowMoreActionId[]
+  printPresetLabel: string
+  onCopyLink: () => void
+  onWaClick: () => void
+  onMoreAction: (action: TamuRowMoreActionId) => void
 }) {
-  const isAbsent = g.attendanceStatus === 'tidak_hadir'
-  const status: AttendanceStatus = isAbsent ? 'tidak_hadir' : arrived > 0 ? 'hadir' : 'belum_hadir'
   return (
-    <div className="flex shrink-0 flex-col items-end gap-1 pl-1">
-      <div className="flex flex-wrap items-center justify-end gap-1.5">
-        {status === 'hadir' && arrivedAt && (
-          <span className="text-[10px] font-normal tabular-nums text-mute/75">{relativeTime(arrivedAt)}</span>
-        )}
-        {isWaInviteSent(g) && (
-          <span
-            className="inline-flex items-center gap-1 rounded-full border border-line bg-subtle px-2 py-0.5 text-[10px] font-bold text-primary-text"
-            title={
-              g.waSentAt
-                ? `Undangan WA dikirim ${relativeTime(g.waSentAt)}`
-                : 'Undangan WA telah dikirim'
-            }
-          >
-            <Check size={10} aria-hidden /> Terkirim WA
-          </span>
-        )}
-        {g.rsvpStatus === 'attending' && (
-          <span className="rounded-full bg-primary-bg px-2 py-0.5 text-[10px] font-bold text-primary-text">
-            RSVP Hadir{g.rsvpPax != null ? ` (${g.rsvpPax})` : ''}
-          </span>
-        )}
-        {g.rsvpStatus === 'declined' && (
-          <span className="rounded-full bg-absent-bg px-2 py-0.5 text-[10px] font-bold text-absent-text">
-            Berhalangan
-          </span>
-        )}
-        <AttendanceBadge status={status} arrived={arrived} invited={g.peopleInvited} compact />
-      </div>
-      {!isAbsent && (
-        <div className="flex items-center gap-2">
-          {g.isWalkIn && <MetaText className="text-[10px] font-medium text-mute/80">Walk-in</MetaText>}
-          <PaxCountBadge arrived={arrived} invited={g.peopleInvited} />
-        </div>
-      )}
+    <div className="flex shrink-0 items-center gap-1">
+      {guest.inviteToken ? (
+        <button
+          type="button"
+          className={`inline-flex h-8 w-8 items-center justify-center rounded-lg text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
+            copied ? 'bg-primary-bg/50 text-primary-text' : ''
+          }`}
+          aria-label={copied ? 'Link tersalin' : 'Salin link undangan'}
+          title={copied ? 'Link tersalin' : 'Salin link'}
+          onClick={onCopyLink}
+        >
+          {copied ? <Check size={16} aria-hidden /> : <Link2 size={16} aria-hidden />}
+        </button>
+      ) : null}
+      {waLinkInfo ? (
+        <a
+          href={waLinkInfo.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`relative inline-flex h-8 w-8 items-center justify-center rounded-lg transition-[background-color,color,transform] duration-150 hover:bg-subtle active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
+            waSent ? 'text-primary-text/85' : 'text-mute hover:text-ink'
+          }`}
+          aria-label={waLinkInfo.waLabel}
+          title={waLinkInfo.waLabel}
+          onClick={onWaClick}
+        >
+          <WhatsAppIcon size={17} />
+          {waSent ? (
+            <span
+              aria-hidden
+              className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary-solid"
+            />
+          ) : null}
+        </a>
+      ) : null}
+      {moreActions.length > 0 ? (
+        <TamuRowMoreMenu
+          guestName={fullName(guest)}
+          actions={moreActions}
+          printPresetLabel={printPresetLabel}
+          onSelect={onMoreAction}
+        />
+      ) : null}
     </div>
+  )
+}
+
+function TamuRowMoreMenu({
+  guestName,
+  actions,
+  printPresetLabel,
+  onSelect,
+}: {
+  guestName: string
+  actions: TamuRowMoreActionId[]
+  printPresetLabel: string
+  onSelect: (action: TamuRowMoreActionId) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const btnRef = useRef<HTMLButtonElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const btn = btnRef.current
+    if (!btn) return
+    const r = btn.getBoundingClientRect()
+    const width = 184
+    const left = Math.min(Math.max(8, r.right - width), window.innerWidth - width - 8)
+    setPos({ top: r.bottom + 6, left })
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (btnRef.current?.contains(t) || panelRef.current?.contains(t)) return
+      setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('mousedown', onDown)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('mousedown', onDown)
+    }
+  }, [open])
+
+  const item = (id: TamuRowMoreActionId, label: ReactNode, destructive = false) => (
+    <button
+      key={id}
+      type="button"
+      role="menuitem"
+      className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${
+        destructive
+          ? 'text-warn-text hover:bg-warn-bg/40'
+          : 'text-ink hover:bg-subtle'
+      }`}
+      onClick={() => {
+        setOpen(false)
+        onSelect(id)
+      }}
+    >
+      {label}
+    </button>
+  )
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        aria-label={`Menu lainnya untuk ${guestName}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <MoreHorizontal size={16} aria-hidden />
+      </button>
+      {open && pos
+        ? createPortal(
+            <div
+              ref={panelRef}
+              role="menu"
+              className="fixed z-[90] rounded-xl border border-line bg-surface p-1 shadow-[0_0_0_1px_rgba(0,0,0,0.04),0_8px_24px_rgba(0,0,0,0.08)] dark:shadow-[0_0_0_1px_rgba(255,255,255,0.08),0_8px_24px_rgba(0,0,0,0.35)]"
+              style={{ top: pos.top, left: pos.left, width: 184 }}
+            >
+              {actions.map((id, idx) => {
+                const beforeDelete = actions.indexOf('delete')
+                const showDivider = id === 'delete' && idx === beforeDelete && beforeDelete > 0
+                return (
+                  <span key={id} className="block">
+                    {showDivider ? <span aria-hidden className="my-1 block h-px bg-line" /> : null}
+                    {item(
+                      id,
+                      id === 'print_qr' ? (
+                        <>
+                          <Printer size={14} className="mr-2 inline shrink-0 opacity-70" aria-hidden />
+                          {TAMU_ROW_MORE_LABELS[id]}
+                          <span className="ml-1 text-[10px] text-mute">({printPresetLabel})</span>
+                        </>
+                      ) : id === 'download_qr' ? (
+                        <>
+                          <Download size={14} className="mr-2 inline shrink-0 opacity-70" aria-hidden />
+                          {TAMU_ROW_MORE_LABELS[id]}
+                        </>
+                      ) : id === 'edit' ? (
+                        <>
+                          <Pencil size={14} className="mr-2 inline shrink-0 opacity-70" aria-hidden />
+                          {TAMU_ROW_MORE_LABELS[id]}
+                        </>
+                      ) : (
+                        <>
+                          <Trash2 size={14} className="mr-2 inline shrink-0 opacity-70" aria-hidden />
+                          {TAMU_ROW_MORE_LABELS[id]}
+                        </>
+                      ),
+                      id === 'delete',
+                    )}
+                  </span>
+                )
+              })}
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
   )
 }
 
