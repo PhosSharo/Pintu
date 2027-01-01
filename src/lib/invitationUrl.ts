@@ -11,21 +11,18 @@
  *    `${origin}/i/<token>` dan `${origin}/i/<token>?qr=1`
  */
 
-export const DEFAULT_PREVIEW_ROOT_DOMAIN = 'bynero.com'
+import {
+  DEFAULT_ROOT_DOMAIN,
+  RESERVED_SUBDOMAINS,
+  deriveRootDomainFromOrigin as deriveDomainFromOrigin,
+  getConfiguredRootDomain,
+  isDevOrPreviewHostname,
+  normalizeRootDomain as normalizeDomainRoot,
+} from './domainRouter'
 
-export const RESERVED_EVENT_SLUGS: ReadonlySet<string> = new Set([
-  'www',
-  'app',
-  'admin',
-  'api',
-  'bride',
-  'console',
-  'mail',
-  'static',
-  'i',
-  'a',
-  'sapa',
-])
+export const DEFAULT_PREVIEW_ROOT_DOMAIN = DEFAULT_ROOT_DOMAIN
+
+export const RESERVED_EVENT_SLUGS: ReadonlySet<string> = RESERVED_SUBDOMAINS
 
 const MAX_EVENT_SLUG_LEN = 64
 const MAX_GUEST_SLUG_LEN = 60
@@ -35,33 +32,6 @@ const EVENT_SLUG_PREFIX_RE =
 
 const GUEST_LEADING_TITLE_RE =
   /^(?:yth|kepada|kpd|bpk|bp|bapak|ibu|pak|bu|sdr\/i|saudara\/i|sdri|sdr|saudari|saudara|tn|ny|nn|tuan|nyonya|nona|mr|mrs|ms|miss|prof|drg|drs|dra|dr|ir|kh|hj|h|ustadzah|ustadz|ust|apt)\.?(?=\s|[/&+,]|$)/i
-
-const MULTI_PART_PUBLIC_SUFFIXES: ReadonlySet<string> = new Set([
-  'co.id',
-  'or.id',
-  'ac.id',
-  'go.id',
-  'web.id',
-  'my.id',
-  'biz.id',
-  'sch.id',
-  'co.uk',
-  'org.uk',
-  'com.au',
-  'com.sg',
-  'com.my',
-])
-
-const PREVIEW_HOST_SUFFIXES: readonly string[] = [
-  '.vercel.app',
-  '.netlify.app',
-  '.pages.dev',
-  '.localhost',
-  '.local',
-  '.ngrok.io',
-  '.ngrok-free.app',
-  '.trycloudflare.com',
-]
 
 function currentBrowserOrigin(): string {
   if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
@@ -184,51 +154,21 @@ export function resolveEventVanitySlug(
 
 /** Memeriksa apakah hostname adalah lingkungan lokal / preview tanpa wildcard subdomain. */
 export function isPreviewOrLocalHostname(rawHostname: string | null | undefined): boolean {
-  const host = (rawHostname ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, '')
-    .replace(/\.$/, '')
-    .split(':')[0]
-
-  if (!host) return true
-  if (host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1') {
-    return true
-  }
-  if (host.includes(':')) return true
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return true
-  if (host === 'vercel.app' || host === 'netlify.app' || host === 'pages.dev') return true
-  if (PREVIEW_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix))) return true
-  if (!host.includes('.')) return true
-  return false
+  return isDevOrPreviewHostname(rawHostname)
 }
 
-/** Menormalkan nilai domain akar (mis. `https://bynero.com/` -> `bynero.com`). */
+/** Menormalkan nilai domain akar (mis. `https://neromoments.com/` -> `neromoments.com`). */
 export function normalizeRootDomain(raw: string | null | undefined): string | null {
-  if (!raw) return null
-  let clean = raw.trim().toLowerCase()
-  if (!clean) return null
-  clean = clean.replace(/^https?:\/\//i, '')
-  clean = clean.split(/[/?#]/)[0] ?? ''
-  clean = clean.split(':')[0] ?? ''
-  clean = clean.replace(/^\*+\./, '').replace(/^\.+|\.+$/g, '')
-  if (clean.startsWith('www.')) {
-    const stripped = clean.slice(4)
-    if (stripped.includes('.')) clean = stripped
-  }
-  if (!clean || isPreviewOrLocalHostname(clean)) return null
-  if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(clean)) return null
-  return clean
+  return normalizeDomainRoot(raw)
 }
 
-/** Membaca domain akar opsional dari `VITE_PUBLIC_ROOT_DOMAIN`. */
+/** Membaca domain akar produksi dari `VITE_ROOT_DOMAIN` (bawaan `neromoments.com`). */
 export function getConfiguredPublicRootDomain(): string | null {
-  const raw: unknown = import.meta.env.VITE_PUBLIC_ROOT_DOMAIN
-  return normalizeRootDomain(typeof raw === 'string' ? raw : '')
+  return getConfiguredRootDomain()
 }
 
 /**
- * Mengambil domain akar dari `origin` kustom (non-Vercel & non-localhost),
+ * Mengambil domain akar dari `origin` kustom (non-preview & non-localhost),
  * melepas subdomain tercadang (`www`, `app`, `admin`, ...) atau slug acara aktif
  * agar tidak pernah menghasilkan subdomain ganda.
  */
@@ -236,35 +176,7 @@ export function deriveRootDomainFromOrigin(
   origin: string | null | undefined,
   eventSlug?: string | null,
 ): string | null {
-  const raw = (origin ?? '').trim()
-  if (!raw) return null
-  let hostname = ''
-  try {
-    hostname = new URL(raw).hostname.toLowerCase().replace(/\.$/, '')
-  } catch {
-    return null
-  }
-  if (isPreviewOrLocalHostname(hostname)) return null
-
-  const parts = hostname.split('.').filter(Boolean)
-  if (parts.length < 2) return null
-
-  const normalizedEventSlug = normalizeEventSlug(eventSlug)
-  const first = parts[0]
-  const shouldStripFirst =
-    parts.length >= 3 &&
-    (RESERVED_EVENT_SLUGS.has(first) || (Boolean(normalizedEventSlug) && first === normalizedEventSlug))
-
-  if (shouldStripFirst) {
-    const rest = parts.slice(1).join('.')
-    const remainingParts = parts.length - 1
-    // Pastikan sisa domain bukan public suffix telanjang (mis. `co.id` atau `com.au`)
-    if (remainingParts >= 2 && !(remainingParts === 2 && MULTI_PART_PUBLIC_SUFFIXES.has(rest))) {
-      return rest
-    }
-  }
-
-  return hostname
+  return deriveDomainFromOrigin(origin, eventSlug)
 }
 
 /** Domain akar tampilan untuk pratinjau Admin (`VITE_PUBLIC_ROOT_DOMAIN` -> domain aktif -> `bynero.com`). */

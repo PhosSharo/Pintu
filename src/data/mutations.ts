@@ -17,6 +17,7 @@ import { mapEvent, type EventSnapshot } from './queries'
 import { buildZeroConfigEventDefaults, normalizeEventCode } from '../lib/eventPass'
 import { normalizePortalSlug } from '../lib/coupleRouting'
 import { normalizeEventSlug } from '../lib/invitationUrl'
+import { clampGuestHeadcount, validateGuestWrite } from '../lib/qrPipeline'
 import { syncInvitationConfigWithEvent } from '../features/invitation/schema'
 import type {
   AttendanceStatus,
@@ -372,14 +373,35 @@ async function nextSortOrder(
 }
 
 export async function addCategory(eventId: string, name: string, color: string): Promise<ActionResult<{ id: string }>> {
+  const cleanName = name.trim()
   const sortOrder = await nextSortOrder('guest_categories', eventId)
   const { data, error } = await getSupabase()
     .from('guest_categories')
-    .insert({ event_id: eventId, name: name.trim(), color, sort_order: sortOrder })
+    .insert({ event_id: eventId, name: cleanName, color, sort_order: sortOrder })
     .select('id')
     .single()
   if (error) return fail(error)
-  return done({ id: String(data.id) })
+  const createdId = String(data.id)
+  optimisticPatch((snapshot) => {
+    if (snapshot.event.id !== eventId || snapshot.categories.some((c) => c.id === createdId)) {
+      return snapshot
+    }
+    return {
+      ...snapshot,
+      categories: [
+        ...snapshot.categories,
+        {
+          id: createdId,
+          eventId,
+          name: cleanName,
+          color,
+          sortOrder,
+          isVip: false,
+        },
+      ],
+    }
+  })
+  return done({ id: createdId })
 }
 
 export async function updateCategory(
@@ -472,21 +494,25 @@ export async function saveGuest(
   id?: string,
 ): Promise<ActionResult<{ id: string }>> {
   const beforeSnap = readSnapshot()
+  const validCategoryIds =
+    beforeSnap && beforeSnap.event.id === eventId && beforeSnap.categories.length > 0
+      ? new Set(beforeSnap.categories.map((c) => c.id))
+      : undefined
+  const validated = validateGuestWrite(input, { validCategoryIds })
+  if (!validated.ok) {
+    return { ok: false, code: validated.code, message: validated.message }
+  }
+  const clean = validated.data
   const prevGuest = id ? beforeSnap?.guests.find((g) => g.id === id) : undefined
-  const peopleInvited = Math.max(1, Math.round(input.peopleInvited) || 1)
-  const trimmedTitle = input.title?.trim() || null
-  const trimmedName = input.name.trim()
-  const categoryId = input.categoryId || null
-  const tierId = input.tierId || null
-  const tableId = input.tableId ?? null
-  const areaId = input.areaId ?? null
-  const trimmedNote = input.note.trim()
-  const phoneWa =
-    input.phoneWa === undefined
-      ? undefined
-      : typeof input.phoneWa === 'string' && input.phoneWa.trim()
-        ? input.phoneWa.trim()
-        : null
+  const peopleInvited = clean.peopleInvited
+  const trimmedTitle = clean.title
+  const trimmedName = clean.name
+  const categoryId = clean.categoryId
+  const tierId = clean.tierId
+  const tableId = clean.tableId
+  const areaId = clean.areaId
+  const trimmedNote = clean.note
+  const phoneWa = clean.phoneWa
 
   const body: Record<string, unknown> = {
     event_id: eventId,
@@ -796,9 +822,10 @@ export async function checkInGuest(
   people: number,
   add = false,
 ): Promise<ActionResult<GuestCheckInResult>> {
+  const safePeople = clampGuestHeadcount(people)
   const { data, error } = await getSupabase().rpc('check_in_guest', {
     p_guest_id: guestId,
-    p_people: people,
+    p_people: safePeople,
     p_add: add,
   })
   if (error) return fail(error)

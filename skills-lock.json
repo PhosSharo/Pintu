@@ -1,0 +1,33 @@
+{
+  "skills": {
+    "production-audit": {
+      "commit": "72d0fe2643fa32c3f985304b926201df52b23c6e",
+      "computedHash": "3c6c32f825a6ac78bafda43d6341b6a34016561ffcce7f00ca690fb4d1312125",
+      "skillPath": "skills/production-audit/SKILL.md",
+      "source": "affaan-m/ECC",
+      "sourceType": "github"
+    },
+    "sarif-parsing": {
+      "commit": "c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5",
+      "computedHash": "86b55fe4f5a443ac39bc8d62dc113a854e8df49b4d9efe2941d15766604baee1",
+      "skillPath": "plugins/static-analysis/skills/sarif-parsing/SKILL.md",
+      "source": "trailofbits/skills",
+      "sourceType": "github"
+    },
+    "security-review": {
+      "commit": "6bc9c0e69772c3511c424a063e78f396566927dd",
+      "computedHash": "4af8c6b37142b46cbbca40d5f5e6c505699b8785486a7306faf1b79dcce7ff47",
+      "skillPath": "skills/security-review/SKILL.md",
+      "source": "getsentry/skills",
+      "sourceType": "github"
+    },
+    "supabase-postgres-best-practices": {
+      "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+      "computedHash": "3eb972c2d7c818e544e35cc33ea8d7147d4d78ae08142ef40037b0fbac7a2505",
+      "skillPath": "skills/supabase-postgres-best-practices/SKILL.md",
+      "source": "supabase/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

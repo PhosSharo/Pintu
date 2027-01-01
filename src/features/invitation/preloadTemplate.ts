@@ -1,12 +1,15 @@
 /**
  * Pra-muat chunk template aktif & pra-dekode GPU gambar sampul/ornamen di atas lipatan
- * sebelum frame 1 koreografi masuk atau tirai "Buka Undangan" berputar.
+ * sebelum layar muat NERO memudar keluar ke undangan terhidrasi.
  *
- * Selalu dibatasi cap ketat (`maxWaitMs = 400ms`) agar jaringan lambat (3G) tidak pernah
- * memblokir tamu membuka undangan.
+ * - Batas tunggu gerbang muat utama: `INVITATION_HERO_DECODE_TIMEOUT_MS = 1800ms`
+ *   agar foto sampul terdekode tajam lewat `img.decode()`, namun jaringan seluler lambat
+ *   tidak pernah menggantung layar tamu.
  */
 import type { PublicInvitationData } from '../../data/public-invitation'
 import { PREDECODE_MAX_WAIT_MS } from './motion'
+
+export const INVITATION_HERO_DECODE_TIMEOUT_MS = 1800
 
 export const PALEMBANG_ABOVE_FOLD_ASSETS: readonly string[] = [
   '/templates/palembang-papercut/02-top-arch.webp',
@@ -26,17 +29,20 @@ function resolveActiveTemplateKey(raw: string | null | undefined): 'ivory' | 'ke
   return 'ivory'
 }
 
-export function preloadInvitationTemplateChunk(rawTemplateId: string | null | undefined): void {
+/** Mengunduh hanya 1 chunk template aktif yang ditetapkan untuk acara ini. */
+export function loadInvitationTemplateChunk(rawTemplateId: string | null | undefined): Promise<void> {
   const key = resolveActiveTemplateKey(rawTemplateId)
   if (key === 'palembang') {
-    void import('./templates/PalembangPapercutTemplate')
-    return
+    return import('./templates/PalembangPapercutTemplate').then(() => undefined)
   }
   if (key === 'keraton') {
-    void import('./templates/KeratonNoir25dTemplate')
-    return
+    return import('./templates/KeratonNoir25dTemplate').then(() => undefined)
   }
-  void import('./templates/IvoryEditorialTemplate')
+  return import('./templates/IvoryEditorialTemplate').then(() => undefined)
+}
+
+export function preloadInvitationTemplateChunk(rawTemplateId: string | null | undefined): void {
+  void loadInvitationTemplateChunk(rawTemplateId).catch(() => undefined)
 }
 
 const preloadedImageUrls = new Set<string>()
@@ -80,7 +86,7 @@ function predecodeSingleImage(url: string): Promise<void> {
 
 /**
  * Pra-dekode sekumpulan URL gambar ke memori GPU sebelum animasi dimulai,
- * dengan batas waktu ketat (`maxWaitMs`, default 400ms) agar jaringan lambat tidak menghalangi.
+ * dengan batas waktu ketat (`maxWaitMs`) agar jaringan lambat tidak menghalangi.
  */
 export function predecodeImageUrls(
   urls: readonly (string | null | undefined)[],
@@ -90,7 +96,11 @@ export function predecodeImageUrls(
     return Promise.resolve()
   }
   const unique = Array.from(
-    new Set(urls.filter((u): u is string => typeof u === 'string' && isFetchableImageUrl(u.trim())).map((u) => u.trim())),
+    new Set(
+      urls
+        .filter((u): u is string => typeof u === 'string' && isFetchableImageUrl(u.trim()))
+        .map((u) => u.trim()),
+    ),
   )
   if (unique.length === 0) return Promise.resolve()
 
@@ -131,8 +141,8 @@ function preloadImageUrl(url: string, highPriority = false): void {
   }
 }
 
-export function preloadInvitationHeroAsset(data: PublicInvitationData): void {
-  if (typeof window === 'undefined') return
+/** Menentukan URL gambar sampul/hero utama untuk pra-muat & gerbang anti-glitch. */
+export function resolveInvitationPrimaryHeroUrl(data: PublicInvitationData): string {
   const templateKey = resolveActiveTemplateKey(data.event.invitationTemplate)
   const cfg = data.event.invitationConfig as Record<string, unknown> | undefined
   const cover =
@@ -143,10 +153,17 @@ export function preloadInvitationHeroAsset(data: PublicInvitationData): void {
     templateKey === 'ivory'
       ? '/placeholder-bride-photo/potrait-2.webp'
       : '/placeholder-bride-photo/potrait-4.webp'
-  const heroCandidate =
+  return (
     (typeof cover?.heroPhotoUrl === 'string' && cover.heroPhotoUrl.trim()) ||
     data.event.welcomeBackdropUrls[0] ||
     defaultShowcaseHero
+  )
+}
+
+export function preloadInvitationHeroAsset(data: PublicInvitationData): void {
+  if (typeof window === 'undefined') return
+  const templateKey = resolveActiveTemplateKey(data.event.invitationTemplate)
+  const heroCandidate = resolveInvitationPrimaryHeroUrl(data)
 
   preloadImageUrl(heroCandidate, true)
 
@@ -155,4 +172,29 @@ export function preloadInvitationHeroAsset(data: PublicInvitationData): void {
       preloadImageUrl(assetUrl, idx < 2)
     })
   }
+}
+
+/**
+ * Menahan gerbang muat Undangan Digital sampai:
+ * 1. Chunk `InvitationRenderer` + 1 chunk template aktif selesai diunduh (nol loader ganda).
+ * 2. Gambar sampul/hero utama selesai didekode GPU (`img.decode()`) dengan batas aman 1,8 detik.
+ */
+export async function waitForInvitationAssetsReady(
+  data: PublicInvitationData,
+  opts?: { quickQr?: boolean; timeoutMs?: number },
+): Promise<void> {
+  if (opts?.quickQr) return
+  const timeoutMs = opts?.timeoutMs ?? INVITATION_HERO_DECODE_TIMEOUT_MS
+  const templateKey = resolveActiveTemplateKey(data.event.invitationTemplate)
+  const primaryHero = resolveInvitationPrimaryHeroUrl(data)
+  const urlsToDecode =
+    templateKey === 'palembang'
+      ? [primaryHero, PALEMBANG_ABOVE_FOLD_ASSETS[0], PALEMBANG_ABOVE_FOLD_ASSETS[1]]
+      : [primaryHero]
+
+  await Promise.all([
+    import('./InvitationRenderer').catch(() => undefined),
+    loadInvitationTemplateChunk(data.event.invitationTemplate).catch(() => undefined),
+    predecodeImageUrls(urlsToDecode, timeoutMs),
+  ])
 }

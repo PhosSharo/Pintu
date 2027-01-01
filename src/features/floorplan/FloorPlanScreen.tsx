@@ -77,7 +77,7 @@ import { useFullScreen } from '../../components/ui'
 import { useCanEditLayout } from '../../lib/permissions'
 import { useSession } from '../../lib/session'
 import { beginLayoutGesture } from '../../data/realtime'
-import { computeStats, formatDate, fullName, matchesQuery } from '../../lib/guests'
+import { computeStats, formatDate, fullName, matchesGuestNameQuery, matchesLabelQuery } from '../../lib/guests'
 import { useTapGuard } from '../../lib/useTapGuard'
 import { SeatLegend } from '../overview/SeatDots'
 import FloorBlockNode, { type ResizeHandleDir } from './FloorBlockNode'
@@ -1305,15 +1305,15 @@ export default function FloorPlanScreen({
     const tSet = new Set<string>()
     const cSet = new Set<string>()
     for (const t of tables) {
-      if (matchesQuery({ title: null, name: t.name, category: 'Meja', note: '' }, q)) tSet.add(t.id)
+      if (matchesLabelQuery(t.name, q)) tSet.add(t.id)
     }
     for (const c of chairs) {
       const ownerHint = c.guestId ? guestById.get(c.guestId)?.peopleInvited : undefined
       const slotGuestMatch = getChairSlots(c, ownerHint).some((s) => {
         const sg = s.guestId ? guestById.get(s.guestId) : undefined
-        return sg && matchesQuery(sg, q)
+        return sg && matchesGuestNameQuery(sg, q)
       })
-      if (matchesQuery({ title: null, name: c.label, category: 'Kursi', note: '' }, q) || slotGuestMatch) {
+      if (matchesLabelQuery(c.label, q) || slotGuestMatch) {
         cSet.add(c.id)
         if (c.tableId) tSet.add(c.tableId)
       }
@@ -1381,7 +1381,7 @@ export default function FloorPlanScreen({
     if (!q) return []
     const hits: SearchHit[] = []
     for (const g of guests) {
-      if (!matchesQuery(g, q)) continue
+      if (!matchesGuestNameQuery(g, q)) continue
       const chair = g.chairIds.map((id) => allChairsById.get(id)).find((c) => Boolean(c))
       const table = g.tableId ? tables.find((t) => t.id === g.tableId) : undefined
       const world = chair
@@ -1402,7 +1402,7 @@ export default function FloorPlanScreen({
       if (hits.length >= 8) break
     }
     for (const t of tables) {
-      if (!matchesQuery({ title: null, name: t.name, category: 'Meja', note: '' }, q)) continue
+      if (!matchesLabelQuery(t.name, q)) continue
       hits.push({
         key: `table:${t.id}`,
         label: t.name,

@@ -19,7 +19,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Crown, Maximize2, MessageSquareHeart, Minimize2, RefreshCw } from 'lucide-react'
-import { getSupabase } from '../lib/supabase'
+import { isSupabaseConfigured, getSupabase } from '../lib/supabase'
 import {
   mapInvitationConfig,
   mapWelcomeBackdropUrls,
@@ -27,10 +27,7 @@ import {
 } from '../data/queries'
 import { resolveLiveEventDisplay } from '../features/invitation/schema'
 import { resolveWelcomeBackdropUrl } from '../data/albumStorage'
-import {
-  useLiveApprovedWishes,
-  type GuestCheckInBroadcastPayload,
-} from '../data/wishes'
+import { useLiveApprovedWishes } from '../data/wishes'
 import type { InvitationConfig } from '../data/types'
 import { fullName } from '../lib/guests'
 import { useWelcomeQueue, type WelcomeGreetingItem } from '../lib/welcomeQueue'
@@ -41,6 +38,18 @@ const PAIRING_KEY = 'pintu:pairedDevice:v1'
 const WISHES_TOGGLE_KEY = 'nero:sapa:wishes_enabled'
 const HUD_IDLE_MS = 3_000
 const DEDUPE_WINDOW_MS = 6_000
+const ARRIVAL_POLL_MS = 4_000
+const CONFIG_REFRESH_MS = 30_000
+
+type RecentArrivalRpcItem = {
+  arrival_id?: string
+  guest_id?: string
+  title?: string | null
+  name?: string
+  table_name?: string | null
+  is_vip?: boolean
+  arrived_at?: string
+}
 
 type LoadState = 'loading' | 'ready' | 'unavailable'
 
@@ -199,15 +208,25 @@ export default function LayarSapa({ eventId: eventIdProp }: { eventId: string | 
     return () => window.clearInterval(id)
   }, [effectiveSlides.length, slideshowSeconds])
 
-  // Muat konfigurasi acara & pasang saluran Realtime (check-in + pembaruan latar)
+  // Muat konfigurasi acara via RPC aman & sinkronkan kedatangan terverifikasi database
+  // (tanpa membaca langsung tabel `guests`/`arrivals`/`events` secara anonim dan tanpa
+  // mempercayai payload siaran mentah yang tidak terautentikasi).
   useEffect(() => {
     if (!eventId) return
+    if (!isSupabaseConfigured) {
+      setLoadState('unavailable')
+      return
+    }
     let cancelled = false
     setLoadState('loading')
     resetQueue()
     recentGuestsRef.current.clear()
 
     const supabase = getSupabase()
+    let lastArrivedSince = new Date().toISOString()
+    const seenArrivalIds = new Set<string>()
+    let pollInFlight = false
+    let pollQueued = false
 
     const applyEventData = (raw: Record<string, unknown>) => {
       const cfg = mapInvitationConfig(raw.invitation_config) as InvitationConfig
@@ -228,154 +247,114 @@ export default function LayarSapa({ eventId: eventIdProp }: { eventId: string | 
       }
     }
 
-    const fetchGuestAndEnqueue = async (guestId: string, arrivalId?: string) => {
+    const loadConfig = async (initial: boolean) => {
       try {
-        const { data: guest } = await supabase
-          .from('guests')
-          .select('id, title, name, table_id, tier_id')
-          .eq('id', guestId)
-          .maybeSingle()
-        if (cancelled || !guest) return
-        let isVip = false
-        if (guest.tier_id) {
-          const { data: tier } = await supabase
-            .from('guest_tiers')
-            .select('is_priority')
-            .eq('id', guest.tier_id)
-            .maybeSingle()
-          isVip = Boolean(tier?.is_priority)
-        }
-        let tableName: string | null = null
-        if (guest.table_id) {
-          const { data: table } = await supabase
-            .from('seat_tables')
-            .select('name')
-            .eq('id', guest.table_id)
-            .maybeSingle()
-          tableName = table?.name ? String(table.name) : null
-        }
-        if (cancelled) return
-        enqueueUniqueGuest({
-          id: arrivalId || fallbackUid(),
-          guestId: String(guest.id),
-          name: fullName({
-            title: (guest.title as string | null) ?? null,
-            name: String(guest.name ?? ''),
-          }),
-          tableName,
-          isVip,
-        })
-      } catch {
-        /* abaikan kegagalan sementara pada satu kedatangan */
-      }
-    }
-
-    void (async () => {
-      try {
-        // Coba RPC khusus Layar Sapa (termasuk fallback foto sampul album)
         const rpcRes = await supabase.rpc('fetch_layar_sapa_config', { p_event_id: eventId })
         if (cancelled) return
         if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === 'object') {
           applyEventData(rpcRes.data as Record<string, unknown>)
-          setLoadState('ready')
+          if (initial) setLoadState('ready')
           return
         }
-
-        // Fallback kompatibel mundur bila RPC migrasi belum terpasang
-        const { data, error } = await supabase
-          .from('events')
-          .select('name, date, invitation_config, welcome_backdrop_urls, welcome_slideshow_seconds')
-          .eq('id', eventId)
-          .maybeSingle()
-        if (cancelled) return
-        if (error || !data) {
-          // Coba select minimal bila kolom baru belum ada
-          const basic = await supabase
-            .from('events')
-            .select('name, date, invitation_config')
-            .eq('id', eventId)
-            .maybeSingle()
-          if (cancelled) return
-          if (basic.error || !basic.data) {
-            setLoadState('unavailable')
-            return
-          }
-          applyEventData(basic.data as Record<string, unknown>)
-          setLoadState('ready')
-          return
-        }
-        applyEventData(data as Record<string, unknown>)
-        setLoadState('ready')
+        if (initial) setLoadState('unavailable')
       } catch {
-        if (!cancelled) setLoadState('unavailable')
+        if (!cancelled && initial) setLoadState('unavailable')
       }
-    })()
+    }
 
-    // 1. Postgres Realtime: transisi `guests.checked_in_at` (null -> non-null),
-    //    `arrivals` INSERT, dan pembaruan latar pada `events`.
-    const dbChannel = supabase
-      .channel(`sapa-db-${eventId}`)
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'guests', filter: `event_id=eq.${eventId}` },
-        (payload) => {
-          const nextRow = payload.new as Record<string, unknown> | undefined
-          const prevRow = payload.old as Record<string, unknown> | undefined
-          const guestId = nextRow?.id ? String(nextRow.id) : ''
-          if (!guestId) return
-
-          const checkedInTransition =
-            !prevRow?.checked_in_at && Boolean(nextRow?.checked_in_at)
-          const statusTransition =
-            prevRow?.attendance_status !== 'hadir' && nextRow?.attendance_status === 'hadir'
-
-          if (checkedInTransition || statusTransition) {
-            void fetchGuestAndEnqueue(guestId)
+    const syncRecentArrivals = async (primeOnly = false) => {
+      if (cancelled) return
+      if (pollInFlight) {
+        pollQueued = true
+        return
+      }
+      pollInFlight = true
+      try {
+        const { data, error } = await supabase.rpc('fetch_layar_sapa_recent_arrivals', {
+          p_event_id: eventId,
+          p_since: lastArrivedSince,
+        })
+        if (cancelled || error || !data || typeof data !== 'object') return
+        const root = data as {
+          ok?: boolean
+          items?: RecentArrivalRpcItem[]
+          server_time?: string
+        }
+        if (!root.ok) return
+        if (primeOnly) {
+          if (typeof root.server_time === 'string' && root.server_time.trim()) {
+            lastArrivedSince = root.server_time.trim()
           }
-        },
-      )
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'arrivals', filter: `event_id=eq.${eventId}` },
-        (payload) => {
-          const row = payload.new as { guest_id?: string; id?: string }
-          const guestId = row.guest_id ? String(row.guest_id) : ''
-          const arrivalId = row.id ? String(row.id) : fallbackUid()
-          if (!guestId) return
-          void fetchGuestAndEnqueue(guestId, arrivalId)
-        },
-      )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'events', filter: `id=eq.${eventId}` },
-        (payload) => {
-          const nextRow = payload.new as Record<string, unknown> | undefined
-          if (!nextRow) return
-          applyEventData(nextRow)
-        },
-      )
-      .subscribe()
+          return
+        }
+        const items = Array.isArray(root.items) ? root.items : []
+        for (const item of items) {
+          const arrivalId = item.arrival_id ? String(item.arrival_id) : ''
+          const guestId = item.guest_id ? String(item.guest_id) : ''
+          const guestName = item.name ? String(item.name) : ''
+          if (item.arrived_at && item.arrived_at > lastArrivedSince) {
+            lastArrivedSince = item.arrived_at
+          }
+          if (!guestName) continue
+          if (arrivalId && seenArrivalIds.has(arrivalId)) continue
+          if (arrivalId) {
+            seenArrivalIds.add(arrivalId)
+            if (seenArrivalIds.size > 200) {
+              const first = seenArrivalIds.values().next().value
+              if (first) seenArrivalIds.delete(first)
+            }
+          }
+          enqueueUniqueGuest({
+            id: arrivalId || fallbackUid(),
+            guestId: guestId || undefined,
+            name: fullName({
+              title: item.title ?? null,
+              name: guestName,
+            }),
+            tableName: item.table_name ? String(item.table_name) : null,
+            isVip: Boolean(item.is_vip),
+          })
+        }
+      } catch {
+        /* abaikan gangguan jaringan sementara; poll berikutnya akan menyinkronkan ulang */
+      } finally {
+        pollInFlight = false
+        if (pollQueued && !cancelled) {
+          pollQueued = false
+          void syncRecentArrivals(false)
+        }
+      }
+    }
 
-    // 2. Siaran cepat sub-detik dari meja registrasi (terdeduplikasi dengan dbChannel)
+    void loadConfig(true).then(() => {
+      if (!cancelled) void syncRecentArrivals(true)
+    })
+
+    // 1. Siaran bangun sub-detik dari meja registrasi: hanya dipakai sebagai pemicu
+    //    pengambilan data terverifikasi dari RPC Postgres (mencegah spoof nama/VIP).
     const broadcastChannel = supabase
       .channel(`sapa-live:${eventId}`)
-      .on('broadcast', { event: 'guest_checkin' }, (msg) => {
+      .on('broadcast', { event: 'guest_checkin' }, () => {
         if (cancelled) return
-        const payload = msg.payload as GuestCheckInBroadcastPayload | undefined
-        if (!payload?.name) return
-        enqueueUniqueGuest({
-          id: payload.id || fallbackUid(),
-          guestId: payload.guestId,
-          name: payload.name,
-          tableName: payload.tableName ?? null,
-          isVip: Boolean(payload.isVip),
-        })
+        void syncRecentArrivals(false)
       })
       .subscribe()
 
+    // 2. Cadangan polling ringan agar check-in tetap tampil walau WebSocket terputus.
+    const arrivalPollTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+      void syncRecentArrivals(false)
+    }, ARRIVAL_POLL_MS)
+
+    const configRefreshTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+      void loadConfig(false)
+    }, CONFIG_REFRESH_MS)
+
     return () => {
       cancelled = true
-      void supabase.removeChannel(dbChannel)
+      window.clearInterval(arrivalPollTimer)
+      window.clearInterval(configRefreshTimer)
       void supabase.removeChannel(broadcastChannel)
     }
   }, [eventId, reloadSeq, enqueueUniqueGuest, resetQueue])

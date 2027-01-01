@@ -2891,7 +2891,7 @@ function ContributorPickerSheet({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Cari nama tamu…"
+              placeholder="Cari nama tamu..."
               aria-label="Cari nama tamu"
               className="min-h-[44px] w-full rounded-xl border border-line bg-canvas pl-9 pr-9 text-sm text-ink placeholder:text-mute/75 transition-[border-color,background-color] duration-150 [&::-webkit-search-cancel-button]:hidden"
             />

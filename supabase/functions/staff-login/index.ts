@@ -98,6 +98,9 @@ Deno.serve(async (req: Request) => {
     .single()
 
   if (eventError || !eventRow) return json({ message: 'Acara tidak ditemukan.' }, 404)
+  if (eventRow.status !== 'aktif') {
+    return json({ message: 'Acara ini sudah diarsipkan dan tidak lagi menerima akses staf.' }, 403)
+  }
 
   // Instansi yang ditangguhkan (Milestone 3) tidak boleh membuat sesi staf baru.
   // Acara yang sudah berjalan tidak diubah: hanya login baru yang ditolak.

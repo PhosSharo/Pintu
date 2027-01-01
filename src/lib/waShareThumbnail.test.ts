@@ -160,7 +160,21 @@ describe('crawler User-Agent, judul OG, & injeksi meta HTML', () => {
     )
     expect(next).toContain('property="og:image:type" content="image/jpeg"')
     expect(next).toContain('property="og:site_name" content="NERO"')
+    expect(next).toContain('name="robots" content="noindex, nofollow"')
     expect(next).toContain('name="twitter:image"')
     expect(next).not.toContain('https://old.example/old.jpg')
+
+    // Perlindungan XSS & injeksi pola `$&` / protokol berbahaya pada injeksi OG
+    const hostile = injectOgTags(html, {
+      title: `The Wedding of $& <script>alert('x')</script>`,
+      description: `Bapak "A" & Ibu 'B'`,
+      image: 'javascript:alert(1)',
+      url: 'javascript:alert(2)',
+    })
+    expect(hostile).toContain('name="robots" content="noindex, nofollow"')
+    expect(hostile).not.toContain('<script>')
+    expect(hostile).not.toContain('javascript:')
+    expect(hostile).toContain('&#39;x&#39;')
+    expect(hostile).toContain('$&amp;')
   })
 })

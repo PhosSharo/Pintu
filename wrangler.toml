@@ -1,0 +1,24 @@
+# Konfigurasi Cloudflare Worker Proxy untuk Wildcard Subdomain NERO (`*.neromoments.com`)
+#
+# Langkah deploy:
+# 1. Sesuaikan `PAGES_ORIGIN` dengan URL proyek Cloudflare Pages Anda.
+# 2. Simpan rahasia Supabase di Worker secrets:
+#      wrangler secret put SUPABASE_URL
+#      wrangler secret put SUPABASE_ANON_KEY
+# 3. Pastikan DNS wildcard `*.neromoments.com` & apex `neromoments.com` berstatus Proxied (awan oranye).
+# 4. Deploy:
+#      wrangler deploy
+
+name = "nero-subdomain-router"
+main = "workers/subdomain-router.ts"
+compatibility_date = "2025-05-01"
+
+[vars]
+ROOT_DOMAIN = "neromoments.com"
+PAGES_ORIGIN = "https://neromoments.pages.dev"
+
+routes = [
+  { pattern = "neromoments.com/*", zone_name = "neromoments.com" },
+  { pattern = "www.neromoments.com/*", zone_name = "neromoments.com" },
+  { pattern = "*.neromoments.com/*", zone_name = "neromoments.com" }
+]

@@ -171,17 +171,26 @@ function buildRawStoreZip(entries: ReadonlyArray<{ path: string; data: Uint8Arra
   return out
 }
 
+const CSV_FORMULA_PREFIX_RE = /^[=+\-@\t\r]/
+
+function neutralizeCsvFormula(value: string): string {
+  const trimmed = value.trim()
+  if (!trimmed) return ''
+  return CSV_FORMULA_PREFIX_RE.test(trimmed) ? `'${trimmed}` : trimmed
+}
+
 /**
  * Menghasilkan konten CSV (UTF-8 dengan BOM) menggunakan 6 kolom resmi template NERO.
+ * Melindungi dari injeksi formula spreadsheet (`=`, `+`, `-`, `@`) saat dibuka di Excel.
  */
 export function buildGuestCsvString(rows: readonly ExportableGuestRow[]): string {
   const data = rows.map((row) => [
-    row.name.trim(),
-    (row.title ?? '').trim(),
+    neutralizeCsvFormula(row.name),
+    neutralizeCsvFormula(row.title ?? ''),
     Math.max(1, Math.round(row.pax) || 1),
-    (row.category ?? '').trim(),
-    (row.tier ?? '').trim(),
-    (row.phoneWa ?? '').trim(),
+    neutralizeCsvFormula(row.category ?? ''),
+    neutralizeCsvFormula(row.tier ?? ''),
+    neutralizeCsvFormula(row.phoneWa ?? ''),
   ])
   const csv = Papa.unparse({
     fields: [...GUEST_TEMPLATE_HEADERS],

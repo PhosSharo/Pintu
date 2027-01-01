@@ -57,17 +57,16 @@ import {
   type SwitchableStaff,
   type Tab,
 } from './components/AppChrome'
-import Checkin from './screens/Checkin'
-import Guests from './screens/Guests'
-import Tables from './screens/Tables'
-import RundownScreen from './screens/RundownScreen'
-// Denah adalah layar terberat (kanvas, geometri, dan alat tata letak). Ia hanya
-// diunduh saat tab Denah benar-benar dibuka, sehingga pintu registrasi dan
-// pemindaian QR di awal acara tidak menunggu bundel kanvas.
+// Route-level code splitting: setiap layar operasional utama diunduh malas
+// saat tabnya dibuka agar bundel awal cepat dan Pintu/QR scanner terpisah dari Denah & Meja.
 import type { SeatFocusRequest } from './features/floorplan/FloorPlanScreen'
-import OverviewScreen from './features/overview/OverviewScreen'
 import type { FloorBlock, Guest } from './data/repository'
 
+const Checkin = lazy(() => import('./screens/Checkin'))
+const Guests = lazy(() => import('./screens/Guests'))
+const Tables = lazy(() => import('./screens/Tables'))
+const RundownScreen = lazy(() => import('./screens/RundownScreen'))
+const OverviewScreen = lazy(() => import('./features/overview/OverviewScreen'))
 const FloorPlanScreen = lazy(() => import('./features/floorplan/FloorPlanScreen'))
 
 export type { Tab }

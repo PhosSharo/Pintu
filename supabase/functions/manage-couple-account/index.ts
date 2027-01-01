@@ -121,6 +121,34 @@ Deno.serve(async (req: Request) => {
     return json({ code: 'not_found', message: 'Acara tidak ditemukan atau di luar wewenang Anda.' }, 404)
   }
 
+  // Tolak mutasi bila instansi ditangguhkan (kecuali Mode Dukungan terbuka).
+  const supportSessionId =
+    typeof callerMeta.support_session_id === 'string' ? callerMeta.support_session_id : ''
+  let hasOpenSupportSession = false
+  if (supportSessionId && UUID_RE.test(supportSessionId)) {
+    const { data: supportRow } = await admin
+      .from('support_sessions')
+      .select('id')
+      .eq('id', supportSessionId)
+      .eq('tenant_id', callerTenantId)
+      .is('ended_at', null)
+      .maybeSingle()
+    hasOpenSupportSession = Boolean(supportRow)
+  }
+  if (!hasOpenSupportSession) {
+    const { data: tenantRow } = await admin
+      .from('tenants')
+      .select('id, status')
+      .eq('id', callerTenantId)
+      .maybeSingle()
+    if (!tenantRow || tenantRow.status !== 'active') {
+      return json(
+        { code: 'tenant_suspended', message: 'Akun instansi sedang tidak aktif. Hubungi penyedia layanan.' },
+        403,
+      )
+    }
+  }
+
   const { data: existing } = await admin
     .from('event_couple_accounts')
     .select('*')

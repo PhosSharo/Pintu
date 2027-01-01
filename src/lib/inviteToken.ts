@@ -1,4 +1,5 @@
 import { normalizeIndonesianPhone } from './waInvite'
+import { buildGuestQrPayload, parseGuestQrPayload } from './qrPipeline'
 
 export {
   DEFAULT_PREVIEW_ROOT_DOMAIN,
@@ -21,19 +22,15 @@ export {
   type EventSlugSource,
 } from './invitationUrl'
 
-/** Payload QR ballroom: `PNT:<invite_token>` (≈12 karakter total untuk QR v1). */
-export function qrPassPayload(inviteToken: string): string {
-  return `PNT:${inviteToken}`
+/** Payload QR kanonis (mendelegasikan ke `qrPipeline.ts`). */
+export function qrPassPayload(inviteToken: string, eventSlug?: string | null): string {
+  return buildGuestQrPayload({ token: inviteToken, eventSlug })
 }
 
-/** Terima `PNT:<token>` atau token mentah dari pemindai / keyboard-wedge. */
+/** Ekstrak token dari payload QR (subdomain URL, legacy path URL, PNT:, pintu:, atau token mentah). */
 export function extractInviteToken(raw: string): string | null {
-  const v = raw.trim()
-  if (!v) return null
-  const pnt = v.match(/^PNT:(.+)$/i)
-  if (pnt) return pnt[1].trim()
-  if (/^[A-Za-z0-9_-]{6,16}$/.test(v)) return v
-  return null
+  const parsed = parseGuestQrPayload(raw)
+  return parsed.ok ? parsed.token : null
 }
 
 export function publicInvitationPath(token: string): string {

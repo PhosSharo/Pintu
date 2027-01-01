@@ -40,6 +40,7 @@ import {
   useCategories,
   useChairs,
   useDefaultTierId,
+  useEvent,
   useEventSnapshot,
   useFloorBlocks,
   useGuests,
@@ -54,10 +55,16 @@ import { createWalkIn, seatGuestAtLooseChairs, seatGuestAtTable, seatGuestOnChai
 import { useTapGuard } from '../lib/useTapGuard'
 import { getChairFreeSlotCount } from '../data/geometry'
 import { useCan } from '../lib/permissions'
-import { computeStats, computeTableLoads, fullName, greetingAddress, matchesQuery } from '../lib/guests'
+import { computeStats, computeTableLoads, fullName, greetingAddress, matchesGuestNameQuery } from '../lib/guests'
 import { formatTime, relativeTime } from '../lib/format'
 import { scanner, type ScannerSource } from '../services/scanner'
-import { extractInviteToken } from '../lib/inviteToken'
+import { resolveEventVanitySlug } from '../lib/invitationUrl'
+import {
+  DEFAULT_DOUBLE_SCAN_WINDOW_MS,
+  createCheckInIdempotencyGuard,
+  formatAlreadyCheckedInLabel,
+  parseGuestQrPayload,
+} from '../lib/qrPipeline'
 import type { CameraStatus, DockPill, ScanBanner } from '../components/CameraQrScanner'
 
 const CameraQrScanner = lazy(() => import('../components/CameraQrScanner'))
@@ -131,7 +138,20 @@ export default function Checkin({
   const arrivals = useArrivals()
   const categories = useCategories()
   const tiers = useTiers()
+  const event = useEvent()
   const { eventId, isStale } = useEventSnapshotWithName()
+
+  const activeEventSlug = useMemo(() => resolveEventVanitySlug(event), [event])
+  const alternateEventSlugs = useMemo(
+    () => [event?.slug, event?.portalSlug].filter((v): v is string => Boolean(v)),
+    [event?.slug, event?.portalSlug],
+  )
+  const checkInGuardRef = useRef(
+    createCheckInIdempotencyGuard({ windowMs: DEFAULT_DOUBLE_SCAN_WINDOW_MS }),
+  )
+  useEffect(() => {
+    checkInGuardRef.current.reset()
+  }, [eventId])
 
   const canManageSeating = useCan('manage_seating')
   const canMarkTidakHadir = useCan('mark_tidak_hadir')
@@ -271,7 +291,8 @@ export default function Checkin({
       if (next.kind === 'partial') {
         triggerDockFeedback('warn', `Hadir sebagian · ${next.guestName} (${next.arrived}/${next.invited})`)
       } else if (next.kind === 'complete') {
-        triggerDockFeedback('neutral', `Sudah hadir · ${next.guestName} (${next.arrived}/${next.invited})`)
+        const statusText = next.statusLabel || formatAlreadyCheckedInLabel(next.checkedInAt).message
+        triggerDockFeedback('neutral', `${statusText} · ${next.guestName}`)
       } else if (next.kind === 'absent') {
         triggerDockFeedback('warn', `${next.guestName} · Tidak hadir`)
       } else {
@@ -403,7 +424,7 @@ export default function Checkin({
       if (categoryFilter !== ALL && g.categoryId !== categoryFilter) return false
       if (tierFilter !== ALL && g.tierId !== tierFilter) return false
       if (areaFilter && g.areaId !== areaFilter) return false
-      if (!matchesQuery(g, deferredQuery, g.inviteToken)) return false
+      if (!matchesGuestNameQuery(g, deferredQuery)) return false
       const isAbsent = g.attendanceStatus === 'tidak_hadir'
       const a = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
       if (statusFilter === 'pending') return a === 0 && !isAbsent
@@ -553,6 +574,7 @@ export default function Checkin({
         const res = await undoCheckIn(notice.arrivalId!)
         setPortraitUndoBusy(false)
         lastScanRef.current = null
+        checkInGuardRef.current.release(notice.guestId)
         clearPortraitNoticeTimers()
         setPortraitNotice(null)
         setPortraitNoticeLeaving(false)
@@ -568,17 +590,20 @@ export default function Checkin({
       const guestLabel = fullName(guest)
       const res = await checkIn({ guests, arrivals }, guest.id, people, add)
       if (!res.ok) {
+        if (!add) checkInGuardRef.current.markFailed(guest.id)
         flashInline(res.message)
         return { ok: false as const }
       }
       if (res.conflict) {
+        checkInGuardRef.current.markCompleted(guest.id, res.conflict.confirmedAt)
         // Perangkat lain lebih dulu mencatat kehadiran: jangan timpa, tampilkan siapa & kapan.
         flashInline(
-          `${guestLabel} sudah dicatat hadir oleh ${res.conflict.confirmedBy || 'perangkat lain'} pukul ${formatTime(res.conflict.confirmedAt)}.`,
+          `${formatAlreadyCheckedInLabel(res.conflict.confirmedAt).message} — ${guestLabel} (oleh ${res.conflict.confirmedBy || 'perangkat lain'}).`,
         )
         readyForNext()
         return { ok: true as const, conflict: true }
       }
+      checkInGuardRef.current.markCompleted(guest.id)
       const arrivalId = res.arrivalId
       const arrivedPeople = res.message.match(/\((\d+) orang\)/)?.[1] ?? String(people)
       flashInline(
@@ -586,6 +611,7 @@ export default function Checkin({
         arrivalId
           ? async () => {
               await undoCheckIn(arrivalId)
+              checkInGuardRef.current.release(guest.id)
               flashInline('Check-in dibatalkan')
             }
           : undefined,
@@ -611,18 +637,27 @@ export default function Checkin({
         flashInline('Tidak ada koneksi. Sambungkan tablet sebelum mencatat kehadiran.')
         return { ok: false as const }
       }
+      if (!add) {
+        const decision = checkInGuardRef.current.tryBegin(guest.id)
+        if (!decision.allowed) {
+          flashInline(`${decision.message} — ${fullName(guest)}`)
+          return { ok: false as const }
+        }
+      }
       // Dua ketukan cepat pada "Tandai hadir" — atau satu pindai yang terbaca
       // dua kali — hanya boleh menghasilkan satu catatan kedatangan. Tampilan
       // tetap berubah seketika karena `checkIn` menambal potret lebih dulu.
       const done = await tapGuard.once(`checkin:${guest.id}`, () => commitCheckIn(guest, people, add))
+      if (!done && !add) checkInGuardRef.current.markFailed(guest.id)
       return done ?? { ok: false as const }
     },
-    [commitCheckIn, isStale, tapGuard],
+    [commitCheckIn, isStale, tapGuard, flashInline],
   )
 
   const doUndoLast = async () => {
     if (!lastArrival) return
     const res = await undoCheckIn(lastArrival.id)
+    checkInGuardRef.current.release(lastArrival.guestId)
     flashInline(res.message)
   }
 
@@ -682,6 +717,7 @@ export default function Checkin({
             ? async () => {
                 await undoCheckIn(arrivalId)
                 lastScanRef.current = null
+                checkInGuardRef.current.release(g.id)
                 flashInline('Check-in dibatalkan')
               }
             : undefined,
@@ -712,11 +748,6 @@ export default function Checkin({
 
   const processTokenGuest = useCallback(
     async (g: Guest, scanKey: string) => {
-      const now = Date.now()
-      const prev = lastScanRef.current
-      if (prev && prev.key === scanKey && now - prev.at < 2500) return
-      lastScanRef.current = { key: scanKey, at: now }
-
       if (isStale) {
         pushScanBanner({
           kind: 'warning',
@@ -758,18 +789,29 @@ export default function Checkin({
         return
       }
 
-      if (arrived >= invited) {
+      // Penjaga idempotensi: cegah pindai ganda cepat (<2 dtk), race condition in-flight,
+      // maupun pindai ulang tamu yang sudah hadir dengan pesan jelas `"Sudah Check-in pada {jam}"`.
+      const existingArrivedAt = arrived >= invited ? (lastArrivedAt.get(g.id) ?? g.updatedAt) : null
+      const guardDecision = checkInGuardRef.current.tryBegin(g.id, {
+        alreadyCheckedInAt: existingArrivedAt,
+      })
+      if (!guardDecision.allowed) {
         if (!isPortraitTabletRef.current) focusScannedGuest(g.id)
+        const shownArrived = arrived > 0 ? arrived : invited
         pushScanBanner({
           kind: 'complete',
           guestId: g.id,
           guestName: label,
-          arrived,
+          arrived: shownArrived,
           invited,
+          checkedInAt: guardDecision.checkedInAt,
+          statusLabel: guardDecision.message,
         })
-        flashInline(`Sudah tercatat hadir: ${label} (${arrived}/${invited} org)`)
+        flashInline(`${guardDecision.message} — ${label} (${shownArrived}/${invited} org)`)
         return
       }
+
+      lastScanRef.current = { key: scanKey, at: Date.now() }
 
       const pax =
         g.rsvpStatus === 'attending' && g.rsvpPax != null && g.rsvpPax > 0
@@ -779,11 +821,14 @@ export default function Checkin({
       await tapGuard.once(`checkin:${g.id}`, async () => {
         const res = await checkIn({ guests, arrivals }, g.id, pax, false)
         if (!res.ok) {
+          checkInGuardRef.current.markFailed(g.id)
           pushScanBanner({ kind: 'warning', message: res.message })
           flashInline(res.message)
           return
         }
         if (res.conflict) {
+          checkInGuardRef.current.markCompleted(g.id, res.conflict.confirmedAt)
+          const already = formatAlreadyCheckedInLabel(res.conflict.confirmedAt)
           if (!isPortraitTabletRef.current) focusScannedGuest(g.id)
           pushScanBanner({
             kind: 'complete',
@@ -791,12 +836,15 @@ export default function Checkin({
             guestName: label,
             arrived: res.conflict.people,
             invited,
+            checkedInAt: res.conflict.confirmedAt,
+            statusLabel: already.message,
           })
           flashInline(
-            `${label} sudah dicatat hadir oleh ${res.conflict.confirmedBy || 'perangkat lain'} pukul ${formatTime(res.conflict.confirmedAt)}.`,
+            `${already.message} — ${label} (oleh ${res.conflict.confirmedBy || 'perangkat lain'}).`,
           )
           return
         }
+        checkInGuardRef.current.markCompleted(g.id)
         const arrivalId = res.arrivalId
         setScanBanner(null)
         triggerDockFeedback('success', `${label} · Hadir`)
@@ -806,6 +854,7 @@ export default function Checkin({
             ? async () => {
                 await undoCheckIn(arrivalId)
                 lastScanRef.current = null
+                checkInGuardRef.current.release(g.id)
                 flashInline('Check-in dibatalkan')
               }
             : undefined,
@@ -826,6 +875,7 @@ export default function Checkin({
       focusScannedGuest,
       guests,
       isStale,
+      lastArrivedAt,
       pushScanBanner,
       readyForNext,
       showGreeting,
@@ -836,15 +886,31 @@ export default function Checkin({
     ],
   )
 
-  /** Pemindaian QR (`PNT:` / token) atau kata kunci pencarian (keyboard-wedge). */
+  /** Pemindaian QR kanonis (subdomain URL, path lama, prefix, atau token mentah) atau pencarian nama. */
   const handleScan = useCallback(
     (raw: string, source: ScannerSource = 'keyboard') => {
       const trimmedRaw = raw.trim()
       const value = scanner.normalizeScanValue(trimmedRaw)
       if (!value) return
 
-      const looksLikeInviteQr = /^PNT:/i.test(value) || /\/i\/[^/]+\/?$/i.test(trimmedRaw)
-      if (isStale && (source === 'camera' || looksLikeInviteQr)) {
+      const parsed = parseGuestQrPayload(value, activeEventSlug, {
+        alternateSlugs: alternateEventSlugs,
+      })
+
+      // Penjaga lintas-acara: tampilkan peringatan jelas `"QR ini milik acara lain ({slug})"`
+      if (!parsed.ok && parsed.reason === 'event_mismatch') {
+        pushScanBanner({ kind: 'warning', message: parsed.message })
+        flashInline(parsed.message)
+        return
+      }
+
+      const looksLikeStructuredQr =
+        (parsed.ok && parsed.format !== 'raw_token') ||
+        /^https?:\/\//i.test(trimmedRaw) ||
+        /^(?:PNT|PINTU|NERO):/i.test(trimmedRaw) ||
+        /(?:^|\/)i\/[^/]+/i.test(trimmedRaw)
+
+      if (isStale && (source === 'camera' || looksLikeStructuredQr)) {
         pushScanBanner({
           kind: 'warning',
           message: 'Tidak ada koneksi — scan belum dapat dicatat. Sambungkan tablet lalu coba lagi.',
@@ -853,19 +919,18 @@ export default function Checkin({
         return
       }
 
-      const token = extractInviteToken(value)
-      if (token) {
-        const hit = guestByToken.get(token)
+      if (parsed.ok) {
+        const hit = guestByToken.get(parsed.token)
         if (hit) {
-          void processTokenGuest(hit, token)
+          void processTokenGuest(hit, parsed.token)
           return
         }
-        if (source === 'camera' || looksLikeInviteQr) {
+        if (source === 'camera' || looksLikeStructuredQr) {
           pushScanBanner({ kind: 'warning', message: 'Kode QR tidak dikenali di daftar tamu ini.' })
           flashInline('Kode QR tidak dikenali di daftar tamu ini.')
           return
         }
-      } else if (source === 'camera' || looksLikeInviteQr) {
+      } else if (source === 'camera' || looksLikeStructuredQr) {
         pushScanBanner({ kind: 'warning', message: 'Kode QR tidak dikenali di daftar tamu ini.' })
         flashInline('Kode QR tidak dikenali di daftar tamu ini.')
         return
@@ -876,13 +941,27 @@ export default function Checkin({
       setStatusFilter('all')
       setAreaFilter(null)
       setSelectedId(null)
+      const directTokenHit = guestByToken.get(value.trim())
+      if (directTokenHit) {
+        void processTokenGuest(directTokenHit, directTokenHit.inviteToken || directTokenHit.id)
+        return
+      }
       setQuery(value)
-      const matches = guests.filter((g) => matchesQuery(g, value, g.inviteToken))
+      const matches = guests.filter((g) => matchesGuestNameQuery(g, value))
       if (matches.length === 1) {
         void processTokenGuest(matches[0], matches[0].inviteToken || matches[0].id)
       }
     },
-    [guestByToken, guests, isStale, processTokenGuest, pushScanBanner, flashInline],
+    [
+      activeEventSlug,
+      alternateEventSlugs,
+      flashInline,
+      guestByToken,
+      guests,
+      isStale,
+      processTokenGuest,
+      pushScanBanner,
+    ],
   )
 
   useEffect(() => {
@@ -1128,6 +1207,7 @@ export default function Checkin({
                 onUndo={async (id) => {
                   const res = await undoCheckIn(id)
                   lastScanRef.current = null
+                  checkInGuardRef.current.release(selected.id)
                   flashInline(res.message)
                 }}
               />
@@ -1150,8 +1230,13 @@ export default function Checkin({
                     const trimmed = query.trim()
                     if (trimmed) {
                       const norm = scanner.normalizeScanValue(trimmed)
-                      const tok = extractInviteToken(norm)
-                      if ((tok && guestByToken.has(tok)) || /^PNT:/i.test(norm) || /\/i\/[^/]+\/?$/i.test(trimmed)) {
+                      const parsed = parseGuestQrPayload(norm, activeEventSlug, {
+                        alternateSlugs: alternateEventSlugs,
+                      })
+                      if (
+                        (!parsed.ok && parsed.reason === 'event_mismatch') ||
+                        (parsed.ok && (guestByToken.has(parsed.token) || parsed.format !== 'raw_token'))
+                      ) {
                         handleScan(trimmed)
                         return
                       }
@@ -1162,7 +1247,7 @@ export default function Checkin({
                       clearCount()
                     }
                   }}
-                  placeholder="Cari nama, tipe, kategori, meja…"
+                  placeholder="Cari nama tamu..."
                 />
                 <button
                   type="button"
@@ -1469,8 +1554,13 @@ export default function Checkin({
                     const trimmed = query.trim()
                     if (trimmed) {
                       const norm = scanner.normalizeScanValue(trimmed)
-                      const tok = extractInviteToken(norm)
-                      if ((tok && guestByToken.has(tok)) || /^PNT:/i.test(norm) || /\/i\/[^/]+\/?$/i.test(trimmed)) {
+                      const parsed = parseGuestQrPayload(norm, activeEventSlug, {
+                        alternateSlugs: alternateEventSlugs,
+                      })
+                      if (
+                        (!parsed.ok && parsed.reason === 'event_mismatch') ||
+                        (parsed.ok && (guestByToken.has(parsed.token) || parsed.format !== 'raw_token'))
+                      ) {
                         handleScan(trimmed)
                         return
                       }
@@ -1482,7 +1572,7 @@ export default function Checkin({
                       dropGreeting()
                     }
                   }}
-                  placeholder="Cari nama, tipe, kategori, meja…"
+                  placeholder="Cari nama tamu..."
                 />
                 <button
                   type="button"
@@ -1836,6 +1926,7 @@ export default function Checkin({
                     onUndo={async (id) => {
                       const res = await undoCheckIn(id)
                       lastScanRef.current = null
+                      checkInGuardRef.current.release(selected.id)
                       flashInline(res.message)
                     }}
                   />
@@ -1973,7 +2064,8 @@ function ScanBannerStrip({
           )}
           {banner.kind === 'complete' && (
             <p className="text-sm font-bold text-ink">
-              Sudah tercatat hadir: {banner.guestName} ({banner.arrived}/{banner.invited} org)
+              {banner.statusLabel || formatAlreadyCheckedInLabel(banner.checkedInAt).message} —{' '}
+              {banner.guestName} ({banner.arrived}/{banner.invited} org)
             </p>
           )}
           {banner.kind === 'absent' && (

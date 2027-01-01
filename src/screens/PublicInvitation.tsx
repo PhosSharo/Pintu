@@ -24,6 +24,8 @@ import { buildInvitationAlbumUrl } from '../features/album/inviteMeta'
 import {
   preloadInvitationHeroAsset,
   preloadInvitationTemplateChunk,
+  waitForInvitationAssetsReady,
+  INVITATION_HERO_DECODE_TIMEOUT_MS,
 } from '../features/invitation/preloadTemplate'
 import {
   hydrateInvitationConfig,
@@ -32,11 +34,19 @@ import {
   resolveWaShareThumbnail,
   type InvitationTemplateId,
 } from '../features/invitation/schema'
-import { publicInvitationPath, qrPassPayload } from '../lib/inviteToken'
+import {
+  publicInvitationPath,
+  resolveEventVanitySlug,
+} from '../lib/inviteToken'
+import { buildGuestQrPayload } from '../lib/qrPipeline'
 import { extractInvitationRoute } from '../lib/publicRoutes'
 import { fullName } from '../lib/guests'
 import { formatTableBadgeLabel } from '../lib/format'
 import { formatInvitationOgTitle } from '../lib/waOgCrawler'
+import {
+  NeroLoadingOverlay,
+  invitationLoaderTone,
+} from '../components/NeroLoadingScreen'
 
 const InvitationRenderer = lazy(() => import('../features/invitation/InvitationRenderer'))
 
@@ -53,7 +63,7 @@ function upsertMetaTag(attr: 'property' | 'name', key: string, content: string):
 }
 
 
-type LoadError = 'unavailable' | 'network' | null
+type LoadError = 'unavailable' | 'network' | 'event_mismatch' | null
 
 function readQuickQrQuery(): boolean {
   if (typeof window === 'undefined') return false
@@ -62,11 +72,37 @@ function readQuickQrQuery(): boolean {
   return raw === '1' || raw === 'true'
 }
 
-export default function PublicInvitation({ token }: { token: string }) {
-  const initialPrefetched = getPrefetchedInvitation(token)
+function applyInvitationSurfaceTokens(templateId: InvitationTemplateId): void {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  const palette =
+    templateId === 'keraton-noir-25d'
+      ? { bg: '#090B0A', scheme: 'dark', themeColor: '#090B0A' }
+      : templateId === 'palembang-papercut'
+        ? { bg: '#4A1619', scheme: 'dark', themeColor: '#4A1619' }
+        : { bg: '#FAF7F4', scheme: 'light', themeColor: '#FAF7F4' }
+
+  root.dataset.route = 'invitation'
+  root.dataset.invitationTheme = templateId
+  root.style.backgroundColor = palette.bg
+  root.style.colorScheme = palette.scheme
+  const meta = document.querySelector('meta[name="theme-color"]')
+  if (meta) meta.setAttribute('content', palette.themeColor)
+}
+
+export default function PublicInvitation({
+  token,
+  eventSlug = null,
+}: {
+  token: string
+  eventSlug?: string | null
+}) {
+  const initialPrefetched = getPrefetchedInvitation(token, eventSlug)
   const [loading, setLoading] = useState(!initialPrefetched)
   const [errorReason, setErrorReason] = useState<LoadError>(null)
   const [data, setData] = useState<PublicInvitationData | null>(initialPrefetched)
+  const [themeApplied, setThemeApplied] = useState(false)
+  const [assetsReady, setAssetsReady] = useState(false)
   const [qrDownloaded, setQrDownloaded] = useState(false)
   const [quickQrMode, setQuickQrMode] = useState<boolean>(() => readQuickQrQuery())
   const qrRef = useRef<HTMLCanvasElement>(null)
@@ -79,7 +115,7 @@ export default function PublicInvitation({ token }: { token: string }) {
   const load = useCallback(
     async (fresh = false) => {
       if (!fresh) {
-        const hit = getPrefetchedInvitation(token)
+        const hit = getPrefetchedInvitation(token, eventSlug)
         if (hit) {
           setData(hit)
           setErrorReason(null)
@@ -93,7 +129,9 @@ export default function PublicInvitation({ token }: { token: string }) {
       }
       setLoading(true)
       setErrorReason(null)
-      const res = await fetchPublicInvitation(token, { fresh })
+      setAssetsReady(false)
+      setThemeApplied(false)
+      const res = await fetchPublicInvitation(token, { fresh, eventSlug })
       if (!res.ok) {
         setErrorReason(res.reason)
         setData(null)
@@ -106,7 +144,7 @@ export default function PublicInvitation({ token }: { token: string }) {
       }
       setLoading(false)
     },
-    [token],
+    [token, eventSlug],
   )
 
   useEffect(() => {
@@ -121,6 +159,23 @@ export default function PublicInvitation({ token }: { token: string }) {
 
   const guest = data?.guest
   const isFailed = Boolean(!loading && (errorReason || !data || !guest))
+  const resolvedEventSlug = useMemo(
+    () =>
+      eventSlug ||
+      resolveEventVanitySlug({
+        slug: data?.event.slug,
+        portalSlug: data?.event.portalSlug,
+        name: data?.event.name,
+        invitationConfig: data?.event.invitationConfig,
+      }),
+    [
+      data?.event.invitationConfig,
+      data?.event.name,
+      data?.event.portalSlug,
+      data?.event.slug,
+      eventSlug,
+    ],
+  )
 
   // Tunda pemuatan ucapan sampai tirai "Buka Undangan" selesai terbuka agar jalur kritis
   // sampul & animasi tirai 60fps tidak pernah bersaing dengan RPC maupun re-render React.
@@ -155,26 +210,51 @@ export default function PublicInvitation({ token }: { token: string }) {
   useEffect(() => {
     if (!quickQrMode || !guest) return
     let cancelled = false
-    void import('../lib/qrPassCard').then(({ drawQrToCanvas }) => {
-      if (cancelled) return
-      const canvas = qrRef.current
-      if (!canvas) return
-      drawQrToCanvas(canvas, qrPassPayload(guest.inviteToken), {
-        modulePx: 7,
-        padModules: 2,
-        dark: '#1F1D1B',
-        light: '#FFFFFF',
+    void import('../lib/qrPassCard')
+      .then(({ drawQrToCanvas }) => {
+        if (cancelled) return
+        const canvas = qrRef.current
+        if (!canvas) return
+        drawQrToCanvas(
+          canvas,
+          buildGuestQrPayload({ token: guest.inviteToken, eventSlug: resolvedEventSlug }),
+          {
+            modulePx: 7,
+            padModules: 2,
+            dark: '#1F1D1B',
+            light: '#FFFFFF',
+          },
+        )
       })
-    })
+      .catch(() => undefined)
     return () => {
       cancelled = true
     }
-  }, [guest, quickQrMode])
+  }, [guest, quickQrMode, resolvedEventSlug])
 
   const activeTemplateId: InvitationTemplateId = useMemo(
     () => resolveTemplateId(data?.event.invitationTemplate),
     [data?.event.invitationTemplate],
   )
+
+  // Gerbang anti-glitch (langkah 2 & 3): terapkan token tema CSS + tunggu pra-dekode gambar hero
+  // (`img.decode()` dengan batas aman 1,8 dtk) & chunk template aktif sebelum layar muat memudar keluar.
+  useEffect(() => {
+    if (loading || !data) return
+    let cancelled = false
+    applyInvitationSurfaceTokens(activeTemplateId)
+    setThemeApplied(true)
+    setAssetsReady(false)
+    void waitForInvitationAssetsReady(data, {
+      quickQr: quickQrMode,
+      timeoutMs: INVITATION_HERO_DECODE_TIMEOUT_MS,
+    }).then(() => {
+      if (!cancelled) setAssetsReady(true)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [activeTemplateId, data, loading, quickQrMode])
 
   const liveDisplay = useMemo(
     () =>
@@ -239,6 +319,7 @@ export default function PublicInvitation({ token }: { token: string }) {
       }
       const res = await submitPublicWishLite({
         inviteToken: guest.inviteToken || token,
+        eventSlug: resolvedEventSlug || eventSlug,
         authorName: input.authorName,
         message: input.message,
       })
@@ -246,7 +327,7 @@ export default function PublicInvitation({ token }: { token: string }) {
       // Ucapan baru berstatus 'pending' — tidak langsung tampil sampai disetujui admin.
       return { ok: true as const }
     },
-    [guest, token],
+    [eventSlug, guest, resolvedEventSlug, token],
   )
 
   const handleSubmitRsvp = useCallback(
@@ -256,6 +337,7 @@ export default function PublicInvitation({ token }: { token: string }) {
       }
       const res = await submitPublicRsvp({
         token: guest.inviteToken || token,
+        eventSlug: resolvedEventSlug || eventSlug,
         status: input.status,
         pax: input.pax,
         note: input.note,
@@ -277,31 +359,47 @@ export default function PublicInvitation({ token }: { token: string }) {
       )
       return { ok: true as const }
     },
-    [guest, token],
+    [eventSlug, guest, resolvedEventSlug, token],
   )
+
+  const loaderTone = data ? invitationLoaderTone(activeTemplateId) : 'invitation-ivory'
+  const holdingGate = loading || (!isFailed && (!data || !guest || !themeApplied || !assetsReady))
 
   if (isFailed) {
     const isNetwork = errorReason === 'network'
+    const isMismatch = errorReason === 'event_mismatch'
     return (
-      <div className="invite-page min-h-[100dvh] overflow-y-auto bg-canvas">
-        <main className="flex min-h-[100dvh] flex-col p-6">
-          <div className="card my-auto mx-auto w-full max-w-md space-y-4 p-8 text-center">
-            <h1 className="font-display text-2xl font-semibold text-ink">
-              {isNetwork ? 'Gagal memuat Undangan' : 'Undangan tidak tersedia'}
-            </h1>
-            <p className="text-sm leading-relaxed text-mute">
-              {isNetwork
-                ? 'Koneksi internet sedang bermasalah. Silakan periksa jaringan Anda lalu coba lagi.'
-                : 'Tautan tidak ditemukan atau belum diaktifkan oleh penyelenggara acara.'}
-            </p>
-            {isNetwork && (
-              <button type="button" className="btn-primary mx-auto" onClick={() => void load(true)}>
-                <RefreshCw size={17} aria-hidden /> Coba Lagi
-              </button>
-            )}
-          </div>
-        </main>
-      </div>
+      <>
+        <NeroLoadingOverlay visible={false} tone="invitation-ivory" label="Menyiapkan undangan" />
+        <div className="invite-page min-h-[100dvh] overflow-y-auto bg-canvas">
+          <main className="flex min-h-[100dvh] flex-col p-6">
+            <div className="card animate-pop my-auto mx-auto w-full max-w-md space-y-4 p-8 text-center">
+              <p className="font-display pl-[0.22em] text-xs font-semibold tracking-[0.22em] text-primary-text">
+                NERO
+              </p>
+              <h1 className="font-display text-2xl font-semibold text-ink">
+                {isNetwork
+                  ? 'Gagal Memuat Undangan'
+                  : isMismatch
+                    ? 'Tautan Tidak Sesuai Acara'
+                    : 'Undangan Tidak Tersedia'}
+              </h1>
+              <p className="text-sm leading-relaxed text-mute">
+                {isNetwork
+                  ? 'Koneksi internet sedang bermasalah. Silakan periksa jaringan Anda lalu coba lagi.'
+                  : isMismatch
+                    ? 'Token undangan ini tidak terdaftar pada alamat acara yang Anda buka. Periksa kembali tautan resmi dari penyelenggara.'
+                    : 'Tautan tidak ditemukan atau belum diaktifkan oleh penyelenggara acara.'}
+              </p>
+              {isNetwork && (
+                <button type="button" className="btn-primary mx-auto" onClick={() => void load(true)}>
+                  <RefreshCw size={17} aria-hidden /> Coba Lagi
+                </button>
+              )}
+            </div>
+          </main>
+        </div>
+      </>
     )
   }
 
@@ -326,23 +424,26 @@ export default function PublicInvitation({ token }: { token: string }) {
 
   const triggerDownloadQr = () => {
     if (!guest) return
-    void import('../lib/qrPassCard').then(({ downloadQrPassCard }) => {
-      downloadQrPassCard({
-        inviteToken: guest.inviteToken,
-        guestTitle: guest.title,
-        guestName: guest.name,
-        pax: displayPax,
-        tableName: guest.tableName,
-        coupleNames: couple,
-        eventDate: displayDate || undefined,
-        venueName: venueName || undefined,
-        templateId: activeTemplateId,
-        accentColor: hydratedConfig?.style.accentColor,
+    void import('../lib/qrPassCard')
+      .then(({ downloadQrPassCard }) => {
+        downloadQrPassCard({
+          inviteToken: guest.inviteToken,
+          eventSlug: resolvedEventSlug,
+          guestTitle: guest.title,
+          guestName: guest.name,
+          pax: displayPax,
+          tableName: guest.tableName,
+          coupleNames: couple,
+          eventDate: displayDate || undefined,
+          venueName: venueName || undefined,
+          templateId: activeTemplateId,
+          accentColor: hydratedConfig?.style.accentColor,
+        })
+        setQrDownloaded(true)
+        if (qrTimerRef.current !== null) window.clearTimeout(qrTimerRef.current)
+        qrTimerRef.current = window.setTimeout(() => setQrDownloaded(false), 3000)
       })
-      setQrDownloaded(true)
-      if (qrTimerRef.current !== null) window.clearTimeout(qrTimerRef.current)
-      qrTimerRef.current = window.setTimeout(() => setQrDownloaded(false), 3000)
-    })
+      .catch(() => undefined)
   }
 
   const openFullInvitation = () => {
@@ -416,12 +517,14 @@ export default function PublicInvitation({ token }: { token: string }) {
           }
 
     return (
-      <div
-        className="invite-page min-h-[100dvh] overflow-y-auto"
-        style={{ backgroundColor: qrTheme.pageBg }}
-      >
-        <main className="mx-auto flex min-h-[100dvh] w-full max-w-[420px] flex-col px-4 py-6 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
-          {data && guest ? (
+      <>
+        <NeroLoadingOverlay visible={holdingGate} tone={loaderTone} label="Menyiapkan Kartu QR" />
+        <div
+          className="invite-page min-h-[100dvh] overflow-y-auto"
+          style={{ backgroundColor: qrTheme.pageBg }}
+        >
+          <main className="mx-auto flex min-h-[100dvh] w-full max-w-[420px] flex-col px-4 py-6 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
+            {data && guest ? (
             <article
               className="my-auto overflow-hidden rounded-3xl border shadow-soft"
               style={{
@@ -546,53 +649,35 @@ export default function PublicInvitation({ token }: { token: string }) {
                 </div>
               </div>
             </article>
-          ) : (
-            <div className="card my-auto mx-auto w-full max-w-sm p-8 text-center" aria-busy="true">
-              <p className="text-sm font-semibold text-mute">Memuat Kartu QR Hari-H…</p>
-            </div>
-          )}
-        </main>
-      </div>
+            ) : null}
+          </main>
+        </div>
+      </>
     )
   }
 
   /* ==================== UNDANGAN DIGITAL LENGKAP (LAZY TEMPLATE) ==================== */
-  const warmLoadingShell = (
-    <main
-      className="flex min-h-[100dvh] items-center justify-center p-6"
-      style={{ backgroundColor: '#FAF7F4', color: '#6A635A' }}
-      role="status"
-      aria-busy="true"
-    >
-      <div className="flex flex-col items-center gap-3 text-center">
-        <span
-          className="h-7 w-7 animate-spin rounded-full border-2 border-[#DDD5C8] border-t-[#9E8356]"
-          aria-hidden
-        />
-        <p className="font-display text-sm italic tracking-wide">Menyiapkan undangan…</p>
-      </div>
-    </main>
-  )
-
-  if (loading || !data || !guest || !hydratedConfig) {
-    return warmLoadingShell
-  }
-
   return (
-    <Suspense fallback={warmLoadingShell}>
-      <InvitationRenderer
-        templateId={activeTemplateId}
-        config={hydratedConfig}
-        guest={guest}
-        eventName={data.event.name}
-        albumHref={albumHref}
-        videoMode={data.event.invitationVideoMode}
-        wishes={wishes}
-        wishesLoading={wishesLoading}
-        onOpenedChange={setInvitationOpened}
-        onSubmitWish={handleSubmitWish}
-        onSubmitRsvp={handleSubmitRsvp}
-      />
-    </Suspense>
+    <>
+      <NeroLoadingOverlay visible={holdingGate} tone={loaderTone} label="Menyiapkan undangan" />
+      {data && guest && hydratedConfig && themeApplied && assetsReady && (
+        <Suspense fallback={null}>
+          <InvitationRenderer
+            templateId={activeTemplateId}
+            config={hydratedConfig}
+            guest={guest}
+            eventName={data.event.name}
+            eventSlug={resolvedEventSlug}
+            albumHref={albumHref}
+            videoMode={data.event.invitationVideoMode}
+            wishes={wishes}
+            wishesLoading={wishesLoading}
+            onOpenedChange={setInvitationOpened}
+            onSubmitWish={handleSubmitWish}
+            onSubmitRsvp={handleSubmitRsvp}
+          />
+        </Suspense>
+      )}
+    </>
   )
 }

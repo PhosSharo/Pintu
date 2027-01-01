@@ -1,5 +1,5 @@
 import { correction, generate } from 'lean-qr'
-import { qrPassPayload } from './inviteToken'
+import { buildGuestQrPayload } from './qrPipeline'
 import { fullName } from './guests'
 import { formatTableBadgeLabel } from './format'
 
@@ -451,6 +451,7 @@ function drawTemplateBackdropMotif(
 
 export function downloadQrPassCard(input: {
   inviteToken: string
+  eventSlug?: string | null
   guestTitle: string | null
   guestName: string
   pax: number
@@ -575,12 +576,16 @@ export function downloadQrPassCard(input: {
 
   // Kotak QR putih kontras tinggi agar pemindaian Hari-H selalu sub-detik
   const qrCanvas = document.createElement('canvas')
-  drawQrToCanvas(qrCanvas, qrPassPayload(input.inviteToken), {
-    modulePx: 14,
-    padModules: 3,
-    dark: theme.qrModuleDark,
-    light: theme.qrBoxBg,
-  })
+  drawQrToCanvas(
+    qrCanvas,
+    buildGuestQrPayload({ token: input.inviteToken, eventSlug: input.eventSlug }),
+    {
+      modulePx: 14,
+      padModules: 3,
+      dark: theme.qrModuleDark,
+      light: theme.qrBoxBg,
+    },
+  )
   const qrSize = 620
   const boxPad = 36
   const boxSize = qrSize + boxPad * 2

@@ -62,7 +62,7 @@ import {
 } from '../../data/repository'
 import { markChairSeated, releaseChairSeat } from '../../data/actions'
 import { getChairSlots } from '../../data/geometry'
-import { formatTime, fullName, matchesQuery } from '../../lib/guests'
+import { formatTime, fullName, matchesGuestNameQuery } from '../../lib/guests'
 import { useTapGuard } from '../../lib/useTapGuard'
 import { GuestPills, SelectDropdown, StatusPill } from '../../components/ui'
 
@@ -256,7 +256,7 @@ export default function SelectionToolbar({
             ? !selectedSofaSlots.every((s) => s.guestId === g.id)
             : g.id !== selectedChairGuest?.id) &&
           g.attendanceStatus !== 'tidak_hadir' &&
-          matchesQuery(g, assignSearch),
+          matchesGuestNameQuery(g, assignSearch),
       )
       .sort((a, b) => {
         const aUn = a.chairIds.length === 0 && !a.tableId ? 0 : 1
@@ -1144,7 +1144,7 @@ export default function SelectionToolbar({
                         type="search"
                         value={assignSearch}
                         onChange={(e) => setAssignSearch(e.target.value)}
-                        placeholder="Cari nama tamu…"
+                        placeholder="Cari nama tamu..."
                         className="field !min-h-[34px] text-xs [&::-webkit-search-cancel-button]:hidden"
                       />
                       <div className="max-h-40 space-y-1 overflow-y-auto [overscroll-behavior:contain]">
@@ -1337,7 +1337,7 @@ export default function SelectionToolbar({
                       type="search"
                       value={assignSearch}
                       onChange={(e) => setAssignSearch(e.target.value)}
-                      placeholder="Cari nama tamu…"
+                      placeholder="Cari nama tamu..."
                       className="field !min-h-[34px] text-xs [&::-webkit-search-cancel-button]:hidden"
                     />
                     <div className="max-h-44 space-y-1 overflow-y-auto [overscroll-behavior:contain]">

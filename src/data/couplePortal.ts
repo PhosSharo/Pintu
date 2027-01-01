@@ -6,6 +6,7 @@ import { getSupabase } from '../lib/supabase'
 import { parseEdgeFunctionError } from '../lib/edgeError'
 import { parseAdminIdentifier } from '../lib/adminIdentity'
 import { normalizePortalSlug } from '../lib/coupleRouting'
+import { clampGuestHeadcount, normalizePhoneTo628 } from '../lib/qrPipeline'
 import type { MergeResolutionItem } from '../lib/guestDuplicate'
 import { buildGuests, mapCategory, mapEvent, mapTier } from './queries'
 import { mapWishRow } from './wishes'
@@ -416,17 +417,24 @@ export async function submitGuestMergeRequest(params: {
   note?: string
   rows: GuestMergeRequestRowPayload[]
 }): Promise<PortalApiResult<GuestMergeRequest>> {
-  const cleanRows = params.rows
-    .map((r) => ({
+  const cleanRows: GuestMergeRequestRowPayload[] = []
+  for (const r of params.rows) {
+    const cleanName = r.name.replace(/\s+/g, ' ').trim()
+    if (r.action === 'delete' ? !r.targetGuestId : !cleanName) continue
+    const phoneRes = normalizePhoneTo628(r.phoneWa)
+    if (!phoneRes.ok) {
+      return { ok: false, message: `${cleanName || 'Tamu'}: ${phoneRes.message}` }
+    }
+    cleanRows.push({
       ...r,
-      name: r.name.trim(),
-      title: r.title.trim(),
-      pax: Math.max(1, Math.min(999, Math.round(r.pax) || 1)),
-      category: r.category.trim(),
-      tier: r.tier.trim(),
-      phoneWa: r.phoneWa.trim(),
-    }))
-    .filter((r) => (r.action === 'delete' ? Boolean(r.targetGuestId) : r.name.length > 0))
+      name: cleanName,
+      title: r.title.replace(/\s+/g, ' ').trim(),
+      pax: clampGuestHeadcount(r.pax),
+      category: r.category.replace(/\s+/g, ' ').trim(),
+      tier: r.tier.replace(/\s+/g, ' ').trim(),
+      phoneWa: phoneRes.value ?? '',
+    })
+  }
 
   if (cleanRows.length === 0) {
     return { ok: false, message: 'Belum ada perubahan tamu yang siap diajukan.' }

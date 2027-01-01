@@ -1,5 +1,5 @@
 /**
- * Kartu Panel Admin: Akses Portal Pengantin (`<slug>.nero.com/bride` & `/bride/:slug`).
+ * Kartu Panel Admin: Akses Portal Pengantin (`https://{slug}.neromoments.com/` & `/bride/:slug`).
  *
  * Memungkinkan Admin WO untuk:
  * 1. Mengatur `Slug Portal` unik dan menyalin tautan Portal Pengantin 1-ketuk.
@@ -314,14 +314,14 @@ export default function AdminCoupleAccessCard() {
           <div className="space-y-2.5 border-t border-line/80 pt-3">
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
               <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5">
-                <p className="text-[11px] font-semibold text-mute">Domain Subdomain Kustom</p>
-                <p className="mt-0.5 truncate font-mono text-xs font-semibold text-ink">
+                <p className="text-[11px] font-semibold text-mute">Tautan Kanonis Subdomain</p>
+                <p className="mt-0.5 truncate font-mono text-xs font-semibold text-primary-text">
                   {previewUrls.subdomainUrl}
                 </p>
               </div>
               <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5">
-                <p className="text-[11px] font-semibold text-mute">Tautan Aktif Saat Ini</p>
-                <p className="mt-0.5 truncate font-mono text-xs font-semibold text-primary-text">
+                <p className="text-[11px] font-semibold text-mute">Tautan Pratinjau Lokal</p>
+                <p className="mt-0.5 truncate font-mono text-xs font-semibold text-ink">
                   {previewUrls.fallbackUrl}
                 </p>
               </div>
@@ -331,33 +331,35 @@ export default function AdminCoupleAccessCard() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => void handleCopy('fallback', savedUrls.fallbackUrl)}
+                  onClick={() => void handleCopy('subdomain', savedUrls.canonicalUrl)}
                   className={`!min-h-[40px] !px-3.5 text-xs font-bold ${
-                    copiedKind === 'fallback' ? 'btn-tint' : 'btn-primary'
+                    copiedKind === 'subdomain' ? 'btn-tint' : 'btn-primary'
                   }`}
                 >
-                  {copiedKind === 'fallback' ? (
+                  {copiedKind === 'subdomain' ? (
                     <Check size={14} aria-hidden />
                   ) : (
                     <Copy size={14} aria-hidden />
                   )}
                   <span>
-                    {copiedKind === 'fallback' ? 'Link Disalin' : 'Salin Link Pengantin'}
+                    {copiedKind === 'subdomain' ? 'Link Disalin' : 'Salin Link Portal Pengantin'}
                   </span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => void handleCopy('subdomain', savedUrls.subdomainUrl)}
-                  className={`!min-h-[40px] !px-3 text-xs font-bold ${
-                    copiedKind === 'subdomain' ? 'btn-tint' : 'btn-soft'
-                  }`}
-                >
-                  <Link2 size={14} aria-hidden />
-                  <span>
-                    {copiedKind === 'subdomain' ? 'Disalin' : 'Salin Link *.nero.com'}
-                  </span>
-                </button>
+                {savedUrls.fallbackUrl !== savedUrls.canonicalUrl && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy('fallback', savedUrls.fallbackUrl)}
+                    className={`!min-h-[40px] !px-3 text-xs font-bold ${
+                      copiedKind === 'fallback' ? 'btn-tint' : 'btn-soft'
+                    }`}
+                  >
+                    <Link2 size={14} aria-hidden />
+                    <span>
+                      {copiedKind === 'fallback' ? 'Disalin' : 'Salin Link Pratinjau'}
+                    </span>
+                  </button>
+                )}
 
                 <a
                   href={`/bride/${savedUrls.slug}`}

@@ -9,6 +9,7 @@ import {
   type InvitationOgTags,
 } from './waOgCrawler'
 import { resolveWaShareThumbnail, TEMPLATE_DEFAULT_PORTRAIT } from './waShareThumbnail'
+import { matchesExpectedEventSlug, normalizeDomainSlug } from './domainRouter'
 
 const FETCH_TIMEOUT_MS = 1500
 
@@ -77,16 +78,30 @@ function formatEventDateId(raw: unknown): string {
   }
 }
 
+function extractPathEventSlug(pageUrl: string): string | null {
+  try {
+    const pathname = new URL(pageUrl).pathname.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/'
+    const threeSeg = pathname.match(/^\/([^/]+)\/[^/]+\/i\/[^/]+$/i)
+    if (!threeSeg?.[1]) return null
+    return normalizeDomainSlug(decodeURIComponent(threeSeg[1])) || null
+  } catch {
+    return null
+  }
+}
+
 export async function fetchInvitationOgTags(params: {
   token: string
   pageUrl: string
   origin: string
+  expectedEventSlug?: string | null
   env?: OgEdgeEnv | null
 }): Promise<InvitationOgTags> {
   const fallback = fallbackOg(params.pageUrl, params.origin)
   const { url, anonKey } = readEnv(params.env)
   const token = params.token.trim()
-  if (!url || !anonKey || !token) return fallback
+  const effectiveEventSlug =
+    normalizeDomainSlug(params.expectedEventSlug) || extractPathEventSlug(params.pageUrl)
+  if (!url || !anonKey || !token || !effectiveEventSlug) return fallback
 
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
@@ -99,7 +114,10 @@ export async function fetchInvitationOgTags(params: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify({ p_token: token }),
+      body: JSON.stringify({
+        p_token: token,
+        p_event_slug: effectiveEventSlug,
+      }),
       signal: controller.signal,
     })
     if (!response.ok) return fallback
@@ -108,8 +126,32 @@ export async function fetchInvitationOgTags(params: {
     if (!root) return fallback
     const event = asRecord(root.event)
     if (!event) return fallback
-    const guest = asRecord(root.guest)
     const invitationConfig = asRecord(event.invitation_config) ?? {}
+
+    // Isolasi lintas-acara pada Edge OG: jangan pernah membocorkan pratinjau acara lain.
+    const slugMatches = matchesExpectedEventSlug(
+      {
+        slug: typeof event.slug === 'string' ? event.slug : null,
+        portalSlug: typeof event.portal_slug === 'string' ? event.portal_slug : null,
+        albumSlug:
+          typeof event.album_slug === 'string'
+            ? event.album_slug
+            : typeof root.album_slug === 'string'
+              ? root.album_slug
+              : null,
+        name: typeof event.name === 'string' ? event.name : null,
+        invitationConfig: {
+          coupleNames:
+            typeof invitationConfig.coupleNames === 'string'
+              ? invitationConfig.coupleNames
+              : null,
+        },
+      },
+      effectiveEventSlug,
+    )
+    if (!slugMatches) return fallback
+
+    const guest = asRecord(root.guest)
     const templateId =
       typeof event.invitation_template === 'string' && event.invitation_template.trim()
         ? event.invitation_template.trim()

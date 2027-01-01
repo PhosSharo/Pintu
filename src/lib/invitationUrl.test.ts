@@ -340,7 +340,7 @@ describe('Universal Route Matcher (extractInvitationRoute & parsePublicRoute)', 
     const inviteOnCoupleSubdomain = parsePublicRoute('/budi-santoso/i/5cPbeE82', '')
     expect(inviteOnCoupleSubdomain).toMatchObject({ kind: 'invitation', token: '5cPbeE82' })
     expect(
-      resolveCouplePortalRoute({ hostname: 'zhaky-paul.nero.com', pathname: '/bride' }),
+      resolveCouplePortalRoute({ hostname: 'zhaky-paul.neromoments.com', pathname: '/bride' }),
     ).toEqual({
       isCouplePortal: true,
       slug: 'zhaky-paul',

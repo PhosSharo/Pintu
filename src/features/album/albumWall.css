@@ -11,6 +11,7 @@
 .album-wall-root {
   --wall-ease-out: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   --wall-ease-drawer: var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
+  --wall-ease-editorial: cubic-bezier(0.22, 1, 0.36, 1);
   --wall-bg: #141b17;
   --wall-board-bg: #141b17;
   --wall-surface: #1b241f;
@@ -34,6 +35,10 @@
   --wall-polaroid-shadow-lifted:
     0 28px 48px -12px rgba(0, 0, 0, 0.76),
     0 12px 22px -6px rgba(0, 0, 0, 0.52);
+  --wall-polaroid-shadow-spotlight:
+    0 30px 58px -12px rgba(0, 0, 0, 0.72),
+    0 14px 28px -8px rgba(226, 189, 134, 0.24),
+    0 0 0 1px rgba(250, 232, 200, 0.28);
   --wall-scrim: rgba(10, 14, 12, 0.88);
   --wall-radial: radial-gradient(
     ellipse 74% 68% at 54% 48%,
@@ -70,6 +75,10 @@
   --wall-polaroid-shadow-lifted:
     0 26px 46px -14px rgba(42, 32, 22, 0.4),
     0 10px 20px -6px rgba(42, 32, 22, 0.22);
+  --wall-polaroid-shadow-spotlight:
+    0 28px 52px -14px rgba(46, 33, 18, 0.34),
+    0 12px 24px -8px rgba(196, 152, 92, 0.26),
+    0 0 0 1px rgba(176, 136, 86, 0.3);
   --wall-scrim: rgba(20, 27, 23, 0.78);
   --wall-radial: radial-gradient(
     ellipse 72% 66% at 54% 48%,
@@ -156,17 +165,43 @@
     top: 0;
     touch-action: none;
     cursor: grab;
-    transition: transform 300ms var(--wall-ease-drawer);
+    transition:
+      transform 300ms var(--wall-ease-drawer),
+      opacity 300ms var(--wall-ease-out);
+  }
+
+  /* Kocok posisi tenang (seeded shuffle): luncuran halus editorial dengan transform + opacity */
+  .album-wall-canvas-layer[data-shuffling='true']
+    .album-wall-polaroid-slot:not([data-dragging='true']) {
+    transition:
+      transform 1150ms var(--wall-ease-editorial),
+      opacity 620ms var(--wall-ease-editorial);
+  }
+
+  .album-wall-canvas-layer[data-shuffling='true']
+    .album-wall-polaroid-slot:not([data-dragging='true'])[data-manually-placed='false'] {
+    animation: wall-shuffle-glide-opacity 1150ms var(--wall-ease-editorial) both;
   }
 
   .album-wall-polaroid-slot[data-dragging='true'] {
     cursor: grabbing;
     transition: none;
+    animation: none;
     will-change: transform;
   }
 
   .album-wall-polaroid-slot[data-arriving='true'] {
     will-change: transform, opacity;
+  }
+}
+
+@keyframes wall-shuffle-glide-opacity {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  38% {
+    opacity: 0.88;
   }
 }
 
@@ -190,74 +225,27 @@
   animation: wall-polaroid-drop-in 860ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-/* Lapisan 3: Gerak napas organik asinkron (kompositor GPU murni, 4 lintasan berbeda) */
-@keyframes wall-breathe-0 {
+/* Lapisan 3: Gerak napas organik asinkron deterministik per foto (kompositor GPU murni) */
+@keyframes wall-polaroid-breathe {
   0%,
   100% {
-    transform: translate3d(0px, 0px, 0) rotate(0deg);
+    transform: translate3d(0px, 0px, 0) scale(1) rotate(0deg);
   }
   33% {
-    transform: translate3d(3.5px, -4.5px, 0) rotate(0.52deg);
+    transform: translate3d(var(--drift-x1, 8px), var(--drift-y1, -8px), 0)
+      scale(var(--breathe-scale-max, 1.03))
+      rotate(var(--drift-rot, 0.5deg));
   }
   66% {
-    transform: translate3d(-3px, -1.5px, 0) rotate(-0.46deg);
-  }
-}
-
-@keyframes wall-breathe-1 {
-  0%,
-  100% {
-    transform: translate3d(0px, 0px, 0) rotate(0deg);
-  }
-  35% {
-    transform: translate3d(-4px, -3.5px, 0) rotate(-0.56deg);
-  }
-  70% {
-    transform: translate3d(3px, 4px, 0) rotate(0.44deg);
-  }
-}
-
-@keyframes wall-breathe-2 {
-  0%,
-  100% {
-    transform: translate3d(0px, 0px, 0) rotate(0deg);
-  }
-  32% {
-    transform: translate3d(2.5px, 5px, 0) rotate(0.42deg);
-  }
-  68% {
-    transform: translate3d(-4px, -3.5px, 0) rotate(-0.54deg);
-  }
-}
-
-@keyframes wall-breathe-3 {
-  0%,
-  100% {
-    transform: translate3d(0px, 0px, 0) rotate(0deg);
-  }
-  36% {
-    transform: translate3d(-3px, 4.5px, 0) rotate(-0.48deg);
-  }
-  69% {
-    transform: translate3d(4.5px, -3px, 0) rotate(0.58deg);
+    transform: translate3d(var(--drift-x2, -7px), var(--drift-y2, 7px), 0)
+      scale(var(--breathe-scale-min, 0.988))
+      rotate(calc(var(--drift-rot, 0.5deg) * -0.85));
   }
 }
 
 @media (min-width: 900px) {
-  .album-wall-polaroid-breathe[data-variant='0'] {
-    animation-name: wall-breathe-0;
-  }
-  .album-wall-polaroid-breathe[data-variant='1'] {
-    animation-name: wall-breathe-1;
-  }
-  .album-wall-polaroid-breathe[data-variant='2'] {
-    animation-name: wall-breathe-2;
-  }
-  .album-wall-polaroid-breathe[data-variant='3'] {
-    animation-name: wall-breathe-3;
-  }
-
   .album-wall-polaroid-breathe {
+    animation-name: wall-polaroid-breathe;
     animation-timing-function: ease-in-out;
     animation-iteration-count: infinite;
     animation-fill-mode: both;
@@ -273,14 +261,20 @@
   }
 }
 
-/* Lapisan 4: Umpan balik angkat saat diseret/hover (composite-only; bayangan dalam hanya saat diangkat) */
+/* Lapisan 4: Umpan balik sorotan fokus lembut & angkat saat diseret/hover (composite-only) */
 .album-wall-polaroid-lift {
   position: relative;
   transform-origin: center center;
-  transition: transform 180ms var(--wall-ease-out);
+  transition: transform 680ms var(--wall-ease-editorial);
+}
+
+.album-wall-polaroid-slot[data-ambient-spotlight='true']:not([data-dragging='true'])
+  .album-wall-polaroid-lift {
+  transform: scale(var(--spotlight-scale, 1.085)) translate3d(0, -6px, 0);
 }
 
 .album-wall-polaroid-slot[data-dragging='true'] .album-wall-polaroid-lift {
+  transition: transform 180ms var(--wall-ease-out);
   transform: scale(1.05) translate3d(0, -5px, 0);
 }
 
@@ -288,10 +282,27 @@
   box-shadow: var(--wall-polaroid-shadow-lifted);
 }
 
+/* Halo bayangan hangat untuk sorotan fokus: bayangan statis, hanya opacity yang bertransisi di GPU */
+.album-wall-spotlight-shadow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--wall-polaroid-shadow-spotlight);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 680ms var(--wall-ease-editorial);
+}
+
+.album-wall-polaroid-slot[data-ambient-spotlight='true']:not([data-dragging='true'])
+  .album-wall-spotlight-shadow {
+  opacity: 1;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .album-wall-board[data-panning='false']
-    .album-wall-polaroid-slot[data-dragging='false']:hover
+    .album-wall-polaroid-slot[data-dragging='false'][data-ambient-spotlight='false']:hover
     .album-wall-polaroid-lift {
+    transition: transform 180ms var(--wall-ease-out);
     transform: scale(1.035) translate3d(0, -3px, 0);
   }
 }
@@ -609,8 +620,20 @@
 
 /* Gerak dikurangi: matikan gerak mengambang kontinu & pergeseran posisi, pertahankan pudar lembut */
 @media (prefers-reduced-motion: reduce) {
-  .album-wall-polaroid-breathe {
+  .album-wall-polaroid-breathe,
+  .album-wall-canvas-layer[data-shuffling='true']
+    .album-wall-polaroid-slot:not([data-dragging='true'])[data-manually-placed='false'] {
     animation: none !important;
+  }
+
+  .album-wall-polaroid-slot[data-ambient-spotlight='true']:not([data-dragging='true'])
+    .album-wall-polaroid-lift {
+    transform: none !important;
+  }
+
+  .album-wall-spotlight-shadow {
+    opacity: 0 !important;
+    transition: none !important;
   }
 
   .album-wall-polaroid-dropin,
@@ -627,6 +650,7 @@
 
   .album-wall-sidebar,
   .album-wall-polaroid-slot,
+  .album-wall-polaroid-lift,
   .album-wall-canvas-layer,
   .album-wall-center-shift,
   .album-wall-hud,
@@ -642,7 +666,7 @@
   }
 
   .album-wall-board[data-panning='false']
-    .album-wall-polaroid-slot[data-dragging='false']:hover
+    .album-wall-polaroid-slot[data-dragging='false'][data-ambient-spotlight='false']:hover
     .album-wall-polaroid-lift,
   .album-wall-press:active:not(:disabled) {
     transform: none;

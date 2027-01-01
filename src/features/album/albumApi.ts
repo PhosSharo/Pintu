@@ -227,6 +227,12 @@ export function mapAlbumError(
       message: 'Koneksi terganggu. Periksa jaringan internet Anda lalu coba lagi.',
     }
   }
+  if (lowerMsg.includes('vite_supabase') || lowerMsg.includes('supabase belum dikonfigurasi')) {
+    return {
+      code: 'NETWORK_ERROR',
+      message: 'Layanan album sedang tidak tersedia saat ini. Silakan coba kembali beberapa saat lagi.',
+    }
+  }
   if (rawMessage.startsWith('Gagal mengunggah') || rawMessage.startsWith('Gagal menghapus berkas')) {
     return { code: 'STORAGE_ERROR', message: rawMessage }
   }

@@ -28,7 +28,7 @@ import {
   type FloorBlockKind,
 } from '../../data/repository'
 import { useCan } from '../../lib/permissions'
-import { computeSeatedStats, computeStats, formatDate, matchesQuery } from '../../lib/guests'
+import { computeSeatedStats, computeStats, formatDate, matchesGuestNameQuery } from '../../lib/guests'
 import { EventStatsStrip, SelectDropdown, type StatStripItem } from '../../components/ui'
 import TableBoardView from './TableBoardView'
 import GuestDirectoryView, { type DirectoryLayout, type GroupBy } from './GuestDirectoryView'
@@ -96,7 +96,6 @@ export default function OverviewScreen({
     [chairs, guests, stats.arrivedByGuest],
   )
   const firstRoomId = rooms[0]?.id ?? null
-  const tableNameById = useMemo(() => new Map(allTables.map((t) => [t.id, t.name])), [allTables])
   const tableRoomById = useMemo(
     () => new Map(allTables.map((t) => [t.id, t.roomId])),
     [allTables],
@@ -131,8 +130,7 @@ export default function OverviewScreen({
     return guests.filter((g) => {
       if (categoryTab !== ALL_CATEGORIES && g.categoryId !== categoryTab) return false
       if (tierFilter !== ALL_TIERS && g.tierId !== tierFilter) return false
-      const tLabel = g.tableId ? (tableNameById.get(g.tableId) ?? '') : ''
-      if (!matchesQuery(g, deferredQuery, tLabel)) return false
+      if (!matchesGuestNameQuery(g, deferredQuery)) return false
       const isAbsent = g.attendanceStatus === 'tidak_hadir'
       const arrived = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
       if (statusFilter === 'arrived' && (arrived === 0 || isAbsent)) return false
@@ -141,7 +139,7 @@ export default function OverviewScreen({
       if (statusFilter === 'unassigned' && (g.tableId !== null || g.chairIds.length > 0)) return false
       return true
     })
-  }, [guests, deferredQuery, categoryTab, tierFilter, statusFilter, tableNameById, stats.arrivedByGuest])
+  }, [guests, deferredQuery, categoryTab, tierFilter, statusFilter, stats.arrivedByGuest])
 
   const roomFilteredDirectoryGuests = useMemo(() => {
     if (rooms.length <= 1 || roomFilter === 'all') return filteredGuests
@@ -622,8 +620,7 @@ export default function OverviewScreen({
             chairs={chairs}
             allGuests={guests}
             filteredGuests={filteredGuests}
-            query={deferredQuery}
-            hasNonQueryFilter={hasNonQueryFilter}
+            query={query}
             hasActiveFilter={hasActiveFilter}
             statusFilter={statusFilter}
             arrivedByGuest={stats.arrivedByGuest}

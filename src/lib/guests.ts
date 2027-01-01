@@ -84,15 +84,51 @@ export function greetingAddress(g: Pick<Guest, 'title' | 'name'>, people: number
   return title ? `${party}${title} ${name}` : `${party}${name}`
 }
 
-/** Cari per kata, urutan bebas, di gelar + nama + tipe + kategori + catatan (+ info tambahan opsional seperti nama meja/area). */
-export function matchesQuery(
-  g: Pick<Guest, 'title' | 'name' | 'category' | 'tier' | 'note'>,
+export interface GuestNameQueryTarget {
+  name: string
+  title?: string | null
+  salutation?: string | null
+}
+
+/**
+ * Pencarian tamu khusus nama: hanya mencocokkan `name` dan gabungan
+ * `salutation`/`title` + `name` (dinormalisasi bebas kapital, bebas diakritik, dan di-trim).
+ * Tidak pernah mencocokkan meja, kursi, kategori, tipe, nomor HP, atau catatan.
+ */
+export function matchesGuestNameQuery(
+  guest: GuestNameQueryTarget,
   query: string,
-  extra?: string,
 ): boolean {
-  const tokens = fold(query).split(/\s+/).filter(Boolean)
+  const trimmed = query.trim()
+  if (!trimmed) return true
+
+  const rawTokens = fold(trimmed).split(/\s+/).filter(Boolean)
+  if (!rawTokens.length) return true
+
+  const salutation = (guest.title ?? guest.salutation ?? '').trim()
+  const name = (guest.name ?? '').trim()
+  const combined = [salutation, name].filter(Boolean).join(' ')
+  const rawHay = fold(combined).replace(/\s+/g, ' ').trim()
+
+  if (rawTokens.every((t) => rawHay.includes(t))) return true
+
+  // Toleransi tanda titik pada gelar (mis. "Bpk. Agus" tetap cocok untuk gelar "Bpk" maupun "Bpk.")
+  const looseTokens = fold(trimmed)
+    .replace(/\./g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+  if (!looseTokens.length) return false
+  const looseHay = rawHay.replace(/\./g, ' ').replace(/\s+/g, ' ').trim()
+  return looseTokens.every((t) => looseHay.includes(t))
+}
+
+/** Pencocokan teks sederhana khusus label non-tamu (nama meja / nomor kursi pada Denah & Meja). */
+export function matchesLabelQuery(label: string | null | undefined, query: string): boolean {
+  const trimmed = query.trim()
+  if (!trimmed) return true
+  const tokens = fold(trimmed).split(/\s+/).filter(Boolean)
   if (!tokens.length) return true
-  const hay = fold([g.title, g.name, g.tier, g.category, g.note, extra].filter(Boolean).join(' '))
+  const hay = fold((label ?? '').trim()).replace(/\s+/g, ' ')
   return tokens.every((t) => hay.includes(t))
 }
 
@@ -166,9 +202,7 @@ export function matchesTamuFilters(
   if (filters.categoryId !== allToken && g.categoryId !== filters.categoryId) return false
 
   const myChairs = ctx.guestChairs ?? []
-  const tLabel = ctx.tableName ?? ''
-  const cLabels = myChairs.map((c) => c.label).join(' ')
-  if (!matchesQuery(g, filters.query, `${tLabel} ${cLabels}`)) return false
+  if (!matchesGuestNameQuery(g, filters.query)) return false
 
   if (filters.tierId !== allToken && g.tierId !== filters.tierId) return false
   if (filters.areaId && g.areaId !== filters.areaId) return false

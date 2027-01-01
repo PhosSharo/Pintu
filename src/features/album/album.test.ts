@@ -87,6 +87,19 @@ import {
   ALBUM_WALL_MAX_PHOTOS,
   ALBUM_WALL_MAX_ZOOM,
   ALBUM_WALL_MIN_ZOOM,
+  POLAROID_BREATHE_DURATION_MAX_SEC,
+  POLAROID_BREATHE_DURATION_MIN_SEC,
+  POLAROID_BREATHE_SCALE_MAX,
+  POLAROID_BREATHE_SCALE_MIN,
+  POLAROID_DRIFT_MAX_PX,
+  POLAROID_DRIFT_MIN_PX,
+  POLAROID_RESTING_TILT_MAX_DEG,
+  POLAROID_SHUFFLE_INTERVAL_MAX_MS,
+  POLAROID_SHUFFLE_INTERVAL_MIN_MS,
+  POLAROID_SPOTLIGHT_CYCLE_MAX_MS,
+  POLAROID_SPOTLIGHT_CYCLE_MIN_MS,
+  POLAROID_SPOTLIGHT_SCALE_MAX,
+  POLAROID_SPOTLIGHT_SCALE_MIN,
   applyCanvasRubberBand,
   bringPolaroidToFront,
   buildAlbumPhotoDeepLinkUrl,
@@ -95,15 +108,22 @@ import {
   clampCanvasZoom,
   clampPolaroidPosition,
   clearPolaroidArrivalFlags,
+  computeAmbientSpotlightCycleMs,
   computeCanvasPanBounds,
   computeCanvasReleaseTarget,
   computeDropSettleRotation,
   computePolaroidBreathingParams,
+  computePolaroidMotionParams,
   computePolaroidPhotoJitter,
+  computePolaroidShuffleIntervalMs,
   computePolaroidWallLayout,
   computeZoomedCanvasPan,
+  createSeededRng,
+  hashString,
   movePolaroidCard,
+  pickAmbientSpotlightPhotoId,
   reconcilePolaroidCards,
+  shufflePolaroidCards,
   tidyPolaroidCards,
 } from './wallLayout'
 
@@ -1420,7 +1440,7 @@ describe('Album Wall Proyektor (/a/:slug/layar, tata letak Polaroid, & deep-link
     expect(parsePublicRoute('/a/shefa-adel/layar/extra', '')).toBeNull()
   })
 
-  it('menghasilkan posisi & rotasi Polaroid deterministik per photo.id, terjepit [-8, +8] deg, dan dibatasi maksimal 30 foto', () => {
+  it('menghasilkan posisi & rotasi Polaroid deterministik per photo.id, terjepit [-4.5, +4.5] deg, dan dibatasi maksimal 30 foto', () => {
     const manyPhotos = Array.from({ length: 64 }, (_, i) => ({ id: `photo-${i + 1}` }))
 
     const runA = computePolaroidWallLayout(manyPhotos)
@@ -1439,8 +1459,8 @@ describe('Album Wall Proyektor (/a/:slug/layar, tata letak Polaroid, & deep-link
       expect(slot.xPct).toBeLessThanOrEqual(90.5)
       expect(slot.yPct).toBeGreaterThanOrEqual(13)
       expect(slot.yPct).toBeLessThanOrEqual(87)
-      expect(slot.rotationDeg).toBeGreaterThanOrEqual(-8)
-      expect(slot.rotationDeg).toBeLessThanOrEqual(8)
+      expect(slot.rotationDeg).toBeGreaterThanOrEqual(-POLAROID_RESTING_TILT_MAX_DEG)
+      expect(slot.rotationDeg).toBeLessThanOrEqual(POLAROID_RESTING_TILT_MAX_DEG)
       expect(computePolaroidPhotoJitter(slot.photo.id).rotationDeg).toBe(slot.rotationDeg)
     }
 
@@ -1516,18 +1536,104 @@ describe('Album Wall Proyektor (/a/:slug/layar, tata letak Polaroid, & deep-link
     expect(buildAlbumPhotoDeepLinkUrl('   !!!   ', 'p-1', 'https://pintu.example')).toBe('')
   })
 
-  it('menghasilkan parameter napas organik deterministik (7.2–11.8d, fase negatif acak per kartu)', () => {
+  it('menghasilkan PRNG & parameter gerak organik deterministik (tilt ±4.5deg, drift ±6..±14px, siklus 10–18d, skala 0.985–1.035, spotlight 1.07–1.10)', () => {
+    // Seed sama -> keluaran identik; seed berbeda -> keluaran berbeda
+    expect(hashString('nero-seed')).toBe(hashString('nero-seed'))
+    expect(hashString('nero-seed')).not.toBe(hashString('nero-seed-2'))
+
+    const rng1 = createSeededRng('photo-alpha')
+    const rng2 = createSeededRng('photo-alpha')
+    const seq1 = [rng1(), rng1(), rng1(), rng1()]
+    const seq2 = [rng2(), rng2(), rng2(), rng2()]
+    expect(seq1).toEqual(seq2)
+    for (const v of seq1) {
+      expect(v).toBeGreaterThanOrEqual(0)
+      expect(v).toBeLessThan(1)
+    }
+
     const a = computePolaroidBreathingParams('photo-alpha')
-    const aRepeat = computePolaroidBreathingParams('photo-alpha')
+    const aRepeat = computePolaroidMotionParams('photo-alpha')
     const b = computePolaroidBreathingParams('photo-beta')
 
     expect(a).toEqual(aRepeat)
-    expect(a.durationSec).toBeGreaterThanOrEqual(7.2)
-    expect(a.durationSec).toBeLessThanOrEqual(11.8)
+    expect(a.restingTiltDeg).toBeGreaterThanOrEqual(-POLAROID_RESTING_TILT_MAX_DEG)
+    expect(a.restingTiltDeg).toBeLessThanOrEqual(POLAROID_RESTING_TILT_MAX_DEG)
+    for (const drift of [a.driftX1Px, a.driftY1Px, a.driftX2Px, a.driftY2Px]) {
+      expect(Math.abs(drift)).toBeGreaterThanOrEqual(POLAROID_DRIFT_MIN_PX)
+      expect(Math.abs(drift)).toBeLessThanOrEqual(POLAROID_DRIFT_MAX_PX)
+    }
+    expect(a.durationSec).toBeGreaterThanOrEqual(POLAROID_BREATHE_DURATION_MIN_SEC)
+    expect(a.durationSec).toBeLessThanOrEqual(POLAROID_BREATHE_DURATION_MAX_SEC)
     expect(a.delaySec).toBeLessThanOrEqual(0)
     expect(a.delaySec).toBeGreaterThanOrEqual(-a.durationSec)
+    expect(a.scaleMin).toBeGreaterThanOrEqual(POLAROID_BREATHE_SCALE_MIN)
+    expect(a.scaleMin).toBeLessThan(1)
+    expect(a.scaleMax).toBeGreaterThan(1)
+    expect(a.scaleMax).toBeLessThanOrEqual(POLAROID_BREATHE_SCALE_MAX)
+    expect(a.spotlightScale).toBeGreaterThanOrEqual(POLAROID_SPOTLIGHT_SCALE_MIN)
+    expect(a.spotlightScale).toBeLessThanOrEqual(POLAROID_SPOTLIGHT_SCALE_MAX)
     expect([0, 1, 2, 3]).toContain(a.variant)
     expect(a.delaySec).not.toBe(b.delaySec)
+  })
+
+  it('melakukan kocok posisi Polaroid deterministik per shuffleEpoch (permutasi valid, >= 4 foto, hormati kartu manual) & siklus spotlight', () => {
+    // < 4 foto tidak dikocok
+    const three = reconcilePolaroidCards([], [{ id: 'p-1' }, { id: 'p-2' }, { id: 'p-3' }]).cards
+    expect(shufflePolaroidCards(three, 1, 'shefa-adel')).toBe(three)
+
+    // >= 4 foto: seed & epoch identik menghasilkan hasil identik; epoch baru menghasilkan permutasi valid
+    const photos = Array.from({ length: 8 }, (_, i) => ({ id: `photo-${i + 1}` }))
+    const initial = reconcilePolaroidCards([], photos).cards
+    const initialCellsSorted = initial.map((c) => c.cellIndex).sort((a, b) => a - b)
+
+    const epoch1A = shufflePolaroidCards(initial, 1, 'shefa-adel')
+    const epoch1B = shufflePolaroidCards(initial, 1, 'shefa-adel')
+    const epoch2 = shufflePolaroidCards(initial, 2, 'shefa-adel')
+
+    expect(epoch1A).toEqual(epoch1B)
+    expect(epoch1A.map((c) => c.photo.id)).toEqual(initial.map((c) => c.photo.id))
+    expect(epoch1A.map((c) => c.cellIndex).sort((a, b) => a - b)).toEqual(initialCellsSorted)
+    expect(epoch2.map((c) => c.cellIndex).sort((a, b) => a - b)).toEqual(initialCellsSorted)
+    // Setiap epoch baru menyegarkan posisi (bukan permutasi identitas)
+    expect(epoch1A.map((c) => c.cellIndex)).not.toEqual(initial.map((c) => c.cellIndex))
+    expect(epoch2.map((c) => c.cellIndex)).not.toEqual(epoch1A.map((c) => c.cellIndex))
+
+    // Kartu yang sudah diseret manual tetap di posisinya saat dinding dikocok
+    const withManual = movePolaroidCard(initial, 'photo-2', {
+      xPct: 33.5,
+      yPct: 62.5,
+      rotationDeg: 2.5,
+    })
+    const shuffledWithManual = shufflePolaroidCards(withManual, 3, 'shefa-adel')
+    const keptManual = shuffledWithManual.find((c) => c.photo.id === 'photo-2')!
+    expect(keptManual.isManuallyPlaced).toBe(true)
+    expect(keptManual.xPct).toBe(33.5)
+    expect(keptManual.yPct).toBe(62.5)
+    expect(keptManual.rotationDeg).toBe(2.5)
+
+    // Interval kocok (18–22d) dan siklus spotlight (9–11d) deterministik & dalam rentang
+    const shuffleMsA = computePolaroidShuffleIntervalMs('shefa-adel', 1)
+    const shuffleMsB = computePolaroidShuffleIntervalMs('shefa-adel', 1)
+    expect(shuffleMsA).toBe(shuffleMsB)
+    expect(shuffleMsA).toBeGreaterThanOrEqual(POLAROID_SHUFFLE_INTERVAL_MIN_MS)
+    expect(shuffleMsA).toBeLessThanOrEqual(POLAROID_SHUFFLE_INTERVAL_MAX_MS)
+
+    const spotMsA = computeAmbientSpotlightCycleMs('shefa-adel', 2)
+    const spotMsB = computeAmbientSpotlightCycleMs('shefa-adel', 2)
+    expect(spotMsA).toBe(spotMsB)
+    expect(spotMsA).toBeGreaterThanOrEqual(POLAROID_SPOTLIGHT_CYCLE_MIN_MS)
+    expect(spotMsA).toBeLessThanOrEqual(POLAROID_SPOTLIGHT_CYCLE_MAX_MS)
+
+    // Pemilihan foto spotlight deterministik & tidak mengulang foto sebelumnya
+    expect(pickAmbientSpotlightPhotoId([], 0, null, 'shefa-adel')).toBeNull()
+    const pick1 = pickAmbientSpotlightPhotoId(initial, 0, null, 'shefa-adel')
+    const pick1Repeat = pickAmbientSpotlightPhotoId(initial, 0, null, 'shefa-adel')
+    expect(pick1).toBe(pick1Repeat)
+    expect(initial.some((c) => c.photo.id === pick1)).toBe(true)
+
+    const pick2 = pickAmbientSpotlightPhotoId(initial, 1, pick1, 'shefa-adel')
+    expect(pick2).not.toBe(pick1)
+    expect(initial.some((c) => c.photo.id === pick2)).toBe(true)
   })
 
   it('mempertahankan posisi seret pengguna saat foto baru disetujui realtime & memberi zIndex puncak + isNewArrival', () => {

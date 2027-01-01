@@ -45,7 +45,8 @@ import { useConnection } from '../lib/connection'
 import PinPad from './PinPad'
 import { AdminPinModal } from './AdminPinModal'
 import { ThemeToggleButton } from './ThemeToggle'
-import { LoadingBlock, useToast } from './ui'
+import NeroLoadingScreen from './NeroLoadingScreen'
+import { useToast } from './ui'
 import { RingsIcon } from '../icons'
 
 // Konsol Developer dan Panel Admin adalah alat pengelolaan, bukan layar
@@ -1082,15 +1083,9 @@ function AdminPortalCard({
   )
 }
 
-/** Layar tunggu gerbang: latar tema, tanpa kedipan putih dan tanpa teks besar. */
+/** Layar tunggu gerbang terpadu NERO: nol spinner, nol kedipan UI tidak terautentikasi. */
 function GateLoading({ label }: { label: string }) {
-  return (
-    <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-5 py-6 [overscroll-behavior:contain]">
-      <div className="mx-auto my-auto w-full max-w-md">
-        <LoadingBlock label={label} />
-      </div>
-    </main>
-  )
+  return <NeroLoadingScreen label={label.replace(/…$/, '')} />
 }
 
 /** Layar sekali tampil setelah tablet berhasil dipasangkan dalam mode PIN staf. */

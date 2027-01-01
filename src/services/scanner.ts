@@ -52,24 +52,24 @@ export const scanner = {
     return () => target.removeEventListener('keydown', onKey)
   },
 
-  /** Judul human-readable untuk kode QR undangan: hanya dipakai untuk pencarian. */
+  /** Menormalkan masukan pemindai tanpa menghapus host/slug acara dari tautan QR undangan. */
   normalizeScanValue(raw: string): string {
-    let value = raw.trim()
-    if (/^PNT:/i.test(value)) return value.replace(/\s+/g, ' ')
-    try {
-      const url = new URL(value)
-      const invitePath = url.pathname.replace(/\/+$/, '').match(/^\/i\/([^/]+)$/i)
-      if (invitePath) {
-        try {
-          return decodeURIComponent(invitePath[1])
-        } catch {
-          return invitePath[1]
+    const value = raw.trim()
+    if (!value) return ''
+    if (/^(?:PNT|PINTU|NERO):/i.test(value)) return value.replace(/\s+/g, ' ')
+    if (/^https?:\/\//i.test(value)) {
+      try {
+        const url = new URL(value)
+        // Pertahankan URL undangan penuh (`{slug}.neromoments.com/.../i/:token`, `/tamu/i/:token`, dll.)
+        // agar `parseGuestQrPayload` dapat menegakkan penjaga lintas-acara secara akurat.
+        if (/(?:^|\/)i\/[^/]+/i.test(url.pathname) || /(?:^|\/)i\/[^/]+/i.test(url.hash)) {
+          return value
         }
+        const guest = url.searchParams.get('tamu') ?? url.searchParams.get('guest')
+        if (guest) return guest.replace(/\s+/g, ' ').trim()
+      } catch {
+        /* bukan URL sah, gunakan apa adanya */
       }
-      const guest = url.searchParams.get('tamu') ?? url.searchParams.get('guest')
-      if (guest) value = guest
-    } catch {
-      /* bukan URL, gunakan apa adanya */
     }
     return value.replace(/\s+/g, ' ')
   },

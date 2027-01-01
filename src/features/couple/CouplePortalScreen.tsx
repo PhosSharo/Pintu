@@ -9,6 +9,8 @@
  * 5. `Album & Foto`      -> Unggah/urutkan/hapus foto mempelai (Latar TV) & Foto Sampul Album
  */
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -65,9 +67,11 @@ import NotionGuestTable, {
 import { ThemeToggleButton } from '../../components/ThemeToggle'
 import { Modal, useToast } from '../../components/ui'
 import { RingsIcon } from '../../icons'
-import InvitationStudioEditor from '../invitation/InvitationStudioEditor'
+import NeroLoadingScreen from '../../components/NeroLoadingScreen'
 import { resolveLiveEventDisplay } from '../invitation/schema'
 import CoupleWishesFeed from './CoupleWishesFeed'
+
+const InvitationStudioEditor = lazy(() => import('../invitation/InvitationStudioEditor'))
 
 type CoupleTab = 'tamu' | 'ucapan' | 'galeri' | 'studio' | 'foto'
 
@@ -912,40 +916,42 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
   if (studioOpen) {
     return (
       <div className="flex h-dvh w-full min-h-0 flex-col overflow-hidden bg-canvas text-ink">
-        <InvitationStudioEditor
-          event={workspace.event}
-          albumSlug={workspace.albumConfig?.slug ?? null}
-          canEdit
-          onExit={() => setStudioOpen(false)}
-          exitLabel="Kembali"
-          approvedWishes={workspace.wishes}
-          sampleGuest={
-            sampleGuestWithToken
-              ? {
-                  id: sampleGuestWithToken.id,
-                  title: sampleGuestWithToken.title,
-                  name: sampleGuestWithToken.name,
-                  peopleInvited: sampleGuestWithToken.peopleInvited,
-                  inviteToken: sampleGuestWithToken.inviteToken,
-                  tableName: null,
-                }
-              : null
-          }
-          onSaved={({ invitationTemplate, invitationConfig }) => {
-            setWorkspace((prev) =>
-              prev
+        <Suspense fallback={<NeroLoadingScreen contained label="Menyiapkan Studio Undangan" />}>
+          <InvitationStudioEditor
+            event={workspace.event}
+            albumSlug={workspace.albumConfig?.slug ?? null}
+            canEdit
+            onExit={() => setStudioOpen(false)}
+            exitLabel="Kembali"
+            approvedWishes={workspace.wishes}
+            sampleGuest={
+              sampleGuestWithToken
                 ? {
-                    ...prev,
-                    event: {
-                      ...prev.event,
-                      invitationTemplate,
-                      invitationConfig,
-                    },
+                    id: sampleGuestWithToken.id,
+                    title: sampleGuestWithToken.title,
+                    name: sampleGuestWithToken.name,
+                    peopleInvited: sampleGuestWithToken.peopleInvited,
+                    inviteToken: sampleGuestWithToken.inviteToken,
+                    tableName: null,
                   }
-                : prev,
-            )
-          }}
-        />
+                : null
+            }
+            onSaved={({ invitationTemplate, invitationConfig }) => {
+              setWorkspace((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      event: {
+                        ...prev.event,
+                        invitationTemplate,
+                        invitationConfig,
+                      },
+                    }
+                  : prev,
+              )
+            }}
+          />
+        </Suspense>
       </div>
     )
   }

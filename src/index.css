@@ -527,6 +527,20 @@
   50% { opacity: 0.55; }
 }
 
+/* Bilah kemajuan garis rambut NERO: murni GPU transform, tenang, tanpa spinner berputar. */
+@keyframes nero-hairline-sweep {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(260%, 0, 0);
+  }
+}
+.nero-loader-hairline {
+  transform: translate3d(-100%, 0, 0);
+  animation: nero-hairline-sweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 /* Perpindahan layar: pudar singkat + naik 4px. Cukup untuk menyatakan "ini
    layar baru" tanpa menunda sentuhan berikutnya. */
 @keyframes screen-in {
@@ -723,6 +737,12 @@
   .greet-panel--leaving, .portrait-notice-out, .sapa-greet-out { animation-name: fade-out; }
   .screen-in { animation-name: fade-in; }
   .skeleton { animation: none; }
+  .nero-loader-hairline {
+    animation: none;
+    transform: translate3d(0, 0, 0);
+    width: 100%;
+    opacity: 0.45;
+  }
   .toast { transform: none; }
   .btn:active, .sheet-panel { transform: none; }
   .notion-row-settled {

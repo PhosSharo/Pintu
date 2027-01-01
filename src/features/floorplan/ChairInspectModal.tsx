@@ -26,7 +26,7 @@ import {
   releaseChairSeat,
   setGuestAttendance,
 } from '../../data/actions'
-import { formatTime, fullName, matchesQuery } from '../../lib/guests'
+import { formatTime, fullName, matchesGuestNameQuery } from '../../lib/guests'
 import { GuestPills, Modal, SearchBar, Stepper, StatusPill, useToast } from '../../components/ui'
 
 export default function ChairInspectModal({
@@ -65,7 +65,7 @@ export default function ChairInspectModal({
 
   const candidateGuests = useMemo(() => {
     return allGuests
-      .filter((g) => g.id !== guest?.id && g.attendanceStatus !== 'tidak_hadir' && matchesQuery(g, query))
+      .filter((g) => g.id !== guest?.id && g.attendanceStatus !== 'tidak_hadir' && matchesGuestNameQuery(g, query))
       .sort((a, b) => {
         const aUn = a.chairIds.length === 0 ? 0 : 1
         const bUn = b.chairIds.length === 0 ? 0 : 1
@@ -105,7 +105,7 @@ export default function ChairInspectModal({
               Kembali
             </button>
           </div>
-          <SearchBar value={query} onChange={setQuery} placeholder="Cari nama tamu…" />
+          <SearchBar value={query} onChange={setQuery} placeholder="Cari nama tamu..." />
           <div className="max-h-72 space-y-1.5 overflow-y-auto [overscroll-behavior:contain]">
             {candidateGuests.slice(0, 60).map((g) => (
               <button

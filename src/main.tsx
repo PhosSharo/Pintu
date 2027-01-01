@@ -1,13 +1,14 @@
 /**
- * Titik masuk tipis NERO — memecah jalur publik tamu dari aplikasi operasional staf.
+ * Titik masuk tipis NERO — memecah jalur publik tamu & subdomain acara dari aplikasi operasional staf.
  *
- * Manfaat utama di ponsel tamu:
- * 1. Saat membuka Undangan Digital (`/i/:token`, `/<guest>/i/:token`, `/<couple>/<guest>/i/:token`),
- *    `StaffAppRoot` & `LoginGate` ("Masuk Kode Acara") TIDAK pernah diunduh atau dipasang,
- *    sehingga mustahil berkedip ke layar Masuk Kode dan ukuran bundel awal turun drastis.
- * 2. Pada t = 0ms, pra-muat RPC `fetch_public_invitation` (via `fetch()` native, nol
- *    `@supabase/supabase-js`) berjalan paralel dengan pengunduhan chunk `PublicInvitation`
- *    & `InvitationRenderer`, lalu langsung mempra-muat template aktif + foto sampul hero.
+ * Manfaat utama:
+ * 1. Pengalihan instan `www.neromoments.com` -> `https://neromoments.com`.
+ * 2. Saat membuka Undangan Digital (`{slug}.neromoments.com/{guest}/i/{token}` atau `/i/:token`),
+ *    `StaffAppRoot`, `LoginGate`, `Admin`, `Denah`, maupun `@supabase/supabase-js` TIDAK pernah
+ *    diunduh atau dipasang — tamu hanya mengunduh shell undangan + 1 tema aktif acaranya.
+ * 3. Pada t = 0ms, pra-muat RPC `fetch_public_invitation` (terisolasi ketat ke `{eventSlug}` + `{token}`)
+ *    berjalan paralel dengan pengunduhan chunk `PublicInvitation` & `InvitationRenderer`, lalu langsung
+ *    mempra-muat 1 template aktif + foto sampul hero utama.
  */
 import { StrictMode, Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -15,7 +16,9 @@ import '@fontsource-variable/fraunces'
 import '@fontsource-variable/plus-jakarta-sans'
 import './index.css'
 import PublicShell, { readCurrentShellRoute } from './components/PublicShell'
+import NeroLoadingScreen from './components/NeroLoadingScreen'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { maybeRedirectWwwToApex } from './lib/domainRouter'
 import { initTheme } from './lib/theme'
 import { prefetchPublicInvitation } from './data/public-invitation'
 import {
@@ -32,6 +35,11 @@ function isQuickQrSearch(): boolean {
 }
 
 function bootstrap() {
+  // Redirect `www.neromoments.com` -> `https://neromoments.com` sebelum memasang UI
+  if (maybeRedirectWwwToApex()) {
+    return
+  }
+
   const initialRoute = readCurrentShellRoute()
   const isInvitationRoute = initialRoute?.kind === 'invitation'
 
@@ -41,22 +49,24 @@ function bootstrap() {
     initTheme()
   }
 
-  // Jalur cepat Undangan Digital: jalankan RPC, chunk UI, template aktif, & gambar hero secara paralel!
+  // Jalur cepat Undangan Digital: jalankan RPC terisolasi subdomain, chunk UI, template aktif, & hero paralel
   if (isInvitationRoute) {
     const quickQr = isQuickQrSearch()
-    void import('./screens/PublicInvitation')
+    void import('./screens/PublicInvitation').catch(() => undefined)
     if (!quickQr) {
-      void import('./features/invitation/InvitationRenderer')
+      void import('./features/invitation/InvitationRenderer').catch(() => undefined)
     }
-    void prefetchPublicInvitation(initialRoute.token).then((res) => {
-      if (!res.ok || quickQr) return
-      preloadInvitationTemplateChunk(res.data.event.invitationTemplate)
-      preloadInvitationHeroAsset(res.data)
+    void prefetchPublicInvitation(initialRoute.token, {
+      eventSlug: initialRoute.eventSlug,
     })
+      .then((res) => {
+        if (!res.ok || quickQr) return
+        preloadInvitationTemplateChunk(res.data.event.invitationTemplate)
+        preloadInvitationHeroAsset(res.data)
+      })
+      .catch(() => undefined)
 
-    // Jika ponsel sebelumnya pernah memasang Service Worker lama (mis. saat memakai aplikasi NERO),
-    // segarkan SW secara diam-diam saat idle agar cache lama segera terganti tanpa pernah mendaftarkan
-    // SW baru pada ponsel tamu.
+    // Jika ponsel sebelumnya pernah memasang Service Worker lama, segarkan diam-diam saat idle
     if (typeof navigator !== 'undefined' && navigator.serviceWorker?.controller) {
       window.setTimeout(() => {
         void navigator.serviceWorker
@@ -74,14 +84,7 @@ function bootstrap() {
           <PublicShell initialRoute={initialRoute} />
         ) : (
           <PublicShell initialRoute={null}>
-            <Suspense
-              fallback={
-                <div
-                  className="flex min-h-dvh items-center justify-center bg-canvas"
-                  aria-busy="true"
-                />
-              }
-            >
+            <Suspense fallback={<NeroLoadingScreen label="Menyiapkan ruang kerja" />}>
               <StaffAppRoot />
             </Suspense>
           </PublicShell>

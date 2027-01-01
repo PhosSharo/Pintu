@@ -3,7 +3,7 @@ import { Check, Crown, GripVertical, MapPin, Search, X } from 'lucide-react'
 import { type Chair, type Guest, type Room, type SeatTable } from '../../data/repository'
 import { markChairSeated } from '../../data/actions'
 import { getChairSlots } from '../../data/geometry'
-import { fullName, matchesQuery } from '../../lib/guests'
+import { fullName, matchesGuestNameQuery } from '../../lib/guests'
 
 export interface DraggingGuestState {
   guest: Guest
@@ -80,7 +80,6 @@ export default function UnassignedGuestDrawer({
 
   const tableById = useMemo(() => new Map(tables.map((t) => [t.id, t])), [tables])
   const tableNameById = useMemo(() => new Map(tables.map((t) => [t.id, t.name])), [tables])
-  const roomNameById = useMemo(() => new Map(rooms.map((r) => [r.id, r.name])), [rooms])
 
   const chairsByGuest = useMemo(() => {
     const m = new Map<string, Chair[]>()
@@ -96,21 +95,6 @@ export default function UnassignedGuestDrawer({
     }
     return m
   }, [chairs])
-
-  const getGuestRoomId = useMemo(
-    () => (g: Guest): string | null => {
-      const myChairs = chairsByGuest.get(g.id) ?? []
-      if (myChairs.length > 0) {
-        return myChairs[0].roomId ?? firstRoomId
-      }
-      if (g.tableId) {
-        const tb = tableById.get(g.tableId)
-        if (tb) return tb.roomId ?? firstRoomId
-      }
-      return null
-    },
-    [chairsByGuest, tableById, firstRoomId],
-  )
 
   const { arrivedNeedSeat, arrivedEnRoute, unassignedAll, assignedAll } = useMemo(() => {
     const needSeat: Guest[] = []
@@ -168,13 +152,7 @@ export default function UnassignedGuestDrawer({
 
   const arrivedUnseatedTotal = arrivedNeedSeat.length + arrivedEnRoute.length
 
-  const matchSearch = (g: Guest) => {
-    const tName = g.tableId ? (tableNameById.get(g.tableId) ?? '') : ''
-    const cNames = (chairsByGuest.get(g.id) ?? []).map((c) => c.label).join(' ')
-    const rId = getGuestRoomId(g)
-    const rName = rId ? (roomNameById.get(rId) ?? '') : ''
-    return matchesQuery(g, query, `${tName} ${cNames} ${rName}`)
-  }
+  const matchSearch = (g: Guest) => matchesGuestNameQuery(g, query)
 
   if (!open) return null
 
@@ -481,7 +459,7 @@ export default function UnassignedGuestDrawer({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari tamu atau meja…"
+            placeholder="Cari nama tamu..."
             className="h-8 w-full rounded-lg border border-line bg-canvas pl-8 pr-7 text-xs font-medium text-ink placeholder:text-mute/75 [&::-webkit-search-cancel-button]:hidden"
           />
           {query && (

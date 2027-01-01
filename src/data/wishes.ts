@@ -3,7 +3,7 @@
  * siaran sub-detik untuk Layar Sapa TV dan Layar Proyektor.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getSupabase } from '../lib/supabase'
+import { isSupabaseConfigured, getSupabase } from '../lib/supabase'
 import type { EventWish, ModerationStatus } from './types'
 
 type Raw = Record<string, unknown>
@@ -43,6 +43,7 @@ const WISH_ERROR_MESSAGES: Record<string, string> = {
   ucapan_tidak_ditemukan: 'Ucapan tidak ditemukan atau sudah dihapus.',
   status_tidak_valid: 'Status moderasi tidak valid.',
   balasan_terlalu_panjang: 'Balasan pengantin maksimal 280 karakter.',
+  terlalu_cepat: 'Terlalu cepat mengirim ucapan. Tunggu beberapa saat lalu coba lagi.',
   forbidden: 'Anda tidak memiliki izin untuk tindakan ini.',
 }
 
@@ -69,12 +70,14 @@ export async function submitEventWish(params: {
   inviteToken: string
   authorName: string
   message: string
+  eventSlug?: string | null
 }): Promise<WishResult<EventWish>> {
   try {
     const { data, error } = await getSupabase().rpc('submit_event_wish', {
       p_invite_token: params.inviteToken.trim(),
       p_author_name: params.authorName.trim(),
       p_message: params.message.trim(),
+      p_event_slug: params.eventSlug?.trim().toLowerCase() || null,
     })
 
     if (error) return { ok: false, message: mapWishError(error) }
@@ -354,7 +357,7 @@ export function useLiveApprovedWishes(eventId: string | null | undefined, enable
   }, [])
 
   useEffect(() => {
-    if (!enabled || !eventId) {
+    if (!enabled || !eventId || !isSupabaseConfigured) {
       setWishes([])
       return
     }
@@ -391,25 +394,13 @@ export function useLiveApprovedWishes(eventId: string | null | undefined, enable
       )
       .subscribe()
 
+    // Siaran broadcast hanya dipakai sebagai pemicu segarkan data dari Postgres
+    // agar ucapan palsu dari kanal publik tidak pernah melewati moderasi.
     const broadcastChannel = supabase
       .channel(`wishes-live:${eventId}`)
-      .on('broadcast', { event: 'wish_moderated' }, (msg) => {
+      .on('broadcast', { event: 'wish_moderated' }, () => {
         if (!mountedRef.current) return
-        const payload = msg.payload as WishBroadcastPayload | undefined
-        if (!payload?.wishId) return
-        if (payload.action === 'approved') {
-          if (payload.wish) {
-            const nextWish = payload.wish
-            setWishes((prev) => {
-              const filtered = prev.filter((w) => w.id !== nextWish.id)
-              return [nextWish, ...filtered].slice(0, 60)
-            })
-          } else {
-            void refresh()
-          }
-        } else {
-          setWishes((prev) => prev.filter((w) => w.id !== payload.wishId))
-        }
+        void refresh()
       })
       .subscribe()
 

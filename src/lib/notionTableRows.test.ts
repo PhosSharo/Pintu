@@ -115,6 +115,44 @@ describe('notionTableRows (paku baris draf atas & commit ke urutan alfabetis)', 
     expect(visible.map((r) => r.id)).toEqual(['new:draft-1', 'live:1'])
   })
 
+  it('membatasi pencarian teks pada tabel Daftar Tamu & Portal Pengantin hanya ke nama/gelar tamu', () => {
+    const rows = [
+      makeRow('live:1', 'Agus Setiawan', {
+        title: 'Bpk.',
+        category: 'Pihak Pria',
+        tier: 'VIP',
+        phoneWa: '081234567890',
+        badgeLabel: 'Live',
+      }),
+      makeRow('live:2', 'Siti Rahma', {
+        title: 'Ibu',
+        category: 'Pihak Wanita',
+        tier: 'Reguler',
+        phoneWa: '089876543210',
+        badgeLabel: 'Baru',
+      }),
+    ]
+
+    expect(
+      filterAndOrderNotionGuestRows(rows, { autoSort: true, query: 'Agus' }).map((r) => r.id),
+    ).toEqual(['live:1'])
+    expect(
+      filterAndOrderNotionGuestRows(rows, { autoSort: true, query: 'Bpk. Agus' }).map((r) => r.id),
+    ).toEqual(['live:1'])
+    expect(
+      filterAndOrderNotionGuestRows(rows, { autoSort: true, query: 'VIP' }),
+    ).toEqual([])
+    expect(
+      filterAndOrderNotionGuestRows(rows, { autoSort: true, query: 'Pihak Pria' }),
+    ).toEqual([])
+    expect(
+      filterAndOrderNotionGuestRows(rows, { autoSort: true, query: '081234567890' }),
+    ).toEqual([])
+    expect(
+      filterAndOrderNotionGuestRows(rows, { autoSort: true, query: 'Live' }),
+    ).toEqual([])
+  })
+
   it('mempertahankan urutan asli batch saat autoSort dinonaktifkan (tinjauan merge pengantin)', () => {
     const rows = [
       makeRow('m-1', 'Zaki'),

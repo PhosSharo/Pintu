@@ -30,8 +30,9 @@ export async function loginStaffWithPin(params: { eventId: string; role: Role; p
   // Jaringan tenda bisa menggantung tanpa galat. Tanpa batas waktu, layar
   // berhenti di "Memeriksa…" selamanya — itulah keluhan "gagal diam-diam".
   let timedOut = false
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_, reject) => {
-    setTimeout(() => {
+    timeoutId = setTimeout(() => {
       timedOut = true
       reject(new Error('timeout'))
     }, LOGIN_TIMEOUT_MS)
@@ -55,6 +56,8 @@ export async function loginStaffWithPin(params: { eventId: string; role: Role; p
         ? 'Server tidak merespons. Periksa sambungan lalu coba lagi.'
         : 'Gagal menghubungi server. Periksa sambungan lalu coba lagi.',
     }
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId)
   }
 
   if (error) {

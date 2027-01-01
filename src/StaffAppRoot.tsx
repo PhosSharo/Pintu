@@ -14,6 +14,7 @@ import App from './App'
 import LoginGate from './components/LoginGate'
 import SetupNotice from './components/SetupNotice'
 import ConnectionPill from './components/ConnectionPill'
+import { NeroLoadingOverlay } from './components/NeroLoadingScreen'
 import { ToastProvider, FullScreenProvider } from './components/ui'
 import { hydratePairedDevice } from './data/device'
 import { registerSnapshotBridge } from './data/cache'
@@ -88,53 +89,56 @@ function ensureStaffBootstrapped(): Promise<void> {
   })
   registerDataRefresher(() => queryClient.invalidateQueries({ queryKey: ['event'] }))
 
-  staffBootPromise = hydratePairedDevice().then(() => {
-    if (isSupabaseConfigured) {
-      startSessionListener()
-      void syncSupportSession()
-      startConsoleSessionListener()
-    }
-  })
+  staffBootPromise = hydratePairedDevice()
+    .catch(() => undefined)
+    .then(() => {
+      if (isSupabaseConfigured) {
+        startSessionListener()
+        void syncSupportSession().catch(() => undefined)
+        startConsoleSessionListener()
+      }
+    })
 
   return staffBootPromise
 }
 
 // Mulai hidrasi segera begitu modul staf selesai diunduh
-void ensureStaffBootstrapped()
+void ensureStaffBootstrapped().catch(() => undefined)
 
 export default function StaffAppRoot() {
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
     let alive = true
-    void ensureStaffBootstrapped().then(() => {
-      if (alive) setReady(true)
-    })
+    void ensureStaffBootstrapped()
+      .catch(() => undefined)
+      .then(() => {
+        if (alive) setReady(true)
+      })
     return () => {
       alive = false
     }
   }, [])
 
-  if (!ready) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center bg-canvas" aria-busy="true" />
-    )
-  }
-
   return (
-    <QueryClientProvider client={queryClient}>
-      <ToastProvider>
-        <FullScreenProvider>
-          {isSupabaseConfigured ? (
-            <LoginGate>
-              <App />
-            </LoginGate>
-          ) : (
-            <SetupNotice />
-          )}
-          {isSupabaseConfigured && <ConnectionPill />}
-        </FullScreenProvider>
-      </ToastProvider>
-    </QueryClientProvider>
+    <>
+      <NeroLoadingOverlay visible={!ready} label="Menyiapkan ruang kerja" />
+      {ready && (
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <FullScreenProvider>
+              {isSupabaseConfigured ? (
+                <LoginGate>
+                  <App />
+                </LoginGate>
+              ) : (
+                <SetupNotice />
+              )}
+              {isSupabaseConfigured && <ConnectionPill />}
+            </FullScreenProvider>
+          </ToastProvider>
+        </QueryClientProvider>
+      )}
+    </>
   )
 }

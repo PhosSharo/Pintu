@@ -9,6 +9,7 @@
  */
 
 import type { WaInviteStatus } from '../data/types'
+import { matchesGuestNameQuery } from './guests'
 import { matchesWaStatusFilter, type WaStatusFilter } from './waInvite'
 
 export interface NotionSortableGuestRow {
@@ -143,7 +144,6 @@ export function filterAndOrderNotionGuestRows<T extends NotionSortableGuestRow>(
     pinnedBottomRowId,
   } = options
 
-  const q = query.trim().toLowerCase()
   const filtered = rows.filter((row) => {
     if (
       (pinnedTopRowId && row.id === pinnedTopRowId) ||
@@ -177,10 +177,7 @@ export function filterAndOrderNotionGuestRows<T extends NotionSortableGuestRow>(
       return false
     }
 
-    if (!q) return true
-    const hay =
-      `${row.title} ${row.name} ${row.category} ${row.tier} ${row.phoneWa} ${row.badgeLabel ?? ''}`.toLowerCase()
-    return hay.includes(q)
+    return matchesGuestNameQuery(row, query)
   })
 
   return orderNotionGuestRows(filtered, options)

@@ -1072,7 +1072,7 @@ export default function NotionGuestTable({
               compact
               value={query}
               onChange={setQuery}
-              placeholder="Cari nama, gelar, kategori, atau No HP…"
+              placeholder="Cari nama tamu..."
               className="notion-toolbar-search"
             />
 

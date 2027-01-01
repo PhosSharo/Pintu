@@ -344,6 +344,7 @@ export interface GuestInput {
   areaId?: string | null
   note: string
   phoneWa?: string | null
+  sessionScope?: 'akad' | 'resepsi' | 'keduanya'
 }
 
 export interface RundownInput {

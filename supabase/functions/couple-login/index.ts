@@ -16,6 +16,7 @@ const GENERIC_AUTH_ERROR = 'Email/Nomor HP atau kata sandi salah.'
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 const PHONE_ALLOWED_RE = /^[+\d\s().-]+$/
 const CANONICAL_PHONE_RE = /^62\d{8,13}$/
+const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -44,11 +45,16 @@ async function sha256Hex(value: string): Promise<string> {
 }
 
 function clientIp(req: Request): string {
-  return (
-    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    req.headers.get('cf-connecting-ip') ||
-    'unknown'
-  )
+  const cfIp = req.headers.get('cf-connecting-ip')?.trim()
+  if (cfIp) return cfIp
+  const realIp = req.headers.get('x-real-ip')?.trim()
+  if (realIp) return realIp
+  const forwarded = req.headers.get('x-forwarded-for')
+  if (forwarded) {
+    const parts = forwarded.split(',').map((s) => s.trim()).filter(Boolean)
+    if (parts.length > 0) return parts[parts.length - 1]
+  }
+  return 'unknown'
 }
 
 Deno.serve(async (req: Request) => {
@@ -73,7 +79,7 @@ Deno.serve(async (req: Request) => {
   const rawIdentifier = (body.identifier ?? '').trim()
   const password = body.password ?? ''
 
-  if (!slug || !rawIdentifier || !password) {
+  if (!slug || slug.length > 64 || !SLUG_RE.test(slug) || !rawIdentifier || !password) {
     return json({ code: 'invalid_credentials', message: GENERIC_AUTH_ERROR }, 401)
   }
 
@@ -102,12 +108,21 @@ Deno.serve(async (req: Request) => {
     await admin.from('admin_login_attempts').insert({ attempt_key: key })
   }
 
-  // 1. Cari acara dari `portal_slug`
-  const { data: eventRow } = await admin
+  // 1. Cari acara secara eksak dari `portal_slug` (fallback `slug`), tanpa wildcard ILIKE.
+  let { data: eventRow } = await admin
     .from('events')
     .select('id, tenant_id, status')
-    .ilike('portal_slug', slug)
+    .eq('portal_slug', slug)
     .maybeSingle()
+
+  if (!eventRow) {
+    const bySlug = await admin
+      .from('events')
+      .select('id, tenant_id, status')
+      .eq('slug', slug)
+      .maybeSingle()
+    eventRow = bySlug.data
+  }
 
   if (!eventRow) {
     await recordFailure()
@@ -146,6 +161,25 @@ Deno.serve(async (req: Request) => {
     return json({ code: 'invalid_credentials', message: GENERIC_AUTH_ERROR }, 401)
   }
 
+  // 3. Verifikasi kata sandi terlebih dahulu sebelum memeriksa status aktif/tenant
+  //    agar penyerang tidak dapat mengenumerasi email/HP akun pengantin yang valid.
+  const authClient = createClient(supabaseUrl, anonKey, { auth: { persistSession: false } })
+  const { data: signed, error: signInError } = await authClient.auth.signInWithPassword({
+    email: account.auth_email,
+    password,
+  })
+
+  if (signInError || !signed.session || !signed.user) {
+    await recordFailure()
+    return json({ code: 'invalid_credentials', message: GENERIC_AUTH_ERROR }, 401)
+  }
+
+  const meta = (signed.user.app_metadata ?? {}) as Record<string, unknown>
+  if (meta.role !== 'couple' || meta.event_id !== eventRow.id) {
+    await recordFailure()
+    return json({ code: 'invalid_credentials', message: GENERIC_AUTH_ERROR }, 401)
+  }
+
   if (!account.active) {
     return json(
       {
@@ -170,24 +204,6 @@ Deno.serve(async (req: Request) => {
       },
       403,
     )
-  }
-
-  // 3. Verifikasi kata sandi lewat Supabase Auth
-  const authClient = createClient(supabaseUrl, anonKey, { auth: { persistSession: false } })
-  const { data: signed, error: signInError } = await authClient.auth.signInWithPassword({
-    email: account.auth_email,
-    password,
-  })
-
-  if (signInError || !signed.session || !signed.user) {
-    await recordFailure()
-    return json({ code: 'invalid_credentials', message: GENERIC_AUTH_ERROR }, 401)
-  }
-
-  const meta = (signed.user.app_metadata ?? {}) as Record<string, unknown>
-  if (meta.role !== 'couple' || meta.event_id !== eventRow.id) {
-    await recordFailure()
-    return json({ code: 'invalid_credentials', message: GENERIC_AUTH_ERROR }, 401)
   }
 
   await admin.from('admin_login_attempts').delete().eq('attempt_key', key)

@@ -171,6 +171,7 @@ export default function Guests({
     const cfgStyle = (snapshot?.event.invitationConfig as { style?: { accentColor?: string } } | undefined)?.style
     downloadQrPassCard({
       inviteToken: g.inviteToken,
+      eventSlug: eventVanitySlug,
       guestTitle: g.title,
       guestName: g.name,
       pax: guestEffectivePax(g),
@@ -187,6 +188,7 @@ export default function Guests({
   const quickPrintGuestQr = async (g: Guest, tableName?: string) => {
     await printQrCard({
       inviteToken: g.inviteToken,
+      eventSlug: eventVanitySlug,
       guestTitle: g.title,
       guestName: g.name,
       pax: guestEffectivePax(g),
@@ -510,7 +512,7 @@ export default function Guests({
             className="min-w-0 flex-1"
             value={query}
             onChange={setQuery}
-            placeholder="Cari nama tamu, meja, kursi, kategori, atau catatan…"
+            placeholder="Cari nama tamu..."
           />
           <button
             type="button"
@@ -585,7 +587,7 @@ export default function Guests({
             className="min-w-[13rem] flex-1 xl:flex-[1.1]"
             value={query}
             onChange={setQuery}
-            placeholder="Cari nama tamu, meja, kursi, kategori, atau catatan…"
+            placeholder="Cari nama tamu..."
           />
           <div className="grid w-full grid-cols-5 gap-2 xl:w-auto xl:min-w-0 xl:flex-[3.1]">
             <SelectDropdown

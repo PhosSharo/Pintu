@@ -49,7 +49,7 @@ import { deriveTableChairMixFromChairs, getChairFreeSlotCount, getChairSlots } f
 import { groupLooseChairsByRow, type LooseChairRowGroup } from '../lib/seatingLayout'
 import { countGuestSeatsOnTable, seatsShortOf } from '../data/seating'
 import { useTapGuard } from '../lib/useTapGuard'
-import { computeTableLoads, fullName, matchesQuery } from '../lib/guests'
+import { computeTableLoads, fullName, matchesGuestNameQuery, matchesLabelQuery } from '../lib/guests'
 const AddSeatingModal = lazy(() => import('../features/tables/AddSeatingModal'))
 import {
   EmptyState,
@@ -305,7 +305,7 @@ export default function Tables({
   const filteredUnassigned = useMemo(
     () =>
       unassigned.filter((g) => {
-        if (!matchesQuery(g, deferredGuestQuery)) return false
+        if (!matchesGuestNameQuery(g, deferredGuestQuery)) return false
         if (guestCategoryTab !== GUEST_FILTER_ALL && g.categoryId !== guestCategoryTab) return false
         if (guestTierFilter !== GUEST_FILTER_ALL && g.tierId !== guestTierFilter) return false
         const isAbsent = g.attendanceStatus === 'tidak_hadir'
@@ -420,10 +420,7 @@ export default function Tables({
 
     const q = deferredTableQuery.trim()
     const visibleEntries = q
-      ? entries.filter(
-          (e) =>
-            matchesQuery(e.guest, q, `${e.chairSummary} ${e.roomLabels.join(' ')} kursi tanpa meja`),
-        )
+      ? entries.filter((e) => matchesGuestNameQuery(e.guest, q))
       : entries
 
     // Pasangkan tamu yang duduk pada tiap baris agar mudah dipindai per baris/seksi.
@@ -448,13 +445,11 @@ export default function Tables({
           })
           .filter((item): item is NonNullable<typeof item> => Boolean(item))
 
-        const rowLabelMatches = q
-          ? matchesQuery({ title: null, name: group.label, category: 'Kursi', note: group.seatMixSummary }, q)
-          : true
+        const rowLabelMatches = q ? matchesLabelQuery(group.label, q) : true
         const filteredRowEntries = q
           ? rowLabelMatches
             ? rowEntries
-            : rowEntries.filter((e) => matchesQuery(e.guest, q, `${e.rowChairSummary} ${group.label}`))
+            : rowEntries.filter((e) => matchesGuestNameQuery(e.guest, q))
           : rowEntries
 
         const visible = !q || rowLabelMatches || filteredRowEntries.length > 0
@@ -469,9 +464,7 @@ export default function Tables({
     else if (tableCapFilter === 'empty') matchesCap = scopedLooseChairs.length > 0 && entries.length === 0
 
     const groupMetaMatches = q
-      ? matchesQuery({ title: null, name: 'Kursi Tanpa Meja', category: 'Kursi', note: 'kursi saja mandiri sofa baris' }, q) ||
-        rowSections.length > 0 ||
-        freeLooseChairs.some((c) => matchesQuery({ title: null, name: c.label, category: 'Kursi', note: '' }, q))
+      ? matchesLabelQuery('Kursi Tanpa Meja', q) || rowSections.length > 0
       : true
 
     const showCard = hasAnyLoose && matchesCap && (!q || visibleEntries.length > 0 || groupMetaMatches)
@@ -524,10 +517,9 @@ export default function Tables({
         if (seatedFilter !== 'all' && !l.guests.some(({ guest }) => guestMatchesSeated(guest))) return false
 
         if (!q) return true
-        const rName = roomNameById.get(rId) ?? ''
-        const tableMatches = matchesQuery({ title: null, name: l.table.name, category: 'Meja', note: rName }, q)
+        const tableMatches = matchesLabelQuery(l.table.name, q)
         if (tableMatches) return true
-        return l.guests.some(({ guest }) => matchesQuery(guest, q))
+        return l.guests.some(({ guest }) => matchesGuestNameQuery(guest, q))
       })
       .map((l) => ({
         ...l,
@@ -537,7 +529,7 @@ export default function Tables({
           seatedFilter === 'all' ? l.guests : l.guests.filter(({ guest }) => guestMatchesSeated(guest)),
       }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loads, deferredTableQuery, roomFilter, tableCapFilter, roomNameById, seatedFilter, seatedByGuest])
+  }, [loads, deferredTableQuery, roomFilter, tableCapFilter, seatedFilter, seatedByGuest])
 
   /**
    * Potret: tanpa pilih-otomatis. Kartu hanya tampil setelah pengguna memilih
@@ -871,7 +863,7 @@ export default function Tables({
               className="min-w-0 flex-1"
               value={guestQuery}
               onChange={setGuestQuery}
-              placeholder="Cari tamu belum duduk…"
+              placeholder="Cari nama tamu..."
             />
             <button
               type="button"
@@ -1078,7 +1070,7 @@ export default function Tables({
               className="min-w-0 flex-1"
               value={tableQuery}
               onChange={setTableQuery}
-              placeholder="Cari meja, area, atau nama tamu…"
+              placeholder="Cari meja atau nama tamu..."
             />
             <button
               type="button"
@@ -1142,7 +1134,7 @@ export default function Tables({
               className="min-w-0 flex-1"
               value={tableQuery}
               onChange={setTableQuery}
-              placeholder="Cari meja, area, atau nama tamu…"
+              placeholder="Cari meja atau nama tamu..."
             />
             <SelectDropdown<TableCapacityFilter>
               value={tableCapFilter}

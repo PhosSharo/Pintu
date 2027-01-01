@@ -63,6 +63,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
     config,
     guest,
     eventName,
+    eventSlug = null,
     albumHref,
     videoMode,
     wishes,
@@ -903,6 +904,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                 config={config}
                 guest={guest}
                 eventName={eventName}
+                eventSlug={eventSlug}
                 tokens={tokens}
                 editMode={editMode}
                 albumHref={albumHref}

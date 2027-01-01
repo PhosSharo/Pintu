@@ -38,7 +38,11 @@ import type { InvitationConfig } from '../../data/types'
 import { useCan } from '../../lib/permissions'
 import { fullName } from '../../lib/guests'
 import { resolveWaHandoffGuests } from '../../lib/notionTableRows'
-import { buildGuestInvitationUrl, resolveEventVanitySlug } from '../../lib/invitationUrl'
+import {
+  buildGuestInvitationUrl,
+  resolveDisplayRootDomain,
+  resolveEventVanitySlug,
+} from '../../lib/invitationUrl'
 import { resolveLiveEventDisplay, resolveWaShareThumbnail } from '../invitation/schema'
 import { compressWaThumbnail, uploadStudioMedia } from '../../lib/mediaStorage'
 import { formatInvitationOgTitle } from '../../lib/waOgCrawler'
@@ -345,9 +349,10 @@ function WaTemplateCard({
     guestName: sample.name,
     origin: pageOrigin,
   })
-  let previewHost = 'bynero.com'
+  const displayRootDomain = resolveDisplayRootDomain(pageOrigin)
+  let previewHost = displayRootDomain
   try {
-    const parsedUrl = new URL(previewLink, pageOrigin || 'https://bynero.com')
+    const parsedUrl = new URL(previewLink, pageOrigin || `https://${displayRootDomain}`)
     const compactPath = eventSlug && !parsedUrl.host.startsWith(`${eventSlug}.`)
       ? `/${eventSlug}`
       : ''
@@ -1121,6 +1126,7 @@ export default function AdminInvitationWaSection({
     })
     await printQrCard({
       inviteToken: sampleGuest.inviteToken,
+      eventSlug: eventVanitySlug,
       guestTitle: sampleGuest.title,
       guestName: sampleGuest.name,
       pax:

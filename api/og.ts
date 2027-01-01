@@ -8,6 +8,7 @@
  */
 import { fetchInvitationOgTags } from '../src/lib/waOgEdge'
 import { injectOgTags, matchInvitationToken } from '../src/lib/waOgCrawler'
+import { extractEventSlugFromHost } from '../src/lib/domainRouter'
 
 export const config = {
   runtime: 'edge',
@@ -46,6 +47,7 @@ export default async function handler(request: Request): Promise<Response> {
     ''
 
   const pageUrl = safePath ? new URL(safePath, `${url.origin}/`).toString() : url.toString()
+  const expectedEventSlug = extractEventSlugFromHost(url.hostname)
 
   const [html, og] = await Promise.all([
     fetchIndexShell(url.origin),
@@ -53,6 +55,7 @@ export default async function handler(request: Request): Promise<Response> {
       token,
       pageUrl,
       origin: url.origin,
+      expectedEventSlug,
     }),
   ])
 
@@ -62,7 +65,13 @@ export default async function handler(request: Request): Promise<Response> {
     headers: {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'public, max-age=120, stale-while-revalidate=600',
-      vary: 'User-Agent',
+      'strict-transport-security': 'max-age=31536000; includeSubDomains',
+      'x-content-type-options': 'nosniff',
+      'x-frame-options': 'DENY',
+      'referrer-policy': 'strict-origin-when-cross-origin',
+      'permissions-policy': 'camera=(self), microphone=(), geolocation=()',
+      'x-robots-tag': 'noindex, nofollow',
+      vary: 'User-Agent, Host',
     },
   })
 }

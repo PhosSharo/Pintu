@@ -52,6 +52,7 @@ import type { EventWish, InvitationVideoMode } from '../../data/types'
 import type { PublicInvitationGuest, PublicRsvpDecision } from '../../data/public-invitation'
 import { fullName } from '../../lib/guests'
 import { formatDate, formatTableBadgeLabel, relativeTime } from '../../lib/format'
+import { buildGuestQrPayload } from '../../lib/qrPipeline'
 import {
   validateWishInput,
   WISH_AUTHOR_MAX_LENGTH,
@@ -137,6 +138,7 @@ export interface InvitationTemplateProps {
   config: InvitationStudioConfig
   guest: PublicInvitationGuest
   eventName: string
+  eventSlug?: string | null
   albumHref: string | null
   videoMode: InvitationVideoMode
   wishes: EventWish[]
@@ -1156,6 +1158,7 @@ export function QrAccessCardBlock({
   config,
   guest,
   eventName,
+  eventSlug = null,
   tokens,
   editMode,
   albumHref = null,
@@ -1166,6 +1169,7 @@ export function QrAccessCardBlock({
   config: InvitationStudioConfig
   guest: PublicInvitationGuest
   eventName: string
+  eventSlug?: string | null
   tokens: TemplateVisualTokens
   editMode?: boolean
   albumHref?: string | null
@@ -1198,17 +1202,21 @@ export function QrAccessCardBlock({
       if (cancelled) return
       const canvas = qrCanvasRef.current
       if (!canvas) return
-      drawQrToCanvas(canvas, `pintu:${guest.inviteToken}`, {
-        modulePx: 6,
-        padModules: 2,
-        dark: '#141414',
-        light: '#FFFFFF',
-      })
+      drawQrToCanvas(
+        canvas,
+        buildGuestQrPayload({ token: guest.inviteToken, eventSlug }),
+        {
+          modulePx: 6,
+          padModules: 2,
+          dark: '#141414',
+          light: '#FFFFFF',
+        },
+      )
     })
     return () => {
       cancelled = true
     }
-  }, [guest.inviteToken, nearViewport, showQrBody])
+  }, [eventSlug, guest.inviteToken, nearViewport, showQrBody])
 
   useEffect(() => {
     return () => {
@@ -1237,6 +1245,7 @@ export function QrAccessCardBlock({
     void import('../../lib/qrPassCard').then(({ downloadQrPassCard }) => {
       downloadQrPassCard({
         inviteToken: guest.inviteToken,
+        eventSlug,
         guestTitle: guest.title,
         guestName: guest.name,
         pax: displayPax,

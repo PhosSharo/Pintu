@@ -252,6 +252,7 @@ Deno.serve(async (req: Request) => {
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+  const anonKey = (Deno.env.get('SUPABASE_ANON_KEY') ?? '').trim()
   if (!supabaseUrl || !serviceKey) {
     return json({ ok: false, code: 'server_error', message: 'Konfigurasi server belum lengkap.' }, 500)
   }
@@ -340,9 +341,16 @@ Deno.serve(async (req: Request) => {
 
   // 1. Autentikasi pemanggil (Admin / Superadmin / Couple / Tamu Album)
   let eventId = (body.event_id ?? '').trim()
+  let callerIsSuperadmin = false
+  let callerSupportSessionId = ''
   const authHeader = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '').trim() ?? ''
+  const isGuestAlbumCall =
+    purpose === 'album_photo' &&
+    Boolean((body.album_slug ?? '').trim()) &&
+    Boolean((body.device_token ?? '').trim()) &&
+    (!authHeader || (Boolean(anonKey) && authHeader === anonKey))
 
-  if (purpose === 'album_photo' && !authHeader) {
+  if (isGuestAlbumCall) {
     const albumSlug = (body.album_slug ?? '').trim().toLowerCase()
     const deviceToken = (body.device_token ?? '').trim()
     if (!albumSlug || !deviceToken) {
@@ -380,7 +388,7 @@ Deno.serve(async (req: Request) => {
       .eq('participant_id', participant.id)
       .neq('moderation_status', 'rejected')
 
-    if ((guestCount ?? 0) >= Number(albumCfg.max_photos_per_guest ?? 20)) {
+    if ((guestCount ?? 0) >= Number(albumCfg.max_photos_per_guest ?? 5)) {
       return json(
         { ok: false, code: 'quota_full', message: 'Kuota unggah foto Anda di Album Acara sudah penuh.' },
         403,
@@ -404,19 +412,33 @@ Deno.serve(async (req: Request) => {
     const role = typeof meta.role === 'string' ? meta.role : ''
     const callerTenantId = typeof meta.tenant_id === 'string' ? meta.tenant_id : ''
     const callerEventId = typeof meta.event_id === 'string' ? meta.event_id : ''
+    callerSupportSessionId = typeof meta.support_session_id === 'string' ? meta.support_session_id : ''
 
     const { data: superRow } = await admin
       .from('superadmins')
-      .select('user_id')
-      .eq('user_id', user.id)
+      .select('auth_user_id')
+      .eq('auth_user_id', user.id)
+      .eq('active', true)
       .maybeSingle()
 
-    const isSuper = Boolean(superRow)
-    if (!isSuper) {
+    callerIsSuperadmin = Boolean(superRow)
+    if (!callerIsSuperadmin) {
       if (role === 'couple') {
         if (callerEventId !== eventId || purpose === 'album_photo') {
           return json(
             { ok: false, code: 'forbidden', message: 'Anda tidak memiliki izin mengunggah media ke acara ini.' },
+            403,
+          )
+        }
+        const { data: coupleAcc } = await admin
+          .from('event_couple_accounts')
+          .select('active')
+          .eq('event_id', eventId)
+          .eq('auth_user_id', user.id)
+          .maybeSingle()
+        if (!coupleAcc || !coupleAcc.active) {
+          return json(
+            { ok: false, code: 'forbidden', message: 'Akses Portal Pengantin sedang dinonaktifkan.' },
             403,
           )
         }
@@ -456,9 +478,39 @@ Deno.serve(async (req: Request) => {
 
   const { data: tenantRow } = await admin
     .from('tenants')
-    .select('max_invitation_photos, max_album_photos, invitation_video_mode')
+    .select('status, max_invitation_photos, max_album_photos, invitation_video_mode')
     .eq('id', eventRow.tenant_id)
     .maybeSingle()
+
+  if (!callerIsSuperadmin) {
+    let hasOpenSupport = false
+    if (callerSupportSessionId && UUID_RE.test(callerSupportSessionId)) {
+      const { data: sup } = await admin
+        .from('support_sessions')
+        .select('id')
+        .eq('id', callerSupportSessionId)
+        .eq('tenant_id', eventRow.tenant_id)
+        .is('ended_at', null)
+        .maybeSingle()
+      hasOpenSupport = Boolean(sup)
+    }
+    if (!hasOpenSupport && (!tenantRow || tenantRow.status !== 'active')) {
+      return json(
+        { ok: false, code: 'tenant_suspended', message: 'Layanan acara sedang tidak aktif.' },
+        403,
+      )
+    }
+  }
+
+  if (purpose === 'album_photo') {
+    const flags = (eventRow.module_flags ?? {}) as Record<string, unknown>
+    if (eventRow.status !== 'aktif' || flags.album !== true) {
+      return json(
+        { ok: false, code: 'album_inactive', message: 'Album Acara sedang tidak aktif.' },
+        403,
+      )
+    }
+  }
 
   const maxInvitationPhotos = Number(
     eventRow.max_invitation_photos ?? tenantRow?.max_invitation_photos ?? 8,

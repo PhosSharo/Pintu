@@ -592,10 +592,14 @@ export async function undoCheckIn(arrivalId: string): Promise<SeatOutcome> {
   }
   if (removed && remainingArrivals.length === 0) {
     // Bila kedatangan terakhir dibatalkan, bersihkan juga status duduk/pergi di server.
-    await getSupabase()
-      .from('chair_occupancy')
-      .update({ seated_state: 'untracked', seated_updated_at: null })
-      .eq('guest_id', removed.guestId)
+    try {
+      await getSupabase()
+        .from('chair_occupancy')
+        .update({ seated_state: 'untracked', seated_updated_at: null })
+        .eq('guest_id', removed.guestId)
+    } catch {
+      /* abaikan kegagalan sinkronisasi status duduk sementara */
+    }
   }
   return { ok: true, chairIds: [], message: 'Check-in dibatalkan' }
 }

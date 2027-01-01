@@ -13,7 +13,7 @@
  * Footer sidebar bersih: tombol peluncur `Studio Undangan` (halaman penuh mandiri
  * `100vw × 100dvh`), tepat di atas `← Ke Layar Petugas` dan `Keluar dari akun`.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Building2,
@@ -38,16 +38,17 @@ import { accountLabel, useAuth } from '../lib/session'
 import { signOutToFrontDoor } from '../lib/eventPass'
 import { useAdminEvents } from '../lib/adminEvents'
 import { formatDate } from '../lib/guests'
-import { LoadingBlock } from '../components/ui'
-import AdminEventCrewSection from '../features/admin/AdminEventCrewSection'
-import AdminCrewSection from '../features/admin/AdminCrewSection'
-import AdminGuestsTabSection from '../features/admin/AdminGuestsTabSection'
-import AdminModerationSection from '../features/admin/AdminModerationSection'
-import AdminStudioSection from '../features/admin/AdminStudioSection'
-import AdminInvitationWaSection from '../features/admin/AdminInvitationWaSection'
-import AdminDisplayAlbumSection from '../features/admin/AdminDisplayAlbumSection'
-import AdminAccountSection from '../features/admin/AdminAccountSection'
+import NeroLoadingScreen from '../components/NeroLoadingScreen'
 import { useModerationPendingCounts } from '../features/admin/useModerationBadge'
+
+const AdminEventCrewSection = lazy(() => import('../features/admin/AdminEventCrewSection'))
+const AdminCrewSection = lazy(() => import('../features/admin/AdminCrewSection'))
+const AdminGuestsTabSection = lazy(() => import('../features/admin/AdminGuestsTabSection'))
+const AdminModerationSection = lazy(() => import('../features/admin/AdminModerationSection'))
+const AdminStudioSection = lazy(() => import('../features/admin/AdminStudioSection'))
+const AdminInvitationWaSection = lazy(() => import('../features/admin/AdminInvitationWaSection'))
+const AdminDisplayAlbumSection = lazy(() => import('../features/admin/AdminDisplayAlbumSection'))
+const AdminAccountSection = lazy(() => import('../features/admin/AdminAccountSection'))
 
 type AdminSectionId =
   | 'acara'
@@ -138,39 +139,23 @@ export default function AdminScreen() {
   }
 
   if (!ready) {
-    return (
-      <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-5 py-6 [overscroll-behavior:contain]">
-        <div className="mx-auto my-auto w-full max-w-md">
-          <LoadingBlock label="Memeriksa sesi admin…" />
-        </div>
-      </main>
-    )
+    return <NeroLoadingScreen label="Memeriksa sesi admin" />
   }
 
   if (!session || claims.role !== 'customer_admin') {
-    return (
-      <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-5 py-6 [overscroll-behavior:contain]">
-        <div className="mx-auto my-auto w-full max-w-md">
-          <LoadingBlock label="Mengarahkan ke Portal Admin…" />
-        </div>
-      </main>
-    )
+    return <NeroLoadingScreen label="Mengarahkan ke Portal Admin" />
   }
 
   if (adminEvents.loading || (adminEvents.events.length > 0 && !adminEvents.selectedEventId)) {
-    return (
-      <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-5 py-6 [overscroll-behavior:contain]">
-        <div className="mx-auto my-auto w-full max-w-md">
-          <LoadingBlock label="Memuat Panel Admin…" />
-        </div>
-      </main>
-    )
+    return <NeroLoadingScreen label="Menyiapkan Panel Admin" />
   }
 
   if (studioOpen) {
     return (
       <div className="app-shell-guarded flex h-dvh w-full min-h-0 flex-col overflow-hidden bg-canvas">
-        <AdminStudioSection onExit={() => setStudioOpen(false)} />
+        <Suspense fallback={<NeroLoadingScreen contained label="Menyiapkan Studio Undangan" />}>
+          <AdminStudioSection onExit={() => setStudioOpen(false)} />
+        </Suspense>
       </div>
     )
   }
@@ -417,28 +402,30 @@ export default function AdminScreen() {
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4 lg:px-6 lg:py-5 [overscroll-behavior:contain]">
-          {section === 'acara' && <AdminEventCrewSection />}
-          {section === 'kru' && <AdminCrewSection />}
-          {section === 'tamu' && (
-            <AdminGuestsTabSection
-              onPendingMergeCountChange={moderationBadge.setMergeCount}
-              onSendInvitations={handleSendInvitationsFromTable}
-            />
-          )}
-          {section === 'moderasi' && (
-            <AdminModerationSection onPendingCountsChange={moderationBadge.setModerationCounts} />
-          )}
-          {section === 'undangan' && (
-            <AdminInvitationWaSection
-              onOpenStudio={handleOpenStudio}
-              preselectedGuestIds={waHandoffGuestIds}
-              onClearPreselectedGuests={handleClearWaHandoff}
-              onRemovePreselectedGuest={handleRemoveWaHandoffGuest}
-              onOpenGuestTable={() => handleSelectSection('tamu')}
-            />
-          )}
-          {section === 'layar' && <AdminDisplayAlbumSection />}
-          {section === 'akun' && <AdminAccountSection />}
+          <Suspense fallback={<NeroLoadingScreen contained label={`Menyiapkan ${activeMeta.label}`} />}>
+            {section === 'acara' && <AdminEventCrewSection />}
+            {section === 'kru' && <AdminCrewSection />}
+            {section === 'tamu' && (
+              <AdminGuestsTabSection
+                onPendingMergeCountChange={moderationBadge.setMergeCount}
+                onSendInvitations={handleSendInvitationsFromTable}
+              />
+            )}
+            {section === 'moderasi' && (
+              <AdminModerationSection onPendingCountsChange={moderationBadge.setModerationCounts} />
+            )}
+            {section === 'undangan' && (
+              <AdminInvitationWaSection
+                onOpenStudio={handleOpenStudio}
+                preselectedGuestIds={waHandoffGuestIds}
+                onClearPreselectedGuests={handleClearWaHandoff}
+                onRemovePreselectedGuest={handleRemoveWaHandoffGuest}
+                onOpenGuestTable={() => handleSelectSection('tamu')}
+              />
+            )}
+            {section === 'layar' && <AdminDisplayAlbumSection />}
+            {section === 'akun' && <AdminAccountSection />}
+          </Suspense>
         </main>
       </div>
     </div>

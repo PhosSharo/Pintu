@@ -10,6 +10,7 @@
  */
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import './invitation.css'
+import NeroLoadingScreen, { invitationLoaderTone } from '../../components/NeroLoadingScreen'
 import { resolveTemplateId, type InvitationTemplateId } from './schema'
 import { useInvitationAudio, type InvitationTemplateProps } from './widgets'
 
@@ -57,22 +58,12 @@ function TemplateLoadingFallback({
   templateId: InvitationTemplateId
   contained?: boolean
 }) {
-  const dark = templateId === 'keraton-noir-25d'
-  const palembang = templateId === 'palembang-papercut'
   return (
-    <div
-      className={`flex w-full items-center justify-center p-6 ${
-        contained ? 'min-h-full' : 'min-h-[100dvh]'
-      }`}
-      style={{
-        backgroundColor: dark ? '#090B0A' : palembang ? '#F2EBD9' : '#FAF7F4',
-        color: dark ? '#D8B779' : palembang ? '#541B1E' : '#5B544F',
-      }}
-      role="status"
-      aria-busy="true"
-    >
-      <p className="font-display text-base italic">Menyiapkan undangan…</p>
-    </div>
+    <NeroLoadingScreen
+      contained={contained}
+      tone={invitationLoaderTone(templateId)}
+      label="Menyiapkan undangan"
+    />
   )
 }
 

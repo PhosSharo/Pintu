@@ -52,7 +52,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <h1 className="font-display text-2xl font-semibold text-ink">Aplikasi berhenti sejenak</h1>
             <p className="mt-2 text-base text-mute">
               Terjadi gangguan yang tidak terduga. Data acara Anda tetap aman tersimpan di server — cukup muat ulang
-              tablet ini untuk melanjutkan.
+              halaman ini untuk melanjutkan.
             </p>
           </div>
           <button type="button" className="btn-primary w-full" onClick={this.reload}>

@@ -282,7 +282,7 @@ export default function GuestDirectoryView({
           className="min-w-[7rem] flex-1 basis-32 min-w-0 md:min-w-[9rem] md:basis-40"
           value={query}
           onChange={onQueryChange}
-          placeholder="Cari tamu…"
+          placeholder="Cari nama tamu..."
         />
 
         <div className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-subtle p-1" role="group" aria-label="Tata letak daftar tamu">

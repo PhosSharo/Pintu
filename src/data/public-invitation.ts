@@ -8,6 +8,7 @@
  *   tetap bebas dari impor `wishes.ts` / `@supabase/supabase-js`.
  */
 import { callPublicRpc } from '../lib/publicRpc'
+import { matchesExpectedEventSlug, normalizeDomainSlug } from '../lib/domainRouter'
 import type { EventWish, InvitationConfig, InvitationVideoMode, ModerationStatus, RsvpStatus } from './types'
 import {
   mapInvitationConfig,
@@ -15,12 +16,15 @@ import {
   mapWelcomeBackdropUrls,
 } from './invitationMappers'
 
+export type PublicGuestSessionScope = 'akad' | 'resepsi' | 'keduanya'
+
 export interface PublicInvitationGuest {
   id: string
   title: string | null
   name: string
   peopleInvited: number
   inviteToken: string
+  sessionScope?: PublicGuestSessionScope
   rsvpStatus: RsvpStatus
   rsvpPax: number | null
   rsvpNote: string | null
@@ -34,6 +38,8 @@ export interface PublicInvitationData {
     id: string
     name: string
     date: string | null
+    slug: string | null
+    portalSlug: string | null
     invitationTemplate: string
     invitationConfig: InvitationConfig
     invitationVideoMode: InvitationVideoMode
@@ -45,7 +51,7 @@ export interface PublicInvitationData {
 
 export type PublicInvitationResult =
   | { ok: true; data: PublicInvitationData }
-  | { ok: false; reason: 'unavailable' | 'network' }
+  | { ok: false; reason: 'unavailable' | 'network' | 'event_mismatch' }
 
 type RpcGuest = {
   id: string
@@ -53,6 +59,7 @@ type RpcGuest = {
   name: string
   people_invited: number
   invite_token: string
+  session_scope?: string | null
   rsvp_status: string
   rsvp_pax: number | null
   rsvp_note: string | null
@@ -62,6 +69,9 @@ type RpcGuest = {
 
 const mapRsvp = (v: unknown): RsvpStatus =>
   v === 'attending' || v === 'declined' ? v : 'pending'
+
+const mapSessionScope = (v: unknown): PublicGuestSessionScope =>
+  v === 'akad' || v === 'resepsi' ? v : 'keduanya'
 
 const PREFETCH_TTL_MS = 30_000
 const prefetchedInvitations = new Map<
@@ -73,16 +83,30 @@ const prefetchedInvitations = new Map<
   }
 >()
 
-async function fetchPublicInvitationUncached(cleanToken: string): Promise<PublicInvitationResult> {
+function makePrefetchKey(cleanToken: string, eventSlug?: string | null): string {
+  const slug = normalizeDomainSlug(eventSlug)
+  return `${slug || '*'}::${cleanToken}`
+}
+
+async function fetchPublicInvitationUncached(
+  cleanToken: string,
+  expectedEventSlug?: string | null,
+): Promise<PublicInvitationResult> {
+  const normalizedExpectedSlug = normalizeDomainSlug(expectedEventSlug) || null
   const rpc = await callPublicRpc<{
     guest?: RpcGuest
     event?: Record<string, unknown>
     album_slug?: unknown
-  } | null>('fetch_public_invitation', { p_token: cleanToken })
+  } | null>('fetch_public_invitation', {
+    p_token: cleanToken,
+    p_event_slug: normalizedExpectedSlug ?? '',
+  })
 
   if (!rpc.ok) return { ok: false, reason: 'network' }
   const data = rpc.data
-  if (!data || typeof data !== 'object') return { ok: false, reason: 'unavailable' }
+  if (!data || typeof data !== 'object') {
+    return { ok: false, reason: 'unavailable' }
+  }
 
   if (!data.guest || !data.event) return { ok: false, reason: 'unavailable' }
 
@@ -90,6 +114,32 @@ async function fetchPublicInvitationUncached(cleanToken: string): Promise<Public
   const rawAlbumSlug = data.event.album_slug ?? data.album_slug
   const albumSlug =
     typeof rawAlbumSlug === 'string' && rawAlbumSlug.trim() ? rawAlbumSlug.trim() : null
+  const eventSlug =
+    typeof data.event.slug === 'string' && data.event.slug.trim()
+      ? normalizeDomainSlug(data.event.slug) || null
+      : null
+  const eventPortalSlug =
+    typeof data.event.portal_slug === 'string' && data.event.portal_slug.trim()
+      ? normalizeDomainSlug(data.event.portal_slug) || null
+      : null
+  const mappedConfig = mapInvitationConfig(data.event.invitation_config)
+
+  // Penjaga isolasi lintas-acara ketat: tolak token milik acara lain di subdomain ini.
+  if (
+    normalizedExpectedSlug &&
+    !matchesExpectedEventSlug(
+      {
+        slug: eventSlug,
+        portalSlug: eventPortalSlug,
+        albumSlug,
+        name: String(data.event.name ?? ''),
+        invitationConfig: mappedConfig,
+      },
+      normalizedExpectedSlug,
+    )
+  ) {
+    return { ok: false, reason: 'event_mismatch' }
+  }
 
   return {
     ok: true,
@@ -100,6 +150,7 @@ async function fetchPublicInvitationUncached(cleanToken: string): Promise<Public
         name: String(g.name ?? ''),
         peopleInvited: Math.max(1, Number(g.people_invited ?? 1) || 1),
         inviteToken: String(g.invite_token ?? cleanToken),
+        sessionScope: mapSessionScope(g.session_scope),
         rsvpStatus: mapRsvp(g.rsvp_status),
         rsvpPax: g.rsvp_pax == null ? null : Math.max(1, Number(g.rsvp_pax) || 1),
         rsvpNote:
@@ -112,12 +163,14 @@ async function fetchPublicInvitationUncached(cleanToken: string): Promise<Public
         id: String(data.event.id ?? ''),
         name: String(data.event.name ?? ''),
         date: (data.event.date as string | null) ?? null,
+        slug: eventSlug,
+        portalSlug: eventPortalSlug,
         invitationTemplate:
           typeof data.event.invitation_template === 'string' &&
           data.event.invitation_template.trim()
             ? data.event.invitation_template.trim()
             : 'ivory-editorial',
-        invitationConfig: mapInvitationConfig(data.event.invitation_config),
+        invitationConfig: mappedConfig,
         invitationVideoMode: mapInvitationVideoMode(data.event.invitation_video_mode) ?? 'embed',
         maxInvitationPhotos: Math.max(
           0,
@@ -136,12 +189,16 @@ async function fetchPublicInvitationUncached(cleanToken: string): Promise<Public
  * Memulai pra-muat RPC undangan seketika di `main.tsx` sebelum komponen React
  * terpasang, sekaligus mencegah permintaan ganda saat `PublicInvitation` mount.
  */
-export function prefetchPublicInvitation(token: string): Promise<PublicInvitationResult> {
+export function prefetchPublicInvitation(
+  token: string,
+  opts?: { eventSlug?: string | null },
+): Promise<PublicInvitationResult> {
   const cleanToken = token.trim()
   if (!cleanToken) return Promise.resolve({ ok: false, reason: 'unavailable' })
 
+  const cacheKey = makePrefetchKey(cleanToken, opts?.eventSlug)
   const now = Date.now()
-  const cached = prefetchedInvitations.get(cleanToken)
+  const cached = prefetchedInvitations.get(cacheKey)
   if (cached && now - cached.createdAt < PREFETCH_TTL_MS) {
     return cached.promise
   }
@@ -155,11 +212,11 @@ export function prefetchPublicInvitation(token: string): Promise<PublicInvitatio
     createdAt: now,
   }
 
-  const promise = fetchPublicInvitationUncached(cleanToken).then((res) => {
+  const promise = fetchPublicInvitationUncached(cleanToken, opts?.eventSlug).then((res) => {
     // Jangan cache kegagalan jaringan agar tombol "Coba Lagi" selalu segar
     if (!res.ok && res.reason === 'network') {
-      if (prefetchedInvitations.get(cleanToken) === entry) {
-        prefetchedInvitations.delete(cleanToken)
+      if (prefetchedInvitations.get(cacheKey) === entry) {
+        prefetchedInvitations.delete(cacheKey)
       }
     } else {
       entry.resolved = res
@@ -168,7 +225,7 @@ export function prefetchPublicInvitation(token: string): Promise<PublicInvitatio
   })
 
   entry.promise = promise
-  prefetchedInvitations.set(cleanToken, entry)
+  prefetchedInvitations.set(cacheKey, entry)
   return promise
 }
 
@@ -176,35 +233,50 @@ export function prefetchPublicInvitation(token: string): Promise<PublicInvitatio
  * Pembacaan sinkron hasil pra-muat bila RPC sudah selesai sebelum komponen React mount,
  * menghilangkan satu siklus layar tunggu tambahan pada ponsel tamu.
  */
-export function getPrefetchedInvitation(token: string): PublicInvitationData | null {
+export function getPrefetchedInvitation(
+  token: string,
+  eventSlug?: string | null,
+): PublicInvitationData | null {
   const cleanToken = token.trim()
   if (!cleanToken) return null
-  const cached = prefetchedInvitations.get(cleanToken)
+  const cacheKey = makePrefetchKey(cleanToken, eventSlug)
+  const cached = prefetchedInvitations.get(cacheKey)
   if (!cached || Date.now() - cached.createdAt >= PREFETCH_TTL_MS) return null
   return cached.resolved?.ok ? cached.resolved.data : null
 }
 
-export function clearPrefetchedInvitation(token?: string): void {
-  if (token) prefetchedInvitations.delete(token.trim())
-  else prefetchedInvitations.clear()
+export function clearPrefetchedInvitation(token?: string, eventSlug?: string | null): void {
+  if (token) {
+    const clean = token.trim()
+    if (eventSlug !== undefined) {
+      prefetchedInvitations.delete(makePrefetchKey(clean, eventSlug))
+    } else {
+      for (const key of prefetchedInvitations.keys()) {
+        if (key.endsWith(`::${clean}`)) prefetchedInvitations.delete(key)
+      }
+    }
+  } else {
+    prefetchedInvitations.clear()
+  }
 }
 
 export async function fetchPublicInvitation(
   token: string,
-  opts?: { fresh?: boolean },
+  opts?: { fresh?: boolean; eventSlug?: string | null },
 ): Promise<PublicInvitationResult> {
   const cleanToken = token.trim()
   if (!cleanToken) return { ok: false, reason: 'unavailable' }
   if (opts?.fresh) {
-    prefetchedInvitations.delete(cleanToken)
+    prefetchedInvitations.delete(makePrefetchKey(cleanToken, opts?.eventSlug))
   }
-  return prefetchPublicInvitation(cleanToken)
+  return prefetchPublicInvitation(cleanToken, { eventSlug: opts?.eventSlug })
 }
 
 export type PublicRsvpDecision = Exclude<RsvpStatus, 'pending'>
 
 export interface SubmitPublicRsvpInput {
   token: string
+  eventSlug?: string | null
   status: PublicRsvpDecision
   pax?: number | null
   note?: string | null
@@ -226,6 +298,8 @@ const RSVP_ERROR_MESSAGES: Record<string, string> = {
   undangan_tidak_ditemukan: 'Undangan tidak ditemukan.',
   acara_tidak_aktif: 'Acara sudah tidak aktif.',
   undangan_nonaktif: 'Konfirmasi kehadiran untuk acara ini belum diaktifkan.',
+  catatan_terlalu_panjang: 'Catatan kehadiran maksimal 300 karakter.',
+  terlalu_cepat: 'Tunggu beberapa detik sebelum memperbarui konfirmasi kembali.',
 }
 
 export async function submitPublicRsvp(
@@ -253,6 +327,7 @@ export async function submitPublicRsvp(
     p_status: input.status,
     p_pax: paxVal,
     p_note: cleanNote,
+    p_event_slug: normalizeDomainSlug(input.eventSlug) || null,
   })
 
   if (!rpc.ok) {
@@ -319,6 +394,7 @@ const WISH_ERRORS: Record<string, string> = {
   undangan_nonaktif: 'Fitur undangan sedang tidak aktif untuk acara ini.',
   nama_tidak_valid: 'Nama pengirim wajib diisi (maksimal 80 karakter).',
   ucapan_tidak_valid: 'Ucapan wajib diisi (maksimal 280 karakter).',
+  terlalu_cepat: 'Terlalu cepat mengirim ucapan. Tunggu beberapa saat lalu coba lagi.',
 }
 
 export async function fetchPublicWishesLite(params: {
@@ -347,6 +423,7 @@ export async function fetchPublicWishesLite(params: {
 
 export async function submitPublicWishLite(params: {
   inviteToken: string
+  eventSlug?: string | null
   authorName: string
   message: string
 }): Promise<{ ok: true; data: EventWish } | { ok: false; message: string }> {
@@ -354,6 +431,7 @@ export async function submitPublicWishLite(params: {
     p_invite_token: params.inviteToken.trim(),
     p_author_name: params.authorName.trim(),
     p_message: params.message.trim(),
+    p_event_slug: normalizeDomainSlug(params.eventSlug) || null,
   })
   if (!rpc.ok) {
     return {

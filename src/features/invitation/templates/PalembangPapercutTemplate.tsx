@@ -52,6 +52,7 @@ import {
   X,
 } from 'lucide-react'
 import { fullName } from '../../../lib/guests'
+import { buildGuestQrPayload } from '../../../lib/qrPipeline'
 import { formatTableBadgeLabel } from '../../../lib/format'
 import {
   getOrderedCouple,
@@ -1507,6 +1508,7 @@ function PalembangUnifiedQrAlbumPass({
   config,
   guest,
   eventName,
+  eventSlug = null,
   albumHref,
   showAlbumStub,
   palette,
@@ -1519,6 +1521,7 @@ function PalembangUnifiedQrAlbumPass({
   config: InvitationStudioConfig
   guest: InvitationTemplateProps['guest']
   eventName: string
+  eventSlug?: string | null
   albumHref: string | null
   showAlbumStub: boolean
   palette: PalembangPalette
@@ -1554,17 +1557,21 @@ function PalembangUnifiedQrAlbumPass({
       if (cancelled) return
       const canvas = qrCanvasRef.current
       if (!canvas) return
-      drawQrToCanvas(canvas, `pintu:${guest.inviteToken}`, {
-        modulePx: 6,
-        padModules: 2,
-        dark: '#141414',
-        light: '#FFFFFF',
-      })
+      drawQrToCanvas(
+        canvas,
+        buildGuestQrPayload({ token: guest.inviteToken, eventSlug }),
+        {
+          modulePx: 6,
+          padModules: 2,
+          dark: '#141414',
+          light: '#FFFFFF',
+        },
+      )
     })
     return () => {
       cancelled = true
     }
-  }, [guest.inviteToken, nearViewport, showQrBody])
+  }, [eventSlug, guest.inviteToken, nearViewport, showQrBody])
 
   useEffect(() => {
     return () => {
@@ -1586,6 +1593,7 @@ function PalembangUnifiedQrAlbumPass({
     void import('../../../lib/qrPassCard').then(({ downloadQrPassCard }) => {
       downloadQrPassCard({
         inviteToken: guest.inviteToken,
+        eventSlug,
         guestTitle: guest.title,
         guestName: guest.name,
         pax: displayPax,
@@ -1997,6 +2005,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
     config,
     guest,
     eventName,
+    eventSlug = null,
     albumHref,
     videoMode,
     wishes,
@@ -3226,6 +3235,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                 config={config}
                 guest={guest}
                 eventName={eventName}
+                eventSlug={eventSlug}
                 albumHref={albumHref}
                 showAlbumStub={mergeAlbumIntoQr && (Boolean(albumHref) || editMode)}
                 palette={palette}

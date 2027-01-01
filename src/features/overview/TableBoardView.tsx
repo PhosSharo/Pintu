@@ -24,7 +24,6 @@ export default function TableBoardView({
   allGuests,
   filteredGuests,
   query,
-  hasNonQueryFilter,
   hasActiveFilter,
   statusFilter,
   arrivedByGuest,
@@ -39,7 +38,6 @@ export default function TableBoardView({
   allGuests: Guest[]
   filteredGuests: Guest[]
   query: string
-  hasNonQueryFilter: boolean
   hasActiveFilter: boolean
   statusFilter: 'all' | 'arrived' | 'pending' | 'absent' | 'unassigned'
   arrivedByGuest: Map<string, number>
@@ -76,25 +74,12 @@ export default function TableBoardView({
       }
     }
 
-    const queryTokens = query
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .split(/\s+/)
-      .filter(Boolean)
-
     const builtCards: TableCardSummary[] = []
     if (statusFilter !== 'unassigned') {
       for (const table of tables) {
         const mine = allByTable.get(table.id) ?? []
         const visible = hasActiveFilter ? mine.filter((g) => filteredIds.has(g.id)) : mine
-        const nameHay = table.name
-          .toLowerCase()
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-        const emptyTableMatchesQuery =
-          mine.length === 0 && !hasNonQueryFilter && queryTokens.length > 0 && queryTokens.every((t) => nameHay.includes(t))
-        if (hasActiveFilter && visible.length === 0 && !emptyTableMatchesQuery) continue
+        if (hasActiveFilter && visible.length === 0) continue
 
         let plannedPeople = 0
         let arrivedPeople = 0
@@ -166,7 +151,7 @@ export default function TableBoardView({
         : null
 
     return { cards: builtCards, looseGuestsCard: lCard, unassignedCard: uCard }
-  }, [tables, allGuests, hasActiveFilter, hasNonQueryFilter, query, filteredIds, statusFilter, arrivedByGuest, showRoomBadge, roomNameById, roomFilter, chairById])
+  }, [tables, allGuests, hasActiveFilter, filteredIds, statusFilter, arrivedByGuest, showRoomBadge, roomNameById, roomFilter, chairById, firstRoomId])
 
   const printPeople = useMemo(
     () =>
@@ -322,7 +307,7 @@ export default function TableBoardView({
             className="no-print min-w-[9rem] flex-1 basis-40"
             value={query}
             onChange={onQueryChange}
-            placeholder="Cari meja atau tamu…"
+            placeholder="Cari nama tamu..."
           />
           <span className="print-only text-xs font-bold uppercase tracking-wide text-ink">
             Mode Papan: {mode === 'rencana' ? 'Rencana Penempatan Kursi' : 'Kehadiran Aktual'}

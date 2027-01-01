@@ -2218,6 +2218,7 @@ export default function InvitationStudioEditor({
                         config={config}
                         guest={previewGuest}
                         eventName={event.name}
+                        eventSlug={eventVanitySlug}
                         albumHref={albumHref}
                         videoMode={entitlements.videoMode}
                         wishes={previewWishes}
@@ -2278,6 +2279,7 @@ export default function InvitationStudioEditor({
                       config={config}
                       guest={previewGuest}
                       eventName={event.name}
+                      eventSlug={eventVanitySlug}
                       albumHref={albumHref}
                       videoMode={entitlements.videoMode}
                       wishes={previewWishes}
@@ -2381,6 +2383,7 @@ export default function InvitationStudioEditor({
               config={config}
               guest={previewGuest}
               eventName={event.name}
+              eventSlug={eventVanitySlug}
               albumHref={albumHref}
               videoMode={entitlements.videoMode}
               wishes={previewWishes}

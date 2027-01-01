@@ -1,6 +1,7 @@
 /**
- * Cloudflare Pages Function — HTMLRewriter hanya untuk crawler WhatsApp/OG.
- * Tamu manusia (termasuk `/i/:token?qr=1`): context.next() segera, nol latensi tambahan.
+ * Cloudflare Pages Function — HTMLRewriter khusus crawler WhatsApp/OG dengan
+ * dukungan penuh `X-Forwarded-Host` dari Worker proxy `*.neromoments.com`.
+ * Tamu manusia (termasuk `/i/:token?qr=1`): `context.next()` segera, nol latensi tambahan.
  */
 import { fetchInvitationOgTags } from '../src/lib/waOgEdge'
 import {
@@ -8,6 +9,7 @@ import {
   isLinkPreviewCrawler,
   matchInvitationToken,
 } from '../src/lib/waOgCrawler'
+import { extractEventSlugFromHost, parseHostnameRole } from '../src/lib/domainRouter'
 
 interface PagesContext {
   request: Request
@@ -17,10 +19,13 @@ interface PagesContext {
     VITE_SUPABASE_ANON_KEY?: string
     SUPABASE_URL?: string
     SUPABASE_ANON_KEY?: string
+    VITE_ROOT_DOMAIN?: string
+    ROOT_DOMAIN?: string
   }
 }
 
 const REPLACED_OG_KEYS = new Set([
+  'robots',
   'og:title',
   'og:description',
   'og:image',
@@ -48,12 +53,35 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     return context.next()
   }
 
+  // Validasi ketat `X-Forwarded-Host`: hanya terima domain akar / subdomain acara resmi NERO
+  // untuk mencegah peracunan cache OG atau injeksi host/protokol bila `*.pages.dev` diakses langsung.
+  const rootDomain = (context.env.ROOT_DOMAIN || context.env.VITE_ROOT_DOMAIN || 'neromoments.com')
+    .trim()
+    .toLowerCase()
+  const rawForwardedHost = context.request.headers
+    .get('x-forwarded-host')
+    ?.split(',')[0]
+    ?.trim()
+    .toLowerCase()
+  const forwardedRole = rawForwardedHost ? parseHostnameRole(rawForwardedHost, rootDomain) : null
+  const trustedForwardedHost =
+    forwardedRole && (forwardedRole.kind === 'apex' || forwardedRole.kind === 'event')
+      ? forwardedRole.hostname
+      : null
+
+  const effectiveHost = trustedForwardedHost || url.host
+  const canonicalOrigin = trustedForwardedHost ? `https://${trustedForwardedHost}` : url.origin
+  const canonicalPageUrl = `${canonicalOrigin}${url.pathname}${url.search}`
+
+  const expectedEventSlug = extractEventSlugFromHost(effectiveHost, rootDomain)
+
   const [originRes, og] = await Promise.all([
     context.next(),
     fetchInvitationOgTags({
       token,
-      pageUrl: url.toString(),
-      origin: url.origin,
+      pageUrl: canonicalPageUrl,
+      origin: canonicalOrigin,
+      expectedEventSlug,
       env: context.env,
     }),
   ])
@@ -85,7 +113,11 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
   const transformed = rewriter.transform(originRes)
   const headers = new Headers(transformed.headers)
+  headers.set('x-robots-tag', 'noindex, nofollow')
+  headers.set('x-content-type-options', 'nosniff')
+  headers.set('x-frame-options', 'DENY')
+  headers.set('referrer-policy', 'strict-origin-when-cross-origin')
   headers.set('cache-control', 'public, max-age=120, stale-while-revalidate=600')
-  headers.set('vary', 'User-Agent')
+  headers.set('vary', 'User-Agent, Host, X-Forwarded-Host')
   return new Response(transformed.body, { status: transformed.status, headers })
 }

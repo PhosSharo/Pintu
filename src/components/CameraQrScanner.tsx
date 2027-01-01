@@ -20,6 +20,8 @@ export type ScanBanner =
       guestName: string
       arrived: number
       invited: number
+      checkedInAt?: string | null
+      statusLabel?: string
     }
   | {
       id: number

@@ -244,6 +244,15 @@ describe('ekspor CSV/XLSX & tempel TSV 6 kolom resmi', () => {
       tier: 'VIP',
       phoneWa: '081234567890',
     })
+
+    // Perlindungan injeksi formula spreadsheet pada ekspor CSV
+    const dangerousCsv = buildGuestCsvString([
+      { name: '=CMD()', title: '+1', pax: 1, category: '@SUM(A1)', tier: 'VIP', phoneWa: '-123' },
+    ])
+    expect(dangerousCsv).toContain("'=CMD()")
+    expect(dangerousCsv).toContain("'+1")
+    expect(dangerousCsv).toContain("'@SUM(A1)")
+    expect(dangerousCsv).toContain("'-123")
   })
 
   it('menghasilkan arsip OOXML .xlsx valid dengan tanda tangan PKZIP', () => {

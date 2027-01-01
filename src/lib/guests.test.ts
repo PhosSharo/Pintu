@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Chair, Guest } from '../data/types'
 import {
+  matchesGuestNameQuery,
   matchesTamuFilters,
   resolveSeatAlertTone,
   type TamuGuestFilters,
@@ -78,6 +79,44 @@ const BASE_FILTERS: TamuGuestFilters = {
   waStatus: 'all',
 }
 
+describe('matchesGuestNameQuery (pencarian khusus nama tamu)', () => {
+  const agus = makeGuest({
+    id: 'g-agus',
+    title: 'Bpk.',
+    name: 'Agus Setiawan',
+    tier: 'VIP',
+    category: 'Pihak Pria',
+    note: 'Meja 1 kursi dekat pintu lansia',
+    phoneWa: '081234567890',
+  })
+
+  it('mencocokkan nama dan gabungan gelar + nama secara bebas kapital, diakritik, dan spasi', () => {
+    expect(matchesGuestNameQuery(agus, '')).toBe(true)
+    expect(matchesGuestNameQuery(agus, '   ')).toBe(true)
+    expect(matchesGuestNameQuery(agus, 'Agus')).toBe(true)
+    expect(matchesGuestNameQuery(agus, '  agus  ')).toBe(true)
+    expect(matchesGuestNameQuery(agus, 'Bpk. Agus')).toBe(true)
+    expect(matchesGuestNameQuery(agus, 'bpk agus')).toBe(true)
+    expect(matchesGuestNameQuery(agus, 'Bpk.Agus')).toBe(true)
+    expect(matchesGuestNameQuery(agus, 'Setiawan Agus')).toBe(true)
+    expect(matchesGuestNameQuery({ title: 'Bpk', name: 'Agus' }, 'Bpk. Agus')).toBe(true)
+    expect(matchesGuestNameQuery({ salutation: 'Ibu', name: 'Réné Wijaya' }, 'ibu rene')).toBe(true)
+  })
+
+  it('tidak mencocokkan kategori/tipe (VIP/Reguler/Umum), meja, kursi, pihak, nomor HP, atau catatan', () => {
+    expect(matchesGuestNameQuery(agus, 'VIP')).toBe(false)
+    expect(matchesGuestNameQuery(agus, 'Reguler')).toBe(false)
+    expect(matchesGuestNameQuery(agus, 'Umum')).toBe(false)
+    expect(matchesGuestNameQuery(agus, 'Meja 1')).toBe(false)
+    expect(matchesGuestNameQuery(agus, 'A-1')).toBe(false)
+    expect(matchesGuestNameQuery(agus, 'Pihak Pria')).toBe(false)
+    expect(matchesGuestNameQuery(agus, 'Pihak Wanita')).toBe(false)
+    expect(matchesGuestNameQuery(agus, '081234567890')).toBe(false)
+    expect(matchesGuestNameQuery(agus, 'dekat pintu')).toBe(false)
+    expect(matchesGuestNameQuery(agus, 'lansia')).toBe(false)
+  })
+})
+
 describe('matchesTamuFilters (komposisi filter Status WA dengan filter Tamu lain)', () => {
   const guests: Guest[] = [
     makeGuest({
@@ -154,12 +193,18 @@ describe('matchesTamuFilters (komposisi filter Status WA dengan filter Tamu lain
     expect(filterWith({ waStatus: 'unsent' })).toEqual(['g-2', 'g-4'])
   })
 
-  it('mengombinasikan Status WA dengan Tipe, Kategori, Kehadiran, Kursi, dan pencarian', () => {
+  it('mengombinasikan Status WA dengan Tipe, Kategori, Kehadiran, Kursi, dan pencarian khusus nama', () => {
     expect(filterWith({ waStatus: 'sent', tierId: 'tier-vip', attendance: 'arrived' })).toEqual(['g-1'])
     expect(filterWith({ waStatus: 'sent', categoryId: 'cat-wanita', seat: 'assigned' })).toEqual(['g-3'])
     expect(filterWith({ waStatus: 'unsent', seat: 'unassigned', attendance: 'pending' })).toEqual(['g-2'])
     expect(filterWith({ waStatus: 'unsent', attendance: 'absent' })).toEqual(['g-4'])
-    expect(filterWith({ waStatus: 'sent', query: 'Meja 2' })).toEqual(['g-3'])
+    // Pencarian teks pada Tamu hanya mencocokkan nama/gelar tamu (bukan meja, kursi, tipe, kategori, atau catatan)
+    expect(filterWith({ waStatus: 'sent', query: 'Citra' })).toEqual(['g-3'])
+    expect(filterWith({ waStatus: 'sent', query: 'Bapak Andi' })).toEqual(['g-1'])
+    expect(filterWith({ waStatus: 'sent', query: 'Meja 2' })).toEqual([])
+    expect(filterWith({ waStatus: 'all', query: 'VIP' })).toEqual([])
+    expect(filterWith({ waStatus: 'all', query: 'Pihak Pria' })).toEqual([])
+    expect(filterWith({ waStatus: 'all', query: 'A-1' })).toEqual([])
     expect(filterWith({ waStatus: 'unsent', query: 'Andi' })).toEqual([])
   })
 })

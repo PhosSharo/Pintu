@@ -1,6 +1,11 @@
 import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react'
-import { parsePublicRoute, type PublicRouteMatch } from '../lib/publicRoutes'
-import { resolveCouplePortalRoute } from '../lib/coupleRouting'
+import {
+  DEFAULT_ROOT_DOMAIN,
+  maybeRedirectWwwToApex,
+  resolveDomainRoute,
+  type DomainRoute,
+} from '../lib/domainRouter'
+import NeroLoadingScreen from './NeroLoadingScreen'
 
 const PublicInvitation = lazy(() => import('../screens/PublicInvitation'))
 const LayarSapa = lazy(() => import('../screens/LayarSapa'))
@@ -8,106 +13,28 @@ const PublicAlbumScreen = lazy(() => import('../features/album/PublicAlbumScreen
 const AlbumWallScreen = lazy(() => import('../features/album/AlbumWallScreen'))
 const CouplePortalEntry = lazy(() => import('../features/couple/CouplePortalEntry'))
 
-export type ShellRoute =
-  | PublicRouteMatch
-  | { kind: 'couple-portal'; slug: string; source: 'subdomain' | 'path' }
-
-function PublicFallback() {
-  return (
-    <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
-      <p className="text-mute">Memuat…</p>
-    </main>
-  )
-}
-
-function InvitationFallback() {
-  return (
-    <main
-      className="flex min-h-[100dvh] items-center justify-center p-6"
-      style={{ backgroundColor: '#FAF7F4', color: '#6A635A' }}
-      role="status"
-      aria-label="Menyiapkan undangan digital"
-      aria-busy="true"
-    >
-      <div className="flex flex-col items-center gap-3 text-center">
-        <span
-          className="h-7 w-7 animate-spin rounded-full border-2 border-[#DDD5C8] border-t-[#9E8356]"
-          aria-hidden
-        />
-        <p className="font-display text-sm italic tracking-wide">Menyiapkan undangan…</p>
-      </div>
-    </main>
-  )
-}
-
-function AlbumFallback() {
-  return (
-    <main
-      className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink"
-      role="status"
-      aria-label="Menyiapkan album acara"
-      aria-busy="true"
-    >
-      <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-line bg-surface px-4 md:h-[60px] md:px-6">
-        <div className="flex items-center gap-2.5">
-          <div className="skeleton h-8 w-8 rounded-full" />
-          <div className="space-y-1.5">
-            <div className="skeleton h-3.5 w-32 rounded-full" />
-            <div className="skeleton h-2.5 w-24 rounded-full" />
-          </div>
-        </div>
-        <div className="skeleton h-8 w-16 rounded-full" />
-      </div>
-      <div className="mx-auto w-full max-w-[540px] flex-1 space-y-3 p-4">
-        <div className="flex gap-3 overflow-hidden py-1">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="flex flex-col items-center gap-1.5">
-              <div className="skeleton h-12 w-12 rounded-full" />
-              <div className="skeleton h-2.5 w-10 rounded-full" />
-            </div>
-          ))}
-        </div>
-        <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-          <div className="flex items-center gap-2.5 px-3.5 py-2.5">
-            <div className="skeleton h-8 w-8 rounded-full" />
-            <div className="skeleton h-3.5 w-28 rounded-full" />
-          </div>
-          <div className="skeleton aspect-[4/5] w-full" />
-        </div>
-      </div>
-    </main>
-  )
-}
-
-function AlbumWallFallback() {
-  return (
-    <main
-      className="flex h-dvh w-screen items-center justify-center overflow-hidden bg-[#141B17] text-[#FAF7F4]"
-      role="status"
-      aria-label="Menyiapkan layar dinding Polaroid Album Acara"
-      aria-busy="true"
-    >
-      <p className="font-display text-lg italic tracking-tight text-[#B5C0B9]">
-        Menyiapkan layar album…
-      </p>
-    </main>
-  )
-}
+export type ShellRoute = Exclude<DomainRoute, { kind: 'main-app' }>
 
 function sameShellRoute(a: ShellRoute | null, b: ShellRoute | null): boolean {
   if (a === b) return true
   if (!a || !b || a.kind !== b.kind) return false
+  if (a.kind === 'redirect-apex' && b.kind === 'redirect-apex') {
+    return a.targetUrl === b.targetUrl
+  }
+  if (a.kind === 'invalid-subdomain' && b.kind === 'invalid-subdomain') {
+    return a.hostname === b.hostname && a.rawSubdomain === b.rawSubdomain
+  }
   if (a.kind === 'album' && b.kind === 'album') {
-    return a.slug === b.slug && a.inviteToken === b.inviteToken
+    return a.slug === b.slug && a.inviteToken === b.inviteToken && a.eventSlug === b.eventSlug
   }
   if (a.kind === 'album-wall' && b.kind === 'album-wall') {
-    return a.slug === b.slug
+    return a.slug === b.slug && a.eventSlug === b.eventSlug
   }
   if (a.kind === 'invitation' && b.kind === 'invitation') {
-    return a.token === b.token
+    return a.token === b.token && a.eventSlug === b.eventSlug
   }
   if (a.kind === 'sapa' && b.kind === 'sapa') {
-    return a.eventId === b.eventId
+    return a.eventId === b.eventId && a.eventSlug === b.eventSlug
   }
   if (a.kind === 'couple-portal' && b.kind === 'couple-portal') {
     return a.slug === b.slug && a.source === b.source
@@ -117,48 +44,77 @@ function sameShellRoute(a: ShellRoute | null, b: ShellRoute | null): boolean {
 
 export function readCurrentShellRoute(): ShellRoute | null {
   if (typeof window === 'undefined') return null
-  const publicMatch = parsePublicRoute(
-    window.location.pathname,
-    window.location.search,
-    window.location.hash,
-  )
-  if (publicMatch) return publicMatch
+  const resolved = resolveDomainRoute()
+  return resolved.kind === 'main-app' ? null : resolved
+}
 
-  const coupleMatch = resolveCouplePortalRoute({
-    hostname: window.location.hostname,
-    pathname: window.location.pathname,
-  })
-  if (coupleMatch.isCouplePortal) {
-    return { kind: 'couple-portal', slug: coupleMatch.slug, source: coupleMatch.source }
-  }
-  return null
+function InvalidSubdomainScreen({
+  rawSubdomain,
+  rootDomain,
+}: {
+  rawSubdomain: string
+  rootDomain: string
+}) {
+  const apexUrl = `https://${rootDomain || DEFAULT_ROOT_DOMAIN}`
+  return (
+    <main className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-canvas px-6 py-10 text-ink">
+      <div className="card animate-pop w-full max-w-md space-y-4 p-8 text-center">
+        <p className="font-display pl-[0.22em] text-sm font-semibold tracking-[0.22em] text-primary-text">
+          NERO
+        </p>
+        <h1 className="font-display text-2xl font-semibold text-ink">Alamat Acara Tidak Valid</h1>
+        <p className="text-sm leading-relaxed text-mute">
+          Subdomain <span className="font-mono font-semibold text-ink">{rawSubdomain || 'ini'}</span>{' '}
+          tidak sesuai format alamat acara NERO. Periksa kembali tautan yang dibagikan penyelenggara.
+        </p>
+        <a href={apexUrl} className="btn-primary w-full">
+          Buka Halaman Utama NERO
+        </a>
+      </div>
+    </main>
+  )
 }
 
 function renderShellRoute(route: ShellRoute) {
+  if (route.kind === 'redirect-apex') {
+    return <NeroLoadingScreen label="Mengalihkan ke alamat utama" />
+  }
+  if (route.kind === 'invalid-subdomain') {
+    return (
+      <InvalidSubdomainScreen
+        rawSubdomain={route.rawSubdomain}
+        rootDomain={route.rootDomain}
+      />
+    )
+  }
   if (route.kind === 'couple-portal') {
     return (
-      <Suspense fallback={<PublicFallback />}>
+      <Suspense fallback={<NeroLoadingScreen label="Menyiapkan Portal Pengantin" />}>
         <CouplePortalEntry key={route.slug} slug={route.slug} source={route.source} />
       </Suspense>
     )
   }
   if (route.kind === 'invitation') {
     return (
-      <Suspense fallback={<InvitationFallback />}>
-        <PublicInvitation key={route.token} token={route.token} />
+      <Suspense fallback={<NeroLoadingScreen tone="invitation-ivory" label="Menyiapkan undangan" />}>
+        <PublicInvitation
+          key={`${route.eventSlug ?? '*'}:${route.token}`}
+          token={route.token}
+          eventSlug={route.eventSlug}
+        />
       </Suspense>
     )
   }
   if (route.kind === 'album-wall') {
     return (
-      <Suspense fallback={<AlbumWallFallback />}>
+      <Suspense fallback={<NeroLoadingScreen tone="dark-stage" label="Menyiapkan layar album" />}>
         <AlbumWallScreen key={route.slug} slug={route.slug} />
       </Suspense>
     )
   }
   if (route.kind === 'album') {
     return (
-      <Suspense fallback={<AlbumFallback />}>
+      <Suspense fallback={<NeroLoadingScreen label="Menyiapkan album acara" />}>
         <PublicAlbumScreen
           key={`${route.slug}:${route.inviteToken ?? 'anon'}`}
           slug={route.slug}
@@ -168,16 +124,16 @@ function renderShellRoute(route: ShellRoute) {
     )
   }
   return (
-    <Suspense fallback={<PublicFallback />}>
+    <Suspense fallback={<NeroLoadingScreen tone="dark-stage" label="Menyiapkan Layar Sapa" />}>
       <LayarSapa key={route.eventId ?? 'sapa-default'} eventId={route.eventId} />
     </Suspense>
   )
 }
 
 /**
- * Rute publik undangan (`/i/:token`, `/<guest>/i/:token`, `/<couple>/<guest>/i/:token`),
- * `/a/:slug`, `/a/:slug/layar`, `/sapa`, dan Couple Portal (`/bride/:slug` & `<slug>.nero.com`)
- * terisolasi penuh di luar `StaffAppRoot` & `LoginGate` ("Masuk Kode").
+ * Rute publik undangan (`{slug}.neromoments.com/{guest}/i/{token}`, `/i/:token`),
+ * `/a/:slug`, `/a/:slug/layar`, `/sapa`, dan Portal Pengantin (`{slug}.neromoments.com/` & `/bride/:slug`)
+ * terisolasi penuh di luar `StaffAppRoot` & `LoginGate` ("Masuk Kode Acara").
  */
 export default function PublicShell({
   initialRoute,
@@ -189,6 +145,12 @@ export default function PublicShell({
   const [route, setRoute] = useState<ShellRoute | null>(() =>
     initialRoute !== undefined ? initialRoute : readCurrentShellRoute(),
   )
+
+  useEffect(() => {
+    if (route?.kind === 'redirect-apex') {
+      maybeRedirectWwwToApex()
+    }
+  }, [route])
 
   useEffect(() => {
     const sync = () => {
