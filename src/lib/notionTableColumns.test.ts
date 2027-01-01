@@ -122,7 +122,7 @@ describe('notionTableColumns (penjepitan lebar, auto-fit, & persistensi per vari
     expect(adminDefaults.wa).toBeGreaterThanOrEqual(104)
     expect(hasCustomNotionColumnWidths(adminDefaults, 'admin-guests', true, true)).toBe(false)
 
-    // Saat kanvas lebih lebar (mis. 1360px), Nama, No HP, dan WA menyerap sisa ruang; checkbox tetap 38px
+    // Saat kanvas lebih lebar (mis. 1360px), Nama, Gelar, Kategori, No HP, dan WA berbagi sisa ruang; checkbox tetap 38px
     const expanded = computeEffectiveNotionColumnWidths(adminDefaults, 1360, {
       includeStatus: true,
       includeWa: true,
@@ -130,9 +130,13 @@ describe('notionTableColumns (penjepitan lebar, auto-fit, & persistensi per vari
     })
     expect(expanded.tableWidth).toBe(1360)
     expect(expanded.widths.name).toBeGreaterThan(adminDefaults.name)
+    expect(expanded.widths.title).toBeGreaterThan(adminDefaults.title)
+    expect(expanded.widths.category).toBeGreaterThan(adminDefaults.category)
     expect(expanded.widths.phoneWa).toBeGreaterThan(adminDefaults.phoneWa)
     expect(expanded.widths.wa).toBeGreaterThan(adminDefaults.wa)
     expect(expanded.widths.pax).toBe(adminDefaults.pax)
+    expect(adminDefaults.title).toBeGreaterThanOrEqual(136)
+    expect(adminDefaults.name).toBeLessThanOrEqual(160)
     expect(
       NOTION_CHECKBOX_COL_WIDTH +
         expanded.widths.name +

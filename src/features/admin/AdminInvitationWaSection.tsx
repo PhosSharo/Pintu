@@ -14,6 +14,7 @@ import {
   Copy,
   ExternalLink,
   Eye,
+  ImagePlus,
   Loader2,
   MessageSquareText,
   Palette,
@@ -31,6 +32,7 @@ import {
   useGuests,
   useTables,
   type Guest,
+  type InvitationConfig,
 } from '../../data/repository'
 import { useCan } from '../../lib/permissions'
 import { fullName } from '../../lib/guests'

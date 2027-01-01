@@ -52,8 +52,8 @@ export const NOTION_COLUMN_ORDER: readonly NotionColumnId[] = [
 ]
 
 const BASE_SPECS: Record<NotionColumnId, NotionColumnSpec> = {
-  name: { id: 'name', minWidth: 168, defaultWidth: 192, maxWidth: 480 },
-  title: { id: 'title', minWidth: 118, defaultWidth: 118, maxWidth: 260 },
+  name: { id: 'name', minWidth: 148, defaultWidth: 170, maxWidth: 480 },
+  title: { id: 'title', minWidth: 124, defaultWidth: 140, maxWidth: 280 },
   pax: { id: 'pax', minWidth: 100, defaultWidth: 104, maxWidth: 184 },
   category: { id: 'category', minWidth: 136, defaultWidth: 144, maxWidth: 320 },
   tier: { id: 'tier', minWidth: 98, defaultWidth: 104, maxWidth: 260 },
@@ -67,8 +67,8 @@ const BASE_SPECS: Record<NotionColumnId, NotionColumnSpec> = {
  * agar seluruh 9 kolom muat rapi tanpa scrollbar horizontal di layar desktop standar (1366px+).
  */
 const ADMIN_GUESTS_SPEC_OVERRIDES: Partial<Record<NotionColumnId, NotionColumnSpec>> = {
-  name: { id: 'name', minWidth: 168, defaultWidth: 178, maxWidth: 520 },
-  title: { id: 'title', minWidth: 112, defaultWidth: 114, maxWidth: 260 },
+  name: { id: 'name', minWidth: 148, defaultWidth: 158, maxWidth: 520 },
+  title: { id: 'title', minWidth: 120, defaultWidth: 136, maxWidth: 280 },
   pax: { id: 'pax', minWidth: 98, defaultWidth: 100, maxWidth: 184 },
   category: { id: 'category', minWidth: 132, defaultWidth: 136, maxWidth: 320 },
   tier: { id: 'tier', minWidth: 96, defaultWidth: 98, maxWidth: 260 },
@@ -307,16 +307,24 @@ export function computeEffectiveNotionColumnWidths(
   const slack = safeContainer - baseTotal
   const next: NotionColumnWidths = { ...widths }
   if (options.includeWa) {
-    const waShare = Math.round(slack * 0.16)
-    const phoneShare = Math.round(slack * 0.22)
-    const nameShare = slack - waShare - phoneShare
+    const titleShare = Math.round(slack * 0.2)
+    const categoryShare = Math.round(slack * 0.14)
+    const phoneShare = Math.round(slack * 0.2)
+    const waShare = Math.round(slack * 0.14)
+    const nameShare = slack - titleShare - categoryShare - phoneShare - waShare
     next.name += nameShare
+    next.title += titleShare
+    next.category += categoryShare
     next.phoneWa += phoneShare
     next.wa += waShare
   } else {
-    const phoneShare = Math.round(slack * 0.24)
-    const nameShare = slack - phoneShare
+    const titleShare = Math.round(slack * 0.24)
+    const categoryShare = Math.round(slack * 0.16)
+    const phoneShare = Math.round(slack * 0.22)
+    const nameShare = slack - titleShare - categoryShare - phoneShare
     next.name += nameShare
+    next.title += titleShare
+    next.category += categoryShare
     next.phoneWa += phoneShare
   }
 

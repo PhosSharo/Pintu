@@ -12,6 +12,15 @@
  */
 import { formatDate, formatTableBadgeLabel } from '../../lib/format'
 import type { InvitationConfig, InvitationVideoMode } from '../../data/types'
+import {
+  resolveWaShareThumbnail,
+  toAbsoluteHttpsUrl,
+  type WaShareThumbnailResult,
+  type WaShareThumbnailSource,
+} from '../../lib/waShareThumbnail'
+
+export { resolveWaShareThumbnail, toAbsoluteHttpsUrl }
+export type { WaShareThumbnailResult, WaShareThumbnailSource }
 
 export { formatTableBadgeLabel }
 
@@ -689,6 +698,8 @@ export interface InvitationStudioConfig {
   version: 2
   /** Foto latar khusus panggung kiri desktop/lanskap (opsional; fallback ke galeri / foto lanskap bawaan template). */
   desktopBackdropUrl: string
+  /** Thumbnail kustom pratinjau tautan WhatsApp (kosong = pakai sampul potret undangan). */
+  waShareThumbnailUrl: string
   /** Status sinkronisasi langsung dengan `events.name` & `events.date` (Single Source of Truth). */
   sync: InvitationEventSyncMeta
   style: {
@@ -1706,6 +1717,7 @@ export function hydrateInvitationConfig(
   return {
     version: 2,
     desktopBackdropUrl: cleanStr(r.desktopBackdropUrl) || cleanStr(rawCover.desktopBackdropUrl),
+    waShareThumbnailUrl: cleanStr(r.waShareThumbnailUrl),
     sync: syncMeta,
     style: {
       accentColor: accentHex,
@@ -1880,6 +1892,7 @@ export function serializeInvitationConfig(cfg: InvitationStudioConfig): Invitati
     // Kunci v2 lengkap
     version: 2,
     desktopBackdropUrl: cfg.desktopBackdropUrl.trim() || undefined,
+    waShareThumbnailUrl: cfg.waShareThumbnailUrl.trim() || undefined,
     sync: cfg.sync,
     style: cfg.style,
     sections: cfg.sections,
