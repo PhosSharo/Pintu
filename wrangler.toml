@@ -9,16 +9,11 @@
 # 4. Deploy:
 #      wrangler deploy
 
-name = "nero-subdomain-router"
+name = "neromoments"
 main = "workers/subdomain-router.ts"
 compatibility_date = "2025-05-01"
+workers_dev = false
 
 [vars]
 ROOT_DOMAIN = "neromoments.com"
 PAGES_ORIGIN = "https://neromoments.pages.dev"
-
-routes = [
-  { pattern = "neromoments.com/*", zone_name = "neromoments.com" },
-  { pattern = "www.neromoments.com/*", zone_name = "neromoments.com" },
-  { pattern = "*.neromoments.com/*", zone_name = "neromoments.com" }
-]
