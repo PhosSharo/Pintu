@@ -52,6 +52,8 @@ export interface InvitationConfig {
   welcomeNote?: string
   giftBankInfo?: string
   version?: number
+  /** Thumbnail kustom pratinjau tautan WhatsApp; kosong/undefined memakai sampul potret. */
+  waShareThumbnailUrl?: string
   [key: string]: unknown
 }
 

@@ -32,13 +32,14 @@ import {
   useGuests,
   useTables,
   type Guest,
-  type InvitationConfig,
 } from '../../data/repository'
+import type { InvitationConfig } from '../../data/types'
 import { useCan } from '../../lib/permissions'
 import { fullName } from '../../lib/guests'
 import { resolveWaHandoffGuests } from '../../lib/notionTableRows'
 import { buildGuestInvitationUrl, resolveEventVanitySlug } from '../../lib/invitationUrl'
-import { resolveLiveEventDisplay } from '../invitation/schema'
+import { resolveLiveEventDisplay, resolveWaShareThumbnail } from '../invitation/schema'
+import { compressWaThumbnail, uploadStudioMedia } from '../../lib/mediaStorage'
 import {
   DEFAULT_WA_INVITE_TEMPLATE,
   SAMPLE_WA_PREVIEW_GUEST,
@@ -61,11 +62,176 @@ import {
 } from '../../lib/qrPrint'
 import { SelectDropdown, useToast } from '../../components/ui'
 
+function formatApproxKb(bytes: number): string {
+  const kb = Math.max(1, Math.round(bytes / 1024))
+  return `~${kb} KB`
+}
+
+function WaShareThumbnailCard({
+  eventId,
+  invitationConfig,
+  invitationTemplate,
+  welcomeBackdropUrls,
+  canManageEvent,
+}: {
+  eventId: string
+  invitationConfig: InvitationConfig
+  invitationTemplate: string
+  welcomeBackdropUrls: string[]
+  canManageEvent: boolean
+}) {
+  const toast = useToast()
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [customBytes, setCustomBytes] = useState<number | null>(null)
+
+  const pageOrigin = typeof window !== 'undefined' ? window.location.origin : ''
+  const resolved = useMemo(
+    () =>
+      resolveWaShareThumbnail(invitationConfig, {
+        origin: pageOrigin,
+        templateId: invitationTemplate,
+        welcomeBackdropUrls,
+      }),
+    [invitationConfig, invitationTemplate, pageOrigin, welcomeBackdropUrls],
+  )
+
+  const isCustom = resolved.source === 'custom'
+  const previewSrc = resolved.absoluteUrl || resolved.url
+
+  const handleUpload = async (file: File | undefined) => {
+    if (!file || !canManageEvent || busy) return
+    const mime = (file.type || '').toLowerCase()
+    if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(mime)) {
+      toast('Unggah berkas JPG, PNG, atau WebP.')
+      return
+    }
+    setBusy(true)
+    try {
+      const blob = await compressWaThumbnail(file)
+      const jpeg = new File([blob], `wa-thumbnail-${Date.now()}.jpg`, { type: 'image/jpeg' })
+      const uploaded = await uploadStudioMedia({
+        eventId,
+        purpose: 'invitation_cover',
+        file: jpeg,
+        skipClientCompression: true,
+      })
+      const res = await updateEvent(eventId, {
+        invitationConfig: {
+          ...invitationConfig,
+          waShareThumbnailUrl: uploaded.publicUrl,
+        },
+      })
+      if (!res.ok) {
+        toast(res.message)
+        return
+      }
+      setCustomBytes(blob.size)
+      toast('Thumbnail pratinjau WhatsApp disimpan')
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Gagal mengunggah thumbnail WhatsApp.')
+    } finally {
+      setBusy(false)
+      if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  const handleUseDefault = async () => {
+    if (!canManageEvent || busy || !isCustom) return
+    setBusy(true)
+    const res = await updateEvent(eventId, {
+      invitationConfig: {
+        ...invitationConfig,
+        waShareThumbnailUrl: '',
+      },
+    })
+    setBusy(false)
+    if (res.ok) {
+      setCustomBytes(null)
+      toast('Thumbnail dikembalikan ke sampul potret undangan')
+    } else {
+      toast(res.message)
+    }
+  }
+
+  return (
+    <div className="mt-4 space-y-3">
+      <div className="rounded-2xl border border-line bg-canvas p-3.5">
+        <div className="flex items-start gap-3">
+          <div className="relative h-[96px] w-[72px] shrink-0 overflow-hidden rounded-xl border border-line bg-subtle">
+            {previewSrc ? (
+              <img
+                src={previewSrc}
+                alt="Pratinjau thumbnail tautan WhatsApp"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center text-mute">
+                <ImagePlus size={18} aria-hidden />
+              </div>
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold text-ink">Thumbnail Preview Link WhatsApp</p>
+            <span className="mt-1 inline-flex max-w-full items-center rounded-full bg-subtle px-2.5 py-0.5 text-[11px] font-bold text-mute">
+              {isCustom
+                ? `Thumbnail Kustom${customBytes ? ` · ${formatApproxKb(customBytes)}` : ''}`
+                : 'Default Cover Undangan (Potret)'}
+            </span>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-mute">
+              Otomatis dikompres ringan (&lt; 220 KB) agar preview WhatsApp cepat muncul.
+            </p>
+            {canManageEvent ? (
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="sr-only"
+                  onChange={(e) => void handleUpload(e.target.files?.[0])}
+                />
+                <button
+                  type="button"
+                  className="btn-soft !min-h-[36px] !px-3 text-xs font-bold"
+                  disabled={busy}
+                  onClick={() => fileRef.current?.click()}
+                >
+                  {busy ? (
+                    <Loader2 size={14} className="animate-spin" aria-hidden />
+                  ) : (
+                    <ImagePlus size={14} aria-hidden />
+                  )}
+                  {busy ? 'Mengunggah…' : 'Unggah Thumbnail'}
+                </button>
+                {isCustom ? (
+                  <button
+                    type="button"
+                    className="btn-ghost !min-h-[36px] !px-2.5 text-xs font-semibold"
+                    disabled={busy}
+                    onClick={() => void handleUseDefault()}
+                  >
+                    Pakai Default
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <p className="mt-2 text-[11px] text-mute">Hanya Admin yang dapat mengganti thumbnail.</p>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function WaTemplateCard({
   eventId,
   eventName,
   eventSlug,
   savedTemplate,
+  invitationConfig,
+  invitationTemplate,
+  welcomeBackdropUrls,
   waBlastQuota,
   waBlastUsed,
   canManageEvent,
@@ -75,6 +241,9 @@ function WaTemplateCard({
   eventName: string
   eventSlug: string | null
   savedTemplate: string | null
+  invitationConfig: InvitationConfig
+  invitationTemplate: string
+  welcomeBackdropUrls: string[]
   waBlastQuota: number
   waBlastUsed: number
   canManageEvent: boolean
@@ -106,6 +275,45 @@ function WaTemplateCard({
     () => renderWaInviteMessage(draft, sample, { name: eventName, slug: eventSlug }),
     [draft, sample, eventName, eventSlug],
   )
+
+  const pageOrigin = typeof window !== 'undefined' ? window.location.origin : ''
+  const shareThumb = useMemo(
+    () =>
+      resolveWaShareThumbnail(invitationConfig, {
+        origin: pageOrigin,
+        templateId: invitationTemplate,
+        welcomeBackdropUrls,
+      }),
+    [invitationConfig, invitationTemplate, pageOrigin, welcomeBackdropUrls],
+  )
+  const livePreview = useMemo(
+    () => resolveLiveEventDisplay({ eventName, invitationConfig }),
+    [eventName, invitationConfig],
+  )
+  const ogTitle = livePreview.coupleNames
+    ? livePreview.coupleNames.startsWith('The Wedding of')
+      ? livePreview.coupleNames
+      : `The Wedding of ${livePreview.coupleNames}`
+    : eventName
+  const ogSubtitle =
+    [
+      previewGuest ? `Untuk ${formatWaGuestName(previewGuest)}` : null,
+      [livePreview.eventDateLabel, livePreview.venueName].filter(Boolean).join(' · ') || null,
+    ]
+      .filter(Boolean)
+      .join(' — ') || 'Undangan digital personal'
+  const previewLink = buildGuestInvitationUrl({
+    token: sample.inviteToken,
+    eventSlug,
+    guestName: sample.name,
+    origin: pageOrigin,
+  })
+  let previewHost = 'bynero.com'
+  try {
+    previewHost = new URL(previewLink, pageOrigin || 'https://bynero.com').host
+  } catch {
+    /* domain cadangan */
+  }
 
   const insertPlaceholder = (token: string) => {
     if (!canManageEvent || busy) return
@@ -223,6 +431,14 @@ function WaTemplateCard({
         )}
       </div>
 
+      <WaShareThumbnailCard
+        eventId={eventId}
+        invitationConfig={invitationConfig}
+        invitationTemplate={invitationTemplate}
+        welcomeBackdropUrls={welcomeBackdropUrls}
+        canManageEvent={canManageEvent}
+      />
+
       <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
         <div className="min-w-0 space-y-3">
           <div>
@@ -314,8 +530,26 @@ function WaTemplateCard({
               {sampleLabel}
             </span>
           </div>
-          <div className="flex-1 whitespace-pre-wrap break-words rounded-2xl rounded-tl-sm border border-primary-solid/20 bg-primary-bg/55 px-4 py-3 text-sm leading-relaxed text-ink">
-            {renderedPreview}
+          <div className="flex-1 space-y-2.5 break-words rounded-2xl rounded-tl-sm border border-primary-solid/20 bg-primary-bg/55 px-3 py-3 text-sm leading-relaxed text-ink">
+            <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-soft">
+              <div className="aspect-[3/4] max-h-44 w-full bg-subtle">
+                {shareThumb.url ? (
+                  <img
+                    src={shareThumb.absoluteUrl || shareThumb.url}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                ) : null}
+              </div>
+              <div className="px-3 py-2">
+                <p className="truncate text-[13px] font-bold text-ink">{ogTitle}</p>
+                <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-mute">{ogSubtitle}</p>
+                <p className="mt-1 truncate text-[10px] font-semibold uppercase tracking-[0.12em] text-mute">
+                  {previewHost}
+                </p>
+              </div>
+            </div>
+            <div className="whitespace-pre-wrap px-1">{renderedPreview}</div>
           </div>
           <p className="mt-2.5 text-[11px] leading-relaxed text-mute">
             Tautan <code className="font-mono font-semibold text-ink">[link qr]</code> langsung membuka Kartu QR Hari-H
@@ -923,6 +1157,9 @@ export default function AdminInvitationWaSection({
         eventName={event.name}
         eventSlug={eventVanitySlug}
         savedTemplate={event.waInviteTemplate}
+        invitationConfig={event.invitationConfig}
+        invitationTemplate={event.invitationTemplate}
+        welcomeBackdropUrls={event.welcomeBackdropUrls}
         waBlastQuota={event.waBlastQuota}
         waBlastUsed={event.waBlastUsed}
         canManageEvent={canManageEvent}

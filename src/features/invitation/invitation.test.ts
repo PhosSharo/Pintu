@@ -27,6 +27,7 @@ import {
   resolveTemplateAccess,
   resolveHeroMediaType,
   resolveTemplateId,
+  resolveWaShareThumbnail,
   sanitizeAssetUrl,
   sanitizeExternalHttpUrl,
   sanitizeHeroVideoUrl,
@@ -1126,5 +1127,24 @@ describe('Default Tanda Kasih & Ucapan', () => {
     expect(cfg.gift.accounts[1]?.accountNumber).toBe('2222222222')
     expect(cfg.gift.accounts.every((a) => isDummyGiftAccount(a))).toBe(true)
     expect(isDummyGiftAccount({ id: 'real-1', accountNumber: '8823456789' })).toBe(false)
+  })
+})
+
+describe('waShareThumbnailUrl schema', () => {
+  it('menghidrasi dan serialisasi thumbnail kustom tanpa merusak config lama', () => {
+    const empty = hydrateInvitationConfig({})
+    expect(empty.waShareThumbnailUrl).toBe('')
+    const hydrated = hydrateInvitationConfig({
+      waShareThumbnailUrl: 'https://cdn.example.com/wa-thumb.jpg',
+    })
+    expect(hydrated.waShareThumbnailUrl).toBe('https://cdn.example.com/wa-thumb.jpg')
+    const serialized = serializeInvitationConfig(hydrated)
+    expect(serialized.waShareThumbnailUrl).toBe('https://cdn.example.com/wa-thumb.jpg')
+    const resolved = resolveWaShareThumbnail(serialized, {
+      origin: 'https://adi-suci.bynero.com',
+      templateId: 'ivory-editorial',
+    })
+    expect(resolved.source).toBe('custom')
+    expect(resolved.absoluteUrl).toBe('https://cdn.example.com/wa-thumb.jpg')
   })
 })

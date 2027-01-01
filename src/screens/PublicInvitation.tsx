@@ -29,6 +29,7 @@ import {
   hydrateInvitationConfig,
   resolveLiveEventDisplay,
   resolveTemplateId,
+  resolveWaShareThumbnail,
   type InvitationTemplateId,
 } from '../features/invitation/schema'
 import { publicInvitationPath, qrPassPayload } from '../lib/inviteToken'
@@ -37,6 +38,19 @@ import { fullName } from '../lib/guests'
 import { formatTableBadgeLabel } from '../lib/format'
 
 const InvitationRenderer = lazy(() => import('../features/invitation/InvitationRenderer'))
+
+function upsertMetaTag(attr: 'property' | 'name', key: string, content: string): void {
+  if (typeof document === 'undefined' || !content) return
+  const selector = `meta[${attr}="${key}"]`
+  let el = document.head.querySelector(selector)
+  if (!el) {
+    el = document.createElement('meta')
+    el.setAttribute(attr, key)
+    document.head.appendChild(el)
+  }
+  el.setAttribute('content', content)
+}
+
 
 type LoadError = 'unavailable' | 'network' | null
 
@@ -173,12 +187,32 @@ export default function PublicInvitation({ token }: { token: string }) {
 
   useEffect(() => {
     if (typeof document === 'undefined') return
-    if (liveDisplay.coupleNames) {
-      document.title = `${liveDisplay.coupleNames} — Undangan Digital`
-    } else {
-      document.title = 'Undangan Digital'
-    }
-  }, [liveDisplay.coupleNames])
+    const title = liveDisplay.coupleNames
+      ? `${liveDisplay.coupleNames} — Undangan Digital`
+      : 'Undangan Digital'
+    document.title = title
+    const origin = window.location.origin
+    const thumb = resolveWaShareThumbnail(data?.event.invitationConfig, {
+      origin,
+      templateId: activeTemplateId,
+      welcomeBackdropUrls: data?.event.welcomeBackdropUrls,
+    })
+    const description = [liveDisplay.eventDateLabel, liveDisplay.venueName]
+      .filter(Boolean)
+      .join(' · ') || 'Anda diundang menghadiri hari bahagia kami.'
+    upsertMetaTag('property', 'og:title', title)
+    upsertMetaTag('property', 'og:description', description)
+    upsertMetaTag('property', 'og:image', thumb.absoluteUrl || thumb.url)
+    upsertMetaTag('name', 'twitter:title', title)
+    upsertMetaTag('name', 'twitter:image', thumb.absoluteUrl || thumb.url)
+  }, [
+    activeTemplateId,
+    data?.event.invitationConfig,
+    data?.event.welcomeBackdropUrls,
+    liveDisplay.coupleNames,
+    liveDisplay.eventDateLabel,
+    liveDisplay.venueName,
+  ])
 
   const hydratedConfig = useMemo(() => {
     if (!data) return null
