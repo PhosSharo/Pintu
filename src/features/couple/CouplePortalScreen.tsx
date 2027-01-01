@@ -10,7 +10,6 @@
  */
 import {
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -19,14 +18,12 @@ import {
 } from 'react'
 import {
   Camera,
-  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   Download,
   ExternalLink,
-  Heart,
   ImagePlus,
   Loader2,
   LogOut,
@@ -51,13 +48,13 @@ import {
   type CoupleWorkspaceData,
 } from '../../data/couplePortal'
 import { replyToEventWish } from '../../data/wishes'
-import type { EventWish, Guest, GuestMergeRequestRowPayload } from '../../data/types'
+import type { Guest, GuestMergeRequestRowPayload } from '../../data/types'
 import { processAlbumCover } from '../album/imagePipeline'
 import '../album/album.css'
 import AlbumLightbox from '../album/AlbumLightbox'
 import { buildSinglePhotoDownloadName } from '../album/helpers'
 import type { AlbumPhoto } from '../album/types'
-import { formatDateShort, formatTime, initials, relativeTime } from '../../lib/format'
+import { formatDateShort, formatTime, relativeTime } from '../../lib/format'
 import { fullName } from '../../lib/guests'
 import { getSupabase } from '../../lib/supabase'
 import { signOut } from '../../lib/session'
@@ -66,10 +63,11 @@ import NotionGuestTable, {
   type NotionGuestRow,
 } from '../../components/NotionGuestTable'
 import { ThemeToggleButton } from '../../components/ThemeToggle'
-import { Modal, SearchBar, useToast } from '../../components/ui'
+import { Modal, useToast } from '../../components/ui'
 import { RingsIcon } from '../../icons'
 import InvitationStudioEditor from '../invitation/InvitationStudioEditor'
 import { resolveLiveEventDisplay } from '../invitation/schema'
+import CoupleWishesFeed from './CoupleWishesFeed'
 
 type CoupleTab = 'tamu' | 'ucapan' | 'galeri' | 'studio' | 'foto'
 
@@ -169,10 +167,6 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
   const [confirmSubmitDeleteOpen, setConfirmSubmitDeleteOpen] = useState(false)
 
   // State Tab 2: Ucapan & Doa
-  const [wishQuery, setWishQuery] = useState('')
-  const deferredWishQuery = useDeferredValue(wishQuery)
-  const [replyingWishId, setReplyingWishId] = useState<string | null>(null)
-  const [replyDraft, setReplyDraft] = useState('')
   const [savingReplyId, setSavingReplyId] = useState<string | null>(null)
 
   // State Tab 3: Galeri Pengunjung
@@ -576,25 +570,8 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
   }
 
   // Handler Tab 2: Balasan Pengantin di Ucapan & Doa
-  const filteredWishes = useMemo(() => {
-    const all = workspace?.wishes ?? []
-    const q = deferredWishQuery.trim().toLowerCase()
-    if (!q) return all
-    return all.filter(
-      (w) =>
-        w.authorName.toLowerCase().includes(q) ||
-        w.message.toLowerCase().includes(q) ||
-        (w.coupleReply ?? '').toLowerCase().includes(q),
-    )
-  }, [workspace?.wishes, deferredWishQuery])
-
-  const openWishReply = (wish: EventWish) => {
-    setReplyingWishId(wish.id)
-    setReplyDraft(wish.coupleReply ?? '')
-  }
-
-  const handleSaveWishReply = async (wishId: string, nextText: string) => {
-    if (savingReplyId) return
+  const handleSaveWishReply = async (wishId: string, nextText: string): Promise<boolean> => {
+    if (savingReplyId) return false
     const trimmed = nextText.trim()
     setSavingReplyId(wishId)
     const res = await replyToEventWish(wishId, trimmed)
@@ -602,7 +579,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
 
     if (!res.ok) {
       toast(res.message)
-      return
+      return false
     }
 
     setWorkspace((prev) =>
@@ -613,9 +590,8 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
           }
         : prev,
     )
-    setReplyingWishId(null)
-    setReplyDraft('')
     toast(trimmed ? 'Balasan pengantin disimpan' : 'Balasan pengantin dihapus')
+    return true
   }
 
   // Handler Tab 3: Unduh foto satuan dari Galeri Pengunjung
@@ -1089,7 +1065,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
 
       {/* ======================== KONTEN TAB AKTIF ======================== */}
       <main
-        className={`mx-auto w-full max-w-6xl flex-1 px-3.5 py-4 sm:px-6 md:py-5 md:pb-12 ${
+        className={`relative z-0 mx-auto w-full max-w-6xl flex-1 px-3.5 py-4 sm:px-6 md:py-5 md:pb-12 ${
           hasMobileDockedMergeBar
             ? 'pb-[calc(9.5rem+env(safe-area-inset-bottom))]'
             : 'pb-[calc(5.25rem+env(safe-area-inset-bottom))]'
@@ -1315,179 +1291,13 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
 
         {/* ======================== TAB 2: UCAPAN & DOA (THREAD) ======================== */}
         {tab === 'ucapan' && (
-          <div className="screen-in mx-auto max-w-3xl space-y-5">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h2 className="font-display text-2xl font-semibold text-ink">
-                  Ucapan &amp; Doa Tamu
-                </h2>
-                <p className="mt-0.5 text-sm text-mute">
-                  {workspace.wishes.length} ucapan yang telah disetujui · tampil langsung secara real-time.
-                </p>
-              </div>
-              <SearchBar
-                compact
-                value={wishQuery}
-                onChange={setWishQuery}
-                placeholder="Cari pengirim atau isi doa…"
-                className="w-full sm:w-72"
-              />
-            </div>
-
-            {filteredWishes.length === 0 ? (
-              <div className="card px-6 py-12 text-center">
-                <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-subtle text-mute">
-                  <MessageSquareHeart size={22} aria-hidden />
-                </span>
-                <p className="mt-3 font-display text-xl font-semibold text-ink">
-                  {wishQuery.trim() ? 'Ucapan tidak ditemukan' : 'Belum ada ucapan yang tampil'}
-                </p>
-                <p className="mx-auto mt-1 max-w-md text-sm text-mute">
-                  {wishQuery.trim()
-                    ? 'Coba kata kunci pencarian lain.'
-                    : 'Ucapan & doa dari tamu undangan digital yang telah disetujui WO akan mengalir otomatis di sini.'}
-                </p>
-              </div>
-            ) : (
-              <div className="card divide-y divide-line overflow-hidden">
-                {filteredWishes.map((wish) => {
-                  const isEditingThis = replyingWishId === wish.id
-                  const isSavingThis = savingReplyId === wish.id
-                  return (
-                    <article key={wish.id} className="p-4 sm:p-6">
-                      <div className="flex items-start gap-3 sm:gap-3.5">
-                        <span
-                          aria-hidden
-                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-bg text-xs font-bold text-primary-text sm:h-10 sm:w-10"
-                        >
-                          {initials(wish.authorName) || 'T'}
-                        </span>
-
-                        <div className="min-w-0 flex-1 space-y-2.5">
-                          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                            <h3 className="break-words text-[15px] font-bold text-ink sm:text-base">
-                              {wish.authorName}
-                            </h3>
-                            <time
-                              dateTime={wish.createdAt}
-                              className="text-xs font-medium tabular-nums text-mute"
-                            >
-                              {formatWhen(wish.createdAt)}
-                            </time>
-                          </div>
-
-                          <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-ink">
-                            {wish.message}
-                          </p>
-
-                          {/* Thread Balasan Pengantin */}
-                          {isEditingThis ? (
-                            <div className="mt-3 space-y-2.5 border-l-2 border-primary-solid pl-3.5 sm:pl-4">
-                              <label
-                                htmlFor={`reply-${wish.id}`}
-                                className="block text-xs font-bold text-primary-text"
-                              >
-                                Balasan Pengantin
-                              </label>
-                              <textarea
-                                id={`reply-${wish.id}`}
-                                rows={3}
-                                maxLength={280}
-                                value={replyDraft}
-                                onChange={(e) => setReplyDraft(e.target.value)}
-                                placeholder="Terima kasih banyak atas doa dan kehadirannya…"
-                                disabled={isSavingThis}
-                                autoFocus
-                                className="field min-h-[84px] resize-y py-2.5 text-base sm:text-sm"
-                              />
-                              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                                <span className="text-[11px] tabular-nums text-mute">
-                                  {replyDraft.trim().length} / 280 karakter
-                                </span>
-                                <div className="flex flex-wrap items-center gap-2">
-                                  {wish.coupleReply && (
-                                    <button
-                                      type="button"
-                                      disabled={isSavingThis}
-                                      onClick={() => void handleSaveWishReply(wish.id, '')}
-                                      className="btn-ghost !min-h-[42px] !px-3 text-xs text-absent-text sm:!min-h-[38px]"
-                                    >
-                                      Hapus Balasan
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    disabled={isSavingThis}
-                                    onClick={() => {
-                                      setReplyingWishId(null)
-                                      setReplyDraft('')
-                                    }}
-                                    className="btn-soft !min-h-[42px] flex-1 !px-3.5 text-xs sm:!min-h-[38px] sm:flex-none"
-                                  >
-                                    Batal
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isSavingThis || !replyDraft.trim()}
-                                    onClick={() => void handleSaveWishReply(wish.id, replyDraft)}
-                                    className="btn-primary !min-h-[42px] flex-1 !px-4 text-xs font-bold sm:!min-h-[38px] sm:flex-none"
-                                  >
-                                    {isSavingThis ? (
-                                      <Loader2 size={14} className="animate-spin" aria-hidden />
-                                    ) : (
-                                      <Check size={14} aria-hidden />
-                                    )}
-                                    <span>Simpan Balasan</span>
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          ) : wish.coupleReply ? (
-                            <div className="mt-3 rounded-r-xl border-l-2 border-primary-solid bg-canvas px-4 py-3">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-primary-text">
-                                  <Heart size={12} aria-hidden />
-                                  Balasan Pengantin
-                                </span>
-                                <div className="flex items-center gap-2.5">
-                                  {wish.coupleRepliedAt && (
-                                    <span className="text-[11px] tabular-nums text-mute">
-                                      {formatWhen(wish.coupleRepliedAt)}
-                                    </span>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => openWishReply(wish)}
-                                    className="text-xs font-semibold text-mute underline underline-offset-2 transition-colors hover:text-ink"
-                                  >
-                                    Ubah
-                                  </button>
-                                </div>
-                              </div>
-                              <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink">
-                                {wish.coupleReply}
-                              </p>
-                            </div>
-                          ) : (
-                            <div className="pt-1">
-                              <button
-                                type="button"
-                                onClick={() => openWishReply(wish)}
-                                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold text-primary-text transition-colors hover:bg-primary-bg/60"
-                              >
-                                <Heart size={13} aria-hidden />
-                                <span>Tulis Balasan Pengantin</span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </article>
-                  )
-                })}
-              </div>
-            )}
-          </div>
+          <CoupleWishesFeed
+            wishes={workspace.wishes}
+            guests={workspace.guests}
+            coupleDisplayName={displayTitle}
+            savingReplyId={savingReplyId}
+            onSaveReply={handleSaveWishReply}
+          />
         )}
 
         {/* ======================== TAB 3: GALERI PENGUNJUNG ======================== */}

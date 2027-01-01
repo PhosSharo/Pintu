@@ -1065,7 +1065,7 @@ export default function NotionGuestTable({
   return (
     <div ref={tableContainerRef} className="space-y-3">
       {/* Bilah Alat 2-Tingkat: Baris 1 (Pencarian + Aksi Utama sejajar 42px), Baris 2 (Filter & Reset Lebar stabil) */}
-      <div className="space-y-2">
+      <div className="relative z-10 space-y-2">
         <div className="notion-toolbar-top">
           <div className="notion-toolbar-row">
             <SearchBar
@@ -1643,9 +1643,9 @@ export default function NotionGuestTable({
         </div>
       )}
 
-      {/* Grid Database Bergaya Notion — sudut tajam 0px, header lengket, kolom dapat diubah lebar, Nama lengket kiri */}
+      {/* Grid Database Bergaya Notion — sudut tajam 0px, header lengket terisolasi, kolom dapat diubah lebar, Nama lengket kiri */}
       <div
-        className={`rounded-none border border-line bg-surface ${
+        className={`relative z-0 isolate rounded-none border border-line bg-surface ${
           mobileLayout === 'cards' ? 'hidden md:block' : 'block'
         }`}
       >
@@ -1653,7 +1653,7 @@ export default function NotionGuestTable({
           ref={scrollWrapRef}
           data-scrolled-x={scrolledX ? 'true' : 'false'}
           onScroll={syncHorizontalScroll}
-          className={`notion-table-scroll max-h-[min(68vh,40rem)] overflow-auto [overscroll-behavior:contain] ${
+          className={`notion-table-scroll isolate max-h-[min(calc(100dvh-220px),42rem)] overflow-auto [overscroll-behavior:contain] ${
             resizingCol ? 'select-none cursor-col-resize' : ''
           }`}
         >

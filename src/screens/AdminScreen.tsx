@@ -338,7 +338,7 @@ export default function AdminScreen() {
 
       {/* Kolom Konten Utama */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
-        <header className="no-print shrink-0 border-b border-line bg-surface px-3 pb-2.5 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-4 lg:px-5 lg:pb-3">
+        <header className="no-print relative z-30 shrink-0 border-b border-line bg-surface px-3 pb-2.5 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-4 lg:px-5 lg:pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex min-w-0 items-center gap-2.5">
               <button
