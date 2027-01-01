@@ -54,6 +54,8 @@ export interface InvitationConfig {
   version?: number
   /** Thumbnail kustom pratinjau tautan WhatsApp; kosong/undefined memakai sampul potret. */
   waShareThumbnailUrl?: string
+  /** Ukuran perkiraan (byte) thumbnail kustom hasil kompresi untuk lencana Admin. */
+  waShareThumbnailBytes?: number
   [key: string]: unknown
 }
 

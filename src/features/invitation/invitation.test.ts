@@ -1131,15 +1131,19 @@ describe('Default Tanda Kasih & Ucapan', () => {
 })
 
 describe('waShareThumbnailUrl schema', () => {
-  it('menghidrasi dan serialisasi thumbnail kustom tanpa merusak config lama', () => {
+  it('menghidrasi dan serialisasi thumbnail kustom & ukuran byte tanpa merusak config lama', () => {
     const empty = hydrateInvitationConfig({})
     expect(empty.waShareThumbnailUrl).toBe('')
+    expect(empty.waShareThumbnailBytes).toBeUndefined()
     const hydrated = hydrateInvitationConfig({
       waShareThumbnailUrl: 'https://cdn.example.com/wa-thumb.jpg',
+      waShareThumbnailBytes: 142_300,
     })
     expect(hydrated.waShareThumbnailUrl).toBe('https://cdn.example.com/wa-thumb.jpg')
+    expect(hydrated.waShareThumbnailBytes).toBe(142_300)
     const serialized = serializeInvitationConfig(hydrated)
     expect(serialized.waShareThumbnailUrl).toBe('https://cdn.example.com/wa-thumb.jpg')
+    expect(serialized.waShareThumbnailBytes).toBe(142_300)
     const resolved = resolveWaShareThumbnail(serialized, {
       origin: 'https://adi-suci.bynero.com',
       templateId: 'ivory-editorial',

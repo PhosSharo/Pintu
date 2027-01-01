@@ -1,6 +1,6 @@
 /**
  * Cloudflare Pages Function — HTMLRewriter hanya untuk crawler WhatsApp/OG.
- * Tamu manusia: context.next() segera, tanpa fetch metadata.
+ * Tamu manusia (termasuk `/i/:token?qr=1`): context.next() segera, nol latensi tambahan.
  */
 import { fetchInvitationOgTags } from '../src/lib/waOgEdge'
 import {
@@ -12,8 +12,29 @@ import {
 interface PagesContext {
   request: Request
   next: () => Promise<Response>
-  env: { VITE_SUPABASE_URL?: string; VITE_SUPABASE_ANON_KEY?: string }
+  env: {
+    VITE_SUPABASE_URL?: string
+    VITE_SUPABASE_ANON_KEY?: string
+    SUPABASE_URL?: string
+    SUPABASE_ANON_KEY?: string
+  }
 }
+
+const REPLACED_OG_KEYS = new Set([
+  'og:title',
+  'og:description',
+  'og:image',
+  'og:image:secure_url',
+  'og:image:type',
+  'og:image:alt',
+  'og:type',
+  'og:url',
+  'og:site_name',
+  'twitter:card',
+  'twitter:title',
+  'twitter:description',
+  'twitter:image',
+])
 
 export async function onRequest(context: PagesContext): Promise<Response> {
   const ua = context.request.headers.get('user-agent')
@@ -37,6 +58,11 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     }),
   ])
 
+  const contentType = originRes.headers.get('content-type') || ''
+  if (!contentType.toLowerCase().includes('text/html')) {
+    return originRes
+  }
+
   const rewriter = new HTMLRewriter()
     .on('title', {
       element(el) {
@@ -50,19 +76,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     })
     .on('meta', {
       element(el) {
-        const property = (el.getAttribute('property') || el.getAttribute('name') || '').toLowerCase()
-        if (
-          property === 'og:title' ||
-          property === 'og:description' ||
-          property === 'og:image' ||
-          property === 'og:image:alt' ||
-          property === 'og:type' ||
-          property === 'og:url' ||
-          property === 'twitter:card' ||
-          property === 'twitter:title' ||
-          property === 'twitter:description' ||
-          property === 'twitter:image'
-        ) {
+        const key = (el.getAttribute('property') || el.getAttribute('name') || '').toLowerCase()
+        if (REPLACED_OG_KEYS.has(key)) {
           el.remove()
         }
       },
@@ -71,5 +86,6 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   const transformed = rewriter.transform(originRes)
   const headers = new Headers(transformed.headers)
   headers.set('cache-control', 'public, max-age=120, stale-while-revalidate=600')
+  headers.set('vary', 'User-Agent')
   return new Response(transformed.body, { status: transformed.status, headers })
 }

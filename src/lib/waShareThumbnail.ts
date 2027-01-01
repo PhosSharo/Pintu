@@ -10,16 +10,39 @@ export interface WaShareThumbnailResult {
   absoluteUrl: string
 }
 
-/** Foto sampul potret bawaan tiap tema (selaras dengan `TEMPLATE_SHOWCASE_MEDIA.*.hero`). */
+/**
+ * Foto sampul potret JPEG bawaan tiap tema (ringan < 170 KB & paling andal
+ * untuk crawler `og:image` WhatsApp dibanding WebP).
+ */
 export const TEMPLATE_DEFAULT_PORTRAIT: Readonly<Record<string, string>> = {
-  'ivory-editorial': '/placeholder-bride-photo/potrait-2.webp',
-  'sage-botanika': '/placeholder-bride-photo/potrait-2.webp',
-  'keraton-noir-25d': '/placeholder-bride-photo/potrait-4.webp',
-  'palembang-papercut': '/placeholder-bride-photo/potrait-4.webp',
+  'ivory-editorial': '/placeholder-bride-photo/potrait-2.jpg',
+  'sage-botanika': '/placeholder-bride-photo/potrait-2.jpg',
+  'keraton-noir-25d': '/placeholder-bride-photo/potrait-4.jpg',
+  'palembang-papercut': '/placeholder-bride-photo/potrait-4.jpg',
 }
 
 function readStr(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
+}
+
+/** Hanya izinkan path lokal aman (`/…`) atau URL `http(s)://` / `//…` (tolak `javascript:`, `data:`, dll.). */
+function sanitizeThumbUrl(value: unknown): string {
+  const trimmed = readStr(value)
+  if (!trimmed) return ''
+  if (/^(javascript|data|vbscript|blob|file):/i.test(trimmed)) return ''
+  if (trimmed.startsWith('//')) {
+    return sanitizeThumbUrl(`https:${trimmed}`)
+  }
+  if (trimmed.startsWith('/')) {
+    return trimmed.includes('..') ? '' : trimmed
+  }
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return ''
+    return parsed.toString()
+  } catch {
+    return ''
+  }
 }
 
 function readOrigin(explicit?: string | null): string {
@@ -33,7 +56,7 @@ function readOrigin(explicit?: string | null): string {
 
 /** Mengubah path lokal atau URL http menjadi URL absolut HTTPS (localhost tetap http). */
 export function toAbsoluteHttpsUrl(url: string, origin?: string | null): string {
-  const trimmed = url.trim()
+  const trimmed = sanitizeThumbUrl(url)
   if (!trimmed) return ''
   const base = readOrigin(origin)
   try {
@@ -56,16 +79,17 @@ export interface ResolveWaShareThumbnailContext {
 }
 
 /**
- * 1. `waShareThumbnailUrl` kustom bila terisi
+ * 1. `waShareThumbnailUrl` kustom bila terisi & valid
  * 2. Foto sampul/hero potret pasangan (`cover.heroPhotoUrl`)
- * 3. Foto potret bawaan tema aktif
+ * 3. Latar sambutan acara (`welcomeBackdropUrls`) bila tersedia
+ * 4. Foto potret JPEG bawaan tema aktif
  */
 export function resolveWaShareThumbnail(
   config: { waShareThumbnailUrl?: unknown; cover?: unknown } | null | undefined,
   ctx: ResolveWaShareThumbnailContext = {},
 ): WaShareThumbnailResult {
   const origin = ctx.origin
-  const custom = readStr(config?.waShareThumbnailUrl)
+  const custom = sanitizeThumbUrl(config?.waShareThumbnailUrl)
   if (custom) {
     return {
       url: custom,
@@ -78,7 +102,7 @@ export function resolveWaShareThumbnail(
     config?.cover && typeof config.cover === 'object'
       ? (config.cover as Record<string, unknown>)
       : null
-  const hero = readStr(cover?.heroPhotoUrl)
+  const hero = sanitizeThumbUrl(cover?.heroPhotoUrl)
   if (hero) {
     return {
       url: hero,
@@ -87,7 +111,7 @@ export function resolveWaShareThumbnail(
     }
   }
 
-  const welcome = (ctx.welcomeBackdropUrls ?? []).map(readStr).find(Boolean)
+  const welcome = (ctx.welcomeBackdropUrls ?? []).map(sanitizeThumbUrl).find(Boolean)
   if (welcome) {
     return {
       url: welcome,

@@ -36,6 +36,7 @@ import { publicInvitationPath, qrPassPayload } from '../lib/inviteToken'
 import { extractInvitationRoute } from '../lib/publicRoutes'
 import { fullName } from '../lib/guests'
 import { formatTableBadgeLabel } from '../lib/format'
+import { formatInvitationOgTitle } from '../lib/waOgCrawler'
 
 const InvitationRenderer = lazy(() => import('../features/invitation/InvitationRenderer'))
 
@@ -187,24 +188,31 @@ export default function PublicInvitation({ token }: { token: string }) {
 
   useEffect(() => {
     if (typeof document === 'undefined') return
-    const title = liveDisplay.coupleNames
-      ? `${liveDisplay.coupleNames} — Undangan Digital`
-      : 'Undangan Digital'
-    document.title = title
+    const ogTitle = formatInvitationOgTitle(liveDisplay.coupleNames, 'Undangan Digital')
+    document.title = liveDisplay.coupleNames ? `${ogTitle} — NERO` : 'Undangan Digital'
     const origin = window.location.origin
     const thumb = resolveWaShareThumbnail(data?.event.invitationConfig, {
       origin,
       templateId: activeTemplateId,
       welcomeBackdropUrls: data?.event.welcomeBackdropUrls,
     })
-    const description = [liveDisplay.eventDateLabel, liveDisplay.venueName]
-      .filter(Boolean)
-      .join(' · ') || 'Anda diundang menghadiri hari bahagia kami.'
-    upsertMetaTag('property', 'og:title', title)
+    const imageUrl = thumb.absoluteUrl || thumb.url
+    const description =
+      [liveDisplay.eventDateLabel, liveDisplay.venueName].filter(Boolean).join(' · ') ||
+      'Anda diundang menghadiri hari bahagia kami.'
+    upsertMetaTag('property', 'og:type', 'website')
+    upsertMetaTag('property', 'og:site_name', 'NERO')
+    upsertMetaTag('property', 'og:title', ogTitle)
     upsertMetaTag('property', 'og:description', description)
-    upsertMetaTag('property', 'og:image', thumb.absoluteUrl || thumb.url)
-    upsertMetaTag('name', 'twitter:title', title)
-    upsertMetaTag('name', 'twitter:image', thumb.absoluteUrl || thumb.url)
+    upsertMetaTag('property', 'og:image', imageUrl)
+    if (/^https:\/\//i.test(imageUrl)) {
+      upsertMetaTag('property', 'og:image:secure_url', imageUrl)
+    }
+    upsertMetaTag('property', 'og:url', window.location.href)
+    upsertMetaTag('name', 'twitter:card', 'summary_large_image')
+    upsertMetaTag('name', 'twitter:title', ogTitle)
+    upsertMetaTag('name', 'twitter:description', description)
+    upsertMetaTag('name', 'twitter:image', imageUrl)
   }, [
     activeTemplateId,
     data?.event.invitationConfig,

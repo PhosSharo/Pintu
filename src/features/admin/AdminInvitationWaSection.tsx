@@ -40,6 +40,7 @@ import { resolveWaHandoffGuests } from '../../lib/notionTableRows'
 import { buildGuestInvitationUrl, resolveEventVanitySlug } from '../../lib/invitationUrl'
 import { resolveLiveEventDisplay, resolveWaShareThumbnail } from '../invitation/schema'
 import { compressWaThumbnail, uploadStudioMedia } from '../../lib/mediaStorage'
+import { formatInvitationOgTitle } from '../../lib/waOgCrawler'
 import {
   DEFAULT_WA_INVITE_TEMPLATE,
   SAMPLE_WA_PREVIEW_GUEST,
@@ -83,7 +84,8 @@ function WaShareThumbnailCard({
   const toast = useToast()
   const fileRef = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
-  const [customBytes, setCustomBytes] = useState<number | null>(null)
+  const [uploadedBytes, setUploadedBytes] = useState<number | null>(null)
+  const [imgFailed, setImgFailed] = useState(false)
 
   const pageOrigin = typeof window !== 'undefined' ? window.location.origin : ''
   const resolved = useMemo(
@@ -98,11 +100,24 @@ function WaShareThumbnailCard({
 
   const isCustom = resolved.source === 'custom'
   const previewSrc = resolved.absoluteUrl || resolved.url
+  const persistedBytes =
+    typeof invitationConfig.waShareThumbnailBytes === 'number' &&
+    Number.isFinite(invitationConfig.waShareThumbnailBytes) &&
+    invitationConfig.waShareThumbnailBytes > 0
+      ? invitationConfig.waShareThumbnailBytes
+      : null
+  const customBytes = isCustom ? (uploadedBytes ?? persistedBytes) : null
+
+  useEffect(() => {
+    setImgFailed(false)
+  }, [previewSrc])
 
   const handleUpload = async (file: File | undefined) => {
     if (!file || !canManageEvent || busy) return
     const mime = (file.type || '').toLowerCase()
-    if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(mime)) {
+    const validMime = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(mime)
+    const validExt = /\.(jpe?g|png|webp)$/i.test(file.name)
+    if (!validMime && !validExt) {
       toast('Unggah berkas JPG, PNG, atau WebP.')
       return
     }
@@ -120,14 +135,15 @@ function WaShareThumbnailCard({
         invitationConfig: {
           ...invitationConfig,
           waShareThumbnailUrl: uploaded.publicUrl,
+          waShareThumbnailBytes: blob.size,
         },
       })
       if (!res.ok) {
         toast(res.message)
         return
       }
-      setCustomBytes(blob.size)
-      toast('Thumbnail pratinjau WhatsApp disimpan')
+      setUploadedBytes(blob.size)
+      toast(`Thumbnail pratinjau WhatsApp disimpan (${formatApproxKb(blob.size)})`)
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Gagal mengunggah thumbnail WhatsApp.')
     } finally {
@@ -143,11 +159,12 @@ function WaShareThumbnailCard({
       invitationConfig: {
         ...invitationConfig,
         waShareThumbnailUrl: '',
+        waShareThumbnailBytes: undefined,
       },
     })
     setBusy(false)
     if (res.ok) {
-      setCustomBytes(null)
+      setUploadedBytes(null)
       toast('Thumbnail dikembalikan ke sampul potret undangan')
     } else {
       toast(res.message)
@@ -155,30 +172,42 @@ function WaShareThumbnailCard({
   }
 
   return (
-    <div className="mt-4 space-y-3">
+    <div className="mt-4">
       <div className="rounded-2xl border border-line bg-canvas p-3.5">
-        <div className="flex items-start gap-3">
-          <div className="relative h-[96px] w-[72px] shrink-0 overflow-hidden rounded-xl border border-line bg-subtle">
-            {previewSrc ? (
+        <div className="flex items-start gap-3.5">
+          <div className="relative aspect-[3/4] w-[72px] shrink-0 overflow-hidden rounded-xl border border-line bg-subtle shadow-soft">
+            {previewSrc && !imgFailed ? (
               <img
                 src={previewSrc}
                 alt="Pratinjau thumbnail tautan WhatsApp"
-                className="h-full w-full object-cover"
+                onError={() => setImgFailed(true)}
+                className="h-full w-full object-cover object-[center_22%]"
               />
             ) : (
               <div className="flex h-full w-full items-center justify-center text-mute">
                 <ImagePlus size={18} aria-hidden />
               </div>
             )}
+            {busy ? (
+              <div className="absolute inset-0 flex items-center justify-center bg-canvas/75 text-ink">
+                <Loader2 size={16} className="animate-spin" aria-hidden />
+              </div>
+            ) : null}
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-bold text-ink">Thumbnail Preview Link WhatsApp</p>
-            <span className="mt-1 inline-flex max-w-full items-center rounded-full bg-subtle px-2.5 py-0.5 text-[11px] font-bold text-mute">
-              {isCustom
-                ? `Thumbnail Kustom${customBytes ? ` · ${formatApproxKb(customBytes)}` : ''}`
-                : 'Default Cover Undangan (Potret)'}
-            </span>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-mute">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-bold text-ink">Thumbnail Preview Link WhatsApp</p>
+              <span
+                className={`inline-flex max-w-full items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums ${
+                  isCustom ? 'bg-primary-bg text-primary-text' : 'bg-subtle text-mute'
+                }`}
+              >
+                {isCustom
+                  ? `Thumbnail Kustom${customBytes ? ` · ${formatApproxKb(customBytes)}` : ''}`
+                  : 'Default Cover Undangan (Potret)'}
+              </span>
+            </div>
+            <p className="mt-1.5 text-[11.5px] leading-relaxed text-mute">
               Otomatis dikompres ringan (&lt; 220 KB) agar preview WhatsApp cepat muncul.
             </p>
             {canManageEvent ? (
@@ -201,7 +230,7 @@ function WaShareThumbnailCard({
                   ) : (
                     <ImagePlus size={14} aria-hidden />
                   )}
-                  {busy ? 'Mengunggah…' : 'Unggah Thumbnail'}
+                  {busy ? 'Mengompres & Mengunggah…' : 'Unggah Thumbnail'}
                 </button>
                 {isCustom ? (
                   <button
@@ -227,6 +256,7 @@ function WaShareThumbnailCard({
 function WaTemplateCard({
   eventId,
   eventName,
+  eventDate,
   eventSlug,
   savedTemplate,
   invitationConfig,
@@ -239,6 +269,7 @@ function WaTemplateCard({
 }: {
   eventId: string
   eventName: string
+  eventDate: string | null
   eventSlug: string | null
   savedTemplate: string | null
   invitationConfig: InvitationConfig
@@ -287,17 +318,13 @@ function WaTemplateCard({
     [invitationConfig, invitationTemplate, pageOrigin, welcomeBackdropUrls],
   )
   const livePreview = useMemo(
-    () => resolveLiveEventDisplay({ eventName, invitationConfig }),
-    [eventName, invitationConfig],
+    () => resolveLiveEventDisplay({ eventName, eventDate, invitationConfig }),
+    [eventDate, eventName, invitationConfig],
   )
-  const ogTitle = livePreview.coupleNames
-    ? livePreview.coupleNames.startsWith('The Wedding of')
-      ? livePreview.coupleNames
-      : `The Wedding of ${livePreview.coupleNames}`
-    : eventName
+  const ogTitle = formatInvitationOgTitle(livePreview.coupleNames || eventName)
   const ogSubtitle =
     [
-      previewGuest ? `Untuk ${formatWaGuestName(previewGuest)}` : null,
+      previewGuest ? `Undangan untuk ${formatWaGuestName(previewGuest)}` : null,
       [livePreview.eventDateLabel, livePreview.venueName].filter(Boolean).join(' · ') || null,
     ]
       .filter(Boolean)
@@ -310,7 +337,11 @@ function WaTemplateCard({
   })
   let previewHost = 'bynero.com'
   try {
-    previewHost = new URL(previewLink, pageOrigin || 'https://bynero.com').host
+    const parsedUrl = new URL(previewLink, pageOrigin || 'https://bynero.com')
+    const compactPath = eventSlug && !parsedUrl.host.startsWith(`${eventSlug}.`)
+      ? `/${eventSlug}`
+      : ''
+    previewHost = `${parsedUrl.host}${compactPath}`
   } catch {
     /* domain cadangan */
   }
@@ -532,21 +563,21 @@ function WaTemplateCard({
           </div>
           <div className="flex-1 space-y-2.5 break-words rounded-2xl rounded-tl-sm border border-primary-solid/20 bg-primary-bg/55 px-3 py-3 text-sm leading-relaxed text-ink">
             <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-soft">
-              <div className="aspect-[3/4] max-h-44 w-full bg-subtle">
+              <div className="aspect-[16/10] w-full overflow-hidden bg-subtle sm:max-h-44">
                 {shareThumb.url ? (
                   <img
                     src={shareThumb.absoluteUrl || shareThumb.url}
-                    alt=""
-                    className="h-full w-full object-cover"
+                    alt={`Pratinjau tautan ${ogTitle}`}
+                    className="h-full w-full object-cover object-[center_22%]"
                   />
                 ) : null}
               </div>
-              <div className="px-3 py-2">
-                <p className="truncate text-[13px] font-bold text-ink">{ogTitle}</p>
-                <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-mute">{ogSubtitle}</p>
-                <p className="mt-1 truncate text-[10px] font-semibold uppercase tracking-[0.12em] text-mute">
-                  {previewHost}
+              <div className="border-t border-line/70 px-3 py-2.5">
+                <p className="truncate text-[13px] font-bold leading-snug text-ink">{ogTitle}</p>
+                <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-mute">
+                  {ogSubtitle}
                 </p>
+                <p className="mt-1 truncate text-[11px] font-medium text-mute">{previewHost}</p>
               </div>
             </div>
             <div className="whitespace-pre-wrap px-1">{renderedPreview}</div>
@@ -1155,6 +1186,7 @@ export default function AdminInvitationWaSection({
       <WaTemplateCard
         eventId={event.id}
         eventName={event.name}
+        eventDate={event.date}
         eventSlug={eventVanitySlug}
         savedTemplate={event.waInviteTemplate}
         invitationConfig={event.invitationConfig}

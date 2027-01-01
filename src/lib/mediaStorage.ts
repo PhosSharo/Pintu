@@ -199,10 +199,35 @@ export const WA_THUMBNAIL_MAX_EDGE = 1080
 export const WA_THUMBNAIL_MAX_BYTES = 220 * 1024
 export const WA_THUMBNAIL_FILL = '#FAF8F5'
 const WA_THUMBNAIL_QUALITIES = [0.84, 0.74, 0.65] as const
+const WA_THUMBNAIL_FALLBACK_STEPS: readonly { maxEdge: number; quality: number }[] = [
+  { maxEdge: 860, quality: 0.65 },
+  { maxEdge: 720, quality: 0.62 },
+  { maxEdge: 600, quality: 0.6 },
+]
+
+function renderWaThumbnailToCanvas(
+  canvas: HTMLCanvasElement,
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+): void {
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) {
+    throw new Error('Perangkat tidak mendukung pemrosesan kanvas gambar.')
+  }
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.fillStyle = WA_THUMBNAIL_FILL
+  ctx.fillRect(0, 0, width, height)
+  ctx.drawImage(source, 0, 0, width, height)
+}
 
 /**
  * Kompresi ringan khusus thumbnail pratinjau WhatsApp:
- * JPEG, sisi terpanjang maks 1080px, latar transparan diisi #FAF8F5, target <= 220 KB.
+ * JPEG, sisi terpanjang maks 1080px, latar transparan diisi #FAF8F5,
+ * iterasi kualitas 0.84 -> 0.74 -> 0.65 (dengan penyesuaian skala cadangan) hingga <= 220 KB.
  */
 export async function compressWaThumbnail(file: File): Promise<Blob> {
   const decoded = await decodeImageForCompression(file)
@@ -210,18 +235,7 @@ export async function compressWaThumbnail(file: File): Promise<Blob> {
   try {
     const scaled = computeScaledDimensions(decoded.width, decoded.height, WA_THUMBNAIL_MAX_EDGE)
     canvas = document.createElement('canvas')
-    canvas.width = scaled.width
-    canvas.height = scaled.height
-    const ctx = canvas.getContext('2d')
-    if (!ctx) {
-      throw new Error('Perangkat tidak mendukung pemrosesan kanvas gambar.')
-    }
-    ctx.imageSmoothingEnabled = true
-    ctx.imageSmoothingQuality = 'high'
-    ctx.fillStyle = WA_THUMBNAIL_FILL
-    ctx.fillRect(0, 0, scaled.width, scaled.height)
-    ctx.drawImage(decoded.source, 0, 0, scaled.width, scaled.height)
-    decoded.release()
+    renderWaThumbnailToCanvas(canvas, decoded.source, scaled.width, scaled.height)
 
     let chosen: Blob | null = null
     for (const quality of WA_THUMBNAIL_QUALITIES) {
@@ -230,6 +244,20 @@ export async function compressWaThumbnail(file: File): Promise<Blob> {
       chosen = blob
       if (blob.size <= WA_THUMBNAIL_MAX_BYTES) break
     }
+
+    // Jika foto berdetail sangat padat masih > 220 KB pada 1080px q=0.65,
+    // turunkan sisi terpanjang secara bertahap agar tetap di bawah ambang 220 KB WhatsApp.
+    if (chosen && chosen.size > WA_THUMBNAIL_MAX_BYTES) {
+      for (const step of WA_THUMBNAIL_FALLBACK_STEPS) {
+        const nextScaled = computeScaledDimensions(decoded.width, decoded.height, step.maxEdge)
+        renderWaThumbnailToCanvas(canvas, decoded.source, nextScaled.width, nextScaled.height)
+        const blob = await canvasToBlobAsync(canvas, 'image/jpeg', step.quality)
+        if (!blob) continue
+        chosen = blob
+        if (blob.size <= WA_THUMBNAIL_MAX_BYTES) break
+      }
+    }
+
     if (!chosen) {
       throw new Error('Gagal mengompresi thumbnail WhatsApp di peramban ini.')
     }

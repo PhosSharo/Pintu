@@ -1,6 +1,6 @@
 /**
  * Pencocokan crawler pratinjau tautan & injeksi meta Open Graph (tanpa dependensi).
- * Dipakai tes unit, middleware Vercel, dan Cloudflare Pages Function.
+ * Dipakai tes unit, Vercel Edge Function (`api/og.ts`), dan Cloudflare Pages Function.
  */
 
 export const LINK_PREVIEW_CRAWLER_RE =
@@ -13,9 +13,10 @@ export function isLinkPreviewCrawler(userAgent: string | null | undefined): bool
 /** Token undangan dari `/i/:token`, `/:guest/i/:token`, atau `/:couple/:guest/i/:token`. */
 export function matchInvitationToken(pathname: string): string | null {
   const withoutQuery = pathname.split(/[?#]/)[0] ?? '/'
-  const path = (withoutQuery.startsWith('/') ? withoutQuery : `/${withoutQuery}`)
-    .replace(/\/{2,}/g, '/')
-    .replace(/\/+$/, '') || '/'
+  const path =
+    (withoutQuery.startsWith('/') ? withoutQuery : `/${withoutQuery}`)
+      .replace(/\/{2,}/g, '/')
+      .replace(/\/+$/, '') || '/'
 
   if (/^\/a\/[^/]+\/layar$/i.test(path)) return null
 
@@ -37,6 +38,37 @@ export interface InvitationOgTags {
   description: string
   image: string
   url?: string
+  siteName?: string
+}
+
+export const FALLBACK_OG_TITLE = 'Undangan Digital'
+export const FALLBACK_OG_DESCRIPTION =
+  'Anda diundang menghadiri hari bahagia kami. Buka tautan untuk melihat undangan.'
+
+const REDUNDANT_EVENT_PREFIX_RE =
+  /^\s*(?:the\s+wedding\s+of|wedding\s+of|resepsi\s+pernikahan|resepsi|pernikahan|akad\s+nikah|walimatul\s+ursy)\s+/i
+
+/** Membentuk judul pratinjau undangan yang rapi (`The Wedding of Adi & Suci`) tanpa awalan ganda. */
+export function formatInvitationOgTitle(
+  rawCoupleOrEventName: string | null | undefined,
+  fallback = FALLBACK_OG_TITLE,
+): string {
+  const trimmed = (rawCoupleOrEventName ?? '').trim()
+  if (!trimmed) return fallback
+  if (/^the\s+wedding\s+of\b/i.test(trimmed)) {
+    return `The Wedding of ${trimmed.replace(/^the\s+wedding\s+of\s*/i, '').trim()}`.trim()
+  }
+  const stripped = trimmed.replace(REDUNDANT_EVENT_PREFIX_RE, '').trim()
+  if (!stripped) return fallback
+  return `The Wedding of ${stripped}`
+}
+
+export function inferOgImageType(imageUrl: string): string | null {
+  const clean = imageUrl.split(/[?#]/)[0]?.toLowerCase() ?? ''
+  if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg'
+  if (clean.endsWith('.png')) return 'image/png'
+  if (clean.endsWith('.webp')) return 'image/webp'
+  return null
 }
 
 export function escapeHtmlText(value: string): string {
@@ -51,23 +83,39 @@ export function buildOgMetaSnippet(tags: InvitationOgTags): string {
   const title = escapeHtmlText(tags.title)
   const description = escapeHtmlText(tags.description)
   const image = escapeHtmlText(tags.image)
+  const siteName = escapeHtmlText(tags.siteName?.trim() || 'NERO')
   const url = tags.url ? escapeHtmlText(tags.url) : ''
-  const urlTag = url ? `\n    <meta property="og:url" content="${url}" />` : ''
-  return `
-    <meta property="og:type" content="website" />
-    <meta property="og:title" content="${title}" />
-    <meta property="og:description" content="${description}" />
-    <meta property="og:image" content="${image}" />
-    <meta property="og:image:alt" content="${title}" />${urlTag}
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="${title}" />
-    <meta name="twitter:description" content="${description}" />
-    <meta name="twitter:image" content="${image}" />
-`
+  const imageType = inferOgImageType(tags.image)
+
+  const lines = [
+    `<meta property="og:type" content="website" />`,
+    `<meta property="og:site_name" content="${siteName}" />`,
+    `<meta property="og:title" content="${title}" />`,
+    `<meta property="og:description" content="${description}" />`,
+    `<meta property="og:image" content="${image}" />`,
+  ]
+  if (/^https:\/\//i.test(tags.image)) {
+    lines.push(`<meta property="og:image:secure_url" content="${image}" />`)
+  }
+  if (imageType) {
+    lines.push(`<meta property="og:image:type" content="${imageType}" />`)
+  }
+  lines.push(`<meta property="og:image:alt" content="${title}" />`)
+  if (url) {
+    lines.push(`<meta property="og:url" content="${url}" />`)
+  }
+  lines.push(
+    `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="${title}" />`,
+    `<meta name="twitter:description" content="${description}" />`,
+    `<meta name="twitter:image" content="${image}" />`,
+  )
+
+  return `\n    ${lines.join('\n    ')}\n`
 }
 
 const OG_META_RE =
-  /<meta\b[^>]*(?:property=["']og:(?:title|description|image|image:alt|type|url)["']|name=["']twitter:(?:card|title|description|image)["'])[^>]*>\s*/gi
+  /<meta\b[^>]*(?:property=["']og:(?:title|description|image|image:secure_url|image:type|image:alt|type|url|site_name)["']|name=["']twitter:(?:card|title|description|image)["'])[^>]*>\s*/gi
 
 export function injectOgTags(html: string, tags: InvitationOgTags): string {
   const safeTitle = escapeHtmlText(tags.title)
@@ -79,7 +127,3 @@ export function injectOgTags(html: string, tags: InvitationOgTags): string {
   }
   return `${snippet}${next}`
 }
-
-export const FALLBACK_OG_TITLE = 'Undangan Digital'
-export const FALLBACK_OG_DESCRIPTION =
-  'Anda diundang menghadiri hari bahagia kami. Buka tautan untuk melihat undangan.'

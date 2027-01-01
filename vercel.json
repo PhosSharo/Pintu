@@ -27,19 +27,22 @@
     {
       "source": "/i/:token*",
       "headers": [
-        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" },
+        { "key": "Vary", "value": "User-Agent" }
       ]
     },
     {
       "source": "/:seg1/i/:token*",
       "headers": [
-        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" },
+        { "key": "Vary", "value": "User-Agent" }
       ]
     },
     {
       "source": "/:seg1/:seg2/i/:token*",
       "headers": [
-        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" },
+        { "key": "Vary", "value": "User-Agent" }
       ]
     },
     {
@@ -63,7 +66,40 @@
   ],
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/i/:token",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*([Ww]hats[Aa]pp|facebookexternalhit|[Ff]acebot|[Tt]elegram[Bb]ot|[Tt]witterbot|[Dd]iscordbot).*"
+        }
+      ],
+      "destination": "/api/og?token=:token&path=/i/:token"
+    },
+    {
+      "source": "/:seg1/i/:token",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*([Ww]hats[Aa]pp|facebookexternalhit|[Ff]acebot|[Tt]elegram[Bb]ot|[Tt]witterbot|[Dd]iscordbot).*"
+        }
+      ],
+      "destination": "/api/og?token=:token&path=/:seg1/i/:token"
+    },
+    {
+      "source": "/:seg1/:seg2/i/:token",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*([Ww]hats[Aa]pp|facebookexternalhit|[Ff]acebot|[Tt]elegram[Bb]ot|[Tt]witterbot|[Dd]iscordbot).*"
+        }
+      ],
+      "destination": "/api/og?token=:token&path=/:seg1/:seg2/i/:token"
+    },
+    {
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
   ]

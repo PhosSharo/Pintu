@@ -1,10 +1,11 @@
 /**
  * Pengambil metadata undangan untuk crawler (fetch native, timeout 1500ms).
- * Dipakai middleware Vercel dan Cloudflare Pages Function — tanpa bundel React.
+ * Dipakai Vercel Edge Function (`api/og.ts`) dan Cloudflare Pages Function — tanpa bundel React.
  */
 import {
   FALLBACK_OG_DESCRIPTION,
   FALLBACK_OG_TITLE,
+  formatInvitationOgTitle,
   type InvitationOgTags,
 } from './waOgCrawler'
 import { resolveWaShareThumbnail, TEMPLATE_DEFAULT_PORTRAIT } from './waShareThumbnail'
@@ -14,6 +15,8 @@ const FETCH_TIMEOUT_MS = 1500
 export interface OgEdgeEnv {
   VITE_SUPABASE_URL?: string
   VITE_SUPABASE_ANON_KEY?: string
+  SUPABASE_URL?: string
+  SUPABASE_ANON_KEY?: string
 }
 
 function readEnv(env?: OgEdgeEnv | null): { url: string; anonKey: string } {
@@ -21,12 +24,20 @@ function readEnv(env?: OgEdgeEnv | null): { url: string; anonKey: string } {
   const processEnv =
     typeof process !== 'undefined' ? (process.env as Record<string, string | undefined>) : {}
   const url = String(
-    fromEnv.VITE_SUPABASE_URL || processEnv.VITE_SUPABASE_URL || '',
+    fromEnv.VITE_SUPABASE_URL ||
+      fromEnv.SUPABASE_URL ||
+      processEnv.VITE_SUPABASE_URL ||
+      processEnv.SUPABASE_URL ||
+      '',
   )
     .trim()
     .replace(/\/+$/, '')
   const anonKey = String(
-    fromEnv.VITE_SUPABASE_ANON_KEY || processEnv.VITE_SUPABASE_ANON_KEY || '',
+    fromEnv.VITE_SUPABASE_ANON_KEY ||
+      fromEnv.SUPABASE_ANON_KEY ||
+      processEnv.VITE_SUPABASE_ANON_KEY ||
+      processEnv.SUPABASE_ANON_KEY ||
+      '',
   ).trim()
   return { url, anonKey }
 }
@@ -37,6 +48,7 @@ function fallbackOg(pageUrl: string, origin: string): InvitationOgTags {
     description: FALLBACK_OG_DESCRIPTION,
     image: new URL(TEMPLATE_DEFAULT_PORTRAIT['ivory-editorial'], `${origin}/`).toString(),
     url: pageUrl,
+    siteName: 'NERO',
   }
 }
 
@@ -44,6 +56,25 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null
+}
+
+function formatEventDateId(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  const iso = /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? `${trimmed}T00:00:00` : trimmed
+  const parsed = new Date(iso)
+  if (Number.isNaN(parsed.getTime())) return trimmed
+  try {
+    return parsed.toLocaleDateString('id-ID', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    })
+  } catch {
+    return trimmed
+  }
 }
 
 export async function fetchInvitationOgTags(params: {
@@ -95,23 +126,31 @@ export async function fetchInvitationOgTags(params: {
     })
 
     const cover = asRecord(invitationConfig.cover)
-    const coupleNames =
+    const schedules = asRecord(invitationConfig.schedules)
+    const resepsi = asRecord(schedules?.resepsi)
+    const akad = asRecord(schedules?.akad)
+
+    const rawCouple =
       (typeof cover?.title === 'string' && cover.title.trim()) ||
       (typeof invitationConfig.coupleNames === 'string' && invitationConfig.coupleNames.trim()) ||
       (typeof event.name === 'string' && event.name.trim()) ||
-      FALLBACK_OG_TITLE
-    const title = coupleNames.startsWith('The Wedding of')
-      ? coupleNames
-      : `The Wedding of ${coupleNames}`
+      ''
+    const title = formatInvitationOgTitle(rawCouple, FALLBACK_OG_TITLE)
 
     const dateLabel =
       (typeof cover?.dateLabel === 'string' && cover.dateLabel.trim()) ||
       (typeof invitationConfig.eventDate === 'string' && invitationConfig.eventDate.trim()) ||
-      ''
+      formatEventDateId(event.date)
     const venue =
-      (typeof invitationConfig.venueName === 'string' && invitationConfig.venueName.trim()) || ''
+      (typeof invitationConfig.venueName === 'string' && invitationConfig.venueName.trim()) ||
+      (typeof resepsi?.venueName === 'string' && resepsi.venueName.trim()) ||
+      (typeof akad?.venueName === 'string' && akad.venueName.trim()) ||
+      ''
+
+    const guestTitle = typeof guest?.title === 'string' ? guest.title.trim() : ''
     const guestName = typeof guest?.name === 'string' ? guest.name.trim() : ''
-    const personalized = guestName ? `Undangan untuk ${guestName}` : ''
+    const guestDisplay = [guestTitle, guestName].filter(Boolean).join(' ').trim()
+    const personalized = guestDisplay ? `Undangan untuk ${guestDisplay}` : ''
     const description =
       [personalized, [dateLabel, venue].filter(Boolean).join(' · ')].filter(Boolean).join(' — ') ||
       FALLBACK_OG_DESCRIPTION
@@ -121,6 +160,7 @@ export async function fetchInvitationOgTags(params: {
       description,
       image: thumb.absoluteUrl || fallback.image,
       url: params.pageUrl,
+      siteName: 'NERO',
     }
   } catch {
     return fallback

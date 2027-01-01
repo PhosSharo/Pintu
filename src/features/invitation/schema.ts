@@ -700,6 +700,8 @@ export interface InvitationStudioConfig {
   desktopBackdropUrl: string
   /** Thumbnail kustom pratinjau tautan WhatsApp (kosong = pakai sampul potret undangan). */
   waShareThumbnailUrl: string
+  /** Ukuran perkiraan (byte) thumbnail kustom hasil kompresi. */
+  waShareThumbnailBytes?: number
   /** Status sinkronisasi langsung dengan `events.name` & `events.date` (Single Source of Truth). */
   sync: InvitationEventSyncMeta
   style: {
@@ -1714,10 +1716,21 @@ export function hydrateInvitationConfig(
 
   const videoSourceType = rawVideo.sourceType === 'upload' ? 'upload' : 'embed'
 
+  const waShareThumbnailUrl = cleanStr(r.waShareThumbnailUrl)
+  const rawWaThumbBytes = r.waShareThumbnailBytes
+  const waShareThumbnailBytes =
+    waShareThumbnailUrl &&
+    typeof rawWaThumbBytes === 'number' &&
+    Number.isFinite(rawWaThumbBytes) &&
+    rawWaThumbBytes > 0
+      ? Math.round(rawWaThumbBytes)
+      : undefined
+
   return {
     version: 2,
     desktopBackdropUrl: cleanStr(r.desktopBackdropUrl) || cleanStr(rawCover.desktopBackdropUrl),
-    waShareThumbnailUrl: cleanStr(r.waShareThumbnailUrl),
+    waShareThumbnailUrl,
+    waShareThumbnailBytes,
     sync: syncMeta,
     style: {
       accentColor: accentHex,
@@ -1893,6 +1906,13 @@ export function serializeInvitationConfig(cfg: InvitationStudioConfig): Invitati
     version: 2,
     desktopBackdropUrl: cfg.desktopBackdropUrl.trim() || undefined,
     waShareThumbnailUrl: cfg.waShareThumbnailUrl.trim() || undefined,
+    waShareThumbnailBytes:
+      cfg.waShareThumbnailUrl.trim() &&
+      typeof cfg.waShareThumbnailBytes === 'number' &&
+      Number.isFinite(cfg.waShareThumbnailBytes) &&
+      cfg.waShareThumbnailBytes > 0
+        ? Math.round(cfg.waShareThumbnailBytes)
+        : undefined,
     sync: cfg.sync,
     style: cfg.style,
     sections: cfg.sections,

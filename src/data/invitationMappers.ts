@@ -12,6 +12,12 @@ export const mapInvitationConfig = (raw: unknown): InvitationConfig => {
     const v = r[key]
     return typeof v === 'string' && v.trim() ? v.trim() : undefined
   }
+  const waThumbUrl = opt('waShareThumbnailUrl')
+  const rawThumbBytes = r.waShareThumbnailBytes
+  const waThumbBytes =
+    waThumbUrl && typeof rawThumbBytes === 'number' && Number.isFinite(rawThumbBytes) && rawThumbBytes > 0
+      ? Math.round(rawThumbBytes)
+      : undefined
   return {
     ...r,
     coupleNames: opt('coupleNames'),
@@ -23,6 +29,8 @@ export const mapInvitationConfig = (raw: unknown): InvitationConfig => {
     dressCode: opt('dressCode'),
     welcomeNote: opt('welcomeNote'),
     giftBankInfo: opt('giftBankInfo'),
+    waShareThumbnailUrl: waThumbUrl,
+    waShareThumbnailBytes: waThumbBytes,
   }
 }
 
