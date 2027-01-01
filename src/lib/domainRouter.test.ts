@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_ROOT_DOMAIN,
+  RESERVED_SUBDOMAINS,
   extractEventSlugFromHost,
   getConfiguredRootDomain,
   isDevOrPreviewHostname,
@@ -224,6 +225,8 @@ describe('domainRouter — root domain, www, event subdomain, localhost, dan inv
     expect(isValidDomainSlug('www')).toBe(false)
     expect(isValidDomainSlug('api')).toBe(false)
     expect(isValidDomainSlug('bride')).toBe(false)
+    expect(isValidDomainSlug('media')).toBe(false)
+    expect(RESERVED_SUBDOMAINS.has('media')).toBe(true)
     expect(normalizeDomainSlug('  Adi & Suci 2026! ')).toBe('adi-suci-2026')
 
     for (const badHost of [
@@ -232,6 +235,7 @@ describe('domainRouter — root domain, www, event subdomain, localhost, dan inv
       'sub.nested.neromoments.com',
       'bad_slug.neromoments.com',
       'api.neromoments.com',
+      'media.neromoments.com',
       'static.neromoments.com',
     ]) {
       expect(parseHostnameRole(badHost).kind).toBe('invalid')

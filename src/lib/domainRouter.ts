@@ -24,6 +24,7 @@ export const RESERVED_SUBDOMAINS: ReadonlySet<string> = new Set([
   'bride',
   'console',
   'mail',
+  'media',
   'static',
   'i',
   'a',

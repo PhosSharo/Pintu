@@ -77,7 +77,9 @@ describe('generateEventSlug & resolveEventVanitySlug', () => {
     expect(isValidEventSlug('admin')).toBe(false)
     expect(isValidEventSlug('app')).toBe(false)
     expect(isValidEventSlug('bride')).toBe(false)
+    expect(isValidEventSlug('media')).toBe(false)
     expect(isValidEventSlug('a')).toBe(false)
+    expect(generateEventSlug('Media')).toBe('acara-pengantin')
   })
 
   it('menyelesaikan slug acara berurutan dari events.slug -> portalSlug -> nama acara', () => {

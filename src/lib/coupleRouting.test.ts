@@ -28,6 +28,7 @@ describe('resolveCouplePortalRoute', () => {
       'app.neromoments.com',
       'admin.neromoments.com',
       'api.neromoments.com',
+      'media.neromoments.com',
       'neromoments.com',
     ]) {
       expect(resolveCouplePortalRoute({ hostname: host, pathname: '/' })).toEqual({
@@ -77,6 +78,7 @@ describe('helper slug & URL Portal Pengantin', () => {
     expect(isValidPortalSlug('zhaky-paul')).toBe(true)
     expect(isValidPortalSlug('www')).toBe(false)
     expect(isValidPortalSlug('admin')).toBe(false)
+    expect(isValidPortalSlug('media')).toBe(false)
     expect(isValidPortalSlug('a')).toBe(false)
   })
 
