@@ -303,7 +303,7 @@ function WaTemplateCard({
       .filter(Boolean)
       .join(' — ') || 'Undangan digital personal'
   const previewLink = buildGuestInvitationUrl({
-    token: sample.inviteToken,
+    token: sample.inviteToken ?? 'pratinjau',
     eventSlug,
     guestName: sample.name,
     origin: pageOrigin,
