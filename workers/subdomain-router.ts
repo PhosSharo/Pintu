@@ -68,13 +68,25 @@ const SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
   ['X-Frame-Options', 'DENY'],
   ['Referrer-Policy', 'strict-origin-when-cross-origin'],
   ['Permissions-Policy', 'camera=(self), microphone=(), geolocation=()'],
-  ['X-Robots-Tag', 'noindex, nofollow'],
   ['Content-Security-Policy', NERO_CSP],
 ]
 
-function applySecurityHeaders(headers: Headers): Headers {
+const PRIVATE_NOINDEX_PATH_RE =
+  /^\/(?:admin|console|api|bride|a|sapa)(?:\/|$)|^\/(?:[^/]+\/)?(?:[^/]+\/)?i\/[^/]+(?:\/|$)/i
+
+function isPrivateNoindexPath(pathname: string): boolean {
+  const clean = pathname.replace(/\/{2,}/g, '/') || '/'
+  return PRIVATE_NOINDEX_PATH_RE.test(clean)
+}
+
+function applySecurityHeaders(headers: Headers, options?: { noindex?: boolean }): Headers {
   for (const [key, value] of SECURITY_HEADERS) {
     headers.set(key, value)
+  }
+  if (options?.noindex) {
+    headers.set('X-Robots-Tag', 'noindex, nofollow')
+  } else {
+    headers.delete('X-Robots-Tag')
   }
   return headers
 }
@@ -117,7 +129,7 @@ export default {
     if (hostRole.kind === 'www') {
       const target = `https://${hostRole.rootDomain}${incomingUrl.pathname}${incomingUrl.search}`
       const redirectHeaders = new Headers({ Location: target })
-      applySecurityHeaders(redirectHeaders)
+      applySecurityHeaders(redirectHeaders, { noindex: false })
       return new Response(null, { status: 301, headers: redirectHeaders })
     }
 
@@ -127,7 +139,7 @@ export default {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
       })
-      applySecurityHeaders(invalidHeaders)
+      applySecurityHeaders(invalidHeaders, { noindex: true })
       return new Response(INVALID_SUBDOMAIN_HTML, {
         status: 404,
         headers: invalidHeaders,
@@ -137,7 +149,7 @@ export default {
     const pagesOrigin = resolvePagesOrigin(env)
     if (!pagesOrigin) {
       const errHeaders = new Headers({ 'content-type': 'text/plain; charset=utf-8' })
-      applySecurityHeaders(errHeaders)
+      applySecurityHeaders(errHeaders, { noindex: true })
       return new Response('Konfigurasi PAGES_ORIGIN belum diatur.', {
         status: 500,
         headers: errHeaders,
@@ -145,6 +157,7 @@ export default {
     }
 
     const eventSlug = hostRole.kind === 'event' ? hostRole.eventSlug : null
+    const shouldNoindex = hostRole.kind !== 'apex' || isPrivateNoindexPath(incomingUrl.pathname)
     const upstreamUrl = new URL(`${incomingUrl.pathname}${incomingUrl.search}`, `${pagesOrigin}/`)
 
     // Teruskan permintaan ke Cloudflare Pages dengan `X-Forwarded-Host` terjaga
@@ -174,7 +187,7 @@ export default {
     if (!inviteToken) {
       const originRes = await fetch(upstreamReq)
       const headers = new Headers(originRes.headers)
-      applySecurityHeaders(headers)
+      applySecurityHeaders(headers, { noindex: shouldNoindex })
       headers.set('Vary', mergeVary(headers.get('Vary'), 'Host'))
       return new Response(originRes.body, {
         status: originRes.status,
@@ -200,7 +213,7 @@ export default {
     const contentType = originRes.headers.get('content-type') || ''
     if (!contentType.toLowerCase().includes('text/html')) {
       const passthroughHeaders = new Headers(originRes.headers)
-      applySecurityHeaders(passthroughHeaders)
+      applySecurityHeaders(passthroughHeaders, { noindex: true })
       return new Response(originRes.body, {
         status: originRes.status,
         statusText: originRes.statusText,
@@ -230,7 +243,7 @@ export default {
 
     const transformed = rewriter.transform(originRes)
     const headers = new Headers(transformed.headers)
-    applySecurityHeaders(headers)
+    applySecurityHeaders(headers, { noindex: true })
     headers.set('cache-control', 'public, max-age=120, stale-while-revalidate=600')
     headers.set('vary', mergeVary(headers.get('vary'), 'User-Agent, Host'))
     return new Response(transformed.body, {

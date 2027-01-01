@@ -51,6 +51,8 @@ export default defineConfig(({ mode }) => {
         skipWaiting: true,
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [
+          /^\/robots\.txt$/i,
+          /^\/sitemap\.xml$/i,
           /^\/rest\//i,
           /^\/storage\//i,
           /^\/auth\//i,

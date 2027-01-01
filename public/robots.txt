@@ -1,3 +1,7 @@
-# Private wedding links and guest portals must not be indexed by search engines.
 User-agent: *
-Disallow: /
+Allow: /
+Disallow: /admin
+Disallow: /console
+Disallow: /api
+
+Sitemap: https://neromoments.com/sitemap.xml
