@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import {
   markWaSent,
+  unmarkWaSent,
   updateEvent,
   useEvent,
   useEventId,
@@ -61,7 +62,16 @@ import {
   subscribeQrPrintPreset,
   type QrPrintPreset,
 } from '../../lib/qrPrint'
+import {
+  confirmPendingWa,
+  dismissPendingWa,
+  handleManualWaClickTransition,
+  isManualWaSent,
+  reconcilePendingWa,
+  type PendingWaConfirm,
+} from '../../lib/waManualConfirm'
 import { SelectDropdown, useToast } from '../../components/ui'
+import WaReturnConfirmBar from '../../components/WaReturnConfirmBar'
 
 function formatApproxKb(bytes: number): string {
   const kb = Math.max(1, Math.round(bytes / 1024))
@@ -620,6 +630,8 @@ function WaSelectedDispatchCard({
   const toast = useToast()
   const [filter, setFilter] = useState<'all' | 'unsent' | 'sent'>('all')
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [pendingWaConfirm, setPendingWaConfirm] = useState<PendingWaConfirm | null>(null)
+  const [waConfirmBusy, setWaConfirmBusy] = useState(false)
   const copyTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
@@ -627,6 +639,10 @@ function WaSelectedDispatchCard({
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
     }
   }, [])
+
+  useEffect(() => {
+    setPendingWaConfirm((prev) => reconcilePendingWa(prev, selectedGuests))
+  }, [selectedGuests])
 
   const stats = useMemo(() => {
     let sent = 0
@@ -668,16 +684,48 @@ function WaSelectedDispatchCard({
   }
 
   const handleManualSendClick = (g: Guest, hasValidPhone: boolean) => {
-    void markWaSent(g.id)
+    setPendingWaConfirm((prev) =>
+      handleManualWaClickTransition(prev, {
+        id: g.id,
+        name: fullName(g),
+        waInviteStatus: g.waInviteStatus,
+        waSentAt: g.waSentAt,
+      }),
+    )
     if (!hasValidPhone) {
       toast(`Membuka WhatsApp untuk ${fullName(g)} — pilih kontak tujuan`)
       return
     }
-    toast(
-      invitationActive
-        ? `Membuka WhatsApp untuk ${fullName(g)}`
-        : `Membuka WhatsApp untuk ${fullName(g)} — pastikan Undangan Digital aktif`,
-    )
+    if (!invitationActive) {
+      toast(`Membuka WhatsApp untuk ${fullName(g)} — pastikan Undangan Digital aktif`)
+    }
+  }
+
+  const confirmWaSentForGuest = async (guestId: string, guestName: string) => {
+    if (waConfirmBusy) return
+    setWaConfirmBusy(true)
+    const { nextPending, guestIdToMark } = confirmPendingWa(pendingWaConfirm, guestId)
+    const res = guestIdToMark ? await markWaSent(guestIdToMark) : { ok: true as const }
+    setWaConfirmBusy(false)
+    if (res.ok) {
+      setPendingWaConfirm(nextPending)
+      toast(`Undangan WA ${guestName} ditandai terkirim`)
+    } else {
+      toast(res.message)
+    }
+  }
+
+  const undoWaSentForGuest = async (guestId: string, guestName: string) => {
+    if (waConfirmBusy) return
+    setWaConfirmBusy(true)
+    const res = await unmarkWaSent(guestId)
+    setWaConfirmBusy(false)
+    if (res.ok) {
+      setPendingWaConfirm((prev) => dismissPendingWa(prev, guestId))
+      toast(`Status WA ${guestName} dibatalkan`)
+    } else {
+      toast(res.message)
+    }
   }
 
   const handleCopyMessage = async (g: Guest, message: string) => {
@@ -841,6 +889,8 @@ function WaSelectedDispatchCard({
               waSentAt: g.waSentAt,
             })
             const isCopied = copiedId === g.id
+            const isPendingWaThisGuest = !wa.isSent && pendingWaConfirm?.guestId === g.id
+            const canUndoManualWa = isManualWaSent(g)
 
             return (
               <div
@@ -871,31 +921,57 @@ function WaSelectedDispatchCard({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2">
-                  {/* Status WA live */}
-                  <span
-                    title={wa.shortTitle}
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
-                      wa.tone === 'sent' || wa.tone === 'read'
-                        ? 'bg-primary-bg text-primary-text'
-                        : wa.tone === 'failed'
-                          ? 'bg-absent-bg text-absent-text'
-                          : 'bg-subtle text-mute'
-                    }`}
-                  >
-                    {wa.kind === 'read' || wa.kind === 'delivered' ? (
-                      <CheckCheck size={12} aria-hidden />
-                    ) : wa.isSent ? (
-                      <Check size={12} aria-hidden />
-                    ) : wa.kind === 'failed' ? (
-                      <AlertCircle size={12} aria-hidden />
-                    ) : wa.kind === 'queued' ? (
-                      <Clock3 size={12} aria-hidden />
-                    ) : null}
-                    <span>
-                      {wa.kind === 'unsent' ? 'Belum' : wa.label}
-                      {wa.timestampLabel ? ` · ${wa.timestampLabel}` : ''}
+                  {/* Status WA live atau pil konfirmasi cepat */}
+                  {isPendingWaThisGuest ? (
+                    <button
+                      type="button"
+                      disabled={waConfirmBusy}
+                      onClick={() => void confirmWaSentForGuest(g.id, fullName(g))}
+                      title="Ketuk untuk menandai undangan WA sudah terkirim"
+                      className="inline-flex items-center gap-1 rounded-full border border-primary-solid/45 bg-primary-bg/75 px-2.5 py-0.5 text-[11px] font-semibold text-primary-text transition-[background-color,border-color,transform] duration-150 hover:bg-primary-bg active:scale-[0.97] disabled:opacity-50"
+                    >
+                      <Check size={11} strokeWidth={2.4} aria-hidden />
+                      <span>Konfirmasi WA?</span>
+                    </button>
+                  ) : (
+                    <span
+                      title={wa.shortTitle}
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                        wa.tone === 'sent' || wa.tone === 'read'
+                          ? 'bg-primary-bg text-primary-text'
+                          : wa.tone === 'failed'
+                            ? 'bg-absent-bg text-absent-text'
+                            : 'bg-subtle text-mute'
+                      }`}
+                    >
+                      {wa.kind === 'read' || wa.kind === 'delivered' ? (
+                        <CheckCheck size={12} aria-hidden />
+                      ) : wa.isSent ? (
+                        <Check size={12} aria-hidden />
+                      ) : wa.kind === 'failed' ? (
+                        <AlertCircle size={12} aria-hidden />
+                      ) : wa.kind === 'queued' ? (
+                        <Clock3 size={12} aria-hidden />
+                      ) : null}
+                      <span>
+                        {wa.kind === 'unsent' ? 'Belum' : wa.label}
+                        {wa.timestampLabel ? ` · ${wa.timestampLabel}` : ''}
+                      </span>
                     </span>
-                  </span>
+                  )}
+
+                  {canUndoManualWa && (
+                    <button
+                      type="button"
+                      disabled={waConfirmBusy}
+                      onClick={() => void undoWaSentForGuest(g.id, fullName(g))}
+                      title="Batalkan status terkirim WA manual"
+                      aria-label={`Batalkan status WA untuk ${fullName(g)}`}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.96] disabled:opacity-50"
+                    >
+                      <RotateCcw size={13} aria-hidden />
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -943,6 +1019,13 @@ function WaSelectedDispatchCard({
           })}
         </div>
       )}
+
+      <WaReturnConfirmBar
+        pending={pendingWaConfirm}
+        busy={waConfirmBusy}
+        onConfirm={(id, name) => void confirmWaSentForGuest(id, name)}
+        onDismiss={() => setPendingWaConfirm((prev) => dismissPendingWa(prev))}
+      />
     </section>
   )
 }

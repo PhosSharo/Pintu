@@ -131,6 +131,7 @@ export {
   updateTable,
   writeAudit,
   markWaSent,
+  unmarkWaSent,
   updateGuestGift,
 } from './mutations'
 

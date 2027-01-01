@@ -10,7 +10,6 @@ import {
   type ReactNode,
 } from 'react'
 import {
-  Armchair,
   ArrowUpRight,
   Check,
   Download,
@@ -33,6 +32,7 @@ import {
   setGuestAttendance,
   undoCheckIn,
   markWaSent,
+  unmarkWaSent,
   useArrivals,
   useCategories,
   useChairs,
@@ -49,9 +49,7 @@ import { useTapGuard } from '../lib/useTapGuard'
 import { getChairSlots } from '../data/geometry'
 import { useCan } from '../lib/permissions'
 import { useEventSnapshot } from '../data/hooks'
-import { updateEvent } from '../data/mutations'
 import {
-  computeSeatedStats,
   computeStats,
   fullName,
   matchesTamuFilters,
@@ -66,6 +64,13 @@ import {
   renderWaInviteMessage,
   type WaStatusFilter,
 } from '../lib/waInvite'
+import {
+  confirmPendingWa,
+  dismissPendingWa,
+  handleManualWaClickTransition,
+  reconcilePendingWa,
+  type PendingWaConfirm,
+} from '../lib/waManualConfirm'
 import { formatDate, relativeTime } from '../lib/format'
 import {
   getQrPrintPreset,
@@ -84,6 +89,7 @@ import {
   useToast,
 } from '../components/ui'
 import GuestForm from '../components/GuestForm'
+import WaReturnConfirmBar from '../components/WaReturnConfirmBar'
 import { getTamuRowMoreActions, TAMU_ROW_MORE_LABELS, type TamuRowMoreActionId } from '../lib/tamuRowMore'
 
 const CsvImportModal = lazy(() => import('../components/CsvImportModal'))
@@ -111,12 +117,11 @@ export default function Guests({
   const categories = useCategories()
   const tiers = useTiers()
   const rooms = useRooms()
-  const { snapshot, eventId } = useEventSnapshot()
+  const { snapshot } = useEventSnapshot()
 
   const canEditGuests = useCan('edit_guests')
   const canCheckIn = useCan('checkin_guest')
   const canMarkTidakHadir = useCan('mark_tidak_hadir')
-  const canSeatedTracking = useCan('seated_tracking')
 
   const seatedTrackingEnabled = Boolean(snapshot?.event.seatedTrackingEnabled)
 
@@ -134,6 +139,8 @@ export default function Guests({
   const [importing, setImporting] = useState(false)
   const [confirmAction, setConfirmAction] = useState<{ guestId: string; type: GuestConfirmKind } | null>(null)
   const [copiedGuestId, setCopiedGuestId] = useState<string | null>(null)
+  const [pendingWaConfirm, setPendingWaConfirm] = useState<PendingWaConfirm | null>(null)
+  const [waConfirmBusy, setWaConfirmBusy] = useState(false)
   const [printPreset, setPrintPresetState] = useState<QrPrintPreset>(() => getQrPrintPreset())
   const copyTimerRef = useRef<number | null>(null)
   const toast = useToast()
@@ -245,17 +252,53 @@ export default function Guests({
     }
   }
 
+  useEffect(() => {
+    setPendingWaConfirm((prev) => reconcilePendingWa(prev, guests))
+  }, [guests])
+
   const handleWhatsAppInviteClick = (g: Guest, hasPhone: boolean) => {
-    void markWaSent(g.id)
+    setPendingWaConfirm((prev) =>
+      handleManualWaClickTransition(prev, {
+        id: g.id,
+        name: fullName(g),
+        waInviteStatus: g.waInviteStatus,
+        waSentAt: g.waSentAt,
+      }),
+    )
     if (!hasPhone) {
       flashNotice(`Membuka WhatsApp untuk ${fullName(g)} — pilih kontak tujuan`)
       return
     }
-    flashNotice(
-      invitationActive
-        ? `Membuka WhatsApp untuk ${fullName(g)}`
-        : `Membuka WhatsApp — pastikan Kartu QR sudah aktif di Pengaturan`,
-    )
+    if (!invitationActive) {
+      flashNotice(`Membuka WhatsApp — pastikan Kartu QR sudah aktif di Pengaturan`)
+    }
+  }
+
+  const confirmWaSentForGuest = async (guestId: string, guestName: string) => {
+    if (waConfirmBusy) return
+    setWaConfirmBusy(true)
+    const { nextPending, guestIdToMark } = confirmPendingWa(pendingWaConfirm, guestId)
+    const res = guestIdToMark ? await markWaSent(guestIdToMark) : { ok: true as const }
+    setWaConfirmBusy(false)
+    if (res.ok) {
+      setPendingWaConfirm(nextPending)
+      flashNotice(`Undangan WA ${guestName} ditandai terkirim`)
+    } else {
+      flashNotice(res.message)
+    }
+  }
+
+  const undoWaSentForGuest = async (guestId: string, guestName: string) => {
+    if (waConfirmBusy) return
+    setWaConfirmBusy(true)
+    const res = await unmarkWaSent(guestId)
+    setWaConfirmBusy(false)
+    if (res.ok) {
+      setPendingWaConfirm((prev) => dismissPendingWa(prev, guestId))
+      flashNotice(`Status WA ${guestName} dibatalkan`)
+    } else {
+      flashNotice(res.message)
+    }
   }
 
   useEffect(() => {
@@ -290,10 +333,6 @@ export default function Guests({
     [blocks],
   )
   const stats = useMemo(() => computeStats(guests, arrivals), [guests, arrivals])
-  const seatedStats = useMemo(
-    () => computeSeatedStats(chairs, guests, stats.arrivedByGuest),
-    [chairs, guests, stats.arrivedByGuest],
-  )
 
   const latestArrivalByGuest = useMemo(() => {
     const m = new Map<string, { id: string; arrivedAt: string }>()
@@ -435,74 +474,20 @@ export default function Guests({
 
   return (
     <div className="mx-auto flex h-full min-h-0 w-full max-w-[1600px] flex-col gap-3">
-      <div className="flex min-w-0 shrink-0 flex-nowrap items-center justify-between gap-2.5">
-        <div className="min-w-0">
-          <h2 className="truncate font-display text-lg font-semibold leading-tight text-ink sm:text-xl">
-            Tamu
-          </h2>
-          <p className="mt-0.5 truncate text-xs font-medium text-mute tabular-nums sm:text-sm">
-            {list.length} undangan · {people} orang
-            {list.length !== guests.length ? ` (dari ${guests.length})` : ''}
-          </p>
-        </div>
-
-        <div className="flex shrink-0 flex-nowrap items-center gap-2">
-          {canSeatedTracking && eventId && (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={seatedTrackingEnabled}
-              aria-label="Pelacakan status duduk di kursi"
-              onClick={() => void updateEvent(eventId, { seatedTrackingEnabled: !seatedTrackingEnabled })}
-              title="Pelacakan status duduk di kursi"
-              className={`inline-flex min-h-[44px] shrink-0 items-center justify-between gap-2 whitespace-nowrap rounded-xl border px-3 text-xs font-bold tabular-nums transition-[transform,background-color,border-color,color] duration-[120ms] active:scale-[0.97] md:landscape:w-[9.25rem] lg:w-[9.25rem] ${
-                seatedTrackingEnabled
-                  ? 'border-primary-solid bg-primary-bg text-primary-text'
-                  : 'border-line bg-surface text-mute hover:text-ink'
-              }`}
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <Armchair size={14} className="shrink-0" aria-hidden />
-                <span>Duduk</span>
-              </span>
-              <span className="tabular-nums">
-                {seatedTrackingEnabled ? `${seatedStats.seatedCount}/${seatedStats.arrivedPeople}` : 'Mati'}
-              </span>
-            </button>
-          )}
-          {canEditGuests && (
-            <>
-              <button
-                type="button"
-                aria-label="Impor Excel atau CSV"
-                title="Impor daftar tamu dari Excel / CSV"
-                className="btn-soft !min-h-[44px] shrink-0 whitespace-nowrap !px-3.5 text-xs sm:text-sm"
-                onClick={() => {
-                  setEditing(null)
-                  setImporting(true)
-                }}
-              >
-                <FileUp size={16} aria-hidden />
-                <span className="md:landscape:hidden lg:hidden">Impor</span>
-                <span className="hidden md:landscape:inline lg:inline">Impor Excel / CSV</span>
-              </button>
-              <button
-                type="button"
-                aria-label="Tambah tamu baru"
-                className="btn-primary !min-h-[44px] shrink-0 whitespace-nowrap !px-3.5 text-xs sm:text-sm md:landscape:!px-4 lg:!px-4"
-                onClick={() => {
-                  setImporting(false)
-                  setEditing('new')
-                }}
-              >
-                <Plus size={17} aria-hidden />
-                <span className="md:landscape:hidden lg:hidden">Tambah</span>
-                <span className="hidden md:landscape:inline lg:inline">Tambah tamu</span>
-              </button>
-            </>
-          )}
-        </div>
-      </div>
+      <TamuHeader
+        filteredCount={list.length}
+        totalCount={guests.length}
+        peopleCount={people}
+        canEditGuests={canEditGuests}
+        onOpenImport={() => {
+          setEditing(null)
+          setImporting(true)
+        }}
+        onOpenNewGuest={() => {
+          setImporting(false)
+          setEditing('new')
+        }}
+      />
 
       {/* Bilah Pencarian & Filter */}
       <div className="card space-y-2.5 p-3.5">
@@ -718,7 +703,10 @@ export default function Guests({
                 const moreMenuActions = getTamuRowMoreActions({
                   canEditGuests,
                   hasInviteToken: Boolean(g.inviteToken),
+                  waInviteStatus: g.waInviteStatus,
+                  waSentAt: g.waSentAt,
                 })
+                const isPendingWaThisGuest = !waSent && pendingWaConfirm?.guestId === g.id
 
                 const ghostTidakHadirClass =
                   'inline-flex h-8 min-h-[32px] shrink-0 items-center rounded-lg px-2.5 text-xs font-medium text-mute transition-[background-color,color,transform] duration-150 hover:bg-absent-bg/45 hover:text-absent-text active:scale-[0.97]'
@@ -812,6 +800,17 @@ export default function Guests({
                               <Check size={12} strokeWidth={2.3} className="shrink-0" aria-hidden />
                               <span>WA</span>
                             </span>
+                          ) : isPendingWaThisGuest ? (
+                            <button
+                              type="button"
+                              disabled={waConfirmBusy}
+                              onClick={() => void confirmWaSentForGuest(g.id, fullName(g))}
+                              title="Ketuk untuk menandai undangan WA sudah terkirim"
+                              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-primary-solid/45 bg-primary-bg/70 px-2 py-0.5 text-[11px] font-semibold text-primary-text transition-[background-color,border-color,transform] duration-150 hover:bg-primary-bg active:scale-[0.97] disabled:opacity-50"
+                            >
+                              <Check size={11} strokeWidth={2.4} aria-hidden />
+                              <span>Konfirmasi WA?</span>
+                            </button>
                           ) : null}
                           {g.rsvpStatus === 'attending' && (
                             <span className="rounded-full bg-primary-bg px-2 py-px text-[11px] font-semibold text-primary-text">
@@ -1022,6 +1021,8 @@ export default function Guests({
                                 onMoreAction={(action) => {
                                   if (action === 'print_qr') void quickPrintGuestQr(g, primaryTableName)
                                   if (action === 'download_qr') void downloadGuestQr(g, primaryTableName)
+                                  if (action === 'wa_mark_sent') void confirmWaSentForGuest(g.id, fullName(g))
+                                  if (action === 'wa_unmark_sent') void undoWaSentForGuest(g.id, fullName(g))
                                   if (action === 'edit') {
                                     setImporting(false)
                                     setEditing(g)
@@ -1078,7 +1079,69 @@ export default function Guests({
           </Suspense>
         )}
 
+        <WaReturnConfirmBar
+          pending={pendingWaConfirm}
+          busy={waConfirmBusy}
+          onConfirm={(id, name) => void confirmWaSentForGuest(id, name)}
+          onDismiss={() => setPendingWaConfirm((prev) => dismissPendingWa(prev))}
+        />
       </div>
+    </div>
+  )
+}
+
+export function TamuHeader({
+  filteredCount,
+  totalCount,
+  peopleCount,
+  canEditGuests,
+  onOpenImport,
+  onOpenNewGuest,
+}: {
+  filteredCount: number
+  totalCount: number
+  peopleCount: number
+  canEditGuests: boolean
+  onOpenImport: () => void
+  onOpenNewGuest: () => void
+}) {
+  return (
+    <div className="flex min-w-0 shrink-0 flex-nowrap items-center justify-between gap-2.5">
+      <div className="min-w-0">
+        <h2 className="truncate font-display text-lg font-semibold leading-tight text-ink sm:text-xl">
+          Tamu
+        </h2>
+        <p className="mt-0.5 truncate text-xs font-medium text-mute tabular-nums sm:text-sm">
+          {filteredCount} undangan · {peopleCount} orang
+          {filteredCount !== totalCount ? ` (dari ${totalCount})` : ''}
+        </p>
+      </div>
+
+      {canEditGuests && (
+        <div className="flex shrink-0 flex-nowrap items-center gap-2">
+          <button
+            type="button"
+            aria-label="Impor Excel atau CSV"
+            title="Impor daftar tamu dari Excel / CSV"
+            className="btn-soft !min-h-[44px] shrink-0 whitespace-nowrap !px-3.5 text-xs sm:text-sm"
+            onClick={onOpenImport}
+          >
+            <FileUp size={16} aria-hidden />
+            <span className="md:landscape:hidden lg:hidden">Impor</span>
+            <span className="hidden md:landscape:inline lg:inline">Impor Excel / CSV</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Tambah tamu baru"
+            className="btn-primary !min-h-[44px] shrink-0 whitespace-nowrap !px-3.5 text-xs sm:text-sm md:landscape:!px-4 lg:!px-4"
+            onClick={onOpenNewGuest}
+          >
+            <Plus size={17} aria-hidden />
+            <span className="md:landscape:hidden lg:hidden">Tambah</span>
+            <span className="hidden md:landscape:inline lg:inline">Tambah tamu</span>
+          </button>
+        </div>
+      )}
     </div>
   )
 }
@@ -1358,6 +1421,16 @@ function TamuRowMoreMenu({
                       ) : id === 'download_qr' ? (
                         <>
                           <Download size={14} className="mr-2 shrink-0 text-mute" aria-hidden />
+                          <span>{TAMU_ROW_MORE_LABELS[id]}</span>
+                        </>
+                      ) : id === 'wa_mark_sent' ? (
+                        <>
+                          <Check size={14} className="mr-2 shrink-0 text-primary-text" aria-hidden />
+                          <span>{TAMU_ROW_MORE_LABELS[id]}</span>
+                        </>
+                      ) : id === 'wa_unmark_sent' ? (
+                        <>
+                          <RotateCcw size={14} className="mr-2 shrink-0 text-mute" aria-hidden />
                           <span>{TAMU_ROW_MORE_LABELS[id]}</span>
                         </>
                       ) : id === 'edit' ? (

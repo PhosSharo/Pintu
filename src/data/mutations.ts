@@ -679,6 +679,35 @@ export async function markWaSent(guestId: string): Promise<ActionResult> {
   return done(undefined)
 }
 
+export async function unmarkWaSent(guestId: string): Promise<ActionResult> {
+  const now = new Date().toISOString()
+  const optimistic = optimisticPatch((snapshot) => ({
+    ...snapshot,
+    guests: snapshot.guests.map((g) =>
+      g.id === guestId
+        ? { ...g, waInviteStatus: 'unsent', waSentAt: null, updatedAt: now }
+        : g,
+    ),
+  }))
+
+  let { error } = await getSupabase()
+    .from('guests')
+    .update({ wa_sent_at: null, wa_invite_status: 'unsent' })
+    .eq('id', guestId)
+
+  // Kompatibilitas mundur sementara bila migrasi `wa_invite_status` belum di-push ke DB.
+  if (error && /wa_invite_status/i.test(error.message ?? '')) {
+    const fallback = await getSupabase().from('guests').update({ wa_sent_at: null }).eq('id', guestId)
+    error = fallback.error
+  }
+
+  if (error) {
+    optimistic.undo()
+    return fail(error)
+  }
+  return done(undefined)
+}
+
 export async function updateGuestGift(
   guestId: string,
   patch: { souvenirClaimed?: boolean; giftNote?: string | null },
