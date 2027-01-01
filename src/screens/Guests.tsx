@@ -8,6 +8,7 @@ import {
   Link2,
   ListFilter,
   MapPin,
+  MoreHorizontal,
   Pencil,
   Plus,
   Printer,

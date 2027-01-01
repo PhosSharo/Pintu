@@ -406,6 +406,13 @@
   pointer-events: none;
 }
 
+.album-wall-hud[data-ui-hidden='true'],
+.album-wall-hud[data-ui-hidden='true']:focus-within {
+  opacity: 0;
+  transform: translate3d(0, -14px, 0);
+  pointer-events: none;
+}
+
 /* Bilah kontrol zoom ringkas di pojok kanan bawah (selalu mudah dijangkau, tenang saat idle) */
 .album-wall-zoom-bar {
   transition:
@@ -417,10 +424,127 @@
 .album-wall-zoom-bar:hover,
 .album-wall-zoom-bar:focus-within {
   opacity: 1;
+  transform: translate3d(0, 0, 0);
 }
 
 .album-wall-zoom-bar[data-visible='false']:not(:hover):not(:focus-within) {
   opacity: 0.48;
+  transform: translate3d(0, 0, 0);
+}
+
+.album-wall-zoom-bar[data-ui-hidden='true'],
+.album-wall-zoom-bar[data-ui-hidden='true']:hover,
+.album-wall-zoom-bar[data-ui-hidden='true']:focus-within {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+  pointer-events: none;
+}
+
+/* Pil pemulih Mode Bersih di pojok kanan bawah (pudar otomatis ke 0 setelah 2500ms diam) */
+.album-wall-restore-pill {
+  transition:
+    opacity 220ms var(--wall-ease-out),
+    transform 220ms var(--wall-ease-out),
+    background-color 160ms var(--wall-ease-out),
+    color 160ms var(--wall-ease-out);
+}
+
+.album-wall-restore-pill[data-visible='true'],
+.album-wall-restore-pill:focus-visible {
+  opacity: 0.85;
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+}
+
+.album-wall-restore-pill[data-visible='false']:not(:focus-visible) {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+  pointer-events: none;
+}
+
+@starting-style {
+  .album-wall-restore-pill[data-visible='true'] {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .album-wall-restore-pill[data-visible='true']:hover {
+    opacity: 0.98;
+  }
+}
+
+/* ==================== PARTIKEL UCAPAN AMBIEN (GPU-ONLY, TANPA BLUR) ==================== */
+.ucapan-particle-layer {
+  transition:
+    transform 240ms var(--wall-ease-out),
+    opacity 200ms var(--wall-ease-out);
+}
+
+.ucapan-particle-anchor {
+  contain: layout style;
+}
+
+@keyframes ucapan-particle-float {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.97);
+    animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  14% {
+    opacity: 0.86;
+    transform: translate3d(0, 0, 0) scale(1);
+    animation-timing-function: linear;
+  }
+  76% {
+    opacity: 0.7;
+    transform: translate3d(var(--drift-x, 0px), -72px, 0) scale(1);
+    animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--drift-x, 0px), -104px, 0) scale(0.98);
+  }
+}
+
+@keyframes ucapan-particle-reduced {
+  0% {
+    opacity: 0;
+  }
+  14% {
+    opacity: 0.86;
+  }
+  76% {
+    opacity: 0.7;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.ucapan-particle-motion {
+  animation-name: ucapan-particle-float;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+  will-change: transform, opacity;
+}
+
+.ucapan-particle-layer[data-paused='true'] .ucapan-particle-motion,
+.album-wall-root[data-page-hidden='true'] .ucapan-particle-motion {
+  animation-play-state: paused !important;
+}
+
+.ucapan-particle-surface-dark {
+  background-color: rgba(14, 21, 17, 0.74);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 10px 24px -10px rgba(0, 0, 0, 0.45);
+}
+
+.ucapan-particle-surface-light {
+  background-color: rgba(255, 253, 249, 0.88);
+  border-color: rgba(31, 29, 27, 0.12);
+  box-shadow: 0 10px 22px -10px rgba(42, 32, 22, 0.2);
 }
 
 .album-wall-zoom-slider {
@@ -504,8 +628,17 @@
   .album-wall-sidebar,
   .album-wall-polaroid-slot,
   .album-wall-canvas-layer,
-  .album-wall-center-shift {
+  .album-wall-center-shift,
+  .album-wall-hud,
+  .album-wall-zoom-bar,
+  .album-wall-restore-pill,
+  .ucapan-particle-layer {
     transition-duration: 120ms;
+  }
+
+  .ucapan-particle-motion {
+    animation-name: ucapan-particle-reduced;
+    will-change: opacity;
   }
 
   .album-wall-board[data-panning='false']
@@ -515,7 +648,13 @@
     transform: none;
   }
 
-  .album-wall-hud[data-visible='false']:not(:focus-within) {
+  .album-wall-hud[data-visible='false']:not(:focus-within),
+  .album-wall-hud[data-ui-hidden='true'],
+  .album-wall-hud[data-ui-hidden='true']:focus-within,
+  .album-wall-zoom-bar[data-ui-hidden='true'],
+  .album-wall-zoom-bar[data-ui-hidden='true']:hover,
+  .album-wall-zoom-bar[data-ui-hidden='true']:focus-within,
+  .album-wall-restore-pill[data-visible='false']:not(:focus-visible) {
     transform: none;
   }
 }

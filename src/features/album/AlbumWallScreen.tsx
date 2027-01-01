@@ -32,6 +32,8 @@ import {
   ChevronRight,
   Clock,
   Download,
+  Eye,
+  EyeOff,
   Film,
   LayoutGrid,
   Loader2,
@@ -54,8 +56,8 @@ import {
 import '@fontsource-variable/fraunces/wght-italic.css'
 import { albumStorage } from '../../data/albumStorage'
 import { useLiveApprovedWishes } from '../../data/wishes'
-import BubbleWishesOverlay from '../../components/BubbleWishesOverlay'
 import { formatDateShort, formatTime, relativeTime } from '../../lib/format'
+import UcapanParticleStream from './UcapanParticleStream'
 import { drawQrToCanvas } from '../../lib/qrPassCard'
 import { getSupabase } from '../../lib/supabase'
 import {
@@ -132,6 +134,7 @@ const POLL_INTERVAL_LIVE_MS = 30_000
 const POLL_INTERVAL_FALLBACK_MS = 12_000
 const HUD_IDLE_MS = 3_000
 const HUD_POKE_THROTTLE_MS = 350
+const RESTORE_PILL_IDLE_MS = 2_500
 const ARRIVAL_HIGHLIGHT_MS = 1_850
 const DRAG_TAP_THRESHOLD_PX = 6
 const PAN_CENTER_EPSILON_PX = 6
@@ -335,6 +338,8 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
   const [spotlightPhotoId, setSpotlightPhotoId] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [showWishes, setShowWishes] = useState(true)
+  const [isUiHidden, setIsUiHidden] = useState(false)
+  const [restorePillVisible, setRestorePillVisible] = useState(false)
   const [theme, setTheme] = useState<WallTheme>(() => readSavedWallTheme())
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [hudVisible, setHudVisible] = useState(true)
@@ -389,6 +394,14 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
   const hudHoverRef = useRef(false)
   const hudVisibleRef = useRef(true)
   const lastHudPokeRef = useRef(0)
+  const isUiHiddenRef = useRef(false)
+  isUiHiddenRef.current = isUiHidden
+  const spotlightPhotoIdRef = useRef<string | null>(null)
+  spotlightPhotoIdRef.current = spotlightPhotoId
+  const restorePillTimerRef = useRef<number | null>(null)
+  const restorePillHoverRef = useRef(false)
+  const restorePillVisibleRef = useRef(false)
+  const lastRestorePokeRef = useRef(0)
   const loadedFullIdsRef = useRef<Set<string>>(new Set())
   const latestTotalPhotosRef = useRef(0)
   const realtimeDebounceRef = useRef<number | null>(null)
@@ -398,6 +411,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
     return () => {
       mountedRef.current = false
       if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current)
+      if (restorePillTimerRef.current !== null) window.clearTimeout(restorePillTimerRef.current)
       if (realtimeDebounceRef.current !== null) window.clearTimeout(realtimeDebounceRef.current)
       if (wheelSettleTimerRef.current !== null) window.clearTimeout(wheelSettleTimerRef.current)
       for (const id of arrivalTimersRef.current) window.clearTimeout(id)
@@ -502,6 +516,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
 
   // HUD sudut kanan atas memudar otomatis setelah 3 detik; di-throttle agar pointermove tidak boros CPU
   const pokeHud = useCallback((force = false) => {
+    if (isUiHiddenRef.current) return
     if (!force && panSessionRef.current !== null) return
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
     if (!force && hudVisibleRef.current && now - lastHudPokeRef.current < HUD_POKE_THROTTLE_MS) {
@@ -530,7 +545,64 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
     }
   }, [pokeHud])
 
-  // Pintasan papan ketik operator: `B` atau `[` membuka/menyembunyikan Panel Kiri
+  // Pil pemulih Mode Bersih di pojok kanan bawah: pudar ke 0 setelah 2500ms tanpa aktivitas penunjuk
+  const pokeRestorePill = useCallback((force = false) => {
+    if (!isUiHiddenRef.current) return
+    if (!force && panSessionRef.current !== null) return
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    if (!force && restorePillVisibleRef.current && now - lastRestorePokeRef.current < HUD_POKE_THROTTLE_MS) {
+      return
+    }
+    lastRestorePokeRef.current = now
+
+    if (!restorePillVisibleRef.current) {
+      restorePillVisibleRef.current = true
+      setRestorePillVisible(true)
+    }
+
+    if (restorePillTimerRef.current !== null) window.clearTimeout(restorePillTimerRef.current)
+    restorePillTimerRef.current = window.setTimeout(() => {
+      if (!restorePillHoverRef.current && isUiHiddenRef.current) {
+        restorePillVisibleRef.current = false
+        setRestorePillVisible(false)
+      }
+    }, RESTORE_PILL_IDLE_MS)
+  }, [])
+
+  const setUiHiddenMode = useCallback(
+    (nextHidden: boolean) => {
+      isUiHiddenRef.current = nextHidden
+      setIsUiHidden(nextHidden)
+
+      if (nextHidden) {
+        if (hudTimerRef.current !== null) {
+          window.clearTimeout(hudTimerRef.current)
+          hudTimerRef.current = null
+        }
+        hudHoverRef.current = false
+        // Lepas fokus bila tombol di dalam bilah HUD/zoom yang sedang aktif agar tidak terjebak di elemen inert
+        if (typeof document !== 'undefined') {
+          const activeEl = document.activeElement as HTMLElement | null
+          if (activeEl?.closest('.album-wall-hud, .album-wall-zoom-bar')) {
+            activeEl.blur()
+          }
+        }
+        pokeRestorePill(true)
+      } else {
+        if (restorePillTimerRef.current !== null) {
+          window.clearTimeout(restorePillTimerRef.current)
+          restorePillTimerRef.current = null
+        }
+        restorePillHoverRef.current = false
+        restorePillVisibleRef.current = false
+        setRestorePillVisible(false)
+        pokeHud(true)
+      }
+    },
+    [pokeHud, pokeRestorePill],
+  )
+
+  // Pintasan papan ketik operator: `B`/`[` untuk Panel Kiri, `H` untuk Mode Bersih, `Escape` untuk memulihkan UI
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return
@@ -547,12 +619,20 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
       if (e.key === '[' || e.key === 'b' || e.key === 'B') {
         e.preventDefault()
         setSidebarOpen((v) => !v)
-        pokeHud(true)
+        if (!isUiHiddenRef.current) pokeHud(true)
+      } else if (e.key === 'h' || e.key === 'H') {
+        if (spotlightPhotoIdRef.current) return
+        e.preventDefault()
+        setUiHiddenMode(!isUiHiddenRef.current)
+      } else if (e.key === 'Escape') {
+        if (spotlightPhotoIdRef.current || !isUiHiddenRef.current) return
+        e.preventDefault()
+        setUiHiddenMode(false)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [pokeHud])
+  }, [pokeHud, setUiHiddenMode])
 
   const scheduleClearArrivalFlags = useCallback(
     (ids: readonly string[]) => {
@@ -1193,7 +1273,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
       const target = e.target as HTMLElement | null
       if (
         target?.closest(
-          'button, a, input, [role="button"], .album-wall-hud, .album-wall-zoom-bar',
+          'button, a, input, [role="button"], .album-wall-hud, .album-wall-zoom-bar, .album-wall-restore-pill',
         )
       ) {
         return
@@ -1355,7 +1435,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
       const target = e.target as HTMLElement | null
       if (
         target?.closest(
-          'button, a, input, [role="button"], .album-wall-hud, .album-wall-zoom-bar',
+          'button, a, input, [role="button"], .album-wall-hud, .album-wall-zoom-bar, .album-wall-restore-pill',
         )
       ) {
         return
@@ -1483,8 +1563,20 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
       data-wall-theme={theme}
       data-spotlight-open={activeSpotlightCard ? 'true' : 'false'}
       data-page-hidden="false"
-      onPointerMove={() => pokeHud(false)}
-      onPointerDown={() => pokeHud(false)}
+      onPointerMove={() => {
+        if (isUiHiddenRef.current) {
+          pokeRestorePill(false)
+        } else {
+          pokeHud(false)
+        }
+      }}
+      onPointerDown={() => {
+        if (isUiHiddenRef.current) {
+          pokeRestorePill(true)
+        } else {
+          pokeHud(false)
+        }
+      }}
       className="album-wall-root relative flex h-dvh w-screen flex-col overflow-y-auto overflow-x-hidden select-none min-[900px]:overflow-hidden"
     >
       {/* ==================== SIDEBAR EDITORIAL KIRI (DAPAT DISEMBUNYIKAN) ==================== */}
@@ -1715,7 +1807,7 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
         )}
 
         {/* Pemberitahuan halus ketika berada di halaman lama namun ada foto baru masuk */}
-        {hasNewerUpdates && pageIndex > 0 && (
+        {hasNewerUpdates && pageIndex > 0 && !isUiHidden && (
           <div className="pointer-events-auto absolute bottom-4 left-1/2 z-40 -translate-x-1/2">
             <button
               type="button"
@@ -1728,14 +1820,15 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
           </div>
         )}
 
-        {/* Bubble Wishes langsung dari ucapan yang disetujui admin (duduk rapi di atas kontrol zoom) */}
+        {/* Aliran Partikel Ucapan Ambien GPU-only (mengapung tenang, tanpa mengganggu Polaroid) */}
         {showWishes && (
-          <BubbleWishesOverlay
+          <UcapanParticleStream
             wishes={approvedWishes}
             theme={theme}
-            position="bottom-right"
-            aboveBottomControl={canPanCanvas}
-            hidden={Boolean(activeSpotlightCard)}
+            isDesktop={stageBounds.isDesktop}
+            visibleWidth={stageBounds.visibleWidth}
+            aboveBottomControl={canPanCanvas && !isUiHidden}
+            paused={Boolean(activeSpotlightCard)}
           />
         )}
 
@@ -1743,16 +1836,21 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
         {canPanCanvas && !activeSpotlightCard && (
           <div
             data-visible={hudVisible ? 'true' : 'false'}
+            data-ui-hidden={isUiHidden ? 'true' : 'false'}
+            aria-hidden={isUiHidden}
+            inert={isUiHidden}
             role="group"
             aria-label="Kontrol zoom kanvas proyektor"
             onPointerDown={(e) => e.stopPropagation()}
             onMouseEnter={() => {
+              if (isUiHiddenRef.current) return
               hudHoverRef.current = true
               hudVisibleRef.current = true
               setHudVisible(true)
               if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current)
             }}
             onMouseLeave={() => {
+              if (isUiHiddenRef.current) return
               hudHoverRef.current = false
               pokeHud(true)
             }}
@@ -1828,13 +1926,18 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
         {/* ==================== HUD KIOSK SUDUT KANAN ATAS (AUTO-HIDE 3 DETIK) ==================== */}
         <div
           data-visible={hudVisible ? 'true' : 'false'}
+          data-ui-hidden={isUiHidden ? 'true' : 'false'}
+          aria-hidden={isUiHidden}
+          inert={isUiHidden}
           onMouseEnter={() => {
+            if (isUiHiddenRef.current) return
             hudHoverRef.current = true
             hudVisibleRef.current = true
             setHudVisible(true)
             if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current)
           }}
           onMouseLeave={() => {
+            if (isUiHiddenRef.current) return
             hudHoverRef.current = false
             pokeHud(true)
           }}
@@ -1927,12 +2030,12 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
               <span>Panel Kiri</span>
             </button>
 
-            {/* 4. Bubble Wishes */}
+            {/* 4. Aliran Ucapan Tamu */}
             <button
               type="button"
               aria-pressed={showWishes}
               onClick={() => setShowWishes((v) => !v)}
-              title={showWishes ? 'Sembunyikan Bubble Wishes' : 'Tampilkan Bubble Wishes'}
+              title={showWishes ? 'Sembunyikan aliran ucapan tamu' : 'Tampilkan aliran ucapan tamu'}
               className={`album-wall-press inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold ${
                 showWishes
                   ? 'bg-[color:var(--wall-accent)] text-[color:var(--wall-accent-ink)]'
@@ -1964,7 +2067,26 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
               )}
             </button>
 
-            {/* 6. Layar Penuh */}
+            {/* 6. Mode Bersih: sembunyikan kontrol atas & bawah (pintasan H) */}
+            <button
+              type="button"
+              aria-pressed={isUiHidden}
+              aria-label="Sembunyikan kontrol layar proyektor (Mode Bersih, pintasan H)"
+              onClick={() => setUiHiddenMode(true)}
+              title="Mode Bersih — Sembunyikan kontrol atas & bawah (H)"
+              className="album-wall-press inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-[color:var(--wall-ink-soft)] hover:bg-[color:var(--wall-surface-elevated)] hover:text-[color:var(--wall-ink)]"
+            >
+              <EyeOff size={13} aria-hidden />
+              <span>Sembunyikan UI</span>
+              <kbd
+                aria-hidden
+                className="hidden rounded border border-[color:var(--wall-hairline-strong)] px-1 py-px font-sans text-[10px] font-semibold leading-none text-[color:var(--wall-ink-muted)] sm:inline-block"
+              >
+                H
+              </kbd>
+            </button>
+
+            {/* 7. Layar Penuh */}
             <button
               type="button"
               onClick={() => void handleToggleFullscreen()}
@@ -1986,6 +2108,35 @@ export default function AlbumWallScreen({ slug }: AlbumWallScreenProps) {
             </button>
           </div>
         </div>
+
+        {/* ==================== PIL PEMULIH MODE BERSIH (AUTO-FADE 2500MS DIAM) ==================== */}
+        {isUiHidden && !activeSpotlightCard && (
+          <button
+            type="button"
+            data-visible={restorePillVisible ? 'true' : 'false'}
+            aria-label="Tampilkan kembali kontrol layar proyektor (pintasan H atau Escape)"
+            title="Tampilkan UI (H atau Esc)"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => setUiHiddenMode(false)}
+            onFocus={() => pokeRestorePill(true)}
+            onMouseEnter={() => {
+              restorePillHoverRef.current = true
+              restorePillVisibleRef.current = true
+              setRestorePillVisible(true)
+              if (restorePillTimerRef.current !== null) {
+                window.clearTimeout(restorePillTimerRef.current)
+              }
+            }}
+            onMouseLeave={() => {
+              restorePillHoverRef.current = false
+              pokeRestorePill(true)
+            }}
+            className="album-wall-restore-pill album-wall-press fixed bottom-4 right-4 z-50 inline-flex h-8 items-center gap-1.5 rounded-full border border-[color:var(--wall-hairline)] bg-[color:var(--wall-surface)] px-3 text-[11.5px] font-semibold text-[color:var(--wall-ink-soft)] shadow-[0_8px_22px_-8px_rgba(0,0,0,0.45)] hover:text-[color:var(--wall-ink)] sm:bottom-5 sm:right-5"
+          >
+            <Eye size={13} aria-hidden />
+            <span>Tampilkan UI (H)</span>
+          </button>
+        )}
       </main>
 
       {/* ==================== MODAL SPOTLIGHT ZOOM MANUAL + QR UNDUH PER FOTO ==================== */}
