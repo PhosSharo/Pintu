@@ -768,7 +768,7 @@ export default function Tables({
 
   return (
     <div
-      className={`flex h-full min-h-0 flex-col gap-2.5 overflow-hidden md:landscape:grid md:landscape:grid-cols-[minmax(0,0.9fr)_minmax(0,1.18fr)] md:landscape:gap-4 lg:grid lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.18fr)] lg:gap-4`}
+      className={`mx-auto flex h-full min-h-0 w-full max-w-[1600px] flex-col gap-2.5 overflow-hidden md:landscape:grid md:landscape:grid-cols-[minmax(0,0.9fr)_minmax(0,1.18fr)] md:landscape:gap-4 lg:grid lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.18fr)] lg:gap-4`}
     >
       {/* Navigasi Potret: pisahkan Daftar Meja & Kursi vs Belum Dapat Kursi tanpa gulir panjang */}
       <div

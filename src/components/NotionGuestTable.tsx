@@ -26,8 +26,11 @@ import {
   type ReactNode,
 } from 'react'
 import {
+  AlertCircle,
   Check,
+  CheckCheck,
   ChevronDown,
+  Clock3,
   Columns3,
   Download,
   FileSpreadsheet,
@@ -40,8 +43,14 @@ import {
   Table2,
   Trash2,
 } from 'lucide-react'
+import type { WaInviteStatus } from '../data/types'
 import { parseGuestCsv, parseGuestSheet } from '../lib/csvImport'
-import { normalizeIndonesianPhone } from '../lib/waInvite'
+import {
+  isWaInviteSent,
+  normalizeIndonesianPhone,
+  resolveWaStatusDisplay,
+  type WaStatusFilter,
+} from '../lib/waInvite'
 import {
   downloadGuestCsv,
   downloadGuestTemplate,
@@ -49,10 +58,11 @@ import {
   parsePastedGuestRows,
 } from '../lib/guestExport'
 import {
+  NOTION_CHECKBOX_COL_WIDTH,
   clampNotionColumnWidth,
   clearPersistedNotionColumnWidths,
   computeAutoFitColumnWidth,
-  computeNotionTableTotalWidth,
+  computeEffectiveNotionColumnWidths,
   hasCustomNotionColumnWidths,
   loadPersistedNotionColumnWidths,
   savePersistedNotionColumnWidths,
@@ -60,7 +70,13 @@ import {
   type NotionColumnWidths,
   type NotionTableVariant,
 } from '../lib/notionTableColumns'
-import { filterAndOrderNotionGuestRows } from '../lib/notionTableRows'
+import {
+  computeNotionSelectAllState,
+  filterAndOrderNotionGuestRows,
+  getSelectableNotionRowIds,
+  toggleSelectAllNotionRows,
+  toggleSelectNotionRow,
+} from '../lib/notionTableRows'
 import { SearchBar, SelectDropdown, useToast, type SelectOption } from './ui'
 
 export type NotionGuestBadgeTone = 'live' | 'new' | 'edited' | 'warn' | 'danger' | 'neutral'
@@ -73,6 +89,11 @@ export interface NotionGuestRow {
   category: string
   tier: string
   phoneWa: string
+  /** Status & waktu kirim undangan WhatsApp nyata (hanya ditampilkan bila `showWaColumn` aktif). */
+  waInviteStatus?: WaInviteStatus | null
+  waSentAt?: string | null
+  /** Apakah baris dapat dicentang saat `enableBulkSelection` aktif (bawaan true kecuali `deleteMarked`). */
+  selectable?: boolean
   badgeLabel?: string
   badgeTone?: NotionGuestBadgeTone
   /** Penanda sub-baris opsional (mis. keterangan kecocokan duplikat di Tinjauan Admin). */
@@ -114,6 +135,15 @@ export interface NotionGuestTableProps {
   allowImport?: boolean
   allowTemplateDownload?: boolean
   allowExport?: boolean
+  /** Tampilkan kolom WA read-only tepat setelah No HP & filter `Semua WA` (khusus Daftar Tamu Admin). */
+  showWaColumn?: boolean
+  /** Aktifkan kolom checkbox seleksi massal baris + checkbox Pilih Semua terfilter (khusus Daftar Tamu Admin). */
+  enableBulkSelection?: boolean
+  /** ID baris terpilih (terkontrol dari induk). */
+  selectedRowIds?: ReadonlySet<string>
+  onSelectedRowIdsChange?: (next: Set<string>) => void
+  /** Bilah aksi kontekstual di atas header tabel ketika ada >= 1 baris terpilih. */
+  renderBulkBar?: (ctx: { selectedIds: string[]; clearSelection: () => void }) => ReactNode
   /** Label kolom aksi/status di kanan (mis. untuk pemilih resolusi duplikat Admin). */
   statusColumnLabel?: string
   /** Urutkan baris otomatis secara alfabetis (bawaan aktif kecuali pada tinjauan merge). */
@@ -209,6 +239,11 @@ export default function NotionGuestTable({
   allowImport = true,
   allowTemplateDownload = true,
   allowExport = true,
+  showWaColumn = false,
+  enableBulkSelection = false,
+  selectedRowIds,
+  onSelectedRowIdsChange,
+  renderBulkBar,
   statusColumnLabel = 'Status',
   autoSort,
   emptyTitle = 'Belum ada daftar tamu',
@@ -227,6 +262,7 @@ export default function NotionGuestTable({
   const tableContainerRef = useRef<HTMLDivElement>(null)
   const scrollWrapRef = useRef<HTMLDivElement>(null)
   const tableElRef = useRef<HTMLTableElement>(null)
+  const selectAllCheckboxRef = useRef<HTMLInputElement>(null)
   const colElRefs = useRef<Partial<Record<NotionColumnId, HTMLTableColElement | null>>>({})
   const resizeDragRef = useRef<ResizeDragState | null>(null)
 
@@ -238,10 +274,13 @@ export default function NotionGuestTable({
   const deferredQuery = useDeferredValue(query)
   const [categoryFilter, setCategoryFilter] = useState<string>(ALL)
   const [tierFilter, setTierFilter] = useState<string>(ALL)
+  const [waFilter, setWaFilter] = useState<WaStatusFilter>('all')
+  const [internalSelectedIds, setInternalSelectedIds] = useState<Set<string>>(() => new Set())
   const [exportOpen, setExportOpen] = useState(false)
   const [importingFile, setImportingFile] = useState(false)
   const [mobileLayout, setMobileLayout] = useState<'cards' | 'table'>('cards')
   const [scrolledX, setScrolledX] = useState(false)
+  const [containerWidth, setContainerWidth] = useState(0)
   const [resizingCol, setResizingCol] = useState<NotionColumnId | null>(null)
   const [colWidths, setColWidths] = useState<NotionColumnWidths>(() =>
     loadPersistedNotionColumnWidths(resolvedVariant),
@@ -328,12 +367,48 @@ export default function NotionGuestTable({
     [tierChoices, tierColors],
   )
 
+  const activeSelectedIds = selectedRowIds ?? internalSelectedIds
+
+  const updateSelectedIds = useCallback(
+    (next: Set<string>) => {
+      if (onSelectedRowIdsChange) onSelectedRowIdsChange(next)
+      else setInternalSelectedIds(next)
+    },
+    [onSelectedRowIdsChange],
+  )
+
+  const clearSelection = useCallback(() => {
+    updateSelectedIds(new Set())
+  }, [updateSelectedIds])
+
+  const hasFailedWaRows = useMemo(
+    () =>
+      showWaColumn &&
+      rows.some(
+        (r) =>
+          !isWaInviteSent({ waInviteStatus: r.waInviteStatus, waSentAt: r.waSentAt }) &&
+          r.waInviteStatus === 'failed',
+      ),
+    [showWaColumn, rows],
+  )
+
+  const waFilterOptions = useMemo<SelectOption<WaStatusFilter>[]>(
+    () => [
+      { value: 'all', label: 'Semua WA' },
+      { value: 'unsent', label: 'Belum Dikirim', tone: 'muted' },
+      { value: 'sent', label: 'Terkirim WA', tone: 'primary' },
+      ...(hasFailedWaRows ? [{ value: 'failed' as const, label: 'Gagal', tone: 'danger' as const }] : []),
+    ],
+    [hasFailedWaRows],
+  )
+
   const visibleRows = useMemo(
     () =>
       filterAndOrderNotionGuestRows(rows, {
         query: deferredQuery,
         categoryFilter,
         tierFilter,
+        waStatusFilter: showWaColumn ? waFilter : 'all',
         allToken: ALL,
         emptyCategoryToken: '__empty__',
         autoSort: resolvedAutoSort,
@@ -346,12 +421,30 @@ export default function NotionGuestTable({
       deferredQuery,
       categoryFilter,
       tierFilter,
+      showWaColumn,
+      waFilter,
       resolvedAutoSort,
       pinnedTopRowId,
       pinnedBottomRowId,
       frozenSortNameById,
     ],
   )
+
+  const visibleSelectableIds = useMemo(
+    () => (enableBulkSelection ? getSelectableNotionRowIds(visibleRows) : []),
+    [enableBulkSelection, visibleRows],
+  )
+
+  const selectAllState = useMemo(
+    () => computeNotionSelectAllState(visibleSelectableIds, activeSelectedIds),
+    [visibleSelectableIds, activeSelectedIds],
+  )
+
+  useEffect(() => {
+    if (selectAllCheckboxRef.current) {
+      selectAllCheckboxRef.current.indeterminate = selectAllState.someSelected
+    }
+  }, [selectAllState.someSelected])
 
   const pinnedTopRow = useMemo(
     () => (pinnedTopRowId ? rows.find((r) => r.id === pinnedTopRowId) ?? null : null),
@@ -447,19 +540,53 @@ export default function NotionGuestTable({
     commitPinnedBottomRow,
   ])
 
-  const isFiltered = Boolean(deferredQuery.trim()) || categoryFilter !== ALL || tierFilter !== ALL
+  const isFiltered =
+    Boolean(deferredQuery.trim()) ||
+    categoryFilter !== ALL ||
+    tierFilter !== ALL ||
+    (showWaColumn && waFilter !== 'all')
   const showStatusCol = Boolean(
     renderRowAction || onDeleteRow || onRevertRow || rows.some((r) => r.badgeLabel),
   )
 
-  const totalTableWidth = useMemo(
-    () => computeNotionTableTotalWidth(colWidths, showStatusCol),
-    [colWidths, showStatusCol],
+  const totalColCount =
+    6 + (enableBulkSelection ? 1 : 0) + (showWaColumn ? 1 : 0) + (showStatusCol ? 1 : 0)
+
+  // Pantau lebar wadah gulir agar kolom Nama (serta No HP & WA) menyerap sisa ruang kanvas lebar
+  // sambil menjaga kolom checkbox tetap ramping 38px dan gulir horizontal tetap aktif di layar sempit.
+  useEffect(() => {
+    const el = scrollWrapRef.current
+    if (!el) return
+    const measure = () => {
+      const next = Math.floor(el.clientWidth)
+      setContainerWidth((prev) => (prev === next ? prev : next))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure)
+      return () => window.removeEventListener('resize', measure)
+    }
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  const effectiveLayout = useMemo(
+    () =>
+      computeEffectiveNotionColumnWidths(colWidths, containerWidth, {
+        includeStatus: showStatusCol,
+        includeWa: showWaColumn,
+        includeCheckbox: enableBulkSelection,
+      }),
+    [colWidths, containerWidth, showStatusCol, showWaColumn, enableBulkSelection],
   )
 
+  const effectiveWidths = effectiveLayout.widths
+  const totalTableWidth = effectiveLayout.tableWidth
+
   const isResizedFromDefault = useMemo(
-    () => hasCustomNotionColumnWidths(colWidths, resolvedVariant, showStatusCol),
-    [colWidths, resolvedVariant, showStatusCol],
+    () => hasCustomNotionColumnWidths(colWidths, resolvedVariant, showStatusCol, showWaColumn),
+    [colWidths, resolvedVariant, showStatusCol, showWaColumn],
   )
 
   // Sinkronkan status bayangan kanan kolom Nama lengket saat gulir horizontal / ubah ukuran layar.
@@ -628,7 +755,7 @@ export default function NotionGuestTable({
     e.preventDefault()
     e.stopPropagation()
 
-    const startWidth = colWidths[colId]
+    const startWidth = effectiveWidths[colId]
     const otherColsTotal = totalTableWidth - startWidth
     resizeDragRef.current = {
       colId,
@@ -723,6 +850,18 @@ export default function NotionGuestTable({
       maxContentPx = measureTextPx('No HP', headerFont)
       for (const row of visibleRows) {
         maxContentPx = Math.max(maxContentPx, measureTextPx(row.phoneWa || '081234567890', bodyFont))
+      }
+    } else if (colId === 'wa') {
+      maxContentPx = measureTextPx('WA', headerFont)
+      for (const row of visibleRows) {
+        const wa = resolveWaStatusDisplay({
+          waInviteStatus: row.waInviteStatus,
+          waSentAt: row.waSentAt,
+        })
+        maxContentPx = Math.max(maxContentPx, measureTextPx(wa.label, tagFont) + 20)
+        if (wa.timestampLabel) {
+          maxContentPx = Math.max(maxContentPx, measureTextPx(wa.timestampLabel, headerFont))
+        }
       }
     } else if (colId === 'status') {
       maxContentPx = measureTextPx(statusColumnLabel, headerFont)
@@ -1127,6 +1266,25 @@ export default function NotionGuestTable({
               }
               onChange={setTierFilter}
             />
+
+            {showWaColumn && (
+              <SelectDropdown<WaStatusFilter>
+                variant="tag"
+                ariaLabel="Filter status WA"
+                value={waFilter}
+                options={waFilterOptions}
+                tone={
+                  waFilter === 'sent'
+                    ? 'primary'
+                    : waFilter === 'failed'
+                      ? 'danger'
+                      : waFilter === 'unsent'
+                        ? 'muted'
+                        : 'default'
+                }
+                onChange={setWaFilter}
+              />
+            )}
           </div>
 
           {isResizedFromDefault && (
@@ -1142,6 +1300,14 @@ export default function NotionGuestTable({
           )}
         </div>
       </div>
+
+      {/* Bilah aksi massal kontekstual (hanya muncul saat ada >= 1 tamu terpilih di Daftar Tamu Admin) */}
+      {enableBulkSelection && activeSelectedIds.size > 0 && renderBulkBar
+        ? renderBulkBar({
+            selectedIds: Array.from(activeSelectedIds),
+            clearSelection,
+          })
+        : null}
 
       {/* Mode Kartu Inline khusus Mobile / Potret (< md, tanpa gulir horizontal & tanpa auto-zoom iOS) */}
       {mobileLayout === 'cards' && (
@@ -1165,6 +1331,14 @@ export default function NotionGuestTable({
               const isPinnedDraft = isPinnedTop || isPinnedBottom
               const isSettled = row.id === settledRowId
               const canCommitDraft = !readOnly && isPinnedDraft && row.name.trim().length > 0
+              const canSelectRow = enableBulkSelection && row.selectable !== false && !isMarkedDelete
+              const isRowSelected = canSelectRow && activeSelectedIds.has(row.id)
+              const waDisplay = showWaColumn
+                ? resolveWaStatusDisplay({
+                    waInviteStatus: row.waInviteStatus,
+                    waSentAt: row.waSentAt,
+                  })
+                : null
               const customAction = renderRowAction?.(row)
               return (
                 <article
@@ -1174,17 +1348,33 @@ export default function NotionGuestTable({
                   className={`card space-y-2.5 p-3.5 ${
                     isMarkedDelete
                       ? 'border-absent-text/30 bg-absent-bg/25 opacity-80'
-                      : isPinnedTop
-                        ? 'border-primary-solid/55 bg-primary-bg/15'
-                        : isSettled
-                          ? 'notion-row-settled'
-                          : row.dimmed
-                            ? 'opacity-65'
-                            : ''
+                      : isRowSelected
+                        ? 'border-primary-solid/55 bg-primary-bg/20'
+                        : isPinnedTop
+                          ? 'border-primary-solid/55 bg-primary-bg/15'
+                          : isSettled
+                            ? 'notion-row-settled'
+                            : row.dimmed
+                              ? 'opacity-65'
+                              : ''
                   }`}
                 >
                   {/* Baris Nama + Tag + Aksi Baris */}
                   <div className="flex items-start gap-2">
+                    {canSelectRow && (
+                      <label
+                        className="mt-2 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-subtle"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isRowSelected}
+                          aria-label={`Pilih ${row.name || `baris ${rowIndex + 1}`}`}
+                          onChange={() => updateSelectedIds(toggleSelectNotionRow(row.id, activeSelectedIds))}
+                          className="h-4 w-4 cursor-pointer rounded-[3px] border-line accent-[var(--accent-primary-solid)]"
+                        />
+                      </label>
+                    )}
                     <div className="min-w-0 flex-1">
                       <input
                         type="text"
@@ -1372,12 +1562,40 @@ export default function NotionGuestTable({
                     </div>
                   </div>
 
-                  {/* No HP + Keputusan opsional */}
+                  {/* No HP + Status WA (read-only) + Keputusan opsional */}
                   <div className="space-y-2">
                     <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-mute">
-                        No HP / WhatsApp <span className="font-normal">(opsional)</span>
-                      </label>
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <label className="block text-[11px] font-semibold text-mute">
+                          No HP / WhatsApp <span className="font-normal">(opsional)</span>
+                        </label>
+                        {waDisplay && (
+                          <span
+                            title={waDisplay.shortTitle}
+                            className={`inline-flex items-center gap-1 rounded-[3px] px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums ${
+                              waDisplay.tone === 'sent' || waDisplay.tone === 'read'
+                                ? 'bg-primary-bg text-primary-text'
+                                : waDisplay.tone === 'failed'
+                                  ? 'bg-absent-bg text-absent-text'
+                                  : 'bg-subtle text-mute'
+                            }`}
+                          >
+                            {waDisplay.kind === 'read' || waDisplay.kind === 'delivered' ? (
+                              <CheckCheck size={11} aria-hidden />
+                            ) : waDisplay.isSent ? (
+                              <Check size={11} aria-hidden />
+                            ) : waDisplay.kind === 'failed' ? (
+                              <AlertCircle size={11} aria-hidden />
+                            ) : waDisplay.kind === 'queued' ? (
+                              <Clock3 size={11} aria-hidden />
+                            ) : null}
+                            <span>
+                              {waDisplay.kind === 'unsent' ? 'WA: Belum' : waDisplay.label}
+                              {waDisplay.timestampLabel ? ` · ${waDisplay.timestampLabel}` : ''}
+                            </span>
+                          </span>
+                        )}
+                      </div>
                       <input
                         type="tel"
                         inputMode="tel"
@@ -1445,57 +1663,99 @@ export default function NotionGuestTable({
             className="notion-grid-table table-fixed text-left text-sm"
           >
             <colgroup>
+              {enableBulkSelection && (
+                <col style={{ width: `${NOTION_CHECKBOX_COL_WIDTH}px` }} />
+              )}
               <col
                 ref={(el) => {
                   colElRefs.current.name = el
                 }}
-                style={{ width: `${colWidths.name}px` }}
+                style={{ width: `${effectiveWidths.name}px` }}
               />
               <col
                 ref={(el) => {
                   colElRefs.current.title = el
                 }}
-                style={{ width: `${colWidths.title}px` }}
+                style={{ width: `${effectiveWidths.title}px` }}
               />
               <col
                 ref={(el) => {
                   colElRefs.current.pax = el
                 }}
-                style={{ width: `${colWidths.pax}px` }}
+                style={{ width: `${effectiveWidths.pax}px` }}
               />
               <col
                 ref={(el) => {
                   colElRefs.current.category = el
                 }}
-                style={{ width: `${colWidths.category}px` }}
+                style={{ width: `${effectiveWidths.category}px` }}
               />
               <col
                 ref={(el) => {
                   colElRefs.current.tier = el
                 }}
-                style={{ width: `${colWidths.tier}px` }}
+                style={{ width: `${effectiveWidths.tier}px` }}
               />
               <col
                 ref={(el) => {
                   colElRefs.current.phoneWa = el
                 }}
-                style={{ width: `${colWidths.phoneWa}px` }}
+                style={{ width: `${effectiveWidths.phoneWa}px` }}
               />
+              {showWaColumn && (
+                <col
+                  ref={(el) => {
+                    colElRefs.current.wa = el
+                  }}
+                  style={{ width: `${effectiveWidths.wa}px` }}
+                />
+              )}
               {showStatusCol && (
                 <col
                   ref={(el) => {
                     colElRefs.current.status = el
                   }}
-                  style={{ width: `${colWidths.status}px` }}
+                  style={{ width: `${effectiveWidths.status}px` }}
                 />
               )}
             </colgroup>
 
             <thead>
               <tr className="bg-subtle text-[12px] font-semibold tracking-[-0.005em] text-mute">
+                {enableBulkSelection && (
+                  <th
+                    scope="col"
+                    className="sticky left-0 top-0 z-30 border-b border-r border-line bg-subtle p-0 text-center"
+                  >
+                    <label
+                      className="flex h-[34px] w-full cursor-pointer items-center justify-center"
+                      title={
+                        selectAllState.allSelected
+                          ? 'Batalkan pilih semua tamu yang tampil'
+                          : 'Pilih semua tamu yang tampil'
+                      }
+                    >
+                      <input
+                        ref={selectAllCheckboxRef}
+                        type="checkbox"
+                        checked={selectAllState.allSelected}
+                        disabled={selectAllState.totalVisibleSelectable === 0}
+                        aria-label="Pilih semua tamu terfilter"
+                        onChange={() =>
+                          updateSelectedIds(
+                            toggleSelectAllNotionRows(visibleSelectableIds, activeSelectedIds),
+                          )
+                        }
+                        className="h-4 w-4 cursor-pointer rounded-[3px] border-line accent-[var(--accent-primary-solid)] disabled:cursor-not-allowed disabled:opacity-40"
+                      />
+                    </label>
+                  </th>
+                )}
                 <th
                   scope="col"
-                  className="notion-sticky-col sticky left-0 top-0 z-30 border-b border-r border-line bg-subtle px-3 py-2 text-ink"
+                  className={`notion-sticky-col sticky ${
+                    enableBulkSelection ? 'left-[38px]' : 'left-0'
+                  } top-0 z-30 border-b border-r border-line bg-subtle px-3 py-2 text-ink`}
                 >
                   <span className="block truncate">
                     Nama <span className="text-absent-text" aria-hidden>*</span>
@@ -1533,12 +1793,23 @@ export default function NotionGuestTable({
                 <th
                   scope="col"
                   className={`sticky top-0 z-20 border-b bg-subtle px-2.5 py-2 ${
-                    showStatusCol ? 'border-r border-line' : ''
+                    showWaColumn || showStatusCol ? 'border-r border-line' : ''
                   }`}
                 >
                   <span className="block truncate">No HP</span>
                   {renderResizeHandle('phoneWa', 'No HP')}
                 </th>
+                {showWaColumn && (
+                  <th
+                    scope="col"
+                    className={`sticky top-0 z-20 border-b bg-subtle px-2.5 py-2 ${
+                      showStatusCol ? 'border-r border-line' : ''
+                    }`}
+                  >
+                    <span className="block truncate">WA</span>
+                    {renderResizeHandle('wa', 'WA')}
+                  </th>
+                )}
                 {showStatusCol && (
                   <th
                     scope="col"
@@ -1555,7 +1826,7 @@ export default function NotionGuestTable({
               {visibleRows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={showStatusCol ? 7 : 6}
+                    colSpan={totalColCount}
                     className="border-b border-line px-6 py-10 text-center"
                   >
                     <p className="text-sm font-semibold text-ink">
@@ -1579,20 +1850,37 @@ export default function NotionGuestTable({
                   const isPinnedDraft = isPinnedTop || isPinnedBottom
                   const isSettled = row.id === settledRowId
                   const canCommitDraft = !readOnly && isPinnedDraft && row.name.trim().length > 0
+                  const canSelectRow =
+                    enableBulkSelection && row.selectable !== false && !isMarkedDelete
+                  const isRowSelected = canSelectRow && activeSelectedIds.has(row.id)
+                  const waDisplay = showWaColumn
+                    ? resolveWaStatusDisplay({
+                        waInviteStatus: row.waInviteStatus,
+                        waSentAt: row.waSentAt,
+                      })
+                    : null
+
                   const rowBgClass = isMarkedDelete
                     ? 'bg-[color-mix(in_srgb,var(--accent-absent-bg)_55%,var(--bg-surface))] opacity-80'
-                    : isPinnedTop
-                      ? 'bg-[color-mix(in_srgb,var(--accent-primary-bg)_32%,var(--bg-surface))]'
-                      : row.dimmed
-                        ? 'bg-[color-mix(in_srgb,var(--bg-subtle)_50%,var(--bg-surface))] opacity-70'
-                        : 'bg-surface'
-                  const stickyBgClass = isMarkedDelete
+                    : isRowSelected
+                      ? 'bg-[color-mix(in_srgb,var(--accent-primary-bg)_26%,var(--bg-surface))]'
+                      : isPinnedTop
+                        ? 'bg-[color-mix(in_srgb,var(--accent-primary-bg)_32%,var(--bg-surface))]'
+                        : row.dimmed
+                          ? 'bg-[color-mix(in_srgb,var(--bg-subtle)_50%,var(--bg-surface))] opacity-70'
+                          : 'bg-surface'
+                  const stickyBaseBg = isMarkedDelete
                     ? 'bg-[color-mix(in_srgb,var(--accent-absent-bg)_55%,var(--bg-surface))]'
-                    : isPinnedTop
-                      ? 'bg-[color-mix(in_srgb,var(--accent-primary-bg)_32%,var(--bg-surface))] shadow-[inset_3px_0_0_var(--accent-primary-solid)]'
-                      : row.dimmed
-                        ? 'bg-[color-mix(in_srgb,var(--bg-subtle)_50%,var(--bg-surface))]'
-                        : 'bg-surface group-hover:bg-[color-mix(in_srgb,var(--bg-subtle)_48%,var(--bg-surface))]'
+                    : isRowSelected
+                      ? 'bg-[color-mix(in_srgb,var(--accent-primary-bg)_26%,var(--bg-surface))]'
+                      : isPinnedTop
+                        ? 'bg-[color-mix(in_srgb,var(--accent-primary-bg)_32%,var(--bg-surface))]'
+                        : row.dimmed
+                          ? 'bg-[color-mix(in_srgb,var(--bg-subtle)_50%,var(--bg-surface))]'
+                          : 'bg-surface group-hover:bg-[color-mix(in_srgb,var(--bg-subtle)_48%,var(--bg-surface))]'
+                  const pinnedLeftRail = isPinnedTop
+                    ? 'shadow-[inset_3px_0_0_var(--accent-primary-solid)]'
+                    : ''
 
                   return (
                     <tr
@@ -1603,11 +1891,44 @@ export default function NotionGuestTable({
                         isSettled ? 'notion-row-settled' : ''
                       }`}
                     >
+                      {/* 0. Checkbox seleksi massal (khusus Daftar Tamu Admin) */}
+                      {enableBulkSelection && (
+                        <td
+                          onClick={(e) => e.stopPropagation()}
+                          className={`sticky left-0 z-10 border-r border-line p-0 text-center align-middle transition-colors duration-100 ${bottomBorder} ${stickyBaseBg} ${pinnedLeftRail} ${
+                            isSettled ? 'notion-row-settled' : ''
+                          }`}
+                        >
+                          {canSelectRow ? (
+                            <label
+                              className="flex min-h-[40px] w-full cursor-pointer items-center justify-center"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isRowSelected}
+                                aria-label={`Pilih ${row.name || `baris ${rowIndex + 1}`}`}
+                                onChange={() =>
+                                  updateSelectedIds(
+                                    toggleSelectNotionRow(row.id, activeSelectedIds),
+                                  )
+                                }
+                                className="h-4 w-4 cursor-pointer rounded-[3px] border-line accent-[var(--accent-primary-solid)]"
+                              />
+                            </label>
+                          ) : (
+                            <span className="inline-block h-4 w-4" aria-hidden />
+                          )}
+                        </td>
+                      )}
+
                       {/* 1. Nama (kolom lengket kiri dengan latar solid anti-tembus & bayangan kanan saat gulir) */}
                       <td
-                        className={`notion-sticky-col sticky left-0 z-10 border-r border-line p-0 align-top transition-colors duration-100 ${bottomBorder} ${stickyBgClass} ${
-                          isSettled ? 'notion-row-settled' : ''
-                        }`}
+                        className={`notion-sticky-col sticky ${
+                          enableBulkSelection ? 'left-[38px]' : 'left-0'
+                        } z-10 border-r border-line p-0 align-top transition-colors duration-100 ${bottomBorder} ${stickyBaseBg} ${
+                          !enableBulkSelection ? pinnedLeftRail : ''
+                        } ${isSettled ? 'notion-row-settled' : ''}`}
                       >
                         <div className="flex min-h-[40px] flex-col justify-center">
                           <input
@@ -1751,7 +2072,7 @@ export default function NotionGuestTable({
 
                       {/* 6. No HP */}
                       <td
-                        className={`p-0 align-middle ${showStatusCol ? 'border-r border-line' : ''} ${bottomBorder}`}
+                        className={`p-0 align-middle ${showWaColumn || showStatusCol ? 'border-r border-line' : ''} ${bottomBorder}`}
                       >
                         <input
                           type="tel"
@@ -1775,6 +2096,52 @@ export default function NotionGuestTable({
                           className="notion-cell-focus block min-h-[40px] w-full rounded-none border-0 bg-transparent px-2.5 py-2 text-[13.5px] tabular-nums leading-snug text-ink placeholder:text-mute/50 read-only:cursor-default"
                         />
                       </td>
+
+                      {/* 6b. Status WA (read-only, non-editable — tidak memerangkap Tab/Enter) */}
+                      {showWaColumn && waDisplay && (
+                        <td
+                          title={waDisplay.shortTitle}
+                          className={`select-none px-2.5 py-1.5 align-middle ${
+                            showStatusCol ? 'border-r border-line' : ''
+                          } ${bottomBorder}`}
+                        >
+                          {waDisplay.kind === 'unsent' ? (
+                            <span className="text-xs font-medium text-mute/60" aria-label="Belum dikirim WA">
+                              —
+                            </span>
+                          ) : (
+                            <div className="min-w-0 leading-tight">
+                              <span
+                                className={`inline-flex max-w-full items-center gap-1 text-[11.5px] font-semibold ${
+                                  waDisplay.tone === 'read'
+                                    ? 'text-primary-solid'
+                                    : waDisplay.tone === 'sent'
+                                      ? 'text-primary-text'
+                                      : waDisplay.tone === 'failed'
+                                        ? 'text-absent-text'
+                                        : 'text-mute'
+                                }`}
+                              >
+                                {waDisplay.kind === 'read' || waDisplay.kind === 'delivered' ? (
+                                  <CheckCheck size={12} className="shrink-0" aria-hidden />
+                                ) : waDisplay.isSent ? (
+                                  <Check size={12} className="shrink-0" aria-hidden />
+                                ) : waDisplay.kind === 'failed' ? (
+                                  <AlertCircle size={12} className="shrink-0" aria-hidden />
+                                ) : (
+                                  <Clock3 size={12} className="shrink-0" aria-hidden />
+                                )}
+                                <span className="truncate">{waDisplay.label}</span>
+                              </span>
+                              {waDisplay.timestampLabel && (
+                                <span className="mt-0.5 block truncate text-[10.5px] font-normal tabular-nums text-mute">
+                                  {waDisplay.timestampLabel}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      )}
 
                       {/* 7. Status / Deteksi & Keputusan */}
                       {showStatusCol && (
@@ -1846,7 +2213,7 @@ export default function NotionGuestTable({
             {!readOnly && allowAddRow && onAddBlankRow && (
               <tfoot>
                 <tr className="bg-canvas/55">
-                  <td colSpan={showStatusCol ? 7 : 6} className="p-0">
+                  <td colSpan={totalColCount} className="p-0">
                     <button
                       type="button"
                       onClick={handleAddBottomRowClick}

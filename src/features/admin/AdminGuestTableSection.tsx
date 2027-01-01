@@ -6,8 +6,8 @@
  * menandai & menghapus tamu dengan gerbang konfirmasi ganda anti salah-ketuk,
  * serta mengekspor `.xlsx` / `.csv` langsung dari Panel Admin tanpa flicker.
  */
-import { useCallback, useMemo, useState } from 'react'
-import { AlertTriangle, Check, Loader2, RotateCcw, Table2, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { AlertTriangle, Check, Loader2, RotateCcw, Send, Table2, Trash2, X } from 'lucide-react'
 import {
   addCategory,
   deleteGuest,
@@ -20,6 +20,10 @@ import {
   type Guest,
 } from '../../data/repository'
 import { fullName } from '../../lib/guests'
+import {
+  extractSelectedGuestIds,
+  pruneSelectedNotionRowIds,
+} from '../../lib/notionTableRows'
 import { useCan } from '../../lib/permissions'
 import NotionGuestTable, {
   type NotionGuestAppendInput,
@@ -60,7 +64,14 @@ function sameFields(a: NotionGuestAppendInput, b: NotionGuestAppendInput): boole
   )
 }
 
-export default function AdminGuestTableSection() {
+export interface AdminGuestTableSectionProps {
+  /** Beralih ke seksi `Undangan & WA` dengan daftar ID tamu terpilih yang siap dikirim. */
+  onSendInvitations?: (guestIds: string[]) => void
+}
+
+export default function AdminGuestTableSection({
+  onSendInvitations,
+}: AdminGuestTableSectionProps) {
   const event = useEvent()
   const eventId = useEventId()
   const guests = useGuests()
@@ -72,11 +83,14 @@ export default function AdminGuestTableSection() {
   const [editedById, setEditedById] = useState<Record<string, NotionGuestAppendInput>>({})
   const [deletedIds, setDeletedIds] = useState<Record<string, true>>({})
   const [addedRows, setAddedRows] = useState<NewAdminGuestRow[]>([])
+  const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(() => new Set())
   const [saving, setSaving] = useState(false)
+  const [bulkDeleting, setBulkDeleting] = useState(false)
 
-  // Gerbang konfirmasi anti salah-ketuk (tingkat baris & tingkat simpan permanen)
+  // Gerbang konfirmasi anti salah-ketuk (tingkat baris, simpan permanen, & hapus massal)
   const [confirmStageDeleteGuest, setConfirmStageDeleteGuest] = useState<Guest | null>(null)
   const [confirmCommitOpen, setConfirmCommitOpen] = useState(false)
+  const [confirmBulkDeleteOpen, setConfirmBulkDeleteOpen] = useState(false)
 
   const categoryNames = useMemo(() => categories.map((c) => c.name), [categories])
   const tierNames = useMemo(() => tiers.map((t) => t.name), [tiers])
@@ -119,6 +133,9 @@ export default function AdminGuestTableSection() {
         category: active.category,
         tier: active.tier,
         phoneWa: active.phoneWa,
+        waInviteStatus: g.waInviteStatus,
+        waSentAt: g.waSentAt,
+        selectable: !isMarkedDelete,
         badgeLabel: isMarkedDelete ? 'Akan Dihapus' : isEdited ? 'Diubah' : 'Live',
         badgeTone: isMarkedDelete ? 'danger' : isEdited ? 'edited' : 'live',
         subHint: deleteHint,
@@ -139,6 +156,9 @@ export default function AdminGuestTableSection() {
       category: r.category,
       tier: r.tier,
       phoneWa: r.phoneWa,
+      waInviteStatus: 'unsent',
+      waSentAt: null,
+      selectable: false,
       badgeLabel: 'Baru',
       badgeTone: 'new',
       canDelete: true,
@@ -147,6 +167,33 @@ export default function AdminGuestTableSection() {
 
     return [...liveRows, ...newRows]
   }, [guests, editedById, deletedIds, addedRows, canEditGuests])
+
+  const validSelectableRowIds = useMemo(
+    () => new Set(guests.filter((g) => !deletedIds[g.id]).map((g) => `live:${g.id}`)),
+    [guests, deletedIds],
+  )
+
+  // Bersihkan pilihan saat tamu berubah, ditandai hapus, atau acara berganti.
+  useEffect(() => {
+    setSelectedRowIds((prev) => {
+      if (prev.size === 0) return prev
+      const pruned = pruneSelectedNotionRowIds(prev, validSelectableRowIds)
+      return pruned.size === prev.size ? prev : pruned
+    })
+  }, [validSelectableRowIds])
+
+  useEffect(() => {
+    setSelectedRowIds(new Set())
+  }, [eventId])
+
+  const validGuestIdSet = useMemo(() => new Set(guests.map((g) => g.id)), [guests])
+
+  const selectedLiveGuests = useMemo(() => {
+    const ids = extractSelectedGuestIds(selectedRowIds, validGuestIdSet)
+    return ids
+      .map((id) => guestById.get(id))
+      .filter((g): g is Guest => g !== undefined && !deletedIds[g.id])
+  }, [selectedRowIds, validGuestIdSet, guestById, deletedIds])
 
   const pendingDeleteGuests = useMemo(
     () =>
@@ -399,6 +446,50 @@ export default function AdminGuestTableSection() {
     void executeSaveChanges()
   }
 
+  const handleBulkSendInvitations = (selectedIds: string[]) => {
+    const guestIds = extractSelectedGuestIds(selectedIds, validGuestIdSet)
+    if (guestIds.length === 0) return
+    onSendInvitations?.(guestIds)
+  }
+
+  const executeBulkDelete = async () => {
+    if (!eventId || bulkDeleting || selectedLiveGuests.length === 0) return
+    setBulkDeleting(true)
+    const targets = selectedLiveGuests.slice()
+    let deletedCount = 0
+    const failedIds = new Set<string>()
+
+    for (const guest of targets) {
+      const res = await deleteGuest(guest.id)
+      if (res.ok) deletedCount += 1
+      else failedIds.add(`live:${guest.id}`)
+    }
+
+    setEditedById((prev) => {
+      const copy = { ...prev }
+      for (const guest of targets) {
+        if (!failedIds.has(`live:${guest.id}`)) delete copy[guest.id]
+      }
+      return copy
+    })
+    setDeletedIds((prev) => {
+      const copy = { ...prev }
+      for (const guest of targets) {
+        if (!failedIds.has(`live:${guest.id}`)) delete copy[guest.id]
+      }
+      return copy
+    })
+    setSelectedRowIds(failedIds)
+    setBulkDeleting(false)
+    setConfirmBulkDeleteOpen(false)
+
+    if (failedIds.size > 0) {
+      toast(`${deletedCount} tamu dihapus, ${failedIds.size} gagal diproses.`)
+    } else {
+      toast(`${deletedCount} tamu berhasil dihapus permanen`)
+    }
+  }
+
   if (!event || !eventId) return null
 
   const checkedInDeleteCount = pendingDeleteGuests.filter(
@@ -407,9 +498,15 @@ export default function AdminGuestTableSection() {
   const seatedDeleteCount = pendingDeleteGuests.filter(
     (g) => Boolean(g.tableId) || g.chairIds.length > 0,
   ).length
+  const checkedInBulkDeleteCount = selectedLiveGuests.filter(
+    (g) => g.attendanceStatus === 'hadir',
+  ).length
+  const seatedBulkDeleteCount = selectedLiveGuests.filter(
+    (g) => Boolean(g.tableId) || g.chairIds.length > 0,
+  ).length
 
   return (
-    <section className="card min-w-0 space-y-4 p-5 sm:p-6">
+    <section className="card min-w-0 space-y-4 p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 items-start gap-3">
           <span className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
@@ -507,6 +604,62 @@ export default function AdminGuestTableSection() {
         defaultTier={defaultTierName}
         eventName={event.name}
         readOnly={!canEditGuests}
+        showWaColumn
+        enableBulkSelection
+        selectedRowIds={selectedRowIds}
+        onSelectedRowIdsChange={setSelectedRowIds}
+        renderBulkBar={({ selectedIds, clearSelection }) => {
+          const validIds = extractSelectedGuestIds(selectedIds, validGuestIdSet)
+          if (validIds.length === 0) return null
+          return (
+            <div
+              role="region"
+              aria-label="Aksi massal tamu terpilih"
+              className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-primary-solid/40 bg-primary-bg/45 px-3.5 py-2"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold tabular-nums text-primary-text sm:text-sm">
+                  <Check size={14} aria-hidden />
+                  <span>{validIds.length} tamu dipilih</span>
+                </span>
+                <span aria-hidden className="h-4 w-px bg-primary-solid/25" />
+                <button
+                  type="button"
+                  onClick={clearSelection}
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 text-xs font-semibold text-mute transition-colors hover:bg-surface/80 hover:text-ink"
+                >
+                  <X size={13} aria-hidden />
+                  <span>Hapus Pilihan</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {canEditGuests && (
+                  <button
+                    type="button"
+                    disabled={saving || bulkDeleting}
+                    onClick={() => setConfirmBulkDeleteOpen(true)}
+                    className="btn-absent !min-h-[36px] !px-3 text-xs font-bold"
+                  >
+                    <Trash2 size={14} aria-hidden />
+                    <span>Hapus ({validIds.length})</span>
+                  </button>
+                )}
+                {onSendInvitations && (
+                  <button
+                    type="button"
+                    disabled={saving || bulkDeleting}
+                    onClick={() => handleBulkSendInvitations(selectedIds)}
+                    className="btn-primary !min-h-[36px] !px-3.5 text-xs font-bold"
+                  >
+                    <Send size={14} aria-hidden />
+                    <span>Kirim Undangan ({validIds.length})</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )
+        }}
         statusColumnLabel="Status"
         onUpdateRow={handleUpdateRow}
         onAddBlankRow={handleAddBlankRow}
@@ -635,6 +788,82 @@ export default function AdminGuestTableSection() {
                   Perhatian: {checkedInDeleteCount > 0 ? `${checkedInDeleteCount} tamu sudah check-in hadir` : ''}
                   {checkedInDeleteCount > 0 && seatedDeleteCount > 0 ? ' dan ' : ''}
                   {seatedDeleteCount > 0 ? `${seatedDeleteCount} tamu sudah memiliki kursi/meja` : ''}.
+                </p>
+              </div>
+            )}
+          </div>
+        </Modal>
+      )}
+
+      {/* Gerbang konfirmasi hapus massal dari bilah seleksi kontekstual */}
+      {confirmBulkDeleteOpen && selectedLiveGuests.length > 0 && (
+        <Modal
+          title={`Hapus ${selectedLiveGuests.length} Tamu Permanen?`}
+          onClose={() => !bulkDeleting && setConfirmBulkDeleteOpen(false)}
+          dismissOnBackdrop={!bulkDeleting}
+          footer={
+            <div className="flex flex-wrap justify-end gap-2.5">
+              <button
+                type="button"
+                className="btn-soft"
+                onClick={() => setConfirmBulkDeleteOpen(false)}
+                disabled={bulkDeleting}
+                autoFocus
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="btn-absent"
+                onClick={() => void executeBulkDelete()}
+                disabled={bulkDeleting}
+              >
+                {bulkDeleting ? (
+                  <Loader2 size={16} className="animate-spin" aria-hidden />
+                ) : (
+                  <Trash2 size={16} aria-hidden />
+                )}
+                <span>
+                  {bulkDeleting
+                    ? 'Menghapus…'
+                    : `Ya, Hapus ${selectedLiveGuests.length} Tamu Permanen`}
+                </span>
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-3 text-sm leading-relaxed text-ink">
+            <p>
+              Tamu terpilih berikut akan <strong className="text-absent-text">dihapus permanen</strong> dari
+              daftar tamu acara (termasuk tautan undangan &amp; QR-nya) dan tidak dapat dikembalikan:
+            </p>
+
+            <ul className="max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-line bg-canvas p-3 text-xs">
+              {selectedLiveGuests.map((g) => (
+                <li key={g.id} className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-ink">{fullName(g)}</span>
+                  <span className="text-mute tabular-nums">
+                    {g.peopleInvited} org
+                    {g.attendanceStatus === 'hadir' ? ' · Sudah Hadir' : ''}
+                    {g.tableId || g.chairIds.length > 0 ? ' · Punya Kursi' : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            {(checkedInBulkDeleteCount > 0 || seatedBulkDeleteCount > 0) && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-warn-text/30 bg-warn-bg/65 p-3 text-xs font-semibold text-warn-text">
+                <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
+                <p>
+                  Perhatian:{' '}
+                  {checkedInBulkDeleteCount > 0
+                    ? `${checkedInBulkDeleteCount} tamu sudah check-in hadir`
+                    : ''}
+                  {checkedInBulkDeleteCount > 0 && seatedBulkDeleteCount > 0 ? ' dan ' : ''}
+                  {seatedBulkDeleteCount > 0
+                    ? `${seatedBulkDeleteCount} tamu sudah memiliki kursi/meja`
+                    : ''}
+                  .
                 </p>
               </div>
             )}

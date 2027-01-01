@@ -47,7 +47,7 @@ export function SeatedToggle({
 }: {
   state: SeatedState
   onChange: (next: SeatedState) => void
-  size?: 'sm' | 'md'
+  size?: 'xs' | 'sm' | 'md'
   disabled?: boolean
   ariaLabel?: string
 }) {
@@ -102,10 +102,16 @@ export function SeatedToggle({
     }
   }, [open])
 
-  const heightCls = size === 'sm' ? 'min-h-[38px] px-2.5 text-xs' : 'min-h-[44px] px-3 text-xs'
+  const heightCls =
+    size === 'xs'
+      ? 'h-8 min-h-[32px] rounded-lg px-2.5 text-xs'
+      : size === 'sm'
+        ? 'min-h-[38px] rounded-xl px-2.5 text-xs'
+        : 'min-h-[44px] rounded-xl px-3 text-xs'
+  const widthCls = size === 'xs' ? 'w-[126px]' : 'w-[152px]'
 
   return (
-    <div ref={rootRef} className="relative w-[152px] shrink-0">
+    <div ref={rootRef} className={`relative ${widthCls} shrink-0`}>
       <button
         type="button"
         disabled={disabled}
@@ -113,7 +119,7 @@ export function SeatedToggle({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={toggleOpen}
-        className={`flex w-full select-none items-center justify-between gap-1.5 rounded-xl border font-extrabold shadow-soft transition-colors disabled:pointer-events-none disabled:opacity-40 ${heightCls} ${current.triggerTone}`}
+        className={`flex w-full select-none items-center justify-between gap-1.5 border font-extrabold shadow-soft transition-colors disabled:pointer-events-none disabled:opacity-40 ${heightCls} ${current.triggerTone}`}
       >
         <span className="flex min-w-0 items-center gap-1.5">
           <CurrentIcon size={14} className="shrink-0" aria-hidden />

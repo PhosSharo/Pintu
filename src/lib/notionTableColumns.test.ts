@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  NOTION_CHECKBOX_COL_WIDTH,
   clampNotionColumnWidth,
   clearPersistedNotionColumnWidths,
   computeAutoFitColumnWidth,
+  computeEffectiveNotionColumnWidths,
   computeNotionTableTotalWidth,
   getDefaultNotionColumnWidths,
   getNotionColumnSpec,
@@ -106,5 +108,50 @@ describe('notionTableColumns (penjepitan lebar, auto-fit, & persistensi per vari
     expect(defaults.category).toBeGreaterThanOrEqual(136)
     expect(defaults.tier).toBeGreaterThanOrEqual(98)
     expect(defaults.status).toBeGreaterThanOrEqual(116)
+  })
+
+  it('menyeimbangkan lebar bawaan Daftar Tamu Admin (checkbox + WA + Status) dan mendistribusikan ruang kanvas lebar', () => {
+    const adminDefaults = getDefaultNotionColumnWidths('admin-guests')
+    const adminTotal = computeNotionTableTotalWidth(adminDefaults, true, {
+      includeWa: true,
+      includeCheckbox: true,
+    })
+
+    // Seluruh 9 kolom muat nyaman di desktop 1366px (konten ~1020px) tanpa scrollbar horizontal bawaan
+    expect(adminTotal).toBeLessThanOrEqual(1010)
+    expect(adminDefaults.wa).toBeGreaterThanOrEqual(104)
+    expect(hasCustomNotionColumnWidths(adminDefaults, 'admin-guests', true, true)).toBe(false)
+
+    // Saat kanvas lebih lebar (mis. 1360px), Nama, No HP, dan WA menyerap sisa ruang; checkbox tetap 38px
+    const expanded = computeEffectiveNotionColumnWidths(adminDefaults, 1360, {
+      includeStatus: true,
+      includeWa: true,
+      includeCheckbox: true,
+    })
+    expect(expanded.tableWidth).toBe(1360)
+    expect(expanded.widths.name).toBeGreaterThan(adminDefaults.name)
+    expect(expanded.widths.phoneWa).toBeGreaterThan(adminDefaults.phoneWa)
+    expect(expanded.widths.wa).toBeGreaterThan(adminDefaults.wa)
+    expect(expanded.widths.pax).toBe(adminDefaults.pax)
+    expect(
+      NOTION_CHECKBOX_COL_WIDTH +
+        expanded.widths.name +
+        expanded.widths.title +
+        expanded.widths.pax +
+        expanded.widths.category +
+        expanded.widths.tier +
+        expanded.widths.phoneWa +
+        expanded.widths.wa +
+        expanded.widths.status,
+    ).toBe(1360)
+
+    // Saat layar lebih sempit daripada total kolom, pertahankan lebar dasar untuk gulir horizontal
+    const narrow = computeEffectiveNotionColumnWidths(adminDefaults, 780, {
+      includeStatus: true,
+      includeWa: true,
+      includeCheckbox: true,
+    })
+    expect(narrow.tableWidth).toBe(adminTotal)
+    expect(narrow.widths).toEqual(adminDefaults)
   })
 })

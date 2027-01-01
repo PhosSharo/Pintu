@@ -23,10 +23,13 @@ const STATUS_TABS: { id: ModerationStatus; label: string }[] = [
 
 export interface AdminGuestsTabSectionProps {
   onPendingMergeCountChange?: (pendingMerges: number) => void
+  /** Handoff daftar ID tamu terpilih dari Tabel Tamu Admin ke seksi `Undangan & WA`. */
+  onSendInvitations?: (guestIds: string[]) => void
 }
 
 export default function AdminGuestsTabSection({
   onPendingMergeCountChange,
+  onSendInvitations,
 }: AdminGuestsTabSectionProps) {
   const event = useEvent()
   const eventId = useEventId()
@@ -128,7 +131,7 @@ export default function AdminGuestsTabSection({
 
   if (!eventId) {
     return (
-      <div className="mx-auto max-w-5xl">
+      <div className="mx-auto w-full max-w-[1600px]">
         <div className="card p-6 text-center text-sm text-mute">
           Pilih atau buat acara terlebih dahulu di tab <strong className="text-ink">Acara</strong>.
         </div>
@@ -137,7 +140,7 @@ export default function AdminGuestsTabSection({
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4 pb-6">
+    <div className="mx-auto w-full max-w-[1600px] space-y-4 pb-6">
       {/* Bilah Sub-tab: Tabel Tamu & Ekspor | Pengajuan Tamu (N) */}
       <section className="card space-y-3.5 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -256,7 +259,7 @@ export default function AdminGuestsTabSection({
 
       {/* Isi Sub-tab */}
       {subTab === 'table' ? (
-        <AdminGuestTableSection />
+        <AdminGuestTableSection onSendInvitations={onSendInvitations} />
       ) : loadingMerges ? (
         <div className="card space-y-3 p-5" aria-busy="true">
           <div className="skeleton h-6 w-52 rounded-full" />

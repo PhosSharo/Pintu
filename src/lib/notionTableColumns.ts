@@ -15,6 +15,7 @@ export type NotionColumnId =
   | 'category'
   | 'tier'
   | 'phoneWa'
+  | 'wa'
   | 'status'
 
 export type NotionTableVariant = 'guest-list' | 'couple-guests' | 'admin-guests' | 'merge-review'
@@ -36,6 +37,9 @@ export interface StorageLike {
 
 const STORAGE_PREFIX = 'nero_notion_table_widths:v1:'
 
+/** Lebar tetap kolom checkbox seleksi massal (non-resizable) di tepi kiri Daftar Tamu Admin. */
+export const NOTION_CHECKBOX_COL_WIDTH = 38
+
 export const NOTION_COLUMN_ORDER: readonly NotionColumnId[] = [
   'name',
   'title',
@@ -43,6 +47,7 @@ export const NOTION_COLUMN_ORDER: readonly NotionColumnId[] = [
   'category',
   'tier',
   'phoneWa',
+  'wa',
   'status',
 ]
 
@@ -52,8 +57,24 @@ const BASE_SPECS: Record<NotionColumnId, NotionColumnSpec> = {
   pax: { id: 'pax', minWidth: 100, defaultWidth: 104, maxWidth: 184 },
   category: { id: 'category', minWidth: 136, defaultWidth: 144, maxWidth: 320 },
   tier: { id: 'tier', minWidth: 98, defaultWidth: 104, maxWidth: 260 },
-  phoneWa: { id: 'phoneWa', minWidth: 124, defaultWidth: 128, maxWidth: 260 },
-  status: { id: 'status', minWidth: 116, defaultWidth: 120, maxWidth: 320 },
+  phoneWa: { id: 'phoneWa', minWidth: 120, defaultWidth: 128, maxWidth: 260 },
+  wa: { id: 'wa', minWidth: 104, defaultWidth: 112, maxWidth: 220 },
+  status: { id: 'status', minWidth: 108, defaultWidth: 120, maxWidth: 320 },
+}
+
+/**
+ * Proporsi kolom khusus Daftar Tamu Admin (dengan checkbox 38px + kolom WA + Status)
+ * agar seluruh 9 kolom muat rapi tanpa scrollbar horizontal di layar desktop standar (1366px+).
+ */
+const ADMIN_GUESTS_SPEC_OVERRIDES: Partial<Record<NotionColumnId, NotionColumnSpec>> = {
+  name: { id: 'name', minWidth: 168, defaultWidth: 178, maxWidth: 520 },
+  title: { id: 'title', minWidth: 112, defaultWidth: 114, maxWidth: 260 },
+  pax: { id: 'pax', minWidth: 98, defaultWidth: 100, maxWidth: 184 },
+  category: { id: 'category', minWidth: 132, defaultWidth: 136, maxWidth: 320 },
+  tier: { id: 'tier', minWidth: 96, defaultWidth: 98, maxWidth: 260 },
+  phoneWa: { id: 'phoneWa', minWidth: 118, defaultWidth: 120, maxWidth: 260 },
+  wa: { id: 'wa', minWidth: 104, defaultWidth: 110, maxWidth: 220 },
+  status: { id: 'status', minWidth: 104, defaultWidth: 106, maxWidth: 320 },
 }
 
 const MERGE_STATUS_SPEC: NotionColumnSpec = {
@@ -74,6 +95,10 @@ export function getNotionColumnSpec(
   if (colId === 'status' && variant === 'merge-review') {
     return MERGE_STATUS_SPEC
   }
+  if (variant === 'admin-guests') {
+    const override = ADMIN_GUESTS_SPEC_OVERRIDES[colId]
+    if (override) return override
+  }
   return BASE_SPECS[colId]
 }
 
@@ -81,7 +106,13 @@ export function getNotionColumnSpecs(
   variant: NotionTableVariant = 'guest-list',
 ): Record<NotionColumnId, NotionColumnSpec> {
   return {
-    ...BASE_SPECS,
+    name: getNotionColumnSpec('name', variant),
+    title: getNotionColumnSpec('title', variant),
+    pax: getNotionColumnSpec('pax', variant),
+    category: getNotionColumnSpec('category', variant),
+    tier: getNotionColumnSpec('tier', variant),
+    phoneWa: getNotionColumnSpec('phoneWa', variant),
+    wa: getNotionColumnSpec('wa', variant),
     status: getNotionColumnSpec('status', variant),
   }
 }
@@ -97,6 +128,7 @@ export function getDefaultNotionColumnWidths(
     category: specs.category.defaultWidth,
     tier: specs.tier.defaultWidth,
     phoneWa: specs.phoneWa.defaultWidth,
+    wa: specs.wa.defaultWidth,
     status: specs.status.defaultWidth,
   }
 }
@@ -211,10 +243,12 @@ export function hasCustomNotionColumnWidths(
   widths: Readonly<NotionColumnWidths>,
   variant: NotionTableVariant,
   includeStatus = true,
+  includeWa = false,
 ): boolean {
   const defaults = getDefaultNotionColumnWidths(variant)
   for (const colId of NOTION_COLUMN_ORDER) {
     if (!includeStatus && colId === 'status') continue
+    if (!includeWa && colId === 'wa') continue
     if (Math.round(widths[colId]) !== Math.round(defaults[colId])) {
       return true
     }
@@ -222,15 +256,69 @@ export function hasCustomNotionColumnWidths(
   return false
 }
 
+export interface NotionTableWidthOptions {
+  includeWa?: boolean
+  includeCheckbox?: boolean
+}
+
 /** Menjumlahkan lebar total tabel untuk kolom yang aktif ditampilkan. */
 export function computeNotionTableTotalWidth(
   widths: Readonly<NotionColumnWidths>,
   includeStatus: boolean,
+  options?: NotionTableWidthOptions,
 ): number {
-  let total = 0
+  const includeWa = Boolean(options?.includeWa)
+  const includeCheckbox = Boolean(options?.includeCheckbox)
+  let total = includeCheckbox ? NOTION_CHECKBOX_COL_WIDTH : 0
   for (const colId of NOTION_COLUMN_ORDER) {
     if (!includeStatus && colId === 'status') continue
+    if (!includeWa && colId === 'wa') continue
     total += widths[colId]
   }
   return total
+}
+
+/**
+ * Menghitung lebar efektif kolom agar tabel mengisi lebar penuh kanvas (`w-full`)
+ * pada layar desktop lebar (`1366px+` / `1440px+` / `1600px`):
+ * - Sisa ruang dibagi halus ke `Nama` (utama), `No HP`, dan `WA` (bila aktif),
+ *   sehingga kolom checkbox tetap ramping 38px dan tidak ikut melar.
+ * - Pada layar sempit (`containerWidth <= totalWidth`), lebar kolom tetap sesuai
+ *   nilai dasar/tersimpan agar gulir horizontal bekerja normal.
+ */
+export function computeEffectiveNotionColumnWidths(
+  widths: Readonly<NotionColumnWidths>,
+  containerWidth: number,
+  options: {
+    includeStatus: boolean
+    includeWa?: boolean
+    includeCheckbox?: boolean
+  },
+): { widths: NotionColumnWidths; tableWidth: number } {
+  const baseTotal = computeNotionTableTotalWidth(widths, options.includeStatus, {
+    includeWa: options.includeWa,
+    includeCheckbox: options.includeCheckbox,
+  })
+  const safeContainer = Number.isFinite(containerWidth) ? Math.floor(containerWidth) : 0
+  if (safeContainer <= baseTotal) {
+    return { widths: { ...widths }, tableWidth: baseTotal }
+  }
+
+  const slack = safeContainer - baseTotal
+  const next: NotionColumnWidths = { ...widths }
+  if (options.includeWa) {
+    const waShare = Math.round(slack * 0.16)
+    const phoneShare = Math.round(slack * 0.22)
+    const nameShare = slack - waShare - phoneShare
+    next.name += nameShare
+    next.phoneWa += phoneShare
+    next.wa += waShare
+  } else {
+    const phoneShare = Math.round(slack * 0.24)
+    const nameShare = slack - phoneShare
+    next.name += nameShare
+    next.phoneWa += phoneShare
+  }
+
+  return { widths: next, tableWidth: safeContainer }
 }

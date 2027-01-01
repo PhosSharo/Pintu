@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
   commitPinnedTopNotionRow,
+  computeNotionSelectAllState,
+  extractSelectedGuestIds,
   filterAndOrderNotionGuestRows,
+  getSelectableNotionRowIds,
   orderNotionGuestRows,
+  pruneSelectedNotionRowIds,
+  resolveWaHandoffGuests,
+  toggleSelectAllNotionRows,
+  toggleSelectNotionRow,
   type NotionSortableGuestRow,
 } from './notionTableRows'
 
@@ -134,5 +141,133 @@ describe('notionTableRows (paku baris draf atas & commit ke urutan alfabetis)', 
 
     const afterBlur = orderNotionGuestRows(rows, { autoSort: true })
     expect(afterBlur.map((r) => r.id)).toEqual(['live:1', 'live:3', 'live:2'])
+  })
+
+  it('memfilter Status WA pada Daftar Tamu Admin sembari menjaga baris draf yang dipaku tetap tampil', () => {
+    const rows = [
+      makeRow('live:1', 'Andi Pratama', {
+        waInviteStatus: 'sent_manual',
+        waSentAt: '2026-07-12T02:41:00Z',
+      }),
+      makeRow('live:2', 'Budi Santoso', {
+        waInviteStatus: 'unsent',
+        waSentAt: null,
+      }),
+      makeRow('live:3', 'Citra Dewi', {
+        waInviteStatus: 'sent_blast',
+        waSentAt: '2026-07-12T03:00:00Z',
+      }),
+      makeRow('live:4', 'Dian Kusuma', {
+        waInviteStatus: 'failed',
+        waSentAt: null,
+      }),
+      makeRow('new:draft-1', '', {
+        waInviteStatus: 'unsent',
+        waSentAt: null,
+      }),
+    ]
+
+    expect(
+      filterAndOrderNotionGuestRows(rows, {
+        autoSort: true,
+        waStatusFilter: 'all',
+      }).map((r) => r.id),
+    ).toEqual(['live:1', 'live:2', 'live:3', 'live:4', 'new:draft-1'])
+
+    expect(
+      filterAndOrderNotionGuestRows(rows, {
+        autoSort: true,
+        waStatusFilter: 'sent',
+      }).map((r) => r.id),
+    ).toEqual(['live:1', 'live:3'])
+
+    expect(
+      filterAndOrderNotionGuestRows(rows, {
+        autoSort: true,
+        waStatusFilter: 'unsent',
+      }).map((r) => r.id),
+    ).toEqual(['live:2', 'live:4', 'new:draft-1'])
+
+    expect(
+      filterAndOrderNotionGuestRows(rows, {
+        autoSort: true,
+        waStatusFilter: 'failed',
+      }).map((r) => r.id),
+    ).toEqual(['live:4'])
+
+    // Baris draf atas tetap terlihat meski filter `Terkirim WA` sedang aktif
+    expect(
+      filterAndOrderNotionGuestRows(rows, {
+        autoSort: true,
+        pinnedTopRowId: 'new:draft-1',
+        waStatusFilter: 'sent',
+      }).map((r) => r.id),
+    ).toEqual(['new:draft-1', 'live:1', 'live:3'])
+  })
+
+  it('mengelola seleksi massal (pilih semua terfilter, indeterminate, bersihkan, dan handoff ke Undangan & WA)', () => {
+    const rows = [
+      makeRow('live:g1', 'Andi', { selectable: true }),
+      makeRow('live:g2', 'Budi', { selectable: true }),
+      makeRow('live:g3', 'Citra', { selectable: true, deleteMarked: true }),
+      makeRow('new:draft-1', 'Draf Baru', { selectable: false }),
+    ]
+
+    // Hanya baris live yang tidak ditandai hapus yang dapat dipilih
+    const selectableIds = getSelectableNotionRowIds(rows)
+    expect(selectableIds).toEqual(['live:g1', 'live:g2'])
+
+    // Kondisi awal kosong
+    let selected = new Set<string>()
+    expect(computeNotionSelectAllState(selectableIds, selected)).toEqual({
+      allSelected: false,
+      someSelected: false,
+      selectedVisibleCount: 0,
+      totalVisibleSelectable: 2,
+    })
+
+    // Pilih satu baris -> state indeterminate (someSelected = true)
+    selected = toggleSelectNotionRow('live:g1', selected)
+    expect(computeNotionSelectAllState(selectableIds, selected)).toEqual({
+      allSelected: false,
+      someSelected: true,
+      selectedVisibleCount: 1,
+      totalVisibleSelectable: 2,
+    })
+
+    // Klik Pilih Semua (terfilter) -> seluruh baris terfilter terpilih
+    selected = toggleSelectAllNotionRows(selectableIds, selected)
+    expect(Array.from(selected)).toEqual(['live:g1', 'live:g2'])
+    expect(computeNotionSelectAllState(selectableIds, selected).allSelected).toBe(true)
+
+    // Klik Pilih Semua lagi saat semua terpilih -> batalkan pilihan baris terfilter saja
+    selected.add('live:g9') // baris di luar filter saat ini
+    const afterUnselectFiltered = toggleSelectAllNotionRows(selectableIds, selected)
+    expect(Array.from(afterUnselectFiltered)).toEqual(['live:g9'])
+
+    // Pembersihan ID usang saat data berubah
+    const pruned = pruneSelectedNotionRowIds(
+      new Set(['live:g1', 'live:deleted', 'new:draft-1']),
+      new Set(selectableIds),
+    )
+    expect(Array.from(pruned)).toEqual(['live:g1'])
+
+    // Handoff ID tamu live ke seksi Undangan & WA
+    const validGuestIds = new Set(['g1', 'g2', 'g3'])
+    const handoffIds = extractSelectedGuestIds(
+      ['live:g2', 'live:g1', 'live:g2', 'new:draft-1', 'live:unknown'],
+      validGuestIds,
+    )
+    expect(handoffIds).toEqual(['g2', 'g1'])
+
+    const resolvedGuests = resolveWaHandoffGuests(
+      [
+        { id: 'g1', name: 'Andi' },
+        { id: 'g2', name: 'Budi' },
+        { id: 'g3', name: 'Citra' },
+      ],
+      ['g2', 'g1', 'g-missing', 'g2'],
+    )
+    expect(resolvedGuests.map((g) => g.id)).toEqual(['g2', 'g1'])
   })
 })

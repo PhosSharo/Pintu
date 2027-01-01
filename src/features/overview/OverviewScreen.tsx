@@ -255,7 +255,7 @@ export default function OverviewScreen({
   )
 
   return (
-    <div className="print-unlock flex h-full min-h-0 flex-col gap-3">
+    <div className="print-unlock mx-auto flex h-full min-h-0 w-full max-w-[1600px] flex-col gap-3">
       {/* Tajuk khusus cetak (@media print) */}
       <div className="print-only border-b-2 border-ink pb-3">
         <div className="flex items-baseline justify-between gap-4">

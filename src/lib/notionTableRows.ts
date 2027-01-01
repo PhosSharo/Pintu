@@ -8,6 +8,9 @@
  *   otomatis menempati posisi alfabetis alaminya.
  */
 
+import type { WaInviteStatus } from '../data/types'
+import { matchesWaStatusFilter, type WaStatusFilter } from './waInvite'
+
 export interface NotionSortableGuestRow {
   id: string
   name: string
@@ -16,6 +19,10 @@ export interface NotionSortableGuestRow {
   tier: string
   phoneWa: string
   badgeLabel?: string
+  waInviteStatus?: WaInviteStatus | null
+  waSentAt?: string | null
+  selectable?: boolean
+  deleteMarked?: boolean
 }
 
 export interface OrderNotionGuestRowsOptions {
@@ -33,6 +40,7 @@ export interface FilterNotionGuestRowsOptions extends OrderNotionGuestRowsOption
   query?: string
   categoryFilter?: string
   tierFilter?: string
+  waStatusFilter?: WaStatusFilter
   allToken?: string
   emptyCategoryToken?: string
 }
@@ -128,6 +136,7 @@ export function filterAndOrderNotionGuestRows<T extends NotionSortableGuestRow>(
     query = '',
     categoryFilter,
     tierFilter,
+    waStatusFilter = 'all',
     allToken = '__all__',
     emptyCategoryToken = '__empty__',
     pinnedTopRowId,
@@ -155,6 +164,17 @@ export function filterAndOrderNotionGuestRows<T extends NotionSortableGuestRow>(
       if (row.tier.trim().toLowerCase() !== tierFilter.toLowerCase()) {
         return false
       }
+    }
+
+    if (
+      waStatusFilter &&
+      waStatusFilter !== 'all' &&
+      !matchesWaStatusFilter(
+        { waInviteStatus: row.waInviteStatus, waSentAt: row.waSentAt },
+        waStatusFilter,
+      )
+    ) {
+      return false
     }
 
     if (!q) return true
@@ -195,4 +215,136 @@ export function commitPinnedTopNotionRow<T extends NotionSortableGuestRow>(
     orderedRows,
     settledIndex,
   }
+}
+
+/* --------------------- Seleksi Massal & Handoff WA --------------------- */
+
+export interface NotionSelectAllState {
+  allSelected: boolean
+  someSelected: boolean
+  selectedVisibleCount: number
+  totalVisibleSelectable: number
+}
+
+/** Mengambil daftar ID baris yang dapat dipilih untuk aksi massal (mengabaikan draf/akan dihapus). */
+export function getSelectableNotionRowIds(
+  rows: readonly Pick<NotionSortableGuestRow, 'id' | 'selectable' | 'deleteMarked'>[],
+): string[] {
+  const ids: string[] = []
+  for (const row of rows) {
+    if (row.selectable === false || row.deleteMarked) continue
+    ids.push(row.id)
+  }
+  return ids
+}
+
+/** Menghitung status checkbox header "Pilih Semua (terfilter)" beserta state indeterminate. */
+export function computeNotionSelectAllState(
+  visibleSelectableIds: readonly string[],
+  selectedIds: ReadonlySet<string>,
+): NotionSelectAllState {
+  const totalVisibleSelectable = visibleSelectableIds.length
+  if (totalVisibleSelectable === 0) {
+    return {
+      allSelected: false,
+      someSelected: false,
+      selectedVisibleCount: 0,
+      totalVisibleSelectable: 0,
+    }
+  }
+
+  let selectedVisibleCount = 0
+  for (const id of visibleSelectableIds) {
+    if (selectedIds.has(id)) selectedVisibleCount += 1
+  }
+
+  return {
+    allSelected: selectedVisibleCount === totalVisibleSelectable,
+    someSelected: selectedVisibleCount > 0 && selectedVisibleCount < totalVisibleSelectable,
+    selectedVisibleCount,
+    totalVisibleSelectable,
+  }
+}
+
+/** Toggle satu baris pada set seleksi massal tanpa mengubah objek set lama. */
+export function toggleSelectNotionRow(
+  rowId: string,
+  selectedIds: ReadonlySet<string>,
+): Set<string> {
+  const next = new Set(selectedIds)
+  if (next.has(rowId)) next.delete(rowId)
+  else next.add(rowId)
+  return next
+}
+
+/**
+ * Toggle pilih-semua pada baris yang sedang tampil (terfilter):
+ * - Jika seluruh baris terfilter sudah terpilih -> batalkan pilihan seluruh baris terfilter tsb.
+ * - Jika belum semua terpilih -> tambahkan seluruh baris terfilter ke pilihan.
+ */
+export function toggleSelectAllNotionRows(
+  visibleSelectableIds: readonly string[],
+  selectedIds: ReadonlySet<string>,
+): Set<string> {
+  const next = new Set(selectedIds)
+  const { allSelected } = computeNotionSelectAllState(visibleSelectableIds, selectedIds)
+  if (allSelected) {
+    for (const id of visibleSelectableIds) next.delete(id)
+  } else {
+    for (const id of visibleSelectableIds) next.add(id)
+  }
+  return next
+}
+
+/** Membersihkan ID terpilih yang sudah tidak ada atau tidak lagi dapat dipilih. */
+export function pruneSelectedNotionRowIds(
+  selectedIds: ReadonlySet<string>,
+  validSelectableIds: ReadonlySet<string>,
+): Set<string> {
+  const next = new Set<string>()
+  for (const id of selectedIds) {
+    if (validSelectableIds.has(id)) next.add(id)
+  }
+  return next
+}
+
+/**
+ * Mengekstrak ID tamu live (`guest.id`) dari ID baris tabel (`live:<id>` atau `<id>`)
+ * yang valid terhadap daftar tamu saat ini, menjaga urutan dan bebas duplikat.
+ */
+export function extractSelectedGuestIds(
+  selectedRowIds: Iterable<string>,
+  validGuestIds: ReadonlySet<string>,
+): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of selectedRowIds) {
+    const guestId = raw.startsWith('live:') ? raw.slice(5) : raw
+    if (!guestId || seen.has(guestId) || !validGuestIds.has(guestId)) continue
+    seen.add(guestId)
+    out.push(guestId)
+  }
+  return out
+}
+
+/**
+ * Menyelesaikan daftar tamu terpilih dari `Daftar Tamu` untuk antrean `Undangan & WA`,
+ * mempertahankan urutan handoff dan mengabaikan ID yang sudah terhapus.
+ */
+export function resolveWaHandoffGuests<T extends { id: string }>(
+  guests: readonly T[],
+  preselectedGuestIds: readonly string[],
+): T[] {
+  if (preselectedGuestIds.length === 0) return []
+  const byId = new Map(guests.map((g) => [g.id, g]))
+  const seen = new Set<string>()
+  const resolved: T[] = []
+  for (const id of preselectedGuestIds) {
+    if (seen.has(id)) continue
+    const guest = byId.get(id)
+    if (!guest) continue
+    seen.add(id)
+    resolved.push(guest)
+  }
+  return resolved
 }

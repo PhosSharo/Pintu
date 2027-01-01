@@ -182,6 +182,165 @@ export function buildWhatsAppInviteUrl(
 
 export type WaStatusFilter = 'all' | 'unsent' | 'sent' | 'failed'
 
+export type WaDeliveryLogStatus = 'queued' | 'sent' | 'delivered' | 'read' | 'failed'
+
+export type WaDisplayKind =
+  | 'unsent'
+  | 'queued'
+  | 'sent_manual'
+  | 'sent_blast'
+  | 'delivered'
+  | 'read'
+  | 'failed'
+
+export type WaDisplayTone = 'muted' | 'sent' | 'read' | 'queued' | 'failed'
+
+export interface WaStatusDisplay {
+  kind: WaDisplayKind
+  label: string
+  shortTitle: string
+  timestampLabel: string | null
+  tone: WaDisplayTone
+  isSent: boolean
+}
+
+export interface WaStatusDisplayInput {
+  waInviteStatus?: WaInviteStatus | null
+  waSentAt?: string | null
+  /** Status pengiriman resmi opsional dari log blast WA (jika tersedia). */
+  blastLogStatus?: WaDeliveryLogStatus | null
+  blastLogAt?: string | null
+}
+
+/**
+ * Format ringkas waktu kirim WA untuk sel spreadsheet (`tabular-nums`), mis. `12 Jul · 09:41`.
+ * Aman terhadap nilai kosong atau tanggal rusak (mengembalikan `null`).
+ */
+export function formatWaSentTimestamp(iso: string | null | undefined): string | null {
+  if (!iso) return null
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return null
+  const datePart = d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `${datePart} · ${hh}:${mm}`
+}
+
+/**
+ * Menentukan tampilan status WhatsApp berbasis data nyata tamu/log WA:
+ * - Belum ada riwayat -> dash halus (`—`)
+ * - Manual terkirim / legacy `waSentAt` -> `Terkirim` (+ stempel waktu ringkas)
+ * - Log WA Blast (bila tersedia) -> `Antre`, `Terkirim`, `Diterima`, `Dibaca`, atau `Gagal`
+ */
+export function resolveWaStatusDisplay(input: WaStatusDisplayInput): WaStatusDisplay {
+  const effectiveAt = input.blastLogAt ?? input.waSentAt ?? null
+  const timestampLabel = formatWaSentTimestamp(effectiveAt)
+  const suffix = timestampLabel ? ` · ${timestampLabel}` : ''
+
+  if (input.blastLogStatus) {
+    switch (input.blastLogStatus) {
+      case 'read':
+        return {
+          kind: 'read',
+          label: 'Dibaca',
+          shortTitle: `Undangan WA dibaca${suffix}`,
+          timestampLabel,
+          tone: 'read',
+          isSent: true,
+        }
+      case 'delivered':
+        return {
+          kind: 'delivered',
+          label: 'Diterima',
+          shortTitle: `Undangan WA diterima${suffix}`,
+          timestampLabel,
+          tone: 'sent',
+          isSent: true,
+        }
+      case 'sent':
+        return {
+          kind: 'sent_blast',
+          label: 'Terkirim',
+          shortTitle: `Undangan WA terkirim${suffix}`,
+          timestampLabel,
+          tone: 'sent',
+          isSent: true,
+        }
+      case 'queued':
+        return {
+          kind: 'queued',
+          label: 'Antre',
+          shortTitle: `Dalam antrean kirim WA${suffix}`,
+          timestampLabel,
+          tone: 'queued',
+          isSent: false,
+        }
+      case 'failed':
+        return {
+          kind: 'failed',
+          label: 'Gagal',
+          shortTitle: `Pengiriman WA gagal${suffix}`,
+          timestampLabel,
+          tone: 'failed',
+          isSent: false,
+        }
+    }
+  }
+
+  if (input.waInviteStatus === 'sent_blast') {
+    return {
+      kind: 'sent_blast',
+      label: 'Terkirim',
+      shortTitle: `Terkirim via WA Blast${suffix}`,
+      timestampLabel,
+      tone: 'sent',
+      isSent: true,
+    }
+  }
+
+  if (input.waInviteStatus === 'sent_manual' || Boolean(input.waSentAt)) {
+    return {
+      kind: 'sent_manual',
+      label: 'Terkirim',
+      shortTitle: `Terkirim WA manual${suffix}`,
+      timestampLabel,
+      tone: 'sent',
+      isSent: true,
+    }
+  }
+
+  if (input.waInviteStatus === 'queued') {
+    return {
+      kind: 'queued',
+      label: 'Antre',
+      shortTitle: 'Dalam antrean kirim WA',
+      timestampLabel: null,
+      tone: 'queued',
+      isSent: false,
+    }
+  }
+
+  if (input.waInviteStatus === 'failed') {
+    return {
+      kind: 'failed',
+      label: 'Gagal',
+      shortTitle: 'Pengiriman WA gagal',
+      timestampLabel: null,
+      tone: 'failed',
+      isSent: false,
+    }
+  }
+
+  return {
+    kind: 'unsent',
+    label: '—',
+    shortTitle: 'Belum dikirim WA',
+    timestampLabel: null,
+    tone: 'muted',
+    isSent: false,
+  }
+}
+
 export function isWaInviteSent(
   guest: { waInviteStatus?: WaInviteStatus | null; waSentAt?: string | null },
 ): boolean {
@@ -193,7 +352,7 @@ export function isWaInviteSent(
 }
 
 /**
- * Predikat filter Status WA untuk layar Tamu:
+ * Predikat filter Status WA untuk layar Tamu & Daftar Tamu Admin:
  * - 'all'    -> semua tamu
  * - 'sent'   -> tamu sudah ditandai Terkirim WA (manual / blast / waSentAt)
  * - 'unsent' -> tamu belum pernah dikirim WA

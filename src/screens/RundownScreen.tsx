@@ -371,7 +371,7 @@ export default function RundownScreen() {
   const progressPct = stats.total > 0 ? Math.round((stats.selesai / stats.total) * 100) : 0
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-[1600px] flex-col gap-3">
       {/* ==================== HEADER CETAK KHUSUS PRINT ==================== */}
       <div className="print-only mb-4 border-b-2 border-ink pb-3">
         <div className="flex items-end justify-between gap-4">

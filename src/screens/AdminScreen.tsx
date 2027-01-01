@@ -13,7 +13,7 @@
  * Footer sidebar bersih: tombol peluncur `Studio Undangan` (halaman penuh mandiri
  * `100vw × 100dvh`), tepat di atas `← Ke Layar Petugas` dan `Keluar dari akun`.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Building2,
@@ -83,12 +83,32 @@ export default function AdminScreen() {
   const [section, setSection] = useState<AdminSectionId>('acara')
   const [studioOpen, setStudioOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [waHandoffGuestIds, setWaHandoffGuestIds] = useState<string[]>([])
 
   // Langganan Realtime untuk potret acara (staf, kategori, identitas acara, dsb.)
   useEventRealtime(eventId, queryClient)
 
   // Lencana jumlah antrean moderasi tertunda (live via Realtime di semua seksi)
   const moderationBadge = useModerationPendingCounts(eventId)
+
+  // Kosongkan handoff WA bila acara aktif berganti agar ID tamu lintas acara tidak pernah bercampur.
+  useEffect(() => {
+    setWaHandoffGuestIds([])
+  }, [eventId])
+
+  const handleSendInvitationsFromTable = useCallback((guestIds: string[]) => {
+    setWaHandoffGuestIds(guestIds)
+    setSection('undangan')
+    setDrawerOpen(false)
+  }, [])
+
+  const handleClearWaHandoff = useCallback(() => {
+    setWaHandoffGuestIds([])
+  }, [])
+
+  const handleRemoveWaHandoffGuest = useCallback((guestId: string) => {
+    setWaHandoffGuestIds((prev) => prev.filter((id) => id !== guestId))
+  }, [])
 
   useEffect(() => {
     if (!drawerOpen) return
@@ -396,17 +416,26 @@ export default function AdminScreen() {
           </nav>
         </header>
 
-        <main className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 lg:p-5 [overscroll-behavior:contain]">
+        <main className="min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4 lg:px-6 lg:py-5 [overscroll-behavior:contain]">
           {section === 'acara' && <AdminEventCrewSection />}
           {section === 'kru' && <AdminCrewSection />}
           {section === 'tamu' && (
-            <AdminGuestsTabSection onPendingMergeCountChange={moderationBadge.setMergeCount} />
+            <AdminGuestsTabSection
+              onPendingMergeCountChange={moderationBadge.setMergeCount}
+              onSendInvitations={handleSendInvitationsFromTable}
+            />
           )}
           {section === 'moderasi' && (
             <AdminModerationSection onPendingCountsChange={moderationBadge.setModerationCounts} />
           )}
           {section === 'undangan' && (
-            <AdminInvitationWaSection onOpenStudio={handleOpenStudio} />
+            <AdminInvitationWaSection
+              onOpenStudio={handleOpenStudio}
+              preselectedGuestIds={waHandoffGuestIds}
+              onClearPreselectedGuests={handleClearWaHandoff}
+              onRemovePreselectedGuest={handleRemoveWaHandoffGuest}
+              onOpenGuestTable={() => handleSelectSection('tamu')}
+            />
           )}
           {section === 'layar' && <AdminDisplayAlbumSection />}
           {section === 'akun' && <AdminAccountSection />}

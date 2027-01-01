@@ -321,7 +321,9 @@ function AppShell() {
           className={`flex min-h-0 flex-1 flex-col ${
             isFullScreen
               ? 'p-2 pt-[max(0.5rem,env(safe-area-inset-top))]'
-              : 'px-3 pb-2 pt-2 sm:px-4 sm:pb-3 sm:pt-3'
+              : activeTab === 'denah'
+                ? 'px-3 pb-2 pt-2 sm:px-4 sm:pb-3 sm:pt-3'
+                : 'px-3 pb-2 pt-2 sm:px-4 sm:pb-3 sm:pt-3 lg:px-6'
           }`}
         >
           {isLoading ? (

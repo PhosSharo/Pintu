@@ -6,7 +6,12 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AlertCircle,
+  ArrowLeft,
   Check,
+  CheckCheck,
+  Clock3,
+  Copy,
   ExternalLink,
   Eye,
   Loader2,
@@ -16,23 +21,32 @@ import {
   QrCode,
   RotateCcw,
   Send,
+  X,
 } from 'lucide-react'
 import {
+  markWaSent,
   updateEvent,
   useEvent,
   useEventId,
   useGuests,
   useTables,
+  type Guest,
 } from '../../data/repository'
 import { useCan } from '../../lib/permissions'
+import { fullName } from '../../lib/guests'
+import { resolveWaHandoffGuests } from '../../lib/notionTableRows'
 import { buildGuestInvitationUrl, resolveEventVanitySlug } from '../../lib/invitationUrl'
 import { resolveLiveEventDisplay } from '../invitation/schema'
 import {
   DEFAULT_WA_INVITE_TEMPLATE,
   SAMPLE_WA_PREVIEW_GUEST,
   WA_INVITE_PLACEHOLDERS,
+  buildWhatsAppInviteUrl,
   formatWaGuestName,
+  isWaInviteSent,
+  normalizeIndonesianPhone,
   renderWaInviteMessage,
+  resolveWaStatusDisplay,
   type WaInviteGuestInput,
 } from '../../lib/waInvite'
 import {
@@ -311,11 +325,377 @@ function WaTemplateCard({
   )
 }
 
+function WaSelectedDispatchCard({
+  selectedGuests,
+  tableNameById,
+  eventName,
+  eventSlug,
+  waInviteTemplate,
+  invitationActive,
+  waBlastQuota,
+  waBlastUsed,
+  onRemoveGuest,
+  onClearSelection,
+  onOpenGuestTable,
+}: {
+  selectedGuests: readonly Guest[]
+  tableNameById: ReadonlyMap<string, string>
+  eventName: string
+  eventSlug: string | null
+  waInviteTemplate: string | null
+  invitationActive: boolean
+  waBlastQuota: number
+  waBlastUsed: number
+  onRemoveGuest?: (guestId: string) => void
+  onClearSelection?: () => void
+  onOpenGuestTable?: () => void
+}) {
+  const toast = useToast()
+  const [filter, setFilter] = useState<'all' | 'unsent' | 'sent'>('all')
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [])
+
+  const stats = useMemo(() => {
+    let sent = 0
+    let unsent = 0
+    let withPhone = 0
+    for (const g of selectedGuests) {
+      if (isWaInviteSent(g)) sent += 1
+      else unsent += 1
+      if (normalizeIndonesianPhone(g.phoneWa)) withPhone += 1
+    }
+    return { sent, unsent, withPhone }
+  }, [selectedGuests])
+
+  const filteredGuests = useMemo(() => {
+    if (filter === 'unsent') return selectedGuests.filter((g) => !isWaInviteSent(g))
+    if (filter === 'sent') return selectedGuests.filter((g) => isWaInviteSent(g))
+    return selectedGuests
+  }, [selectedGuests, filter])
+
+  const nextUnsentGuest = useMemo(
+    () => selectedGuests.find((g) => !isWaInviteSent(g)) ?? null,
+    [selectedGuests],
+  )
+
+  const buildGuestPayload = (g: Guest) => {
+    const tableName = g.tableId ? (tableNameById.get(g.tableId) ?? null) : null
+    const message = renderWaInviteMessage(
+      waInviteTemplate,
+      {
+        title: g.title,
+        name: g.name,
+        inviteToken: g.inviteToken,
+        tableName,
+      },
+      { name: eventName, slug: eventSlug },
+    )
+    const waLink = buildWhatsAppInviteUrl(g.phoneWa, message)
+    return { message, waLink }
+  }
+
+  const handleManualSendClick = (g: Guest, hasValidPhone: boolean) => {
+    void markWaSent(g.id)
+    if (!hasValidPhone) {
+      toast(`Membuka WhatsApp untuk ${fullName(g)} — pilih kontak tujuan`)
+      return
+    }
+    toast(
+      invitationActive
+        ? `Membuka WhatsApp untuk ${fullName(g)}`
+        : `Membuka WhatsApp untuk ${fullName(g)} — pastikan Undangan Digital aktif`,
+    )
+  }
+
+  const handleCopyMessage = async (g: Guest, message: string) => {
+    let ok = false
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(message)
+        ok = true
+      }
+    } catch {
+      /* fallback di bawah */
+    }
+    if (!ok) {
+      try {
+        const el = document.createElement('textarea')
+        el.value = message
+        el.setAttribute('readonly', '')
+        el.style.position = 'fixed'
+        el.style.opacity = '0'
+        document.body.appendChild(el)
+        el.select()
+        ok = document.execCommand('copy')
+        el.remove()
+      } catch {
+        ok = false
+      }
+    }
+    if (ok) {
+      setCopiedId(g.id)
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => setCopiedId(null), 1500)
+      toast(`Pesan undangan ${fullName(g)} disalin`)
+    }
+  }
+
+  const remainingQuota = Math.max(0, waBlastQuota - waBlastUsed)
+  const nextUnsentPayload = nextUnsentGuest ? buildGuestPayload(nextUnsentGuest) : null
+
+  return (
+    <section
+      aria-label="Antrean kirim undangan WhatsApp dari Daftar Tamu"
+      className="card min-w-0 space-y-4 border-primary-solid/35 p-5 sm:p-6"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <span className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
+            <Send size={20} aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-2xl font-semibold text-ink">
+                Kirim Undangan Terpilih
+              </h2>
+              <span className="rounded-full bg-primary-bg px-2.5 py-0.5 text-xs font-bold tabular-nums text-primary-text">
+                {selectedGuests.length} tamu dari Daftar Tamu
+              </span>
+            </div>
+            <p className="mt-1 text-sm tabular-nums text-mute">
+              {stats.unsent} belum dikirim · {stats.sent} terkirim · {stats.withPhone} memiliki nomor HP valid.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {nextUnsentGuest && nextUnsentPayload && (
+            <a
+              href={nextUnsentPayload.waLink.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() =>
+                handleManualSendClick(nextUnsentGuest, Boolean(nextUnsentPayload.waLink.phone))
+              }
+              className="btn-primary !min-h-[40px] !px-3.5 text-xs font-bold"
+            >
+              <Send size={14} aria-hidden />
+              <span>Kirim WA Berikutnya ({stats.unsent})</span>
+            </a>
+          )}
+          {onOpenGuestTable && (
+            <button
+              type="button"
+              onClick={onOpenGuestTable}
+              className="btn-soft !min-h-[40px] !px-3 text-xs font-bold"
+            >
+              <ArrowLeft size={14} aria-hidden />
+              <span>Ubah Pilihan</span>
+            </button>
+          )}
+          {onClearSelection && (
+            <button
+              type="button"
+              onClick={onClearSelection}
+              className="btn-ghost !min-h-[40px] !px-2.5 text-xs font-semibold"
+            >
+              <X size={14} aria-hidden />
+              <span>Tutup</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Ringkasan mode pengiriman: Manual 1-Ketuk & Kesiapan Smart WA Blast */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-line bg-canvas px-3.5 py-2.5">
+        <div
+          role="group"
+          aria-label="Filter antrean tamu terpilih"
+          className="inline-flex flex-wrap items-center gap-1"
+        >
+          {(
+            [
+              { id: 'all', label: `Semua (${selectedGuests.length})` },
+              { id: 'unsent', label: `Belum Dikirim (${stats.unsent})` },
+              { id: 'sent', label: `Terkirim (${stats.sent})` },
+            ] as const
+          ).map((item) => {
+            const active = filter === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setFilter(item.id)}
+                className={`inline-flex min-h-[32px] items-center rounded-lg px-2.5 text-xs font-bold tabular-nums transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
+                  active
+                    ? 'bg-primary-bg text-primary-text'
+                    : 'text-mute hover:bg-subtle hover:text-ink'
+                }`}
+              >
+                {item.label}
+              </button>
+            )
+          })}
+        </div>
+
+        <p className="text-xs tabular-nums text-mute">
+          {waBlastQuota > 0 ? (
+            <>
+              <strong className="text-ink">Kuota WA Blast:</strong> sisa {remainingQuota} /{' '}
+              {waBlastQuota} · {stats.withPhone} siap kirim saat gateway aktif
+            </>
+          ) : (
+            <>Kirim manual 1-ketuk memakai template pesan acara di bawah</>
+          )}
+        </p>
+      </div>
+
+      {/* Daftar Tamu Terpilih Siap Kirim */}
+      {filteredGuests.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-line bg-canvas px-4 py-6 text-center text-xs text-mute">
+          {filter === 'unsent'
+            ? 'Semua tamu terpilih sudah ditandai terkirim WA.'
+            : 'Belum ada tamu terpilih yang berstatus terkirim.'}
+        </div>
+      ) : (
+        <div className="max-h-[22rem] divide-y divide-line overflow-y-auto rounded-xl border border-line bg-surface [overscroll-behavior:contain]">
+          {filteredGuests.map((g) => {
+            const { message, waLink } = buildGuestPayload(g)
+            const hasValidPhone = Boolean(waLink.phone)
+            const wa = resolveWaStatusDisplay({
+              waInviteStatus: g.waInviteStatus,
+              waSentAt: g.waSentAt,
+            })
+            const isCopied = copiedId === g.id
+
+            return (
+              <div
+                key={g.id}
+                className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-subtle/35 sm:flex-nowrap"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <p className="truncate text-sm font-semibold text-ink">{fullName(g)}</p>
+                    {g.tier && (
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
+                          g.tierIsPriority ? 'bg-vip-bg text-vip-text' : 'bg-subtle text-mute'
+                        }`}
+                      >
+                        {g.tier}
+                      </span>
+                    )}
+                    {g.category && (
+                      <span className="hidden truncate text-xs text-mute sm:inline">
+                        · {g.category}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 truncate text-xs tabular-nums text-mute">
+                    {hasValidPhone ? g.phoneWa : 'Tanpa No HP — pilih kontak di WhatsApp'}
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  {/* Status WA live */}
+                  <span
+                    title={wa.shortTitle}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                      wa.tone === 'sent' || wa.tone === 'read'
+                        ? 'bg-primary-bg text-primary-text'
+                        : wa.tone === 'failed'
+                          ? 'bg-absent-bg text-absent-text'
+                          : 'bg-subtle text-mute'
+                    }`}
+                  >
+                    {wa.kind === 'read' || wa.kind === 'delivered' ? (
+                      <CheckCheck size={12} aria-hidden />
+                    ) : wa.isSent ? (
+                      <Check size={12} aria-hidden />
+                    ) : wa.kind === 'failed' ? (
+                      <AlertCircle size={12} aria-hidden />
+                    ) : wa.kind === 'queued' ? (
+                      <Clock3 size={12} aria-hidden />
+                    ) : null}
+                    <span>
+                      {wa.kind === 'unsent' ? 'Belum' : wa.label}
+                      {wa.timestampLabel ? ` · ${wa.timestampLabel}` : ''}
+                    </span>
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyMessage(g, message)}
+                    title={isCopied ? 'Pesan tersalin' : 'Salin isi pesan undangan'}
+                    aria-label={`Salin pesan untuk ${fullName(g)}`}
+                    className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.96] ${
+                      isCopied
+                        ? 'border-primary-solid/40 bg-primary-bg text-primary-text'
+                        : 'border-line bg-surface text-mute hover:bg-subtle hover:text-ink'
+                    }`}
+                  >
+                    {isCopied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+                  </button>
+
+                  <a
+                    href={waLink.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => handleManualSendClick(g, hasValidPhone)}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-[background-color,filter,transform] duration-150 active:scale-[0.97] ${
+                      wa.isSent
+                        ? 'border border-line bg-surface text-ink hover:bg-subtle'
+                        : 'bg-primary-solid text-white hover:brightness-95'
+                    }`}
+                  >
+                    <Send size={12} aria-hidden />
+                    <span>{wa.isSent ? 'Kirim Ulang' : 'Kirim WA'}</span>
+                  </a>
+
+                  {onRemoveGuest && (
+                    <button
+                      type="button"
+                      onClick={() => onRemoveGuest(g.id)}
+                      title="Keluarkan dari daftar kirim"
+                      aria-label={`Keluarkan ${fullName(g)} dari daftar kirim`}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-mute transition-colors hover:bg-subtle hover:text-ink"
+                    >
+                      <X size={14} aria-hidden />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}
+
+export interface AdminInvitationWaSectionProps {
+  onOpenStudio?: () => void
+  /** ID tamu yang dikirim dari aksi massal `Daftar Tamu -> Kirim Undangan (N)`. */
+  preselectedGuestIds?: readonly string[]
+  onClearPreselectedGuests?: () => void
+  onRemovePreselectedGuest?: (guestId: string) => void
+  onOpenGuestTable?: () => void
+}
+
 export default function AdminInvitationWaSection({
   onOpenStudio,
-}: {
-  onOpenStudio?: () => void
-}) {
+  preselectedGuestIds = [],
+  onClearPreselectedGuests,
+  onRemovePreselectedGuest,
+  onOpenGuestTable,
+}: AdminInvitationWaSectionProps) {
   const event = useEvent()
   const eventId = useEventId()
   const guests = useGuests()
@@ -327,13 +707,21 @@ export default function AdminInvitationWaSection({
   const [printPreset, setPrintPresetState] = useState<QrPrintPreset>(() => getQrPrintPreset())
 
   const eventVanitySlug = useMemo(() => resolveEventVanitySlug(event), [event])
-  const sampleGuest = useMemo(() => guests.find((g) => Boolean(g.inviteToken)), [guests])
+  const tableNameById = useMemo(() => new Map(tables.map((t) => [t.id, t.name])), [tables])
+  const preselectedGuests = useMemo(
+    () => resolveWaHandoffGuests(guests, preselectedGuestIds),
+    [guests, preselectedGuestIds],
+  )
+  const sampleGuest = useMemo(
+    () => preselectedGuests.find((g) => Boolean(g.inviteToken)) ?? guests.find((g) => Boolean(g.inviteToken)),
+    [preselectedGuests, guests],
+  )
   const sampleTableName = useMemo(
     () =>
       sampleGuest?.tableId
-        ? (tables.find((t) => t.id === sampleGuest.tableId)?.name ?? null)
+        ? (tableNameById.get(sampleGuest.tableId) ?? null)
         : null,
-    [sampleGuest?.tableId, tables],
+    [sampleGuest?.tableId, tableNameById],
   )
   const printPresetOptions = useMemo(
     () => QR_PRINT_PRESETS.map((p) => ({ value: p.id, label: p.label })),
@@ -398,7 +786,24 @@ export default function AdminInvitationWaSection({
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 pb-6">
+    <div className="mx-auto w-full max-w-[1440px] space-y-5 pb-6">
+      {/* 0. Antrean Kirim Undangan Terpilih (muncul otomatis saat handoff dari Daftar Tamu) */}
+      {preselectedGuests.length > 0 && (
+        <WaSelectedDispatchCard
+          selectedGuests={preselectedGuests}
+          tableNameById={tableNameById}
+          eventName={event.name}
+          eventSlug={eventVanitySlug}
+          waInviteTemplate={event.waInviteTemplate}
+          invitationActive={invitationActive}
+          waBlastQuota={event.waBlastQuota}
+          waBlastUsed={event.waBlastUsed}
+          onRemoveGuest={onRemovePreselectedGuest}
+          onClearSelection={onClearPreselectedGuests}
+          onOpenGuestTable={onOpenGuestTable}
+        />
+      )}
+
       {/* 1. Status Modul Undangan Digital, Pratinjau Langsung & Preset Cetak QR */}
       <section className="card min-w-0 p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
