@@ -3,6 +3,7 @@ import {
   WELCOME_BURST_FLOOR_MS,
   WELCOME_EXIT_MS,
   WELCOME_HOLD_MS,
+  WELCOME_MAX_PENDING,
   WelcomeQueueController,
   type WelcomeGreetingItem,
   type WelcomeQueueState,
@@ -172,5 +173,47 @@ describe('WelcomeQueueController (antrean Layar Sapa TV 15 detik)', () => {
     vi.advanceTimersByTime(30_000)
     ctrl.enqueue(makeGuest('3', 'Tamu C'))
     expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('membatasi antrean tunggu maksimal 10 check-in terbaru saat terjadi lonjakan tamu ballroom', () => {
+    expect(WELCOME_MAX_PENDING).toBe(10)
+    const shown: string[] = []
+    const ctrl = new WelcomeQueueController((state) => {
+      if (state.current && !state.leaving && shown[shown.length - 1] !== state.current.id) {
+        shown.push(state.current.id)
+      }
+    })
+
+    // 25 tamu check-in serentak dalam gelombang masuk ballroom
+    ctrl.enqueue(makeGuest('g-1', 'Tamu 1'))
+    for (let i = 2; i <= 25; i++) {
+      ctrl.enqueue(makeGuest(`g-${i}`, `Tamu ${i}`))
+    }
+
+    // Antrean di memori tidak pernah melebihi 10 item
+    expect(ctrl.getState().current?.id).toBe('g-1')
+    expect(ctrl.getState().pendingCount).toBe(10)
+
+    // Saat antrean dikuras, hanya 10 tamu terbaru (g-16..g-25) yang tersisa
+    for (let step = 0; step < 10; step++) {
+      vi.advanceTimersByTime(WELCOME_BURST_FLOOR_MS)
+    }
+    expect(ctrl.getState().pendingCount).toBe(0)
+    expect(ctrl.getState().current?.id).toBe('g-25')
+    expect(shown).toEqual([
+      'g-1',
+      'g-16',
+      'g-17',
+      'g-18',
+      'g-19',
+      'g-20',
+      'g-21',
+      'g-22',
+      'g-23',
+      'g-24',
+      'g-25',
+    ])
+
+    ctrl.dispose()
   })
 })

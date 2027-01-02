@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { AlertTriangle, Crown, Link2, Lock, RotateCw } from 'lucide-react'
-import type { SeatTable, TableShape } from '../../data/repository'
+import type { TableShape } from '../../data/repository'
 
 export type TableResizeDir = 'nw' | 'ne' | 'sw' | 'se'
 export type TableDropHighlight = 'valid' | 'full' | 'attach_chair' | null
@@ -12,8 +12,41 @@ const HANDLES: { dir: TableResizeDir; posClass: string; cursor: string }[] = [
   { dir: 'se', posClass: '-bottom-2.5 -right-2.5', cursor: 'cursor-nwse-resize' },
 ]
 
+export interface FloorTableNodeProps {
+  id: string
+  name: string
+  shape: TableShape
+  locked: boolean
+  x: number
+  y: number
+  width: number
+  height: number
+  rotation: number
+  blueprintMode?: boolean
+  occupiedSeats: number
+  totalSeats: number
+  checkedInCount?: number
+  absentSeats: number
+  arrivedUnseatedCount?: number
+  hasVip: boolean
+  interactiveDrag: boolean
+  showFreeRotate: boolean
+  selected: boolean
+  singleSelected: boolean
+  dimmed?: boolean
+  highlighted?: boolean
+  dropHighlight?: TableDropHighlight
+  onPointerDown?: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
+  onResizeStart?: (id: string, dir: TableResizeDir, e: React.PointerEvent<HTMLDivElement>) => void
+  onRotateStart?: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
+  onClick: (id: string, e: React.MouseEvent<HTMLDivElement>) => void
+}
+
 function FloorTableNode({
-  table,
+  id,
+  name,
+  shape,
+  locked,
   x,
   y,
   width,
@@ -22,6 +55,7 @@ function FloorTableNode({
   blueprintMode,
   occupiedSeats,
   totalSeats,
+  checkedInCount = 0,
   absentSeats,
   arrivedUnseatedCount,
   hasVip,
@@ -36,33 +70,8 @@ function FloorTableNode({
   onResizeStart,
   onRotateStart,
   onClick,
-}: {
-  table: SeatTable
-  x: number
-  y: number
-  width: number
-  height: number
-  rotation: number
-  blueprintMode?: boolean
-  occupiedSeats: number
-  totalSeats: number
-  absentSeats: number
-  arrivedUnseatedCount?: number
-  hasVip: boolean
-  interactiveDrag: boolean
-  showFreeRotate: boolean
-  selected: boolean
-  singleSelected: boolean
-  dimmed?: boolean
-  highlighted?: boolean
-  dropHighlight?: TableDropHighlight
-  onPointerDown: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
-  onResizeStart: (id: string, dir: TableResizeDir, e: React.PointerEvent<HTMLDivElement>) => void
-  onRotateStart: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
-  onClick: (id: string, e: React.MouseEvent<HTMLDivElement>) => void
-}) {
-  const shape: TableShape = table.shape ?? 'round'
-  const isLocked = Boolean(table.locked)
+}: FloorTableNodeProps) {
+  const isLocked = Boolean(locked)
   const cap = totalSeats
   const over = !blueprintMode && cap > 0 ? Math.max(0, occupiedSeats - cap) : 0
 
@@ -83,10 +92,14 @@ function FloorTableNode({
 
   return (
     <div
-      data-table-id={table.id}
+      data-table-id={id}
       role="button"
       tabIndex={0}
-      aria-label={`Meja ${table.name}, ${blueprintMode ? `${cap} kursi` : `${occupiedSeats} dari ${cap} kursi`}${isLocked ? ' (Terkunci)' : ''}`}
+      aria-label={`Meja ${name}, ${
+        blueprintMode
+          ? `${cap} kursi`
+          : `${occupiedSeats} dari ${cap} kursi${checkedInCount > 0 ? `, ${checkedInCount} hadir` : ''}`
+      }${isLocked ? ' (Terkunci)' : ''}`}
       style={{
         left: 0,
         top: 0,
@@ -95,15 +108,14 @@ function FloorTableNode({
         transform: `translate3d(${x}px, ${y}px, 0) rotate(${rotation}deg)`,
         transformOrigin: '50% 50%',
       }}
-      onPointerDown={(e) => {
-        if (!interactiveDrag) e.stopPropagation()
-        if (interactiveDrag) onPointerDown(table.id, e)
-      }}
-      onClick={(e) => onClick(table.id, e)}
+      onPointerDown={
+        interactiveDrag && onPointerDown ? (e) => onPointerDown(id, e) : undefined
+      }
+      onClick={(e) => onClick(id, e)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
-          onClick(table.id, e as unknown as React.MouseEvent<HTMLDivElement>)
+          onClick(id, e as unknown as React.MouseEvent<HTMLDivElement>)
         }
       }}
       className={`floor-node group absolute select-none outline-none transition-opacity duration-150 ${
@@ -122,7 +134,7 @@ function FloorTableNode({
             style={{ transform: `rotate(${-rotation}deg)` }}
             className="-mt-7 inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-primary-solid px-2.5 py-0.5 text-[10px] font-extrabold text-white"
           >
-            <Link2 size={11} strokeWidth={2} aria-hidden /> Pasang Kursi ke {table.name}
+            <Link2 size={11} strokeWidth={2} aria-hidden /> Pasang Kursi ke {name}
           </span>
         </div>
       )}
@@ -142,45 +154,26 @@ function FloorTableNode({
         aria-hidden
       >
         {shape === 'round' ? (
-          <>
-            <ellipse
-              cx={width / 2}
-              cy={height / 2 + 2}
-              rx={width / 2 - 2}
-              ry={height / 2 - 2}
-              fill="var(--floor-table-shadow)"
-            />
-            <ellipse
-              cx={width / 2}
-              cy={height / 2}
-              rx={width / 2 - 2}
-              ry={height / 2 - 2}
-              fill={tableFill}
-              stroke={borderStroke}
-              strokeWidth={selected || dropHighlight ? 2.2 : 1.75}
-            />
-          </>
+          <ellipse
+            cx={width / 2}
+            cy={height / 2}
+            rx={width / 2 - 2}
+            ry={height / 2 - 2}
+            fill={tableFill}
+            stroke={borderStroke}
+            strokeWidth={selected || dropHighlight ? 2.2 : 1.75}
+          />
         ) : (
-          <>
-            <rect
-              x={2}
-              y={4}
-              width={Math.max(20, width - 4)}
-              height={Math.max(20, height - 4)}
-              rx={shape === 'long' ? 12 : 16}
-              fill="var(--floor-table-shadow)"
-            />
-            <rect
-              x={2}
-              y={2}
-              width={Math.max(20, width - 4)}
-              height={Math.max(20, height - 4)}
-              rx={shape === 'long' ? 12 : 16}
-              fill={tableFill}
-              stroke={borderStroke}
-              strokeWidth={selected || dropHighlight ? 2.2 : 1.75}
-            />
-          </>
+          <rect
+            x={2}
+            y={2}
+            width={Math.max(20, width - 4)}
+            height={Math.max(20, height - 4)}
+            rx={shape === 'long' ? 12 : 16}
+            fill={tableFill}
+            stroke={borderStroke}
+            strokeWidth={selected || dropHighlight ? 2.2 : 1.75}
+          />
         )}
       </svg>
 
@@ -194,7 +187,7 @@ function FloorTableNode({
           {isLocked && blueprintMode && <Lock size={10} strokeWidth={2} className="shrink-0 text-warn-text" aria-hidden />}
           {!blueprintMode && hasVip && <Crown size={11} strokeWidth={2} className="shrink-0 text-vip-text" aria-hidden />}
           <span className="line-clamp-2 text-xs font-extrabold leading-tight tracking-tight text-ink">
-            {table.name}
+            {name}
           </span>
         </div>
 
@@ -239,24 +232,25 @@ function FloorTableNode({
       {/* Gagang ubah ukuran meja & putar bebas (hanya bila tidak terkunci di Atur Denah) */}
       {singleSelected && interactiveDrag && !isLocked && (
         <>
-          {showFreeRotate && (
+          {showFreeRotate && onRotateStart && (
             <div
-              onPointerDown={(e) => onRotateStart(table.id, e)}
+              onPointerDown={(e) => onRotateStart(id, e)}
               title="Tarik untuk memutar meja beserta kursinya"
               className="no-print absolute -top-11 left-1/2 flex h-7 w-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border-2 border-primary-solid bg-surface text-primary-text active:cursor-grabbing [touch-action:none]"
             >
               <RotateCw size={13} strokeWidth={2} aria-hidden />
             </div>
           )}
-          {HANDLES.map((h) => (
-            <div
-              key={h.dir}
-              onPointerDown={(e) => onResizeStart(table.id, h.dir, e)}
-              className={`no-print absolute ${h.posClass} ${h.cursor} flex h-6 w-6 items-center justify-center [touch-action:none]`}
-            >
-              <span className="h-3 w-3 rounded-sm border-2 border-primary-solid bg-surface" />
-            </div>
-          ))}
+          {onResizeStart &&
+            HANDLES.map((h) => (
+              <div
+                key={h.dir}
+                onPointerDown={(e) => onResizeStart(id, h.dir, e)}
+                className={`no-print absolute ${h.posClass} ${h.cursor} flex h-6 w-6 items-center justify-center [touch-action:none]`}
+              >
+                <span className="h-3 w-3 rounded-sm border-2 border-primary-solid bg-surface" />
+              </div>
+            ))}
         </>
       )}
     </div>

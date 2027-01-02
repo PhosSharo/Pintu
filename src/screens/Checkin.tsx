@@ -55,7 +55,17 @@ import { createWalkIn, seatGuestAtLooseChairs, seatGuestAtTable, seatGuestOnChai
 import { useTapGuard } from '../lib/useTapGuard'
 import { getChairFreeSlotCount } from '../data/geometry'
 import { useCan } from '../lib/permissions'
-import { computeStats, computeTableLoads, fullName, greetingAddress, matchesGuestNameQuery } from '../lib/guests'
+import {
+  MEJA_REGIS_MAX_VISIBLE_ROWS,
+  buildGuestSearchIndex,
+  computeStats,
+  computeTableLoads,
+  fullName,
+  greetingAddress,
+  matchesPreparedGuestQuery,
+  prepareGuestSearchQuery,
+  type TableLoad,
+} from '../lib/guests'
 import { formatTime, relativeTime } from '../lib/format'
 import { scanner, type ScannerSource } from '../services/scanner'
 import { resolveEventVanitySlug } from '../lib/invitationUrl'
@@ -84,6 +94,9 @@ import type { Tab } from '../components/AppChrome'
 type StatusFilter = 'all' | 'pending' | 'arrived' | 'absent'
 const ALL = 'all'
 const PORTRAIT_TABLET_MEDIA_QUERY = '(orientation: portrait) and (max-width: 1024px)'
+const ID_NUMERIC_COLLATOR = new Intl.Collator('id', { numeric: true })
+const EMPTY_TABLE_LOADS: TableLoad[] = []
+const MEJA_REGIS_SEARCH_DEBOUNCE_MS = 120
 
 interface PortraitCheckinNotice {
   id: number
@@ -125,10 +138,12 @@ export default function Checkin({
   onNavigate,
   areaFilterRequest,
   onClearAreaFilter,
+  modalOpen = false,
 }: {
   onNavigate: (tab: Tab) => void
   areaFilterRequest?: { areaId: string; seq: number } | null
   onClearAreaFilter?: () => void
+  modalOpen?: boolean
 }) {
   const guests = useGuests()
   const tables = useTables()
@@ -178,7 +193,12 @@ export default function Checkin({
   const scanSeqRef = useRef(0)
   const [scanBanner, setScanBanner] = useState<ScanBanner | null>(null)
   const [scanActionBusy, setScanActionBusy] = useState(false)
-  const [inlineFeedback, setInlineFeedback] = useState<{ text: string; undo?: () => Promise<void> } | null>(null)
+  const [inlineFeedback, setInlineFeedback] = useState<{
+    seq?: number
+    text: string
+    undo?: () => Promise<void>
+  } | null>(null)
+  const inlineFeedbackSeqRef = useRef(0)
   const [lastBarHidden, setLastBarHidden] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(false)
   /** Setelah staf mengetuk kosong / kartu aktif lagi, jangan paksa pilih satu-satunya hasil cari. */
@@ -267,10 +287,11 @@ export default function Checkin({
     dropGreeting()
   }, [dropGreeting])
 
-  const flashInline = useCallback(
-    (text: string, undo?: () => Promise<void>) => setInlineFeedback({ text, undo }),
-    [],
-  )
+  const flashInline = useCallback((text: string, undo?: () => Promise<void>): number => {
+    const seq = ++inlineFeedbackSeqRef.current
+    setInlineFeedback({ seq, text, undo })
+    return seq
+  }, [])
 
   type ScanBannerInput =
     | Omit<Extract<ScanBanner, { kind: 'partial' }>, 'id'>
@@ -351,14 +372,31 @@ export default function Checkin({
     }
   }, [areaFilterRequest, onClearAreaFilter])
 
-  const deferredQuery = useDeferredValue(query)
+  const [debouncedQuery, setDebouncedQuery] = useState('')
+  useEffect(() => {
+    if (!query.trim()) {
+      setDebouncedQuery('')
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query)
+    }, MEJA_REGIS_SEARCH_DEBOUNCE_MS)
+    return () => window.clearTimeout(timer)
+  }, [query])
+
+  const deferredQuery = useDeferredValue(debouncedQuery)
 
   useEffect(() => {
     setSelectionDismissed(false)
   }, [deferredQuery, categoryFilter, tierFilter, statusFilter, areaFilter])
 
   const stats = useMemo(() => computeStats(guests, arrivals), [guests, arrivals])
-  const loads = useMemo(() => computeTableLoads(tables, guests, chairs), [tables, guests, chairs])
+  const loads = useMemo(
+    () => (canManageSeating ? computeTableLoads(tables, guests, chairs) : EMPTY_TABLE_LOADS),
+    [canManageSeating, tables, guests, chairs],
+  )
+  const guestSearchIndex = useMemo(() => buildGuestSearchIndex(guests), [guests])
+  const preparedQuery = useMemo(() => prepareGuestSearchQuery(deferredQuery), [deferredQuery])
   const hasMultiRoom = rooms.length > 1
   const firstRoomId = rooms[0]?.id ?? ''
   const roomNameById = useMemo(() => new Map(rooms.map((r) => [r.id, r.name])), [rooms])
@@ -424,7 +462,10 @@ export default function Checkin({
       if (categoryFilter !== ALL && g.categoryId !== categoryFilter) return false
       if (tierFilter !== ALL && g.tierId !== tierFilter) return false
       if (areaFilter && g.areaId !== areaFilter) return false
-      if (!matchesGuestNameQuery(g, deferredQuery)) return false
+      if (preparedQuery) {
+        const key = guestSearchIndex.get(g.id)
+        if (!key || !matchesPreparedGuestQuery(key, preparedQuery)) return false
+      }
       const isAbsent = g.attendanceStatus === 'tidak_hadir'
       const a = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
       if (statusFilter === 'pending') return a === 0 && !isAbsent
@@ -433,18 +474,41 @@ export default function Checkin({
       return true
     })
     if (statusFilter === 'arrived') {
-      out.sort((a, b) => (lastArrivedAt.get(b.id) ?? '').localeCompare(lastArrivedAt.get(a.id) ?? ''))
+      out.sort((a, b) => {
+        const ta = lastArrivedAt.get(a.id) ?? ''
+        const tb = lastArrivedAt.get(b.id) ?? ''
+        if (ta === tb) return 0
+        return tb > ta ? 1 : -1
+      })
     } else {
       // Hierarki tipe: VIP → Reguler → Umum, lalu nama.
       out.sort((a, b) => {
         const ra = a.tierId ? (tierRank.get(a.tierId) ?? 99) : 99
         const rb = b.tierId ? (tierRank.get(b.tierId) ?? 99) : 99
         if (ra !== rb) return ra - rb
-        return a.name.localeCompare(b.name, 'id', { numeric: true })
+        return ID_NUMERIC_COLLATOR.compare(a.name, b.name)
       })
     }
     return out
-  }, [guests, deferredQuery, categoryFilter, tierFilter, statusFilter, areaFilter, stats, lastArrivedAt, tierRank])
+  }, [
+    guests,
+    guestSearchIndex,
+    preparedQuery,
+    categoryFilter,
+    tierFilter,
+    statusFilter,
+    areaFilter,
+    stats.arrivedByGuest,
+    lastArrivedAt,
+    tierRank,
+  ])
+
+  const visibleList = useMemo(
+    () => (list.length > MEJA_REGIS_MAX_VISIBLE_ROWS ? list.slice(0, MEJA_REGIS_MAX_VISIBLE_ROWS) : list),
+    [list],
+  )
+  const hasMoreListMatches = list.length > MEJA_REGIS_MAX_VISIBLE_ROWS
+  const scannerPaused = Boolean(modalOpen) || walkIn !== null
 
   const soleMatch =
     !isPortraitTablet && !selectionDismissed && query.trim() && deferredQuery === query && list.length === 1
@@ -542,16 +606,17 @@ export default function Checkin({
   const tapGuard = useTapGuard()
 
   const showPortraitNotice = useCallback(
-    (guest: Guest, pax: number, arrivalId?: string) => {
+    (guest: Guest, pax: number, arrivalId?: string): number => {
       clearPortraitNoticeTimers()
       setPortraitNoticeLeaving(false)
       portraitNoticeSeqRef.current += 1
+      const id = portraitNoticeSeqRef.current
       const seatLabel = formatNoticeSeatLabel(
         guest.tableId ? tableName.get(guest.tableId) : undefined,
         guestLooseChairLabels(guest, chairById),
       )
       setPortraitNotice({
-        id: portraitNoticeSeqRef.current,
+        id,
         guestId: guest.id,
         guestName: fullName(guest),
         pax,
@@ -562,6 +627,7 @@ export default function Checkin({
         portraitNoticeTimerRef.current = null
         dismissPortraitNotice()
       }, 3800)
+      return id
     },
     [chairById, clearPortraitNoticeTimers, dismissPortraitNotice, tableName],
   )
@@ -584,50 +650,70 @@ export default function Checkin({
     [clearPortraitNoticeTimers, flashInline, tapGuard],
   )
 
-  /** Tulis kedatangan ke server dan tampilkan hasilnya. Tanpa penjaga ketukan. */
+  /**
+   * Tulis kedatangan ke server secara optimistis: umpan balik & sapaan tampil
+   * instan pada frame yang sama sementara penulisan Supabase berjalan di latar.
+   */
   const commitCheckIn = useCallback(
     async (guest: Guest, people: number, add: boolean) => {
       const guestLabel = fullName(guest)
-      const res = await checkIn({ guests, arrivals }, guest.id, people, add)
+      // `checkIn` menambal cache secara sinkron sebelum await pertama, sehingga daftar & statistik berubah 0ms.
+      const writePromise = checkIn({ guests, arrivals }, guest.id, people, add)
+      const feedbackSeq = flashInline(`${guestLabel} hadir (${people} orang)`)
+      let portraitNoticeId: number | null = null
+      if (isPortraitTabletRef.current) {
+        portraitNoticeId = showPortraitNotice(guest, people)
+      } else {
+        // Tunjukkan sapaan "Selamat datang" seketika lalu siapkan pencarian untuk tamu berikutnya.
+        showGreeting(guest.id, people)
+      }
+      readyForNext()
+
+      const res = await writePromise
       if (!res.ok) {
         if (!add) checkInGuardRef.current.markFailed(guest.id)
+        if (greetingRef.current?.guestId === guest.id) dropGreeting()
+        if (portraitNoticeId !== null) {
+          setPortraitNotice((cur) => (cur?.id === portraitNoticeId ? null : cur))
+        }
         flashInline(res.message)
         return { ok: false as const }
       }
       if (res.conflict) {
         checkInGuardRef.current.markCompleted(guest.id, res.conflict.confirmedAt)
+        if (greetingRef.current?.guestId === guest.id) dropGreeting()
+        if (portraitNoticeId !== null) {
+          setPortraitNotice((cur) => (cur?.id === portraitNoticeId ? null : cur))
+        }
         // Perangkat lain lebih dulu mencatat kehadiran: jangan timpa, tampilkan siapa & kapan.
         flashInline(
           `${formatAlreadyCheckedInLabel(res.conflict.confirmedAt).message} — ${guestLabel} (oleh ${res.conflict.confirmedBy || 'perangkat lain'}).`,
         )
-        readyForNext()
         return { ok: true as const, conflict: true }
       }
-      checkInGuardRef.current.markCompleted(guest.id)
+      checkInGuardRef.current.markCompleted(guest.id, res.confirmedAt)
       const arrivalId = res.arrivalId
       const arrivedPeople = res.message.match(/\((\d+) orang\)/)?.[1] ?? String(people)
-      flashInline(
-        `${guestLabel} hadir (${arrivedPeople} orang)`,
-        arrivalId
-          ? async () => {
-              await undoCheckIn(arrivalId)
-              checkInGuardRef.current.release(guest.id)
-              flashInline('Check-in dibatalkan')
-            }
-          : undefined,
-      )
-      if (isPortraitTabletRef.current) {
-        showPortraitNotice(guest, Number(arrivedPeople), arrivalId)
-      } else {
-        // Tunjukkan sapaan "Selamat datang" untuk tamu yang baru masuk, lalu bersihkan
-        // pencarian supaya baris berikutnya bisa langsung diketik. Sapaan menghilang
-        // pada sentuhan atau ketukan tombol berikutnya (lihat `dismissGreeting`).
-        showGreeting(guest.id, Number(arrivedPeople))
+      if (arrivalId) {
+        const undoFn = async () => {
+          await undoCheckIn(arrivalId)
+          checkInGuardRef.current.release(guest.id)
+          flashInline('Check-in dibatalkan')
+        }
+        setInlineFeedback((cur) =>
+          cur?.seq === feedbackSeq
+            ? { seq: feedbackSeq, text: `${guestLabel} hadir (${arrivedPeople} orang)`, undo: undoFn }
+            : cur,
+        )
+        if (portraitNoticeId !== null) {
+          setPortraitNotice((cur) =>
+            cur?.id === portraitNoticeId ? { ...cur, arrivalId, pax: Number(arrivedPeople) } : cur,
+          )
+        }
       }
-      readyForNext()
       return { ok: true as const }
     },
-    [arrivals, guests, flashInline, readyForNext, showGreeting, showPortraitNotice],
+    [arrivals, dropGreeting, guests, flashInline, readyForNext, showGreeting, showPortraitNotice],
   )
 
   const doCheckIn = useCallback(
@@ -819,15 +905,37 @@ export default function Checkin({
           : invited
 
       await tapGuard.once(`checkin:${g.id}`, async () => {
-        const res = await checkIn({ guests, arrivals }, g.id, pax, false)
+        // Optimistis instan (0ms): umpan balik & sapaan langsung tampil selagi Supabase menulis di latar.
+        const writePromise = checkIn({ guests, arrivals }, g.id, pax, false)
+        setScanBanner(null)
+        triggerDockFeedback('success', `${label} · Hadir`)
+        const feedbackSeq = flashInline(`${label} hadir (${pax} orang)`)
+        setWalkIn(null)
+        readyForNext()
+        let portraitNoticeId: number | null = null
+        if (isPortraitTabletRef.current) {
+          portraitNoticeId = showPortraitNotice(g, pax)
+        } else {
+          showGreeting(g.id, pax, { autoDismissMs: 3200 })
+        }
+
+        const res = await writePromise
         if (!res.ok) {
           checkInGuardRef.current.markFailed(g.id)
+          if (greetingRef.current?.guestId === g.id) dropGreeting()
+          if (portraitNoticeId !== null) {
+            setPortraitNotice((cur) => (cur?.id === portraitNoticeId ? null : cur))
+          }
           pushScanBanner({ kind: 'warning', message: res.message })
           flashInline(res.message)
           return
         }
         if (res.conflict) {
           checkInGuardRef.current.markCompleted(g.id, res.conflict.confirmedAt)
+          if (greetingRef.current?.guestId === g.id) dropGreeting()
+          if (portraitNoticeId !== null) {
+            setPortraitNotice((cur) => (cur?.id === portraitNoticeId ? null : cur))
+          }
           const already = formatAlreadyCheckedInLabel(res.conflict.confirmedAt)
           if (!isPortraitTabletRef.current) focusScannedGuest(g.id)
           pushScanBanner({
@@ -844,33 +952,30 @@ export default function Checkin({
           )
           return
         }
-        checkInGuardRef.current.markCompleted(g.id)
+        checkInGuardRef.current.markCompleted(g.id, res.confirmedAt)
         const arrivalId = res.arrivalId
-        setScanBanner(null)
-        triggerDockFeedback('success', `${label} · Hadir`)
-        flashInline(
-          `${label} hadir (${pax} orang)`,
-          arrivalId
-            ? async () => {
-                await undoCheckIn(arrivalId)
-                lastScanRef.current = null
-                checkInGuardRef.current.release(g.id)
-                flashInline('Check-in dibatalkan')
-              }
-            : undefined,
-        )
-        setWalkIn(null)
-        readyForNext()
-        if (isPortraitTabletRef.current) {
-          showPortraitNotice(g, pax, arrivalId)
-        } else {
-          showGreeting(g.id, pax, { autoDismissMs: 3200 })
+        if (arrivalId) {
+          const undoFn = async () => {
+            await undoCheckIn(arrivalId)
+            lastScanRef.current = null
+            checkInGuardRef.current.release(g.id)
+            flashInline('Check-in dibatalkan')
+          }
+          setInlineFeedback((cur) =>
+            cur?.seq === feedbackSeq
+              ? { seq: feedbackSeq, text: `${label} hadir (${pax} orang)`, undo: undoFn }
+              : cur,
+          )
+          if (portraitNoticeId !== null) {
+            setPortraitNotice((cur) => (cur?.id === portraitNoticeId ? { ...cur, arrivalId } : cur))
+          }
         }
       })
     },
     [
       arrivals,
       canCheckIn,
+      dropGreeting,
       flashInline,
       focusScannedGuest,
       guests,
@@ -947,7 +1052,13 @@ export default function Checkin({
         return
       }
       setQuery(value)
-      const matches = guests.filter((g) => matchesGuestNameQuery(g, value))
+      const scanPrepared = prepareGuestSearchQuery(value)
+      const matches = scanPrepared
+        ? guests.filter((g) => {
+            const key = guestSearchIndex.get(g.id)
+            return Boolean(key && matchesPreparedGuestQuery(key, scanPrepared))
+          })
+        : []
       if (matches.length === 1) {
         void processTokenGuest(matches[0], matches[0].inviteToken || matches[0].id)
       }
@@ -957,6 +1068,7 @@ export default function Checkin({
       alternateEventSlugs,
       flashInline,
       guestByToken,
+      guestSearchIndex,
       guests,
       isStale,
       processTokenGuest,
@@ -965,9 +1077,9 @@ export default function Checkin({
   )
 
   useEffect(() => {
-    if (!canCheckIn) return
+    if (!canCheckIn || modalOpen) return
     return scanner.watchKeyboard(handleScan)
-  }, [canCheckIn, handleScan])
+  }, [canCheckIn, modalOpen, handleScan])
 
   const pct = stats.totalInvited ? Math.min(1, stats.totalArrived / stats.totalInvited) : 0
   const portraitMetricItems = useMemo<StatStripItem[]>(
@@ -1271,7 +1383,7 @@ export default function Checkin({
                           ? 'btn-tint'
                           : cameraStatus === 'error'
                             ? 'btn-danger border border-warn-text/30'
-                            : cameraStatus === 'starting'
+                            : cameraStatus === 'starting' || cameraStatus === 'paused'
                               ? 'btn-tint border border-primary-solid/40'
                               : `btn-primary ring-2 ring-offset-1 ring-offset-surface ${
                                   scanPulse === 'success'
@@ -1296,9 +1408,11 @@ export default function Checkin({
                           ? 'Scan QR'
                           : cameraStatus === 'starting'
                             ? 'Memuat…'
-                            : cameraStatus === 'error'
-                              ? 'Kamera'
-                              : 'QR Aktif'}
+                            : cameraStatus === 'paused'
+                              ? 'QR Dijeda'
+                              : cameraStatus === 'error'
+                                ? 'Kamera'
+                                : 'QR Aktif'}
                       </span>
                     </button>
                     <button
@@ -1325,6 +1439,7 @@ export default function Checkin({
                   }
                 >
                   <CameraQrScanner
+                    paused={scannerPaused}
                     onClose={closeCamera}
                     onScan={(raw) => handleScan(raw, 'camera')}
                     onStatusChange={setCameraStatus}
@@ -1406,7 +1521,7 @@ export default function Checkin({
                 lastBarHidden ? 'pb-14 sm:pb-14' : ''
               }`}
             >
-              {list.map((g) => {
+              {visibleList.map((g) => {
                 const isAbsent = g.attendanceStatus === 'tidak_hadir'
                 const a = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
                 const tb = g.tableId ? tableName.get(g.tableId) : undefined
@@ -1461,6 +1576,15 @@ export default function Checkin({
                   </button>
                 )
               })}
+
+              {hasMoreListMatches && (
+                <p
+                  data-search-cap-hint
+                  className="rounded-xl border border-dashed border-line bg-subtle/70 px-3.5 py-2.5 text-center text-xs font-semibold text-mute tabular-nums"
+                >
+                  Menampilkan {visibleList.length} dari {list.length} tamu — ketik untuk mempersempit...
+                </p>
+              )}
 
               {list.length === 0 && guests.length > 0 && (
                 <>
@@ -1594,7 +1718,7 @@ export default function Checkin({
                           ? 'btn-tint'
                           : cameraStatus === 'error'
                             ? 'btn-danger border border-warn-text/30'
-                            : cameraStatus === 'starting'
+                            : cameraStatus === 'starting' || cameraStatus === 'paused'
                               ? 'btn-tint border border-primary-solid/40'
                               : `btn-primary ring-2 ring-offset-1 ring-offset-surface ${
                                   scanPulse === 'success'
@@ -1610,7 +1734,9 @@ export default function Checkin({
                           ? 'Aktifkan kamera scan QR'
                           : cameraStatus === 'starting'
                             ? 'Menyiapkan kamera… Ketuk untuk membatalkan'
-                            : 'Kamera QR aktif — ketuk untuk mematikan'
+                            : cameraStatus === 'paused'
+                              ? 'Kamera QR dijeda sementara'
+                              : 'Kamera QR aktif — ketuk untuk mematikan'
                       }
                     >
                       {cameraOpen && cameraStatus === 'starting' ? (
@@ -1625,9 +1751,11 @@ export default function Checkin({
                           ? 'Scan QR'
                           : cameraStatus === 'starting'
                             ? 'Memuat…'
-                            : cameraStatus === 'error'
-                              ? 'Kamera'
-                              : 'QR Aktif'}
+                            : cameraStatus === 'paused'
+                              ? 'QR Dijeda'
+                              : cameraStatus === 'error'
+                                ? 'Kamera'
+                                : 'QR Aktif'}
                       </span>
                     </button>
                     <button
@@ -1653,6 +1781,7 @@ export default function Checkin({
                   }
                 >
                   <CameraQrScanner
+                    paused={scannerPaused}
                     onClose={closeCamera}
                     onScan={(raw) => handleScan(raw, 'camera')}
                     onStatusChange={setCameraStatus}
@@ -1725,7 +1854,7 @@ export default function Checkin({
                   clearGuestSelection()
                 }}
               >
-                {list.map((g) => {
+                {visibleList.map((g) => {
                   const isAbsent = g.attendanceStatus === 'tidak_hadir'
                   const a = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
                   const active = g.id === selected?.id && walkIn === null
@@ -1789,6 +1918,15 @@ export default function Checkin({
                     </button>
                   )
                 })}
+
+                {hasMoreListMatches && (
+                  <p
+                    data-search-cap-hint
+                    className="rounded-xl border border-dashed border-line bg-subtle/70 px-3 py-2 text-center text-xs font-semibold text-mute tabular-nums"
+                  >
+                    Menampilkan {visibleList.length} dari {list.length} tamu — ketik untuk mempersempit...
+                  </p>
+                )}
 
                 {list.length === 0 && guests.length > 0 && (
                   <>

@@ -399,6 +399,8 @@ export async function uploadAndRegisterAlbumPhoto(params: {
       thumbBlob: params.processed.thumbBlob,
       ext: params.processed.ext,
       contentType: params.processed.contentType,
+      albumSlug: cleanSlug,
+      deviceToken: cleanDevice,
     })
 
     const { data, error } = await getSupabase().rpc('register_album_photo', {

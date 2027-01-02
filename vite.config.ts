@@ -62,23 +62,15 @@ export default defineConfig(({ mode }) => {
           /^\/(?:[^/]+\/)?(?:[^/]+\/)?i\/[^/]+/i,
         ],
         runtimeCaching: [
-          // RPC publik & mutasi Supabase (termasuk host cross-origin) tidak boleh pernah dilayani dari cache SW.
-          {
-            urlPattern: ({ url }) => /\/rest\/v1\/rpc\//i.test(url.pathname),
-            method: 'POST',
-            handler: 'NetworkOnly',
-          },
-          {
-            urlPattern: ({ url }) => /\/rest\/v1\/rpc\//i.test(url.pathname),
-            method: 'GET',
-            handler: 'NetworkOnly',
-          },
-          // Pembacaan tabel REST Supabase (same-origin maupun cross-origin) selalu segar dari jaringan.
-          {
-            urlPattern: ({ url }) => /\/rest\/v1\//i.test(url.pathname),
-            method: 'GET',
-            handler: 'NetworkOnly',
-          },
+          // Seluruh endpoint Supabase (*.supabase.co & jalur REST/RPC/Auth/Functions/Realtime)
+          // wajib NetworkOnly agar respons API/RPC langsung tidak pernah di-cache Service Worker.
+          ...(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'] as const).map((method) => ({
+            urlPattern: ({ url }: { url: URL }) =>
+              url.hostname.endsWith('.supabase.co') ||
+              /^\/(?:rest|auth|functions|realtime)\/v1\//i.test(url.pathname),
+            method,
+            handler: 'NetworkOnly' as const,
+          })),
           // Navigasi Undangan Digital (/i/:token, /<guest>/i/:token, /<couple>/<guest>/i/:token)
           // memakai NetworkFirst berbatas 2 detik + fallback precache agar HP tamu selalu mendapat
           // HTML terbaru (tidak pernah memakai cache lama yg keliru membuka layar Masuk Kode), namun

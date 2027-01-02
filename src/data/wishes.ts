@@ -302,9 +302,58 @@ export interface GuestCheckInBroadcastPayload {
   isVip: boolean
 }
 
+interface CachedSapaChannel {
+  channel: ReturnType<ReturnType<typeof getSupabase>['channel']>
+  ready: Promise<void>
+  idleTimer: ReturnType<typeof globalThis.setTimeout> | null
+}
+
+const sapaBroadcastChannels = new Map<string, CachedSapaChannel>()
+const SAPA_CHANNEL_IDLE_MS = 60_000
+
+function getOrCreateSapaChannel(eventId: string): CachedSapaChannel {
+  const existing = sapaBroadcastChannels.get(eventId)
+  if (existing) {
+    if (existing.idleTimer) globalThis.clearTimeout(existing.idleTimer)
+    existing.idleTimer = globalThis.setTimeout(() => {
+      sapaBroadcastChannels.delete(eventId)
+      try {
+        void getSupabase().removeChannel(existing.channel)
+      } catch {
+        /* abaikan */
+      }
+    }, SAPA_CHANNEL_IDLE_MS)
+    return existing
+  }
+
+  const supabase = getSupabase()
+  const channel = supabase.channel(`sapa-live:${eventId}`)
+  const ready = new Promise<void>((resolve) => {
+    const timeout = globalThis.setTimeout(resolve, 1000)
+    channel.subscribe((status) => {
+      if (status === 'SUBSCRIBED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        globalThis.clearTimeout(timeout)
+        resolve()
+      }
+    })
+  })
+  const entry: CachedSapaChannel = { channel, ready, idleTimer: null }
+  entry.idleTimer = globalThis.setTimeout(() => {
+    sapaBroadcastChannels.delete(eventId)
+    try {
+      void supabase.removeChannel(channel)
+    } catch {
+      /* abaikan */
+    }
+  }, SAPA_CHANNEL_IDLE_MS)
+  sapaBroadcastChannels.set(eventId, entry)
+  return entry
+}
+
 /**
  * Mengirim sinyal siaran cepat saat check-in berhasil agar Layar Sapa TV
  * dapat menyambut tamu dalam hitungan milidetik di samping postgres_changes.
+ * Memakai ulang 1 saluran per acara agar check-in beruntun tidak saling bentrok.
  */
 export async function broadcastGuestCheckIn(
   eventId: string,
@@ -312,25 +361,16 @@ export async function broadcastGuestCheckIn(
 ): Promise<void> {
   if (!eventId) return
   try {
-    const supabase = getSupabase()
-    const channel = supabase.channel(`sapa-live:${eventId}`)
-    await new Promise<void>((resolve) => {
-      const timeout = globalThis.setTimeout(resolve, 1000)
-      channel.subscribe((status) => {
-        if (status === 'SUBSCRIBED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          globalThis.clearTimeout(timeout)
-          resolve()
-        }
-      })
-    })
-    await channel.send({
+    const entry = getOrCreateSapaChannel(eventId)
+    await entry.ready
+    await entry.channel.send({
       type: 'broadcast',
       event: 'guest_checkin',
       payload,
     })
-    void supabase.removeChannel(channel)
   } catch {
-    // Abaikan kegagalan broadcast sementara; postgres_changes selalu aktif.
+    // Abaikan kegagalan broadcast sementara; postgres_changes & poll selalu aktif.
+    sapaBroadcastChannels.delete(eventId)
   }
 }
 

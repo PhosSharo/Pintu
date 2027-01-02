@@ -1,5 +1,6 @@
 import type { Arrival, AttendanceStatus, Chair, Guest, SeatTable } from '../data/repository'
 import { getChairSlots } from '../data/geometry'
+import { fullName } from './guestName'
 import { matchesWaStatusFilter, type WaStatusFilter } from './waInvite'
 
 export interface TableLoadGuest {
@@ -8,7 +9,7 @@ export interface TableLoadGuest {
   seatsHere: number
 }
 
-export const fullName = (g: Pick<Guest, 'title' | 'name'>) => (g.title ? `${g.title} ${g.name}` : g.name)
+export { fullName }
 
 const fold = (s: string) =>
   s
@@ -90,6 +91,63 @@ export interface GuestNameQueryTarget {
   salutation?: string | null
 }
 
+/** Kunci pencarian huruf-kecil ter-prakomputasi untuk pencocokan cepat di tablet (1.500+ tamu). */
+export interface GuestSearchKey {
+  raw: string
+  loose: string
+}
+
+export interface PreparedGuestSearchQuery {
+  rawTokens: string[]
+  looseTokens: string[]
+}
+
+/** Batas maksimum baris tamu yang dirender sekaligus di Meja Regis agar DOM tetap ringan di tablet Android. */
+export const MEJA_REGIS_MAX_VISIBLE_ROWS = 50
+
+const ID_NAME_COLLATOR = new Intl.Collator('id')
+
+export function buildGuestSearchKey(guest: GuestNameQueryTarget): GuestSearchKey {
+  const salutation = (guest.title ?? guest.salutation ?? '').trim()
+  const name = (guest.name ?? '').trim()
+  const combined = salutation && name ? `${salutation} ${name}` : salutation || name
+  const raw = fold(combined).replace(/\s+/g, ' ').trim()
+  const loose = raw.includes('.') ? raw.replace(/\./g, ' ').replace(/\s+/g, ' ').trim() : raw
+  return { raw, loose }
+}
+
+export function buildGuestSearchIndex<T extends GuestNameQueryTarget & { id: string }>(
+  guests: readonly T[],
+): Map<string, GuestSearchKey> {
+  const index = new Map<string, GuestSearchKey>()
+  for (const g of guests) {
+    index.set(g.id, buildGuestSearchKey(g))
+  }
+  return index
+}
+
+export function prepareGuestSearchQuery(query: string): PreparedGuestSearchQuery | null {
+  const trimmed = query.trim()
+  if (!trimmed) return null
+  const folded = fold(trimmed)
+  const rawTokens = folded.split(/\s+/).filter(Boolean)
+  if (rawTokens.length === 0) return null
+  const looseTokens = folded.includes('.')
+    ? folded.replace(/\./g, ' ').split(/\s+/).filter(Boolean)
+    : rawTokens
+  return { rawTokens, looseTokens }
+}
+
+export function matchesPreparedGuestQuery(
+  key: GuestSearchKey,
+  prepared: PreparedGuestSearchQuery | null,
+): boolean {
+  if (!prepared) return true
+  if (prepared.rawTokens.every((t) => key.raw.includes(t))) return true
+  if (prepared.looseTokens.length === 0) return false
+  return prepared.looseTokens.every((t) => key.loose.includes(t))
+}
+
 /**
  * Pencarian tamu khusus nama: hanya mencocokkan `name` dan gabungan
  * `salutation`/`title` + `name` (dinormalisasi bebas kapital, bebas diakritik, dan di-trim).
@@ -99,27 +157,9 @@ export function matchesGuestNameQuery(
   guest: GuestNameQueryTarget,
   query: string,
 ): boolean {
-  const trimmed = query.trim()
-  if (!trimmed) return true
-
-  const rawTokens = fold(trimmed).split(/\s+/).filter(Boolean)
-  if (!rawTokens.length) return true
-
-  const salutation = (guest.title ?? guest.salutation ?? '').trim()
-  const name = (guest.name ?? '').trim()
-  const combined = [salutation, name].filter(Boolean).join(' ')
-  const rawHay = fold(combined).replace(/\s+/g, ' ').trim()
-
-  if (rawTokens.every((t) => rawHay.includes(t))) return true
-
-  // Toleransi tanda titik pada gelar (mis. "Bpk. Agus" tetap cocok untuk gelar "Bpk" maupun "Bpk.")
-  const looseTokens = fold(trimmed)
-    .replace(/\./g, ' ')
-    .split(/\s+/)
-    .filter(Boolean)
-  if (!looseTokens.length) return false
-  const looseHay = rawHay.replace(/\./g, ' ').replace(/\s+/g, ' ').trim()
-  return looseTokens.every((t) => looseHay.includes(t))
+  const prepared = prepareGuestSearchQuery(query)
+  if (!prepared) return true
+  return matchesPreparedGuestQuery(buildGuestSearchKey(guest), prepared)
 }
 
 /** Pencocokan teks sederhana khusus label non-tamu (nama meja / nomor kursi pada Denah & Meja). */
@@ -348,38 +388,60 @@ export interface TableLoad {
   freeChairs: number
 }
 
-/** Muatan meja dari dudukan kursi fisik (sinkron dengan Denah). */
+/** Muatan meja dari dudukan kursi fisik (sinkron dengan Denah), dihitung dalam satu lintasan O(C + G + T). */
 export function computeTableLoads(tables: SeatTable[], guests: Guest[], chairs: Chair[] = []): TableLoad[] {
   const guestById = new Map(guests.map((g) => [g.id, g]))
-  return tables.map((table) => {
-    const seatCountByGuest = new Map<string, number>()
-    if (chairs.length > 0) {
-      for (const ch of chairs) {
-        if (ch.tableId !== table.id) continue
-        for (const slot of getChairSlots(ch)) {
-          if (!slot.guestId) continue
-          seatCountByGuest.set(slot.guestId, (seatCountByGuest.get(slot.guestId) ?? 0) + 1)
+  const seatCountByTable = new Map<string, Map<string, number>>()
+  const freeChairsByTable = new Map<string, number>()
+
+  if (chairs.length > 0) {
+    for (const ch of chairs) {
+      const tid = ch.tableId
+      if (!tid) continue
+      const slots = getChairSlots(ch)
+      let freeHere = 0
+      let tableMap = seatCountByTable.get(tid)
+      for (const slot of slots) {
+        if (!slot.guestId) {
+          freeHere++
+          continue
         }
+        if (!tableMap) {
+          tableMap = new Map<string, number>()
+          seatCountByTable.set(tid, tableMap)
+        }
+        tableMap.set(slot.guestId, (tableMap.get(slot.guestId) ?? 0) + 1)
       }
-    } else {
-      for (const g of guests) {
-        if (g.tableId === table.id) seatCountByGuest.set(g.id, g.peopleInvited)
+      if (freeHere > 0) {
+        freeChairsByTable.set(tid, (freeChairsByTable.get(tid) ?? 0) + freeHere)
       }
     }
+  } else {
+    for (const g of guests) {
+      if (!g.tableId) continue
+      let tableMap = seatCountByTable.get(g.tableId)
+      if (!tableMap) {
+        tableMap = new Map<string, number>()
+        seatCountByTable.set(g.tableId, tableMap)
+      }
+      tableMap.set(g.id, g.peopleInvited)
+    }
+  }
+
+  return tables.map((table) => {
+    const seatCountByGuest = seatCountByTable.get(table.id)
     const rows: TableLoadGuest[] = []
     let people = 0
-    for (const [guestId, seatsHere] of seatCountByGuest) {
-      const guest = guestById.get(guestId)
-      if (!guest) continue
-      rows.push({ guest, seatsHere })
-      people += seatsHere
+    if (seatCountByGuest) {
+      for (const [guestId, seatsHere] of seatCountByGuest) {
+        const guest = guestById.get(guestId)
+        if (!guest) continue
+        rows.push({ guest, seatsHere })
+        people += seatsHere
+      }
+      rows.sort((a, b) => ID_NAME_COLLATOR.compare(a.guest.name, b.guest.name))
     }
-    rows.sort((a, b) => a.guest.name.localeCompare(b.guest.name, 'id'))
-    let freeChairs = 0
-    for (const ch of chairs) {
-      if (ch.tableId !== table.id) continue
-      freeChairs += getChairSlots(ch).filter((s) => !s.guestId).length
-    }
+    const freeChairs = freeChairsByTable.get(table.id) ?? 0
     return { table, guests: rows, people, remaining: table.capacity - people, freeChairs }
   })
 }

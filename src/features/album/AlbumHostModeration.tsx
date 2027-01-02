@@ -46,7 +46,7 @@ import {
 } from './helpers'
 import type { AlbumConfig, AlbumPhoto } from './types'
 
-const PAGE_SIZE = 48
+const PAGE_SIZE = 30
 
 export type HostModerationFilter = 'all' | 'visible' | 'hidden'
 

@@ -153,7 +153,7 @@ export interface StudioMusicPanelProps {
 
 /**
  * Panel Musik Latar Terpadu:
- * 1. Unggah file MP3 (maks 8 MB via `mediaStorage.ts`)
+ * 1. Unggah file audio MP3 / M4A / OGG (maks 15 MB via Cloudflare R2)
  * 2. Tempel tautan audio langsung (`.mp3` / `.ogg` / `.m4a`) + tombol 1-ketuk `Uji Putar`
  * 3. Judul Lagu (opsional) + saklar Aktifkan & Putar otomatis saat Buka Undangan
  */
@@ -276,22 +276,22 @@ export function StudioMusicPanel({
         </button>
       </div>
 
-      {/* Cara 1: Unggah File MP3 */}
+      {/* Cara 1: Unggah File Audio */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-2.5">
         <div className="min-w-0">
-          <p className="text-[11px] font-bold text-ink">Unggah File MP3</p>
-          <p className="text-[10.5px] text-mute">Format MP3 · Maksimal 8 MB</p>
+          <p className="text-[11px] font-bold text-ink">Unggah File Audio</p>
+          <p className="text-[10.5px] text-mute">Format MP3, M4A, atau OGG · Maksimal 15 MB</p>
         </div>
         <MediaUploadButton
           eventId={eventId}
           purpose="invitation_audio"
-          accept="audio/mpeg,.mp3"
+          accept="audio/mpeg,audio/mp4,audio/ogg,.mp3,.m4a,.ogg"
           label={
             assetLimitReached && !music.audioUrl
               ? `Batas Aset (${maxAssets})`
               : music.audioUrl
-                ? 'Ganti MP3'
-                : 'Unggah MP3'
+                ? 'Ganti Audio'
+                : 'Unggah Audio'
           }
           disabled={disabled || (assetLimitReached && !music.audioUrl)}
           onUploaded={(url) => {
@@ -1360,7 +1360,7 @@ export default function StudioInspector({
                         )}
                         <MediaUploadButton
                           eventId={eventId}
-                          purpose="invitation_cover"
+                          purpose="invitation_preloader"
                           accept="image/*"
                           label={preloader.photoUrl ? 'Ganti Foto' : 'Pilih Foto'}
                           disabled={disabled}
@@ -2146,7 +2146,7 @@ export default function StudioInspector({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-xs font-bold text-ink">Unggah Video Langsung</p>
-                  <p className="text-[11px] text-mute">Format MP4 atau WebM · Maksimal 30 MB</p>
+                  <p className="text-[11px] text-mute">Format MP4 atau WebM · Maksimal 50 MB</p>
                 </div>
                 <MediaUploadButton
                   eventId={eventId}

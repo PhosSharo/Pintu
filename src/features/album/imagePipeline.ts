@@ -18,13 +18,15 @@ import type {
 export const ALBUM_DISPLAY_MAX_EDGE = 1800
 export const ALBUM_THUMB_MAX_EDGE = 400
 export const ALBUM_COVER_MAX_EDGE = 1600
+const ALBUM_DISPLAY_TARGET_BYTES = 420 * 1024
+const ALBUM_FALLBACK_MAX_BYTES = 5 * 1024 * 1024
 
 const DISPLAY_WEBP_QUALITY = 0.82
 const DISPLAY_JPEG_QUALITY = 0.84
 const THUMB_WEBP_QUALITY = 0.72
 const THUMB_JPEG_QUALITY = 0.78
-const COVER_WEBP_QUALITY = 0.84
-const COVER_JPEG_QUALITY = 0.86
+const COVER_WEBP_QUALITY = 0.82
+const COVER_JPEG_QUALITY = 0.84
 
 /** Menghitung dimensi baru tanpa pernah memperbesar gambar asli. */
 export function computeScaledDimensions(
@@ -172,26 +174,58 @@ async function encodePreferredFormat(
   webpQuality: number,
   jpegQuality: number,
   forcedFormat?: { ext: AlbumImageExt; contentType: 'image/webp' | 'image/jpeg' },
+  targetBytes?: number,
 ): Promise<{ blob: Blob; ext: AlbumImageExt; contentType: 'image/webp' | 'image/jpeg' }> {
+  const encodeAdaptive = async (
+    mimeType: 'image/webp' | 'image/jpeg',
+    startQuality: number,
+  ): Promise<Blob | null> => {
+    let best = await canvasToBlob(canvas, mimeType, startQuality)
+    if (!best || best.type !== mimeType) return null
+    if (!targetBytes || best.size <= targetBytes) return best
+    for (const nextQ of [0.74, 0.68]) {
+      if (nextQ >= startQuality) continue
+      const smaller = await canvasToBlob(canvas, mimeType, nextQ)
+      if (smaller && smaller.type === mimeType && smaller.size < best.size) {
+        best = smaller
+      }
+      if (best.size <= targetBytes) break
+    }
+    return best
+  }
+
   if (forcedFormat) {
     const quality = forcedFormat.ext === 'webp' ? webpQuality : jpegQuality
-    const blob = await canvasToBlob(canvas, forcedFormat.contentType, quality)
+    const blob = await encodeAdaptive(forcedFormat.contentType, quality)
     if (!blob) {
       throw new Error('Gagal mengompresi gambar di perangkat ini.')
     }
     return { blob, ext: forcedFormat.ext, contentType: forcedFormat.contentType }
   }
 
-  const webpBlob = await canvasToBlob(canvas, 'image/webp', webpQuality)
-  if (webpBlob && webpBlob.type === 'image/webp') {
+  const webpBlob = await encodeAdaptive('image/webp', webpQuality)
+  if (webpBlob) {
     return { blob: webpBlob, ext: 'webp', contentType: 'image/webp' }
   }
 
-  const jpegBlob = await canvasToBlob(canvas, 'image/jpeg', jpegQuality)
+  const jpegBlob = await encodeAdaptive('image/jpeg', jpegQuality)
   if (!jpegBlob) {
     throw new Error('Gagal mengompresi gambar di perangkat ini.')
   }
   return { blob: jpegBlob, ext: 'jpg', contentType: 'image/jpeg' }
+}
+
+function resolveSafeFallbackImage(
+  input: Blob | File | HTMLVideoElement,
+): { blob: Blob; ext: AlbumImageExt; contentType: 'image/webp' | 'image/jpeg' } | null {
+  if (isVideoElement(input)) return null
+  if (input.size <= 0 || input.size > ALBUM_FALLBACK_MAX_BYTES) return null
+  const mime = (input.type || '').split(';')[0].trim().toLowerCase()
+  if (mime === 'image/webp') return { blob: input, ext: 'webp', contentType: 'image/webp' }
+  if (mime === 'image/jpeg' || mime === 'image/jpg') {
+    return { blob: input, ext: 'jpg', contentType: 'image/jpeg' }
+  }
+  return null
 }
 
 /**
@@ -206,7 +240,24 @@ export async function processAlbumPhoto(
   _filterId: AlbumFilterId = 'original',
 ): Promise<ProcessedAlbumPhoto> {
   void _filterId
-  const decoded = await decodeSource(input)
+  let decoded: DecodedSource
+  try {
+    decoded = await decodeSource(input)
+  } catch (err) {
+    const fallback = resolveSafeFallbackImage(input)
+    if (fallback) {
+      return {
+        displayBlob: fallback.blob,
+        thumbBlob: fallback.blob,
+        width: 1200,
+        height: 1200,
+        sizeBytes: fallback.blob.size,
+        ext: fallback.ext,
+        contentType: fallback.contentType,
+      }
+    }
+    throw err
+  }
 
   let displayCanvas: HTMLCanvasElement | null = null
   let thumbCanvas: HTMLCanvasElement | null = null
@@ -228,6 +279,8 @@ export async function processAlbumPhoto(
       display.canvas,
       DISPLAY_WEBP_QUALITY,
       DISPLAY_JPEG_QUALITY,
+      undefined,
+      ALBUM_DISPLAY_TARGET_BYTES,
     )
 
     const thumbSize = computeScaledDimensions(
@@ -255,6 +308,20 @@ export async function processAlbumPhoto(
       ext: displayEncoded.ext,
       contentType: displayEncoded.contentType,
     }
+  } catch (err) {
+    const fallback = resolveSafeFallbackImage(input)
+    if (fallback) {
+      return {
+        displayBlob: fallback.blob,
+        thumbBlob: fallback.blob,
+        width: decoded.width || 1200,
+        height: decoded.height || 1200,
+        sizeBytes: fallback.blob.size,
+        ext: fallback.ext,
+        contentType: fallback.contentType,
+      }
+    }
+    throw err
   } finally {
     decoded.release()
     if (displayCanvas) releaseCanvas(displayCanvas)
@@ -263,10 +330,26 @@ export async function processAlbumPhoto(
 }
 
 /**
- * Memproses foto sampul album untuk host (sisi terpanjang maks 1600px, WebP/JPEG).
+ * Memproses foto sampul album untuk host (sisi terpanjang maks 1600px, WebP/JPEG ~0.82).
  */
 export async function processAlbumCover(file: File): Promise<ProcessedAlbumCover> {
-  const decoded = await decodeSource(file)
+  let decoded: DecodedSource
+  try {
+    decoded = await decodeSource(file)
+  } catch (err) {
+    const fallback = resolveSafeFallbackImage(file)
+    if (fallback) {
+      return {
+        blob: fallback.blob,
+        width: 1600,
+        height: 900,
+        sizeBytes: fallback.blob.size,
+        ext: fallback.ext,
+        contentType: fallback.contentType,
+      }
+    }
+    throw err
+  }
   let coverCanvas: HTMLCanvasElement | null = null
 
   try {
@@ -285,6 +368,8 @@ export async function processAlbumCover(file: File): Promise<ProcessedAlbumCover
       cover.canvas,
       COVER_WEBP_QUALITY,
       COVER_JPEG_QUALITY,
+      undefined,
+      ALBUM_DISPLAY_TARGET_BYTES,
     )
 
     return {
@@ -295,6 +380,19 @@ export async function processAlbumCover(file: File): Promise<ProcessedAlbumCover
       ext: encoded.ext,
       contentType: encoded.contentType,
     }
+  } catch (err) {
+    const fallback = resolveSafeFallbackImage(file)
+    if (fallback) {
+      return {
+        blob: fallback.blob,
+        width: decoded.width || 1600,
+        height: decoded.height || 900,
+        sizeBytes: fallback.blob.size,
+        ext: fallback.ext,
+        contentType: fallback.contentType,
+      }
+    }
+    throw err
   } finally {
     decoded.release()
     if (coverCanvas) releaseCanvas(coverCanvas)

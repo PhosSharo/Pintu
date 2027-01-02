@@ -118,13 +118,16 @@ export function useRooms(): Room[] {
   return useEventSnapshot().snapshot?.rooms ?? EMPTY
 }
 
+const ID_NUMERIC_COLLATOR = new Intl.Collator('id', { numeric: true })
+const ID_NAME_COLLATOR = new Intl.Collator('id')
+
 export function useTables(): SeatTable[] {
   const snapshot = useEventSnapshot().snapshot
   return useMemo(
     () =>
       (snapshot?.tables ?? [])
         .slice()
-        .sort((a, b) => a.name.localeCompare(b.name, 'id', { numeric: true })),
+        .sort((a, b) => ID_NUMERIC_COLLATOR.compare(a.name, b.name)),
     [snapshot?.tables],
   )
 }
@@ -135,7 +138,7 @@ export function useChairs(): Chair[] {
     () =>
       (snapshot?.chairs ?? [])
         .slice()
-        .sort((a, b) => a.label.localeCompare(b.label, 'id', { numeric: true })),
+        .sort((a, b) => ID_NUMERIC_COLLATOR.compare(a.label, b.label)),
     [snapshot?.chairs],
   )
 }
@@ -143,7 +146,7 @@ export function useChairs(): Chair[] {
 export function useGuests(): Guest[] {
   const snapshot = useEventSnapshot().snapshot
   return useMemo(
-    () => (snapshot?.guests ?? []).slice().sort((a, b) => a.name.localeCompare(b.name, 'id')),
+    () => (snapshot?.guests ?? []).slice().sort((a, b) => ID_NAME_COLLATOR.compare(a.name, b.name)),
     [snapshot?.guests],
   )
 }

@@ -42,6 +42,58 @@ export { mapInvitationConfig, mapInvitationVideoMode, mapWelcomeBackdropUrls }
 
 type Raw = Record<string, unknown>
 
+/** Batas baris bawaan PostgREST / Supabase per permintaan; semua tabel besar dipaginasi per halaman ini. */
+export const SUPABASE_PAGE_SIZE = 1000
+const MAX_PAGINATION_PAGES = 100
+
+export interface PageQueryResult<T> {
+  data: T[] | null
+  error: { message: string } | null
+}
+
+/**
+ * Muat seluruh baris tabel melampaui batas 1.000 baris Supabase lewat loop
+ * `.range(from, to)` hingga tuntas.
+ *
+ * Pemanggil wajib menyertakan `.order(..., tieBreaker)` deterministik (mis.
+ * `.order('id')`) agar tidak ada baris terlewat di batas halaman; deduplikasi
+ * berdasarkan `id` juga menjaga konsistensi bila ada walk-in masuk di tengah muat.
+ */
+export async function fetchAllPages<T extends Record<string, unknown>>(
+  fetchPage: (from: number, to: number) => PromiseLike<PageQueryResult<T>>,
+  opts?: { pageSize?: number; maxPages?: number },
+): Promise<T[]> {
+  const pageSize = Math.max(1, Math.round(opts?.pageSize ?? SUPABASE_PAGE_SIZE))
+  const maxPages = Math.max(1, Math.round(opts?.maxPages ?? MAX_PAGINATION_PAGES))
+
+  const rows: T[] = []
+  const seenIds = new Set<string>()
+  let from = 0
+
+  for (let page = 0; page < maxPages; page++) {
+    const to = from + pageSize - 1
+    const { data, error } = await fetchPage(from, to)
+    if (error) throw new Error(error.message)
+
+    const chunk = data ?? []
+    if (chunk.length === 0) break
+
+    for (const item of chunk) {
+      const id = item.id != null ? String(item.id) : null
+      if (id !== null) {
+        if (seenIds.has(id)) continue
+        seenIds.add(id)
+      }
+      rows.push(item)
+    }
+
+    if (chunk.length < pageSize) break
+    from += chunk.length
+  }
+
+  return rows
+}
+
 const num = (v: unknown, fallback = 0): number =>
   typeof v === 'number' ? v : Number(v ?? fallback) || fallback
 
@@ -388,6 +440,10 @@ export const buildGuests = (
       rsvpAt: (r.rsvp_at as string | null) ?? null,
       souvenirClaimed: Boolean(r.souvenir_claimed),
       giftNote: typeof r.gift_note === 'string' && r.gift_note.trim() ? r.gift_note.trim() : null,
+      checkedInAt:
+        typeof r.checked_in_at === 'string' && r.checked_in_at.trim()
+          ? r.checked_in_at.trim()
+          : null,
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
       chairIds,
@@ -423,27 +479,75 @@ export async function fetchEventSnapshot(
 ): Promise<EventSnapshot> {
   const supabase = getSupabase()
 
-  const responses = await Promise.all([
+  const [
+    eventRes,
+    categoriesRes,
+    tiersRes,
+    roomsRes,
+    blocksRes,
+    rundownRes,
+    tableRows,
+    chairRows,
+    guestRows,
+    arrivalRows,
+    occupancyRows,
+  ] = await Promise.all([
     supabase.from('events').select('*').eq('id', eventId).single(),
     supabase.from('guest_categories').select('*').eq('event_id', eventId).order('sort_order'),
     supabase.from('guest_tiers').select('*').eq('event_id', eventId).order('sort_order'),
     supabase.from('rooms').select('*').eq('event_id', eventId).order('sort_order'),
-    supabase.from('seat_tables').select('*').eq('event_id', eventId),
-    supabase.from('chairs').select('*').eq('event_id', eventId),
     supabase.from('floor_blocks').select('*').eq('event_id', eventId),
-    supabase.from('guests').select('*').eq('event_id', eventId).order('name'),
-    supabase.from('arrivals').select('*').eq('event_id', eventId).order('arrived_at', { ascending: false }),
     supabase.from('rundown_items').select('*').eq('event_id', eventId).order('sort_order'),
-    supabase.from('chair_occupancy').select('*').eq('event_id', eventId),
+    // Tabel berukuran besar (ballroom 1.500+ tamu, 100+ meja, 1.500+ kursi & kedatangan)
+    // dipaginasi per 1.000 baris agar walk-in atau kursi melampaui baris #1.000 tidak pernah terpotong.
+    fetchAllPages<Raw>((from, to) =>
+      supabase
+        .from('seat_tables')
+        .select('*')
+        .eq('event_id', eventId)
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllPages<Raw>((from, to) =>
+      supabase
+        .from('chairs')
+        .select('*')
+        .eq('event_id', eventId)
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllPages<Raw>((from, to) =>
+      supabase
+        .from('guests')
+        .select('*')
+        .eq('event_id', eventId)
+        .order('name', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllPages<Raw>((from, to) =>
+      supabase
+        .from('arrivals')
+        .select('*')
+        .eq('event_id', eventId)
+        .order('arrived_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, to),
+    ),
+    fetchAllPages<Raw>((from, to) =>
+      supabase
+        .from('chair_occupancy')
+        .select('*')
+        .eq('event_id', eventId)
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
   ])
 
-  const failed = responses.find((res) => res.error)
+  const failed = [eventRes, categoriesRes, tiersRes, roomsRes, blocksRes, rundownRes].find((res) => res.error)
   if (failed?.error) throw new Error(failed.error.message)
 
-  const [eventRes, categoriesRes, tiersRes, roomsRes, tablesRes, chairsRes, blocksRes, guestsRes, arrivalsRes, rundownRes, occupancyRes] =
-    responses
-
-  const occupancy = (occupancyRes.data ?? []).map(mapOccupancy)
+  const occupancy = occupancyRows.map(mapOccupancy)
   const categories = (categoriesRes.data ?? []).map(mapCategory)
   const categoryById = new Map(categories.map((c) => [c.id, c]))
   const tiers = (tiersRes.data ?? []).map(mapTier)
@@ -452,7 +556,7 @@ export async function fetchEventSnapshot(
   // kursi, sehingga `mapChair` menimpa dudukan #0 dengan tamu mana pun yang
   // kebetulan terakhir — itu penyebab semua kursi tampak milik satu keluarga.
   const occupancyByChair = indexOccupancyByChair(occupancy)
-  const chairs = (chairsRes.data ?? []).map((r) => mapChair(r, occupancyByChair.get(String(r.id)) ?? []))
+  const chairs = chairRows.map((r) => mapChair(r, occupancyByChair.get(String(r.id)) ?? []))
   const chairById = new Map(chairs.map((c) => [c.id, c]))
 
   let staff: StaffMember[] = []
@@ -476,11 +580,11 @@ export async function fetchEventSnapshot(
     categories,
     tiers,
     rooms: (roomsRes.data ?? []).map(mapRoom),
-    tables: (tablesRes.data ?? []).map(mapTable),
+    tables: tableRows.map(mapTable),
     chairs,
     blocks: (blocksRes.data ?? []).map(mapBlock),
-    guests: buildGuests(guestsRes.data ?? [], occupancy, chairById, categoryById, tierById),
-    arrivals: (arrivalsRes.data ?? []).map(mapArrival),
+    guests: buildGuests(guestRows, occupancy, chairById, categoryById, tierById),
+    arrivals: arrivalRows.map(mapArrival),
     rundown: (rundownRes.data ?? []).map(mapRundown),
     occupancy,
     staff,

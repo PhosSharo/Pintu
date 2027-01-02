@@ -54,33 +54,118 @@ function withGuests(snapshot: EventSnapshot, map: (g: Guest) => Guest): EventSna
 
 /* ------------------------------- Kehadiran ------------------------------- */
 
+export interface OptimisticCheckInHandle extends OptimisticHandle {
+  confirmId: (realId: string) => void
+  /** Selesaikan tambalan optimistis dengan data final dari server (ID asli, waktu, petugas). */
+  confirm: (server: {
+    arrivalId?: string
+    people: number
+    confirmedAt: string
+    confirmedBy: string
+  }) => void
+  /**
+   * Rekonsiliasi saat server mengembalikan `already_checked_in`:
+   * hapus baris sementara tanpa menimpa tambalan Realtime milik tamu lain, dan
+   * pastikan tamu tetap tampil hadir dengan stempel waktu asli dari server.
+   */
+  reconcileAlreadyCheckedIn: (server: {
+    arrivalId?: string
+    people: number
+    confirmedAt: string
+    confirmedBy: string
+  }) => void
+}
+
 /**
- * Tandai tamu hadir: tambahkan catatan kedatangan sementara + set status hadir.
+ * Tandai tamu hadir secara optimistis: tambahkan catatan kedatangan sementara + set status hadir.
  * `people` adalah jumlah orang pada gelombang ini (bukan total).
+ *
+ * Pembalikan (`undo`) bersifat bedah per baris — TIDAK menimpa potret penuh —
+ * sehingga check-in tamu lain yang masuk lewat Realtime di saat bersamaan tidak pernah hilang.
  */
 export function optimisticCheckIn(
   guestId: string,
   people: number,
   actorName: string,
-): OptimisticHandle & { confirmId: (realId: string) => void } {
+): OptimisticCheckInHandle {
   const before = readSnapshot()
+  const prevGuest = before?.guests.find((g) => g.id === guestId)
+  const prevStatus = prevGuest?.attendanceStatus ?? 'belum_hadir'
+  const prevCheckedInAt = prevGuest?.checkedInAt ?? null
   const optimisticId = tempId('arrival')
+  const nowIso = new Date().toISOString()
   const arrival: Arrival = {
     id: optimisticId,
     eventId: before?.event.id ?? '',
     guestId,
     peopleArrived: Math.max(1, Math.round(people)),
-    arrivedAt: new Date().toISOString(),
+    arrivedAt: nowIso,
     createdByName: actorName,
   }
   patchSnapshot((snapshot) => ({
     ...withGuests(snapshot, (g) =>
-      g.id === guestId && g.attendanceStatus !== 'tidak_hadir' ? { ...g, attendanceStatus: 'hadir' } : g,
+      g.id === guestId && g.attendanceStatus !== 'tidak_hadir'
+        ? { ...g, attendanceStatus: 'hadir', checkedInAt: g.checkedInAt ?? nowIso }
+        : g,
     ),
     arrivals: [arrival, ...snapshot.arrivals],
   }))
+
+  const confirm = (server: {
+    arrivalId?: string
+    people: number
+    confirmedAt: string
+    confirmedBy: string
+  }) => {
+    patchSnapshot((snapshot) => {
+      const realId = server.arrivalId
+      const alreadyHasReal = Boolean(realId && snapshot.arrivals.some((a) => a.id === realId))
+      const arrivals = alreadyHasReal
+        ? snapshot.arrivals.filter((a) => a.id !== optimisticId)
+        : snapshot.arrivals.map((a) =>
+            a.id === optimisticId
+              ? {
+                  ...a,
+                  id: realId ?? a.id,
+                  peopleArrived: Math.max(1, Math.round(server.people)),
+                  arrivedAt: server.confirmedAt || a.arrivedAt,
+                  createdByName: server.confirmedBy || a.createdByName,
+                }
+              : a,
+          )
+      return {
+        ...withGuests(snapshot, (g) =>
+          g.id === guestId
+            ? {
+                ...g,
+                attendanceStatus: 'hadir',
+                checkedInAt: g.checkedInAt ?? (server.confirmedAt || nowIso),
+              }
+            : g,
+        ),
+        arrivals,
+      }
+    })
+  }
+
   return {
-    undo: () => restore(before),
+    undo: () => {
+      patchSnapshot((snapshot) => {
+        const remainingArrivals = snapshot.arrivals.filter((a) => a.id !== optimisticId)
+        const hasOtherArrivals = remainingArrivals.some((a) => a.guestId === guestId)
+        return {
+          ...withGuests(snapshot, (g) => {
+            if (g.id !== guestId || hasOtherArrivals) return g
+            return {
+              ...g,
+              attendanceStatus: prevStatus,
+              checkedInAt: prevCheckedInAt,
+            }
+          }),
+          arrivals: remainingArrivals,
+        }
+      })
+    },
     confirmId: (realId: string) => {
       patchSnapshot((snapshot) => {
         if (snapshot.arrivals.some((a) => a.id === realId)) {
@@ -89,6 +174,39 @@ export function optimisticCheckIn(
         return {
           ...snapshot,
           arrivals: snapshot.arrivals.map((a) => (a.id === optimisticId ? { ...a, id: realId } : a)),
+        }
+      })
+    },
+    confirm,
+    reconcileAlreadyCheckedIn: (server) => {
+      patchSnapshot((snapshot) => {
+        const hasRealArrival = snapshot.arrivals.some(
+          (a) => a.guestId === guestId && !isOptimisticId(a.id),
+        )
+        const arrivals = hasRealArrival
+          ? snapshot.arrivals.filter((a) => a.id !== optimisticId)
+          : snapshot.arrivals.map((a) =>
+              a.id === optimisticId
+                ? {
+                    ...a,
+                    id: server.arrivalId ?? a.id,
+                    peopleArrived: Math.max(1, Math.round(server.people)),
+                    arrivedAt: server.confirmedAt || a.arrivedAt,
+                    createdByName: server.confirmedBy || a.createdByName,
+                  }
+                : a,
+            )
+        return {
+          ...withGuests(snapshot, (g) =>
+            g.id === guestId
+              ? {
+                  ...g,
+                  attendanceStatus: 'hadir',
+                  checkedInAt: server.confirmedAt || g.checkedInAt || nowIso,
+                }
+              : g,
+          ),
+          arrivals,
         }
       })
     },

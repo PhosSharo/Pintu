@@ -1,16 +1,17 @@
 /**
- * Adaptor penyimpanan media untuk Album Acara.
+ * Adaptor penyimpanan media 100% Cloudflare R2 (`media.neromoments.com`) untuk Album Acara
+ * dan Foto Latar Layar Sapa TV.
  *
- * Seluruh operasi unggah, URL publik, dan penghapusan blob diisolasi di berkas
- * ini agar perpindahan dari Supabase Storage ke S3 (mis. SumoPod S3 / R2)
- * cukup dilakukan di satu tempat tanpa menyentuh tabel maupun UI.
+ * Seluruh unggahan melewati Edge Function `sign-media-upload` (presigned AWS SigV4 PUT
+ * dengan pengikatan `Content-Length`, `Content-Type`, dan `Cache-Control: immutable`)
+ * di bawah prefiks per-acara `events/{eventId}/...` — nol ketergantungan ke Supabase Storage.
  *
  * Aturan path:
- * - Hanya menyimpan path relatif (`<event_id>/<photo_id>.<ext>`,
- *   `<event_id>/thumbs/<photo_id>.<ext>`, `<event_id>/cover.<ext>`).
- * - Tidak pernah menyimpan URL penuh ke database.
+ * - Selalu menyimpan key relatif di database (`events/<event_id>/album/<photo_id>.<ext>`,
+ *   `events/<event_id>/album/thumbs/<photo_id>.<ext>`, `events/<event_id>/album/cover/...`).
+ * - URL publik disusun langsung ke domain Cloudflare R2 (`https://media.neromoments.com/...`).
  */
-import { getSupabase } from '../lib/supabase'
+import { resolveMediaPublicBaseUrl, signAndUploadToR2 } from '../lib/mediaStorage'
 
 export const ALBUM_STORAGE_BUCKET = 'album-photos'
 
@@ -28,6 +29,9 @@ export interface UploadPhotoPairInput {
   thumbBlob: Blob
   ext: AlbumImageExt
   contentType: string
+  /** Slug album & token perangkat tamu untuk otorisasi unggah R2 pada `sign-media-upload`. */
+  albumSlug?: string
+  deviceToken?: string
 }
 
 export interface UploadCoverInput {
@@ -81,8 +85,9 @@ function assertSafeRelativePath(path: string): string {
 }
 
 /**
- * Membangun pasangan path relatif untuk gambar tampilan & thumbnail.
- * Selalu mengembalikan path relatif (tanpa slash awal dan tanpa domain/URL).
+ * Membangun pasangan key relatif Cloudflare R2 untuk gambar tampilan & thumbnail:
+ * - `events/<event_id>/album/<photo_id>.<ext>`
+ * - `events/<event_id>/album/thumbs/<photo_id>.<ext>`
  */
 export function buildAlbumPhotoPaths(
   eventId: string,
@@ -93,23 +98,32 @@ export function buildAlbumPhotoPaths(
   const cleanPhotoId = assertSegment(photoId, 'ID foto')
   const cleanExt = normalizeExt(ext)
   return {
-    storagePath: `${cleanEventId}/${cleanPhotoId}.${cleanExt}`,
-    thumbPath: `${cleanEventId}/thumbs/${cleanPhotoId}.${cleanExt}`,
+    storagePath: `events/${cleanEventId}/album/${cleanPhotoId}.${cleanExt}`,
+    thumbPath: `events/${cleanEventId}/album/thumbs/${cleanPhotoId}.${cleanExt}`,
   }
 }
 
 /**
- * Membangun path relatif untuk foto sampul album acara.
- * Selalu mengembalikan path relatif (tanpa slash awal dan tanpa domain/URL).
+ * Membangun key relatif Cloudflare R2 untuk foto sampul album acara:
+ * `events/<event_id>/album/cover.<ext>` (atau `events/<event_id>/album/cover/<cover_id>.<ext>`).
  */
-export function buildAlbumCoverPath(eventId: string, ext: AlbumImageExt): string {
+export function buildAlbumCoverPath(
+  eventId: string,
+  ext: AlbumImageExt,
+  coverId?: string,
+): string {
   const cleanEventId = assertSegment(eventId, 'ID acara')
   const cleanExt = normalizeExt(ext)
-  return `${cleanEventId}/cover.${cleanExt}`
+  if (coverId) {
+    const cleanCoverId = assertSegment(coverId, 'ID sampul')
+    return `events/${cleanEventId}/album/cover/${cleanCoverId}.${cleanExt}`
+  }
+  return `events/${cleanEventId}/album/cover.${cleanExt}`
 }
 
 /**
- * Membangun path relatif untuk foto latar Layar Sapa TV (`<event_id>/welcome/<id>.<ext>`).
+ * Membangun key relatif Cloudflare R2 untuk foto latar Layar Sapa TV:
+ * `events/<event_id>/welcome/<backdrop_id>.<ext>`.
  */
 export function buildWelcomeBackdropPath(
   eventId: string,
@@ -119,12 +133,12 @@ export function buildWelcomeBackdropPath(
   const cleanEventId = assertSegment(eventId, 'ID acara')
   const cleanId = assertSegment(backdropId, 'ID latar')
   const cleanExt = normalizeExt(ext)
-  return `${cleanEventId}/welcome/${cleanId}.${cleanExt}`
+  return `events/${cleanEventId}/welcome/${cleanId}.${cleanExt}`
 }
 
 /**
- * Mengekstrak path relatif bucket `album-photos` dari URL publik Supabase Storage
- * atau mengembalikan nilai relatif apa adanya agar penghapusan blob tetap aman.
+ * Mengekstrak key objek relatif dari URL publik Cloudflare R2 (`media.neromoments.com/...`),
+ * URL legacy `/object/public/album-photos/...`, atau mengembalikan path relatif apa adanya.
  */
 export function extractAlbumStoragePath(urlOrPath: string): string | null {
   const clean = urlOrPath.trim()
@@ -132,19 +146,34 @@ export function extractAlbumStoragePath(urlOrPath: string): string | null {
   if (!/^https?:\/\//i.test(clean)) {
     return clean.startsWith('/') || clean.includes('..') ? null : clean
   }
-  const marker = `/object/public/${ALBUM_STORAGE_BUCKET}/`
-  const idx = clean.indexOf(marker)
-  if (idx === -1) return null
-  const tail = clean.slice(idx + marker.length).split(/[?#]/)[0]
-  try {
-    const decoded = decodeURIComponent(tail)
-    return decoded && !decoded.startsWith('/') && !decoded.includes('..') ? decoded : null
-  } catch {
-    return tail && !tail.startsWith('/') && !tail.includes('..') ? tail : null
+
+  const r2Base = `${resolveMediaPublicBaseUrl()}/`
+  if (clean.startsWith(r2Base)) {
+    const tail = clean.slice(r2Base.length).split(/[?#]/)[0]
+    try {
+      const decoded = decodeURIComponent(tail)
+      return decoded && !decoded.startsWith('/') && !decoded.includes('..') ? decoded : null
+    } catch {
+      return tail && !tail.startsWith('/') && !tail.includes('..') ? tail : null
+    }
   }
+
+  const legacyMarker = `/object/public/${ALBUM_STORAGE_BUCKET}/`
+  const idx = clean.indexOf(legacyMarker)
+  if (idx !== -1) {
+    const tail = clean.slice(idx + legacyMarker.length).split(/[?#]/)[0]
+    try {
+      const decoded = decodeURIComponent(tail)
+      return decoded && !decoded.startsWith('/') && !decoded.includes('..') ? decoded : null
+    } catch {
+      return tail && !tail.startsWith('/') && !tail.includes('..') ? tail : null
+    }
+  }
+
+  return null
 }
 
-/** Mengubah entri latar Layar Sapa (URL penuh atau path relatif) menjadi URL siap pakai. */
+/** Mengubah entri latar Layar Sapa (URL penuh atau key relatif) menjadi URL Cloudflare R2 siap pakai. */
 export function resolveWelcomeBackdropUrl(urlOrPath: string): string {
   const clean = urlOrPath.trim()
   if (!clean) return ''
@@ -157,102 +186,82 @@ export function resolveWelcomeBackdropUrl(urlOrPath: string): string {
 }
 
 /**
- * Implementasi bawaan berbasis Supabase Storage (`album-photos`).
- *
- * Titik tukar S3 / SumoPod:
- * Untuk berpindah ke SumoPod S3 / Cloudflare R2, buat `createS3AlbumStorage()`
- * yang mengimplementasikan `AlbumStorageAdapter` (mengunggah via presigned URL
- * dan menyusun `getPublicUrl` dari `VITE_ALBUM_CDN_BASE_URL`), lalu ganti ekspor
- * `albumStorage` di bawah.
+ * Implementasi 100% Cloudflare R2 (`media.neromoments.com`) melalui Edge Function `sign-media-upload`.
  */
-export function createSupabaseAlbumStorage(): AlbumStorageAdapter {
+export function createR2AlbumStorage(): AlbumStorageAdapter {
   return {
     async uploadPhotoPair(input: UploadPhotoPairInput): Promise<AlbumPhotoPaths> {
-      const { storagePath, thumbPath } = buildAlbumPhotoPaths(
-        input.eventId,
-        input.photoId,
-        input.ext,
-      )
-      const bucket = getSupabase().storage.from(ALBUM_STORAGE_BUCKET)
-      const uploadOptions = {
-        contentType: input.contentType,
-        cacheControl: '31536000',
-        upsert: false,
-      }
+      const expected = buildAlbumPhotoPaths(input.eventId, input.photoId, input.ext)
 
-      const displayUpload = await bucket.upload(storagePath, input.displayBlob, uploadOptions)
-      if (displayUpload.error) {
-        throw new Error('Gagal mengunggah foto ke penyimpanan. Silakan coba lagi.')
-      }
+      const [displayRes, thumbRes] = await Promise.all([
+        signAndUploadToR2({
+          eventId: input.eventId,
+          purpose: 'album_photo',
+          blob: input.displayBlob,
+          mimeType: input.contentType,
+          photoId: input.photoId,
+          albumSlug: input.albumSlug,
+          deviceToken: input.deviceToken,
+        }),
+        signAndUploadToR2({
+          eventId: input.eventId,
+          purpose: 'album_thumb',
+          blob: input.thumbBlob,
+          mimeType: input.contentType,
+          photoId: input.photoId,
+          albumSlug: input.albumSlug,
+          deviceToken: input.deviceToken,
+        }),
+      ])
 
-      const thumbUpload = await bucket.upload(thumbPath, input.thumbBlob, uploadOptions)
-      if (thumbUpload.error) {
-        // Bersihkan blob utama agar tidak meninggalkan berkas yatim di storage.
-        await bucket.remove([storagePath]).catch(() => undefined)
-        throw new Error('Gagal mengunggah pratinjau foto. Silakan coba lagi.')
+      return {
+        storagePath: displayRes.objectPath || expected.storagePath,
+        thumbPath: thumbRes.objectPath || expected.thumbPath,
       }
-
-      return { storagePath, thumbPath }
     },
 
     async uploadCover(input: UploadCoverInput): Promise<{ coverPath: string }> {
-      const coverPath = buildAlbumCoverPath(input.eventId, input.ext)
-      const bucket = getSupabase().storage.from(ALBUM_STORAGE_BUCKET)
-      const { error } = await bucket.upload(coverPath, input.blob, {
-        contentType: input.contentType,
-        cacheControl: '3600',
-        upsert: true,
+      const uploaded = await signAndUploadToR2({
+        eventId: input.eventId,
+        purpose: 'album_cover',
+        blob: input.blob,
+        mimeType: input.contentType,
       })
-      if (error) {
-        throw new Error('Gagal mengunggah foto sampul album. Silakan coba lagi.')
-      }
-      return { coverPath }
+      return { coverPath: uploaded.objectPath }
     },
 
     async uploadWelcomeBackdrop(
       input: UploadWelcomeBackdropInput,
     ): Promise<{ path: string; publicUrl: string }> {
-      const path = buildWelcomeBackdropPath(input.eventId, input.backdropId, input.ext)
-      const bucket = getSupabase().storage.from(ALBUM_STORAGE_BUCKET)
-      const { error } = await bucket.upload(path, input.blob, {
-        contentType: input.contentType,
-        cacheControl: '31536000',
-        upsert: false,
+      const uploaded = await signAndUploadToR2({
+        eventId: input.eventId,
+        purpose: 'welcome_backdrop',
+        blob: input.blob,
+        mimeType: input.contentType,
+        photoId: input.backdropId,
       })
-      if (error) {
-        throw new Error('Gagal mengunggah foto latar Layar Sapa TV. Silakan coba lagi.')
-      }
-      const { data } = bucket.getPublicUrl(path)
-      return { path, publicUrl: data.publicUrl }
+      return { path: uploaded.objectPath, publicUrl: uploaded.publicUrl }
     },
 
     getPublicUrl(relativePath: string): string {
       const clean = relativePath.trim()
       if (!clean) return ''
+      if (/^https?:\/\//i.test(clean)) return clean
       const safePath = assertSafeRelativePath(clean)
-      const { data } = getSupabase().storage.from(ALBUM_STORAGE_BUCKET).getPublicUrl(safePath)
-      return data.publicUrl
+      const encoded = safePath
+        .split('/')
+        .map((seg) => encodeURIComponent(seg))
+        .join('/')
+      return `${resolveMediaPublicBaseUrl()}/${encoded}`
     },
 
-    async deletePaths(relativePaths: string[]): Promise<void> {
-      const uniquePaths = Array.from(
-        new Set(
-          relativePaths
-            .map((p) => p.trim())
-            .filter(Boolean)
-            .map((p) => assertSafeRelativePath(p)),
-        ),
-      )
-      if (uniquePaths.length === 0) return
-
-      const { error } = await getSupabase()
-        .storage.from(ALBUM_STORAGE_BUCKET)
-        .remove(uniquePaths)
-      if (error) {
-        throw new Error('Gagal menghapus berkas foto dari penyimpanan.')
-      }
+    async deletePaths(_relativePaths: string[]): Promise<void> {
+      // Kredensial R2 hanya hidup di server (Edge Function `purge-event-media` membersihkan
+      // seluruh prefix `events/{eventId}/` pada retensi acara); penghapusan baris DB langsung
+      // menyembunyikan foto dari seluruh galeri tanpa pernah menyentuh Supabase Storage.
+      void _relativePaths
     },
   }
 }
 
-export const albumStorage: AlbumStorageAdapter = createSupabaseAlbumStorage()
+export const albumStorage: AlbumStorageAdapter = createR2AlbumStorage()

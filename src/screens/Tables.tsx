@@ -301,7 +301,21 @@ export default function Tables({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dragging?.guest.id, placeGuestHeadcount, chairs, loads, roomFilter])
 
-  const unassigned = useMemo(() => guests.filter((g) => seatsShortOf(chairs, g) > 0), [guests, chairs])
+  const seatedCountByGuest = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const ch of chairs) {
+      for (const slot of getChairSlots(ch)) {
+        if (!slot.guestId) continue
+        map.set(slot.guestId, (map.get(slot.guestId) ?? 0) + 1)
+      }
+    }
+    return map
+  }, [chairs])
+
+  const unassigned = useMemo(
+    () => guests.filter((g) => g.peopleInvited > (seatedCountByGuest.get(g.id) ?? 0)),
+    [guests, seatedCountByGuest],
+  )
   const filteredUnassigned = useMemo(
     () =>
       unassigned.filter((g) => {
@@ -318,8 +332,8 @@ export default function Tables({
     [unassigned, deferredGuestQuery, guestCategoryTab, guestTierFilter, guestAttendanceFilter, arrivedByGuest],
   )
   const unassignedPeople = useMemo(
-    () => unassigned.reduce((s, g) => s + seatsShortOf(chairs, g), 0),
-    [unassigned, chairs],
+    () => unassigned.reduce((s, g) => s + Math.max(0, g.peopleInvited - (seatedCountByGuest.get(g.id) ?? 0)), 0),
+    [unassigned, seatedCountByGuest],
   )
 
   const chairById = useMemo(() => new Map(chairs.map((c) => [c.id, c])), [chairs])

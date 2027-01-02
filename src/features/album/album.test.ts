@@ -207,14 +207,14 @@ describe('buildAlbumPhotoPaths & buildAlbumCoverPath', () => {
   const eventId = '11111111-2222-4333-8444-555555555555'
   const photoId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
 
-  it('menghasilkan path relatif bersih tanpa slash awal atau URL penuh', () => {
+  it('menghasilkan key relatif Cloudflare R2 bersih di bawah events/{eventId}/album/ tanpa slash awal atau URL penuh', () => {
     const webp = buildAlbumPhotoPaths(eventId, photoId, 'webp')
-    expect(webp.storagePath).toBe(`${eventId}/${photoId}.webp`)
-    expect(webp.thumbPath).toBe(`${eventId}/thumbs/${photoId}.webp`)
+    expect(webp.storagePath).toBe(`events/${eventId}/album/${photoId}.webp`)
+    expect(webp.thumbPath).toBe(`events/${eventId}/album/thumbs/${photoId}.webp`)
 
     const jpg = buildAlbumPhotoPaths(eventId, photoId, 'jpg')
-    expect(jpg.storagePath).toBe(`${eventId}/${photoId}.jpg`)
-    expect(jpg.thumbPath).toBe(`${eventId}/thumbs/${photoId}.jpg`)
+    expect(jpg.storagePath).toBe(`events/${eventId}/album/${photoId}.jpg`)
+    expect(jpg.thumbPath).toBe(`events/${eventId}/album/thumbs/${photoId}.jpg`)
 
     for (const path of [webp.storagePath, webp.thumbPath, jpg.storagePath, jpg.thumbPath]) {
       expect(path.startsWith('/')).toBe(false)
@@ -223,7 +223,7 @@ describe('buildAlbumPhotoPaths & buildAlbumCoverPath', () => {
     }
 
     const coverPath = buildAlbumCoverPath(eventId, 'webp')
-    expect(coverPath).toBe(`${eventId}/cover.webp`)
+    expect(coverPath).toBe(`events/${eventId}/album/cover.webp`)
     expect(coverPath.startsWith('/')).toBe(false)
     expect(coverPath).not.toMatch(/^https?:\/\//i)
   })

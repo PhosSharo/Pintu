@@ -74,7 +74,7 @@ import {
 } from '../../data/geometry'
 import { computeAlignDeltas, type AlignAction, type AlignBox } from '../../data/arrange'
 import { useFullScreen } from '../../components/ui'
-import { useCanEditLayout } from '../../lib/permissions'
+import { useCan, useCanEditLayout } from '../../lib/permissions'
 import { useSession } from '../../lib/session'
 import { beginLayoutGesture } from '../../data/realtime'
 import { computeStats, formatDate, fullName, matchesGuestNameQuery, matchesLabelQuery } from '../../lib/guests'
@@ -89,6 +89,7 @@ import FloorChairNode, {
   type ChairVisualState,
 } from './FloorChairNode'
 import FloorTableNode, { type TableDropHighlight, type TableResizeDir } from './FloorTableNode'
+import { aggregateFloorTableStats } from './tableMetrics'
 import FloorDock from './ModularCreationDock'
 import FloorTopBar from './FloorTopBar'
 import SelectionToolbar, { type MoveGuestScope } from './SelectionToolbar'
@@ -343,11 +344,13 @@ export default function FloorPlanScreen({
   // Usher biasa (bukan Usher Utama) selalu bekerja di Pantau Acara: mereka
   // memegang penuh pelacakan lantai, tetapi tata letak dijaga Usher Utama.
   const canEditLayout = useCanEditLayout()
+  const canManageSeating = useCan('manage_seating')
   const [userModeOverride, setUserModeOverride] = useState<DenahMode | null>(null)
   const denahMode: DenahMode = canEditLayout
     ? (userModeOverride ?? resolveDefaultDenahMode(wedding?.date ?? undefined))
     : 'pantau'
   const pantauMode = denahMode === 'pantau'
+  const canDragSeatsInPantau = pantauMode && canManageSeating
 
   const isEmptyDenah = Boolean(snapshot) && tables.length === 0 && blocks.length === 0 && chairs.length === 0
 
@@ -883,184 +886,18 @@ export default function FloorPlanScreen({
 
   const boardMode = pantauMode ? 'kehadiran' : 'rencana'
 
-  const { tableMetrics, totalSeatUnits, occupiedSeatUnits, arrivedUnseatedGuestsCount, slotStateMap } = useMemo(() => {
-    const chairsByTable = new Map<string, Chair[]>()
-    let totalUnits = 0
-    let occUnits = 0
-
-    // Hitung status visual tiap dudukan secara bertahap (mendukung kedatangan bertahap & multi-tamu per sofa).
-    // `allChairs` sudah terurut menurut label lewat ID_NUMERIC_COLLATOR.
-    const guestSlotOrder = new Map<string, { chairId: string; slotIndex: number; seatedState: Chair['seatedState'] }[]>()
-    for (const c of allChairs) {
-      const ownerHint = c.guestId ? guestById.get(c.guestId)?.peopleInvited : undefined
-      const slots = getChairSlots(c, ownerHint)
-      for (let idx = 0; idx < slots.length; idx++) {
-        const s = slots[idx]
-        if (!s.guestId) continue
-        const gl = guestSlotOrder.get(s.guestId) ?? []
-        gl.push({ chairId: c.id, slotIndex: idx, seatedState: s.seatedState })
-        guestSlotOrder.set(s.guestId, gl)
-      }
-    }
-
-    const computedSlotStates = new Map<string, ChairVisualState>()
-    for (const [gid, entries] of guestSlotOrder.entries()) {
-      const g = guestById.get(gid)
-      if (!g) continue
-      if (g.attendanceStatus === 'tidak_hadir') {
-        for (const e of entries) computedSlotStates.set(`${e.chairId}:${e.slotIndex}`, 'absent_red')
-        continue
-      }
-      const rawArrived = stats.arrivedByGuest.get(gid) ?? 0
-      const effectiveArrived = rawArrived > 0 ? rawArrived : g.attendanceStatus === 'hadir' ? g.peopleInvited : 0
-      const seatedOrAway = entries.filter((e) => e.seatedState === 'duduk' || e.seatedState === 'sedang_pergi').length
-      let arrivedUnseatedQuota = Math.max(0, effectiveArrived - seatedOrAway)
-
-      for (const e of entries) {
-        let st: ChairVisualState
-        if (e.seatedState === 'duduk') st = 'seated_duduk'
-        else if (e.seatedState === 'sedang_pergi') st = 'seated_pergi'
-        else if (arrivedUnseatedQuota > 0) {
-          st = 'arrived_unseated'
-          arrivedUnseatedQuota--
-        } else {
-          st = 'assigned'
-        }
-        computedSlotStates.set(`${e.chairId}:${e.slotIndex}`, st)
-      }
-    }
-
-    for (const c of chairs) {
-      const u = Math.max(1, c.seatCount || 1)
-      totalUnits += u
-      const ownerHint = c.guestId ? guestById.get(c.guestId)?.peopleInvited : undefined
-      for (const s of getChairSlots(c, ownerHint)) {
-        if (s.guestId) occUnits += 1
-      }
-      if (c.tableId) {
-        const l = chairsByTable.get(c.tableId) ?? []
-        l.push(c)
-        chairsByTable.set(c.tableId, l)
-      }
-    }
-
-    // Tamu pada sebuah meja ditentukan oleh KURSI yang benar-benar ditempati,
-    // bukan `guests.table_id` (satu kolom saja). Satu rombongan dapat dibagi ke
-    // beberapa meja, sehingga Meja 3 harus tetap menampilkan tamu yang kursinya
-    // ada di Meja 3 walau `table_id` menunjuk Meja 2.
-    const byTableGuests = new Map<string, Guest[]>()
-    const guestsByTable = new Map<string, Set<string>>()
-    for (const c of allChairs) {
-      if (!c.tableId) continue
-      const ownerHint = c.guestId ? guestById.get(c.guestId)?.peopleInvited : undefined
-      for (const s of getChairSlots(c, ownerHint)) {
-        if (!s.guestId) continue
-        const set = guestsByTable.get(c.tableId) ?? new Set<string>()
-        set.add(s.guestId)
-        guestsByTable.set(c.tableId, set)
-      }
-    }
-    const globalSlotsByGuest = new Map<string, { seatedState: Chair['seatedState'] }[]>()
-    for (const c of allChairs) {
-      const ownerHint = c.guestId ? guestById.get(c.guestId)?.peopleInvited : undefined
-      for (const s of getChairSlots(c, ownerHint)) {
-        if (!s.guestId) continue
-        const gl = globalSlotsByGuest.get(s.guestId) ?? []
-        gl.push({ seatedState: s.seatedState })
-        globalSlotsByGuest.set(s.guestId, gl)
-      }
-    }
-    let arrivedUnseatedTotal = 0
-    for (const g of guests) {
-      const isAbsent = g.attendanceStatus === 'tidak_hadir'
-      const arr = isAbsent ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
-      const mySlots = globalSlotsByGuest.get(g.id) ?? []
-      const isDuduk = mySlots.some((s) => s.seatedState === 'duduk')
-      if (!isAbsent && arr > 0 && !isDuduk) {
-        arrivedUnseatedTotal++
-      }
-      // Rombongan tanpa kursi sama sekali tetapi masih ditautkan ke meja.
-      if (g.tableId && !guestsByTable.has(g.tableId) && mySlots.length === 0) {
-        const set = guestsByTable.get(g.tableId) ?? new Set<string>()
-        set.add(g.id)
-        guestsByTable.set(g.tableId, set)
-      }
-    }
-    for (const [tid, set] of guestsByTable) {
-      byTableGuests.set(
-        tid,
-        [...set].map((gid) => guestById.get(gid)).filter((g): g is Guest => Boolean(g)),
-      )
-    }
-
-    const metrics = new Map<
-      string,
-      {
-        guests: Guest[]
-        chairs: Chair[]
-        arrived: number
-        hasVip: boolean
-        totalSeats: number
-        occupiedSeats: number
-        absentSeats: number
-        freeChairCount: number
-        arrivedUnseatedCount: number
-      }
-    >()
-
-    for (const t of tables) {
-      const mine = byTableGuests.get(t.id) ?? []
-      // `chairs` sudah berurutan menurut label sehingga kursi tiap meja tidak perlu diurut ulang.
-      const tChairs = chairsByTable.get(t.id) ?? []
-      let arrived = 0
-      let hasVip = false
-      for (const g of mine) {
-        const a = g.attendanceStatus === 'tidak_hadir' ? 0 : (stats.arrivedByGuest.get(g.id) ?? 0)
-        arrived += a
-        if (g.isVip) hasVip = true
-      }
-      let tSeats = 0
-      let oSeats = 0
-      let absSeats = 0
-      let freeChairs = 0
-      let tableArrUnseated = 0
-      for (const ch of tChairs) {
-        const ownerHint = ch.guestId ? guestById.get(ch.guestId)?.peopleInvited : undefined
-        const chSlots = getChairSlots(ch, ownerHint)
-        tSeats += chSlots.length
-        if (chSlots.some((s) => !s.guestId)) {
-          freeChairs++
-        }
-        for (let sIdx = 0; sIdx < chSlots.length; sIdx++) {
-          const sl = chSlots[sIdx]
-          if (!sl.guestId) continue
-          oSeats++
-          const slotVisual = computedSlotStates.get(`${ch.id}:${sIdx}`)
-          if (slotVisual === 'absent_red') absSeats++
-          else if (slotVisual === 'arrived_unseated') tableArrUnseated++
-        }
-      }
-      metrics.set(t.id, {
-        guests: mine,
-        chairs: tChairs,
-        arrived,
-        hasVip,
-        totalSeats: tSeats,
-        occupiedSeats: oSeats,
-        absentSeats: absSeats,
-        freeChairCount: freeChairs,
-        arrivedUnseatedCount: tableArrUnseated,
-      })
-    }
-
-    return {
-      tableMetrics: metrics,
-      totalSeatUnits: totalUnits,
-      occupiedSeatUnits: occUnits,
-      arrivedUnseatedGuestsCount: arrivedUnseatedTotal,
-      slotStateMap: computedSlotStates,
-    }
-  }, [chairs, allChairs, guests, tables, stats.arrivedByGuest, guestById])
+  const { tableMetrics, totalSeatUnits, occupiedSeatUnits, arrivedUnseatedGuestsCount, slotStateMap } = useMemo(
+    () =>
+      aggregateFloorTableStats({
+        tables,
+        chairs,
+        allChairs,
+        guests,
+        arrivedByGuest: stats.arrivedByGuest,
+        guestById,
+      }),
+    [chairs, allChairs, guests, tables, stats.arrivedByGuest, guestById],
+  )
 
   // Metadata urutan kursi dalam satu rombongan tamu (mis. Bpk. Hendri kursi 1/4, 2/4, 3/4, 4/4)
   const partySeatMetaByChair = useMemo(() => {
@@ -1883,6 +1720,14 @@ export default function FloorPlanScreen({
     if (e.button !== 0 && e.button !== 1 && e.pointerType === 'mouse') return
     if (interactionRef.current) return
 
+    // Di Pantau Acara saat kanvas dikunci, biarkan ketukan meja/kursi berjalan alami tanpa pointer capture.
+    if (canvasLocked && (pantauMode || !canEditLayout)) {
+      if (!(e.target as HTMLElement | null)?.closest?.('[data-table-id], [data-chair-id]')) {
+        setSelectedKeys(new Set())
+      }
+      return
+    }
+
     e.currentTarget.setPointerCapture(e.pointerId)
 
     // Di Atur Denah: bila kanvas dikunci, alat kursor = 'select' (dan tidak sedang tahan Spasi),
@@ -2246,6 +2091,24 @@ export default function FloorPlanScreen({
         setPan({ x: cameraLiveRef.current.x, y: cameraLiveRef.current.y })
       } else {
         const tapped = pantauMode ? resolveTapTarget(e.clientX, e.clientY) : null
+        if (pantauMode && movingGuest && tapped?.[0]) {
+          const scope = movingGuest
+          const hit = tapped[0]
+          setMovingGuest(null)
+          if (hit.startsWith('table:')) {
+            void handleDropGuestOnTable(scope.guest, hit.slice(6))
+          } else if (hit.startsWith('chair:')) {
+            const ch = chairs.find((c) => c.id === hit.slice(6))
+            if (ch) {
+              if (scope.scope === 'single_seat') {
+                void handleDropGuestOnChair(scope.guest, ch.id, scope.fromChairId)
+              } else {
+                void handleDropGuestOnChair(scope.guest, ch.id)
+              }
+            }
+          }
+          return
+        }
         setSelectedKeys(tapped ? new Set<SelectionKey>(tapped) : new Set())
       }
       return
@@ -3180,11 +3043,12 @@ export default function FloorPlanScreen({
     [seatedTrackingEnabled, eventId, flashCanvasFeedback, tapGuard],
   )
 
-  // Referensi handler terbaru agar callback node stabil untuk React.memo saat drag 60fps.
+  // Referensi handler terbaru agar callback node stabil untuk React.memo saat drag 60fps & check-in.
   const nodeHandlersRef = useRef({
     startMoveNode,
     startRotateNode,
     startResizeNode,
+    startSeatDrag,
     handleChairClick,
     handleDropGuestOnTable,
     movingGuest,
@@ -3194,11 +3058,25 @@ export default function FloorPlanScreen({
     startMoveNode,
     startRotateNode,
     startResizeNode,
+    startSeatDrag,
     handleChairClick,
     handleDropGuestOnTable,
     movingGuest,
     pantauMode,
   }
+
+  const handleChairStartSeatDrag = useCallback(
+    (
+      guest: Guest,
+      fromChairId: string,
+      clientX: number,
+      clientY: number,
+      fromSlotIndex?: number,
+    ) => {
+      nodeHandlersRef.current.startSeatDrag(guest, fromChairId, clientX, clientY, fromSlotIndex)
+    },
+    [],
+  )
 
   const handleBlockPointerDown = useCallback((id: string, e: React.PointerEvent<HTMLDivElement>) => {
     nodeHandlersRef.current.startMoveNode(`block:${id}`, e)
@@ -4162,6 +4040,7 @@ export default function FloorPlanScreen({
           {resolvedBlocks.map(({ block, x, y, w, h, rot }) => {
             const key: SelectionKey = `block:${block.id}`
             const isSel = selectedKeys.has(key)
+            const editMode = !pantauMode
             return (
               <FloorBlockNode
                 key={block.id}
@@ -4171,14 +4050,14 @@ export default function FloorPlanScreen({
                 width={w}
                 height={h}
                 rotation={rot}
-                interactiveDrag={!pantauMode}
+                interactiveDrag={editMode}
                 showFreeRotate={freeRotateEnabled}
-                selected={!pantauMode && isSel}
-                singleSelected={!pantauMode && isSel && selectedKeys.size === 1}
-                onPointerDown={handleBlockPointerDown}
-                onResizeStart={handleBlockResizeStart}
-                onRotateStart={handleBlockRotateStart}
-                onClick={handleBlockClick}
+                selected={editMode && isSel}
+                singleSelected={editMode && isSel && selectedKeys.size === 1}
+                onPointerDown={editMode ? handleBlockPointerDown : undefined}
+                onResizeStart={editMode ? handleBlockResizeStart : undefined}
+                onRotateStart={editMode ? handleBlockRotateStart : undefined}
+                onClick={editMode ? handleBlockClick : undefined}
               />
             )
           })}
@@ -4191,6 +4070,7 @@ export default function FloorPlanScreen({
             const focusMatch = focusHighlight ? focusHighlight.tables.has(table.id) : true
             const isDimmed = matchingTableIds ? !isMatched : focusHighlight ? !focusMatch : false
             const isSel = selectedKeys.has(key)
+            const editMode = !pantauMode
 
             let dropHighlight: TableDropHighlight = null
             if (attachHoverTableId === table.id) {
@@ -4204,28 +4084,32 @@ export default function FloorPlanScreen({
             return (
               <FloorTableNode
                 key={table.id}
-                table={table}
+                id={table.id}
+                name={table.name}
+                shape={table.shape ?? 'round'}
+                locked={Boolean(table.locked)}
                 x={x}
                 y={y}
                 width={w}
                 height={h}
                 rotation={rot}
-                blueprintMode={!pantauMode}
+                blueprintMode={editMode}
                 occupiedSeats={m?.occupiedSeats ?? 0}
                 totalSeats={m?.totalSeats ?? table.capacity}
+                checkedInCount={m?.checkedIn ?? 0}
                 absentSeats={m?.absentSeats ?? 0}
                 arrivedUnseatedCount={m?.arrivedUnseatedCount ?? 0}
                 hasVip={m?.hasVip ?? false}
-                interactiveDrag={!pantauMode}
+                interactiveDrag={editMode}
                 showFreeRotate={freeRotateEnabled}
                 selected={isSel}
-                singleSelected={!pantauMode && isSel && selectedKeys.size === 1}
+                singleSelected={editMode && isSel && selectedKeys.size === 1}
                 dimmed={isDimmed}
                 highlighted={isMatched}
                 dropHighlight={dropHighlight}
-                onPointerDown={handleTablePointerDown}
-                onResizeStart={handleTableResizeStart}
-                onRotateStart={handleTableRotateStart}
+                onPointerDown={editMode ? handleTablePointerDown : undefined}
+                onResizeStart={editMode ? handleTableResizeStart : undefined}
+                onRotateStart={editMode ? handleTableRotateStart : undefined}
                 onClick={handleTableClick}
               />
             )
@@ -4237,8 +4121,9 @@ export default function FloorPlanScreen({
             const owner = chair.guestId ? guestById.get(chair.guestId) : undefined
             const seatMeta = partySeatMetaByChair.get(chair.id)
             const slotVisuals = slotVisualsByChairId.get(chair.id)
+            const editMode = !pantauMode
 
-            const visualState: ChairVisualState = !pantauMode
+            const visualState: ChairVisualState = editMode
               ? 'blueprint'
               : owner
                 ? (slotStateMap.get(`${chair.id}:0`) ?? 'assigned')
@@ -4290,11 +4175,11 @@ export default function FloorPlanScreen({
                 dimmed={isDimmed}
                 highlighted={isMatched}
                 dropHighlight={chairDropHighlight}
-                onPointerDown={handleChairPointerDown}
-                onStartSeatDrag={startSeatDrag}
-                onHoverPartyGuest={setHoveredPartyGuestId}
-                onRotateStart={handleChairRotateStart}
-                onResizeStart={handleChairResizeStart}
+                onPointerDown={editMode ? handleChairPointerDown : undefined}
+                onStartSeatDrag={canDragSeatsInPantau ? handleChairStartSeatDrag : undefined}
+                onHoverPartyGuest={showPartyRelations ? setHoveredPartyGuestId : undefined}
+                onRotateStart={editMode ? handleChairRotateStart : undefined}
+                onResizeStart={editMode ? handleChairResizeStart : undefined}
                 onSlotClick={setSelectedChairSlotIdx}
                 onClick={handleChairClickNode}
                 onSelectIndividual={handleChairSelectIndividual}

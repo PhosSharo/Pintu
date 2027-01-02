@@ -49,10 +49,10 @@ function FloorBlockNode({
   showFreeRotate: boolean
   selected: boolean
   singleSelected: boolean
-  onPointerDown: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
-  onResizeStart: (id: string, dir: ResizeHandleDir, e: React.PointerEvent<HTMLDivElement>) => void
-  onRotateStart: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
-  onClick: (id: string, e: React.MouseEvent<HTMLDivElement>) => void
+  onPointerDown?: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
+  onResizeStart?: (id: string, dir: ResizeHandleDir, e: React.PointerEvent<HTMLDivElement>) => void
+  onRotateStart?: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
+  onClick?: (id: string, e: React.MouseEvent<HTMLDivElement>) => void
 }) {
   const isArea = block.elementType === 'area'
   const isLocked = Boolean(block.locked)
@@ -78,8 +78,8 @@ function FloorBlockNode({
             ? 'var(--floor-area-border)'
             : 'var(--floor-facility-border)',
       }}
-      onPointerDown={(e) => onPointerDown(block.id, e)}
-      onClick={(e) => onClick(block.id, e)}
+      onPointerDown={interactiveDrag && onPointerDown ? (e) => onPointerDown(block.id, e) : undefined}
+      onClick={interactiveDrag && onClick ? (e) => onClick(block.id, e) : undefined}
       className={`floor-node print-card absolute flex select-none items-center justify-center rounded-2xl border-[1.5px] px-3 py-2 text-center text-ink outline-none ${
         isArea ? 'border-dashed' : 'border-solid'
       } ${
@@ -122,7 +122,7 @@ function FloorBlockNode({
 
       {singleSelected && interactiveDrag && !isLocked && (
         <>
-          {showFreeRotate && (
+          {showFreeRotate && onRotateStart && (
             <div
               onPointerDown={(e) => onRotateStart(block.id, e)}
               title="Tarik untuk putar sudut bebas"
@@ -131,15 +131,16 @@ function FloorBlockNode({
               <RotateCw size={13} strokeWidth={2} aria-hidden />
             </div>
           )}
-          {HANDLES.map((h) => (
-            <div
-              key={h.dir}
-              onPointerDown={(e) => onResizeStart(block.id, h.dir, e)}
-              className={`no-print absolute ${h.posClass} ${h.cursor} flex h-6 w-6 items-center justify-center [touch-action:none]`}
-            >
-              <span className="h-3 w-3 rounded-sm border-2 border-primary-solid bg-surface" />
-            </div>
-          ))}
+          {onResizeStart &&
+            HANDLES.map((h) => (
+              <div
+                key={h.dir}
+                onPointerDown={(e) => onResizeStart(block.id, h.dir, e)}
+                className={`no-print absolute ${h.posClass} ${h.cursor} flex h-6 w-6 items-center justify-center [touch-action:none]`}
+              >
+                <span className="h-3 w-3 rounded-sm border-2 border-primary-solid bg-surface" />
+              </div>
+            ))}
         </>
       )}
     </div>

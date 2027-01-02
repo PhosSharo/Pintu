@@ -59,6 +59,11 @@ export function isEditable(state: ConnectionSnapshot = snap): boolean {
   return state.network === 'online' && state.realtime !== 'disconnected'
 }
 
+/** Benar saat saluran Realtime aktif berlangganan sehingga mutasi cukup mengandalkan tambalan baris. */
+export function isRealtimeSubscribed(): boolean {
+  return snap.network === 'online' && snap.realtime === 'subscribed'
+}
+
 const subscribe = (cb: () => void) => {
   listeners.add(cb)
   return () => {

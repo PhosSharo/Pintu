@@ -4,6 +4,7 @@
  * ditampilkan (berhasil / bentrok / ditolak peran).
  */
 import { getSupabase } from '../lib/supabase'
+import { isRealtimeSubscribed } from '../lib/connection'
 import { readSnapshot } from './cache'
 import {
   checkInGuest,
@@ -509,8 +510,10 @@ export async function unseatGuest(data: SeatingSnapshot, guestId: string): Promi
 
 export interface CheckInOutcome {
   ok: boolean
+  status: 'checked_in' | 'already_checked_in' | 'error'
   message: string
   arrivalId?: string
+  confirmedAt?: string
   /** Terisi bila perangkat lain lebih dulu mencatat kehadiran tamu ini. */
   conflict?: { confirmedBy: string; confirmedAt: string; people: number }
 }
@@ -523,20 +526,27 @@ export async function checkIn(
   add = false,
 ): Promise<CheckInOutcome> {
   const guest = data.guests.find((g) => g.id === guestId)
-  // Tampilkan hasil pada frame yang sama; server tetap penentu akhir.
+  // Tampilkan hasil pada frame yang sama (0ms optimistis); server tetap penentu akhir.
   const optimistic = optimisticCheckIn(guestId, people, '')
   const res = await checkInGuest(guestId, people, add)
   if (!res.ok) {
     optimistic.undo()
-    return { ok: false, message: res.message }
+    return { ok: false, status: 'error', message: res.message }
   }
 
   if (res.data.status === 'already_checked_in') {
-    // Perangkat lain lebih dulu: batalkan tambalan agar tidak menampilkan
-    // kedatangan yang tidak pernah tercatat.
-    optimistic.undo()
+    // Perangkat lain lebih dulu: rekonsiliasi bedah (tanpa menghapus tambalan Realtime tamu lain)
+    // dan JANGAN kirim siaran Layar Sapa ganda.
+    optimistic.reconcileAlreadyCheckedIn({
+      arrivalId: res.data.arrivalId,
+      people: res.data.people,
+      confirmedAt: res.data.confirmedAt,
+      confirmedBy: res.data.confirmedBy,
+    })
     return {
       ok: true,
+      status: 'already_checked_in',
+      confirmedAt: res.data.confirmedAt,
       message: `${guest?.name ?? res.data.guestName} sudah dicatat hadir oleh ${res.data.confirmedBy || 'perangkat lain'}.`,
       conflict: {
         confirmedBy: res.data.confirmedBy,
@@ -545,7 +555,12 @@ export async function checkIn(
       },
     }
   }
-  if (res.data.arrivalId) optimistic.confirmId(res.data.arrivalId)
+  optimistic.confirm({
+    arrivalId: res.data.arrivalId,
+    people: res.data.people,
+    confirmedAt: res.data.confirmedAt,
+    confirmedBy: res.data.confirmedBy,
+  })
   // Siaran cepat ke Layar Sapa TV agar sapaan tampil sub-detik (terdeduplikasi bersama postgres_changes).
   if (guest?.eventId) {
     const snap = readSnapshot()
@@ -563,8 +578,10 @@ export async function checkIn(
   }
   return {
     ok: true,
+    status: 'checked_in',
     message: `${guest?.name ?? res.data.guestName} hadir (${res.data.people} orang)`,
     arrivalId: res.data.arrivalId,
+    confirmedAt: res.data.confirmedAt,
   }
 }
 
@@ -648,7 +665,7 @@ export async function setGuestSeatedState(guestId: string, state: 'duduk' | 'sed
     optimistic.undo()
     return { ok: false, message: error.message, code: error.code ?? 'UNKNOWN' }
   }
-  requestResync()
+  if (!isRealtimeSubscribed()) requestResync()
   return {
     ok: true,
     chairIds: Array.from(new Set((data ?? []).map((row) => String(row.chair_id)))),
@@ -792,7 +809,7 @@ export async function releaseChairSeat(chairId: string, slotIndex?: number): Pro
   if (affectedGuests.length > 0) {
     await Promise.all(affectedGuests.map((gid) => supabase.rpc('sync_guest_table', { p_guest_id: gid })))
   }
-  requestResync()
+  if (!isRealtimeSubscribed()) requestResync()
   return {
     ok: true,
     chairIds: [chairId],

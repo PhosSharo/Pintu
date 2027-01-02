@@ -139,10 +139,15 @@ export default function LayarSapa({
         return
       }
       recentGuestsRef.current.set(key, now)
-      // Bersihkan entri lama secara berkala
+      // Bersihkan entri lama secara berkala agar peta dedup tetap terikat meski TV menyala 4+ jam.
       if (recentGuestsRef.current.size > 80) {
         for (const [k, ts] of recentGuestsRef.current) {
           if (now - ts > DEDUPE_WINDOW_MS * 2) recentGuestsRef.current.delete(k)
+        }
+        while (recentGuestsRef.current.size > 200) {
+          const oldest = recentGuestsRef.current.keys().next().value
+          if (!oldest) break
+          recentGuestsRef.current.delete(oldest)
         }
       }
       enqueue(item)
@@ -393,6 +398,8 @@ export default function LayarSapa({
       window.clearInterval(arrivalPollTimer)
       window.clearInterval(configRefreshTimer)
       void supabase.removeChannel(broadcastChannel)
+      seenArrivalIds.clear()
+      recentGuestsRef.current.clear()
     }
   }, [eventId, reloadSeq, enqueueUniqueGuest, resetQueue])
 

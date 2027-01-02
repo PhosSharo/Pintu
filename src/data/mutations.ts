@@ -8,12 +8,15 @@
  *   hasil bertipe, bukan lemparan galat mentah.
  */
 import { getSupabase } from '../lib/supabase'
+import { isRealtimeSubscribed } from '../lib/connection'
 import { readSnapshot, patchSnapshot } from './cache'
 import { requestResync } from './refresh'
 import { isOptimisticId, optimisticPatch, optimisticSeat, optimisticUnseat } from './optimistic'
 import { reseat } from './realtime-patch'
 import { planTableSeating, slotsOfGuest } from './seating'
 import { mapEvent, type EventSnapshot } from './queries'
+import { broadcastGuestCheckIn } from './wishes'
+import { fullName } from '../lib/guests'
 import { buildZeroConfigEventDefaults, normalizeEventCode } from '../lib/eventPass'
 import { normalizePortalSlug } from '../lib/coupleRouting'
 import { normalizeEventSlug } from '../lib/invitationUrl'
@@ -134,6 +137,16 @@ function fail<T = undefined>(error: { message?: string | null; code?: string | n
  */
 function done<T>(data: T): ActionResult<T> {
   requestResync()
+  return { ok: true, data }
+}
+
+/**
+ * Hasil sukses jalur cepat (check-in / dudukan / tamu): saat saluran Realtime
+ * aktif, baris yang berubah langsung ditambal per baris tanpa memicu muat ulang
+ * penuh 1.500+ tamu. Bila Realtime tidak aktif, jatuh ke rekonsiliasi tertunda.
+ */
+function doneLive<T>(data: T): ActionResult<T> {
+  if (!isRealtimeSubscribed()) requestResync()
   return { ok: true, data }
 }
 
@@ -707,7 +720,7 @@ export async function saveGuest(
     }
   }
 
-  return done({ id: guestId })
+  return doneLive({ id: guestId })
 }
 
 export async function bulkUpdateGuestsSessionScope(
@@ -932,8 +945,34 @@ export interface GuestCheckInResult {
 }
 
 /**
- * Check-in dengan aturan first-write-wins: bila tamu sudah tercatat hadir oleh
- * perangkat lain, respons berisi siapa dan kapan — data pertama tidak ditimpa.
+ * Penjaga dedup in-flight tingkat klien untuk `checkInGuest(..., add = false)`:
+ * jika dua pemindaian/ketukan untuk tamu yang sama masuk serentak sebelum RPC
+ * pertama selesai, panggilan kedua menunggu hasil pertama dan mengembalikan
+ * `already_checked_in` dengan stempel waktu asli tanpa mengirim tulis ganda.
+ */
+const inFlightCheckIns = new Map<string, Promise<ActionResult<GuestCheckInResult>>>()
+
+function resolveExistingConfirmedAt(guestId: string): string | null {
+  const snap = readSnapshot()
+  if (!snap) return null
+  let earliest: string | null = null
+  for (const a of snap.arrivals) {
+    if (a.guestId !== guestId || isOptimisticId(a.id)) continue
+    if (!earliest || a.arrivedAt < earliest) earliest = a.arrivedAt
+  }
+  if (earliest) return earliest
+  const guest = snap.guests.find((g) => g.id === guestId)
+  return guest?.checkedInAt ?? null
+}
+
+/**
+ * Check-in idempoten dengan aturan first-write-wins:
+ * - Bila tamu sudah tercatat hadir di server (`add = false`), mengembalikan
+ *   `already_checked_in` beserta stempel waktu asli tanpa menimpa data atau
+ *   memicu siaran Layar Sapa ganda.
+ * - TIDAK pernah memicu muat ulang penuh (`requestResync`): cache lokal sudah
+ *   direkonsiliasi langsung dari respons RPC dan perangkat lain ditambal per baris
+ *   lewat Supabase Realtime.
  */
 export async function checkInGuest(
   guestId: string,
@@ -941,26 +980,76 @@ export async function checkInGuest(
   add = false,
 ): Promise<ActionResult<GuestCheckInResult>> {
   const safePeople = clampGuestHeadcount(people)
-  const { data, error } = await getSupabase().rpc('check_in_guest', {
-    p_guest_id: guestId,
-    p_people: safePeople,
-    p_add: add,
-  })
-  if (error) return fail(error)
-  const row = data as Record<string, unknown>
-  return done({
-    status: row.status === 'already_checked_in' ? 'already_checked_in' : 'checked_in',
-    guestName: String(row.guest_name ?? ''),
-    arrivalId: row.arrival_id ? String(row.arrival_id) : undefined,
-    people: Number(row.people ?? people),
-    confirmedAt: String(row.confirmed_at ?? new Date().toISOString()),
-    confirmedBy: String(row.confirmed_by ?? ''),
-  })
+
+  if (!add) {
+    const existing = inFlightCheckIns.get(guestId)
+    if (existing) {
+      const first = await existing
+      if (first.ok) {
+        return {
+          ok: true,
+          data: {
+            ...first.data,
+            status: 'already_checked_in',
+          },
+        }
+      }
+      // Jika panggilan pertama gagal karena jaringan, lanjutkan percobaan ulang baru.
+    }
+  }
+
+  const run = async (): Promise<ActionResult<GuestCheckInResult>> => {
+    const { data, error } = await getSupabase().rpc('check_in_guest', {
+      p_guest_id: guestId,
+      p_people: safePeople,
+      p_add: add,
+    })
+    if (error) return fail(error)
+    const row = (data ?? {}) as Record<string, unknown>
+    const status: GuestCheckInResult['status'] =
+      row.status === 'already_checked_in' ? 'already_checked_in' : 'checked_in'
+    const rawConfirmedAt =
+      typeof row.confirmed_at === 'string' && row.confirmed_at.trim()
+        ? row.confirmed_at.trim()
+        : null
+    const confirmedAt =
+      rawConfirmedAt ??
+      (status === 'already_checked_in' ? resolveExistingConfirmedAt(guestId) : null) ??
+      new Date().toISOString()
+    const rawPeople = Number(row.people)
+    const resolvedPeople = Number.isFinite(rawPeople) && rawPeople > 0 ? Math.round(rawPeople) : safePeople
+
+    return {
+      ok: true,
+      data: {
+        status,
+        guestName: String(row.guest_name ?? ''),
+        arrivalId: row.arrival_id ? String(row.arrival_id) : undefined,
+        people: resolvedPeople,
+        confirmedAt,
+        confirmedBy: String(row.confirmed_by ?? ''),
+      },
+    }
+  }
+
+  if (add) {
+    return run()
+  }
+
+  const promise = run()
+  inFlightCheckIns.set(guestId, promise)
+  try {
+    return await promise
+  } finally {
+    if (inFlightCheckIns.get(guestId) === promise) {
+      inFlightCheckIns.delete(guestId)
+    }
+  }
 }
 
 export async function undoArrival(arrivalId: string): Promise<ActionResult> {
   const { error } = await getSupabase().rpc('undo_arrival', { p_arrival_id: arrivalId })
-  return error ? fail(error) : done(undefined)
+  return error ? fail(error) : doneLive(undefined)
 }
 
 /**
@@ -981,7 +1070,7 @@ export async function markGuestTidakHadir(guestId: string): Promise<ActionResult
     .from('chair_occupancy')
     .update({ seated_state: 'untracked', seated_updated_at: null })
     .eq('guest_id', guestId)
-  return done(undefined)
+  return doneLive(undefined)
 }
 
 export async function restoreGuestFromTidakHadir(guestId: string): Promise<ActionResult> {
@@ -989,7 +1078,7 @@ export async function restoreGuestFromTidakHadir(guestId: string): Promise<Actio
     .from('guests')
     .update({ attendance_status: 'belum_hadir' as AttendanceStatus })
     .eq('id', guestId)
-  return error ? fail(error) : done(undefined)
+  return error ? fail(error) : doneLive(undefined)
 }
 
 export async function addWalkIn(input: {
@@ -1080,6 +1169,21 @@ export async function addWalkIn(input: {
     return { ...snapshot, guests, arrivals }
   })
 
+  if (checked.data.status === 'checked_in') {
+    const snap = readSnapshot()
+    const tableName =
+      input.tableId && snap ? (snap.tables.find((t) => t.id === input.tableId)?.name ?? null) : null
+    const cat = input.categoryId && snap ? snap.categories.find((c) => c.id === input.categoryId) : undefined
+    const tier = input.tierId && snap ? snap.tiers.find((t) => t.id === input.tierId) : undefined
+    void broadcastGuestCheckIn(input.eventId, {
+      id: checked.data.arrivalId ?? `${created.data.id}:${Date.now()}`,
+      guestId: created.data.id,
+      name: fullName({ title: input.title?.trim() || null, name: input.name.trim() }),
+      tableName,
+      isVip: Boolean(cat?.isVip) || Boolean(tier?.isPriority),
+    })
+  }
+
   return created
 }
 
@@ -1152,7 +1256,7 @@ export async function setChairSeatedState(
     p_state: state,
     p_slot_index: slotIndex ?? null,
   })
-  return error ? fail(error) : done(undefined)
+  return error ? fail(error) : doneLive(undefined)
 }
 
 /* --------------------------------- Meja & kursi --------------------------------- */

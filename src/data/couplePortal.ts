@@ -12,6 +12,7 @@ import { clampGuestHeadcount, normalizePhoneTo628 } from '../lib/qrPipeline'
 import type { MergeResolutionItem } from '../lib/guestDuplicate'
 import {
   buildGuests,
+  fetchAllPages,
   fetchMediaRetentionPolicy,
   mapCategory,
   mapEvent,
@@ -497,7 +498,15 @@ export async function fetchCoupleEventWorkspace(
       supabase.from('events').select('*').eq('id', eventId).single(),
       supabase.from('guest_categories').select('*').eq('event_id', eventId).order('sort_order'),
       supabase.from('guest_tiers').select('*').eq('event_id', eventId).order('sort_order'),
-      supabase.from('guests').select('*').eq('event_id', eventId).order('name'),
+      fetchAllPages<Raw>((from, to) =>
+        supabase
+          .from('guests')
+          .select('*')
+          .eq('event_id', eventId)
+          .order('name', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
       supabase
         .from('event_wishes')
         .select('*')
@@ -533,7 +542,7 @@ export async function fetchCoupleEventWorkspace(
     const tierById = new Map(tiers.map((t) => [t.id, t]))
 
     const guests = buildGuests(
-      (guestsRes.data ?? []) as Raw[],
+      guestsRes,
       [],
       new Map(),
       categoryById,

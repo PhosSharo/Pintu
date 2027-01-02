@@ -291,6 +291,7 @@ export interface Guest {
   rsvpAt: string | null
   souvenirClaimed: boolean
   giftNote: string | null
+  checkedInAt?: string | null
   createdAt: string
   updatedAt: string
   /** Diturunkan dari chair_occupancy, bukan kolom database. */

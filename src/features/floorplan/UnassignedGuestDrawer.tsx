@@ -1,9 +1,15 @@
-import { useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useMemo, useRef, useState } from 'react'
 import { Check, Crown, GripVertical, MapPin, Search, X } from 'lucide-react'
 import { type Chair, type Guest, type Room, type SeatTable } from '../../data/repository'
 import { markChairSeated } from '../../data/actions'
 import { getChairSlots } from '../../data/geometry'
-import { fullName, matchesGuestNameQuery } from '../../lib/guests'
+import {
+  MEJA_REGIS_MAX_VISIBLE_ROWS,
+  buildGuestSearchIndex,
+  fullName,
+  matchesPreparedGuestQuery,
+  prepareGuestSearchQuery,
+} from '../../lib/guests'
 
 export interface DraggingGuestState {
   guest: Guest
@@ -66,6 +72,9 @@ export default function UnassignedGuestDrawer({
   const safeArrivedMap = useMemo(() => arrivedByGuest ?? new Map<string, number>(), [arrivedByGuest])
   const [tab, setTab] = useState<DrawerTab>('hadir_blm_duduk')
   const [query, setQuery] = useState('')
+  const deferredQuery = useDeferredValue(query)
+  const guestSearchIndex = useMemo(() => buildGuestSearchIndex(allGuests), [allGuests])
+  const preparedQuery = useMemo(() => prepareGuestSearchQuery(deferredQuery), [deferredQuery])
   const pendingDragRef = useRef<{
     pointerId: number
     guest: Guest
@@ -152,7 +161,11 @@ export default function UnassignedGuestDrawer({
 
   const arrivedUnseatedTotal = arrivedNeedSeat.length + arrivedEnRoute.length
 
-  const matchSearch = (g: Guest) => matchesGuestNameQuery(g, query)
+  const matchSearch = (g: Guest) => {
+    if (!preparedQuery) return true
+    const key = guestSearchIndex.get(g.id)
+    return Boolean(key && matchesPreparedGuestQuery(key, preparedQuery))
+  }
 
   if (!open) return null
 
@@ -349,6 +362,15 @@ export default function UnassignedGuestDrawer({
   const filteredUnassigned = unassignedAll.filter(matchSearch)
   const filteredAssigned = assignedAll.filter(matchSearch)
 
+  const totalNeedAndEnRoute = filteredNeedSeat.length + filteredEnRoute.length
+  const visibleNeedSeat = filteredNeedSeat.slice(0, MEJA_REGIS_MAX_VISIBLE_ROWS)
+  const visibleEnRoute = filteredEnRoute.slice(
+    0,
+    Math.max(0, MEJA_REGIS_MAX_VISIBLE_ROWS - visibleNeedSeat.length),
+  )
+  const visibleUnassigned = filteredUnassigned.slice(0, MEJA_REGIS_MAX_VISIBLE_ROWS)
+  const visibleAssigned = filteredAssigned.slice(0, MEJA_REGIS_MAX_VISIBLE_ROWS)
+
   return (
     <aside
       onPointerDown={(e) => e.stopPropagation()}
@@ -479,14 +501,19 @@ export default function UnassignedGuestDrawer({
       <div className="min-h-0 flex-1 overflow-y-auto p-2.5 [overscroll-behavior:contain]">
         {tab === 'hadir_blm_duduk' && (
           <>
-            {filteredNeedSeat.length === 0 && filteredEnRoute.length === 0 ? (
+            {totalNeedAndEnRoute === 0 ? (
               <p className="rounded-xl border border-dashed border-line bg-subtle/50 px-3 py-4 text-center text-xs font-medium text-mute">
                 Semua tamu yang hadir sudah mendapat kursi dan duduk.
               </p>
             ) : (
               <div className="space-y-1.5">
-                {filteredNeedSeat.map((g) => renderGuestRow(g, 'need_seat'))}
-                {filteredEnRoute.map((g) => renderGuestRow(g, 'en_route'))}
+                {visibleNeedSeat.map((g) => renderGuestRow(g, 'need_seat'))}
+                {visibleEnRoute.map((g) => renderGuestRow(g, 'en_route'))}
+                {totalNeedAndEnRoute > MEJA_REGIS_MAX_VISIBLE_ROWS && (
+                  <p className="rounded-xl border border-dashed border-line bg-subtle/70 px-2.5 py-2 text-center text-[11px] font-semibold text-mute tabular-nums">
+                    Menampilkan {MEJA_REGIS_MAX_VISIBLE_ROWS} dari {totalNeedAndEnRoute} tamu — ketik untuk mempersempit...
+                  </p>
+                )}
               </div>
             )}
           </>
@@ -499,7 +526,14 @@ export default function UnassignedGuestDrawer({
                 Semua tamu undangan sudah memiliki kursi.
               </p>
             ) : (
-              filteredUnassigned.map((g) => renderGuestRow(g, 'need_seat'))
+              <>
+                {visibleUnassigned.map((g) => renderGuestRow(g, 'need_seat'))}
+                {filteredUnassigned.length > MEJA_REGIS_MAX_VISIBLE_ROWS && (
+                  <p className="rounded-xl border border-dashed border-line bg-subtle/70 px-2.5 py-2 text-center text-[11px] font-semibold text-mute tabular-nums">
+                    Menampilkan {MEJA_REGIS_MAX_VISIBLE_ROWS} dari {filteredUnassigned.length} tamu — ketik untuk mempersempit...
+                  </p>
+                )}
+              </>
             )}
           </div>
         )}
@@ -511,7 +545,14 @@ export default function UnassignedGuestDrawer({
                 Belum ada tamu yang ditempatkan di kursi.
               </p>
             ) : (
-              filteredAssigned.map((g) => renderGuestRow(g, 'assigned'))
+              <>
+                {visibleAssigned.map((g) => renderGuestRow(g, 'assigned'))}
+                {filteredAssigned.length > MEJA_REGIS_MAX_VISIBLE_ROWS && (
+                  <p className="rounded-xl border border-dashed border-line bg-subtle/70 px-2.5 py-2 text-center text-[11px] font-semibold text-mute tabular-nums">
+                    Menampilkan {MEJA_REGIS_MAX_VISIBLE_ROWS} dari {filteredAssigned.length} tamu — ketik untuk mempersempit...
+                  </p>
+                )}
+              </>
             )}
           </div>
         )}

@@ -27,7 +27,9 @@ import {
 import { sortRundownItems } from './hooks'
 import { isOptimisticId } from './optimistic'
 import { normalizeGuestSessionScope } from '../lib/guestSession'
-import type { Guest, GuestCategory, GuestTier, RsvpStatus, SeatTable } from './types'
+import type { Chair, Guest, GuestCategory, GuestTier, RsvpStatus, SeatTable } from './types'
+
+const ID_NUMERIC_COLLATOR = new Intl.Collator('id', { numeric: true })
 
 const mapRsvpStatus = (v: unknown): RsvpStatus =>
   v === 'attending' || v === 'declined' ? v : 'pending'
@@ -122,6 +124,136 @@ function sameGuest(a: Guest, b: Guest): boolean {
   )
 }
 
+function isSameGuestRecord(a: Guest, b: Guest): boolean {
+  return (
+    a.id === b.id &&
+    a.eventId === b.eventId &&
+    a.title === b.title &&
+    a.name === b.name &&
+    a.peopleInvited === b.peopleInvited &&
+    a.categoryId === b.categoryId &&
+    a.category === b.category &&
+    a.categoryColor === b.categoryColor &&
+    a.tierId === b.tierId &&
+    a.tier === b.tier &&
+    a.tierColor === b.tierColor &&
+    a.tierIsPriority === b.tierIsPriority &&
+    a.tableId === b.tableId &&
+    a.areaId === b.areaId &&
+    a.isVip === b.isVip &&
+    a.attendanceStatus === b.attendanceStatus &&
+    a.note === b.note &&
+    a.isWalkIn === b.isWalkIn &&
+    a.inviteToken === b.inviteToken &&
+    a.phoneWa === b.phoneWa &&
+    a.sessionScope === b.sessionScope &&
+    a.waInviteStatus === b.waInviteStatus &&
+    a.waSentAt === b.waSentAt &&
+    a.rsvpStatus === b.rsvpStatus &&
+    a.rsvpPax === b.rsvpPax &&
+    a.rsvpNote === b.rsvpNote &&
+    a.rsvpAt === b.rsvpAt &&
+    a.souvenirClaimed === b.souvenirClaimed &&
+    a.giftNote === b.giftNote &&
+    (a.checkedInAt ?? null) === (b.checkedInAt ?? null) &&
+    a.updatedAt === b.updatedAt &&
+    a.seatedState === b.seatedState &&
+    a.chairIds.length === b.chairIds.length &&
+    a.chairIds.every((id, i) => id === b.chairIds[i])
+  )
+}
+
+/** Hitung `chairIds` dan `seatedState` hanya untuk SATU tamu (tanpa memindai 1.499 tamu lain). */
+function computeSingleGuestSeating(
+  guestId: string,
+  occupancy: EventSnapshot['occupancy'],
+  chairs: EventSnapshot['chairs'],
+): { chairIds: string[]; seatedState: Guest['seatedState'] } {
+  const mine: { chairId: string; label: string; seatedState: Guest['seatedState'] }[] = []
+  let chairById: Map<string, Chair> | null = null
+  for (const occ of occupancy) {
+    if (occ.guestId !== guestId) continue
+    if (!chairById) chairById = new Map(chairs.map((c) => [c.id, c]))
+    mine.push({
+      chairId: occ.chairId,
+      label: chairById.get(occ.chairId)?.label ?? '',
+      seatedState: occ.seatedState,
+    })
+  }
+  if (mine.length === 0) return { chairIds: [], seatedState: 'untracked' }
+  if (mine.length > 1) {
+    mine.sort((a, b) => ID_NUMERIC_COLLATOR.compare(a.label, b.label))
+  }
+  const chairIds = Array.from(new Set(mine.map((o) => o.chairId)))
+  const seatedState = mine.some((o) => o.seatedState === 'duduk')
+    ? ('duduk' as const)
+    : mine.some((o) => o.seatedState === 'sedang_pergi')
+      ? ('sedang_pergi' as const)
+      : ('untracked' as const)
+  return { chairIds, seatedState }
+}
+
+/** Tambal dudukan hanya pada satu kursi yang berubah, menjaga referensi 1.499 kursi lain. */
+function patchSingleChairOccupancy(
+  chairs: EventSnapshot['chairs'],
+  chairId: string,
+  occupancy: EventSnapshot['occupancy'],
+): EventSnapshot['chairs'] {
+  const idx = chairs.findIndex((c) => c.id === chairId)
+  if (idx === -1) return chairs
+  const chair = chairs[idx]
+  const bySlot = new Map<number, EventSnapshot['occupancy'][number]>()
+  for (const occ of occupancy) {
+    if (occ.chairId === chairId) bySlot.set(occ.slotIndex, occ)
+  }
+  const slots = chair.slots.map((_slot, slotIdx) => {
+    const occ = bySlot.get(slotIdx)
+    return occ
+      ? { guestId: occ.guestId, seatedState: occ.seatedState, seatedUpdatedAt: occ.seatedUpdatedAt ?? undefined }
+      : { guestId: null, seatedState: 'untracked' as const, seatedUpdatedAt: undefined }
+  })
+  const firstFilled = slots.find((s) => Boolean(s.guestId))
+  const nextChair: Chair = {
+    ...chair,
+    slots,
+    guestId: firstFilled?.guestId ?? null,
+    seatedState: firstFilled?.seatedState ?? 'untracked',
+    seatedUpdatedAt: firstFilled?.seatedUpdatedAt,
+  }
+  const copy = chairs.slice()
+  copy[idx] = nextChair
+  return copy
+}
+
+/** Segarkan `chairIds`/`seatedState` hanya pada 1-2 tamu yang terdampak perubahan dudukan. */
+function patchAffectedGuestsSeating(
+  guests: Guest[],
+  affectedGuestIds: ReadonlySet<string>,
+  occupancy: EventSnapshot['occupancy'],
+  chairs: EventSnapshot['chairs'],
+): Guest[] {
+  if (affectedGuestIds.size === 0) return guests
+  let copy: Guest[] | null = null
+  for (let i = 0; i < guests.length; i++) {
+    const g = guests[i]
+    if (!affectedGuestIds.has(g.id)) continue
+    const seating = computeSingleGuestSeating(g.id, occupancy, chairs)
+    const unchanged =
+      g.seatedState === seating.seatedState &&
+      g.chairIds.length === seating.chairIds.length &&
+      g.chairIds.every((cid, idx) => cid === seating.chairIds[idx])
+    if (unchanged) continue
+    if (!copy) copy = guests.slice()
+    copy[i] = { ...g, chairIds: seating.chairIds, seatedState: seating.seatedState }
+  }
+  return copy ?? guests
+}
+
+function compareIsoDesc(a: { arrivedAt: string }, b: { arrivedAt: string }): number {
+  if (a.arrivedAt === b.arrivedAt) return 0
+  return b.arrivedAt > a.arrivedAt ? 1 : -1
+}
+
 /* --------------------------------- Pemetaan --------------------------------- */
 
 function mapGuestRow(row: Row, categories: GuestCategory[], tiers: GuestTier[] = []): Guest | null {
@@ -161,6 +293,10 @@ function mapGuestRow(row: Row, categories: GuestCategory[], tiers: GuestTier[] =
     rsvpAt: (row.rsvp_at as string | null) ?? null,
     souvenirClaimed: Boolean(row.souvenir_claimed),
     giftNote: typeof row.gift_note === 'string' && row.gift_note.trim() ? row.gift_note.trim() : null,
+    checkedInAt:
+      typeof row.checked_in_at === 'string' && row.checked_in_at.trim()
+        ? row.checked_in_at.trim()
+        : null,
     createdAt: String(row.created_at ?? ''),
     updatedAt: String(row.updated_at ?? ''),
     chairIds: [],
@@ -304,38 +440,83 @@ export function applyRealtimeChange(snapshot: EventSnapshot, change: RealtimeCha
       if (isDelete) {
         const guests = snapshot.guests.filter((g) => g.id !== id)
         if (guests.length === snapshot.guests.length) return null
-        const occupancy = snapshot.occupancy.filter((o) => o.guestId !== id)
+        const removedOcc = snapshot.occupancy.filter((o) => o.guestId === id)
+        const occupancy = removedOcc.length > 0 ? snapshot.occupancy.filter((o) => o.guestId !== id) : snapshot.occupancy
         const arrivals = snapshot.arrivals.filter((a) => a.guestId !== id)
-        const chairs = reclotheChairs(snapshot.chairs, occupancy)
+        let chairs = snapshot.chairs
+        if (removedOcc.length > 0) {
+          const affectedChairIds = new Set(removedOcc.map((o) => o.chairId))
+          for (const cid of affectedChairIds) {
+            chairs = patchSingleChairOccupancy(chairs, cid, occupancy)
+          }
+        }
         return { ...snapshot, guests, occupancy, arrivals, chairs }
       }
-      const guest = mapGuestRow(change.new, snapshot.categories, snapshot.tiers)
-      if (!guest || guest.eventId !== eventId) return null
-      const withGuest = replaceById(snapshot.guests, guest)
-      return { ...snapshot, guests: reclotheGuests({ ...snapshot, guests: withGuest }) }
+      const mapped = mapGuestRow(change.new, snapshot.categories, snapshot.tiers)
+      if (!mapped || mapped.eventId !== eventId) return null
+      const prevIdx = snapshot.guests.findIndex((g) => g.id === mapped.id)
+      if (prevIdx !== -1) {
+        const existing = snapshot.guests[prevIdx]
+        // Baris `guests` tidak mengubah `chair_occupancy`: pertahankan referensi
+        // `chairIds` & `seatedState` milik satu tamu ini saja tanpa memindai 1.499 tamu lain.
+        const patched: Guest = {
+          ...mapped,
+          chairIds: existing.chairIds,
+          seatedState: existing.seatedState,
+        }
+        if (isSameGuestRecord(existing, patched)) return null
+        const nextGuests = snapshot.guests.slice()
+        nextGuests[prevIdx] = patched
+        return { ...snapshot, guests: nextGuests }
+      }
+      // INSERT tamu baru (mis. walk-in dari tablet lain): hitung dudukan hanya untuk tamu ini.
+      const seating = computeSingleGuestSeating(mapped.id, snapshot.occupancy, snapshot.chairs)
+      const inserted: Guest = {
+        ...mapped,
+        chairIds: seating.chairIds,
+        seatedState: seating.seatedState,
+      }
+      return { ...snapshot, guests: [...snapshot.guests, inserted] }
     }
 
     case 'chair_occupancy': {
       let occupancy = snapshot.occupancy
+      let affectedChairId = ''
+      const affectedGuestIds = new Set<string>()
       if (isDelete) {
         const chairId = String(change.old.chair_id ?? '')
         const slotIndex = Number(change.old.slot_index ?? -1)
-        const next = occupancy.filter(
-          (o) => o.id !== id && !(chairId && o.chairId === chairId && o.slotIndex === slotIndex),
+        const removed = occupancy.filter(
+          (o) => o.id === id || (Boolean(chairId) && o.chairId === chairId && o.slotIndex === slotIndex),
         )
-        if (next.length === occupancy.length) return null
-        occupancy = next
+        if (removed.length === 0) return null
+        affectedChairId = chairId || removed[0].chairId
+        for (const r of removed) affectedGuestIds.add(r.guestId)
+        occupancy = occupancy.filter(
+          (o) => o.id !== id && !(Boolean(chairId) && o.chairId === chairId && o.slotIndex === slotIndex),
+        )
       } else {
         const occ = mapOccupancy(change.new)
         if (occ.eventId !== eventId) return null
+        affectedChairId = occ.chairId
+        affectedGuestIds.add(occ.guestId)
         // Ganti baris dengan id sama ATAU slot sama (termasuk entri sintetis tambalan optimistis).
-        occupancy = [
-          ...occupancy.filter((o) => o.id !== occ.id && !(o.chairId === occ.chairId && o.slotIndex === occ.slotIndex)),
-          occ,
-        ]
+        const nextOcc: EventSnapshot['occupancy'] = []
+        for (const prev of occupancy) {
+          if (prev.id === occ.id || (prev.chairId === occ.chairId && prev.slotIndex === occ.slotIndex)) {
+            if (prev.guestId !== occ.guestId) affectedGuestIds.add(prev.guestId)
+            continue
+          }
+          nextOcc.push(prev)
+        }
+        nextOcc.push(occ)
+        occupancy = nextOcc
       }
-      const chairs = reclotheChairs(snapshot.chairs, occupancy)
-      return { ...snapshot, occupancy, chairs, guests: reclotheGuests(snapshot, occupancy, chairs) }
+      const chairs = affectedChairId
+        ? patchSingleChairOccupancy(snapshot.chairs, affectedChairId, occupancy)
+        : snapshot.chairs
+      const guests = patchAffectedGuestsSeating(snapshot.guests, affectedGuestIds, occupancy, chairs)
+      return { ...snapshot, occupancy, chairs, guests }
     }
 
     case 'arrivals': {
@@ -345,13 +526,40 @@ export function applyRealtimeChange(snapshot: EventSnapshot, change: RealtimeCha
       }
       const arrival = mapArrival(change.new)
       if (arrival.eventId !== eventId) return null
-      // Buang catatan sementara optimistis milik tamu ini agar jumlah hadir tidak ganda.
-      const withoutOptimistic = snapshot.arrivals.filter(
-        (a) => !(isOptimisticId(a.id) && a.guestId === arrival.guestId),
+
+      // Jika catatan identik sudah ada di cache (mis. gema dari check-in optimistis yang sudah dikonfirmasi)
+      // dan tidak ada baris optimistis tersisa untuk tamu ini, hindari penyalinan/pengurutan ulang 1.500 baris.
+      const existingIdx = snapshot.arrivals.findIndex((a) => a.id === arrival.id)
+      const hasOptimisticForGuest = snapshot.arrivals.some(
+        (a) => isOptimisticId(a.id) && a.guestId === arrival.guestId,
       )
+      if (existingIdx !== -1 && !hasOptimisticForGuest) {
+        const existing = snapshot.arrivals[existingIdx]
+        if (
+          existing.guestId === arrival.guestId &&
+          existing.peopleArrived === arrival.peopleArrived &&
+          existing.arrivedAt === arrival.arrivedAt &&
+          existing.createdByName === arrival.createdByName
+        ) {
+          return null
+        }
+      }
+
+      // Buang catatan sementara optimistis milik tamu ini agar jumlah hadir tidak ganda.
+      const withoutOptimistic = hasOptimisticForGuest
+        ? snapshot.arrivals.filter((a) => !(isOptimisticId(a.id) && a.guestId === arrival.guestId))
+        : snapshot.arrivals
+      const replaceIdx = withoutOptimistic.findIndex((a) => a.id === arrival.id)
+      let nextArrivals: EventSnapshot['arrivals']
+      if (replaceIdx === -1 && (withoutOptimistic.length === 0 || arrival.arrivedAt >= withoutOptimistic[0].arrivedAt)) {
+        // Jalur cepat O(1): kedatangan terbaru langsung di posisi paling atas tanpa mengurutkan 1.500 baris.
+        nextArrivals = [arrival, ...withoutOptimistic]
+      } else {
+        nextArrivals = replaceById(withoutOptimistic, arrival).sort(compareIsoDesc)
+      }
       return {
         ...snapshot,
-        arrivals: replaceById(withoutOptimistic, arrival).sort((a, b) => b.arrivedAt.localeCompare(a.arrivedAt)),
+        arrivals: nextArrivals,
       }
     }
 

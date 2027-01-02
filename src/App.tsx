@@ -163,6 +163,7 @@ function AppShell() {
   const [adminGateOpen, setAdminGateOpen] = useState(false)
   const [switchEventOpen, setSwitchEventOpen] = useState(false)
   const [switchingEvent, setSwitchingEvent] = useState(false)
+  const hasOpenModal = switcherOpen || commandOpen || adminGateOpen || switchEventOpen
 
   const roleTabs = useVisibleTabs()
   const isAdmin = role === 'customer_admin'
@@ -431,6 +432,7 @@ function AppShell() {
                     onNavigate={go}
                     areaFilterRequest={areaFilterRequest}
                     onClearAreaFilter={() => setAreaFilterRequest(null)}
+                    modalOpen={hasOpenModal}
                   />
                 )}
                 {activeTab === 'tamu' && (

@@ -232,7 +232,7 @@ function FloorChairNode({
   dimmed?: boolean
   highlighted?: boolean
   dropHighlight?: ChairDropHighlight
-  onPointerDown: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
+  onPointerDown?: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
   onStartSeatDrag?: (
     guest: Guest,
     fromChairId: string,
@@ -241,8 +241,8 @@ function FloorChairNode({
     fromSlotIndex?: number,
   ) => void
   onHoverPartyGuest?: (guestId: string | null) => void
-  onRotateStart: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
-  onResizeStart: (id: string, dir: 'w' | 'e' | 'se', e: React.PointerEvent<HTMLDivElement>) => void
+  onRotateStart?: (id: string, e: React.PointerEvent<HTMLDivElement>) => void
+  onResizeStart?: (id: string, dir: 'w' | 'e' | 'se', e: React.PointerEvent<HTMLDivElement>) => void
   onClick: (chair: Chair, e: React.MouseEvent<HTMLDivElement>) => void
   onSlotClick?: (slotIndex: number) => void
   onSelectIndividual: (id: string) => void
@@ -305,6 +305,9 @@ function FloorChairNode({
 
   const anySlotOccupied = hasPerSlotRender ? sofaOccupants.occupiedCount > 0 : Boolean(guest)
   const counterRot = -rotation
+  const canDragLiveSeat = liveMode && Boolean(onStartSeatDrag) && anySlotOccupied
+  const canDragLayout = !liveMode && Boolean(onPointerDown)
+  const canHoverParty = liveMode && showPartyRelations && Boolean(onHoverPartyGuest)
 
   return (
     <div
@@ -327,60 +330,63 @@ function FloorChairNode({
         transform: `translate3d(${x}px, ${y}px, 0) rotate(${rotation}deg)`,
         transformOrigin: '50% 50%',
       }}
-      onPointerEnter={() => {
-        if (!liveMode || !showPartyRelations || !onHoverPartyGuest) return
-        const hoverGuest = guest ?? slotVisuals?.find((sv) => Boolean(sv.guest))?.guest
-        if (hoverGuest) onHoverPartyGuest(hoverGuest.id)
-      }}
-      onPointerLeave={() => {
-        if (liveMode && showPartyRelations && onHoverPartyGuest) onHoverPartyGuest(null)
-      }}
-      onPointerDown={(e) => {
-        if (liveMode) {
-          e.stopPropagation()
-          if (onStartSeatDrag && (e.pointerType !== 'mouse' || e.button === 0)) {
-            if (hasPerSlotRender && slotVisuals) {
-              const hitIdx = hitTestSofaSlot(e.currentTarget, e.clientX, e.clientY, width, height, rotation, seats)
-              const hitSlot = slotVisuals[hitIdx] ?? slotVisuals.find((s) => Boolean(s.guest))
-              if (hitSlot?.guest) {
-                dragStartRef.current = {
-                  pointerId: e.pointerId,
-                  x: e.clientX,
-                  y: e.clientY,
-                  fired: false,
-                  dragGuest: hitSlot.guest,
-                  slotIndex: hitSlot.slotIndex,
+      onPointerEnter={
+        canHoverParty
+          ? () => {
+              const hoverGuest = guest ?? slotVisuals?.find((sv) => Boolean(sv.guest))?.guest
+              if (hoverGuest) onHoverPartyGuest?.(hoverGuest.id)
+            }
+          : undefined
+      }
+      onPointerLeave={canHoverParty ? () => onHoverPartyGuest?.(null) : undefined}
+      onPointerDown={
+        canDragLiveSeat
+          ? (e) => {
+              e.stopPropagation()
+              if (e.pointerType !== 'mouse' || e.button === 0) {
+                if (hasPerSlotRender && slotVisuals) {
+                  const hitIdx = hitTestSofaSlot(e.currentTarget, e.clientX, e.clientY, width, height, rotation, seats)
+                  const hitSlot = slotVisuals[hitIdx] ?? slotVisuals.find((s) => Boolean(s.guest))
+                  if (hitSlot?.guest) {
+                    dragStartRef.current = {
+                      pointerId: e.pointerId,
+                      x: e.clientX,
+                      y: e.clientY,
+                      fired: false,
+                      dragGuest: hitSlot.guest,
+                      slotIndex: hitSlot.slotIndex,
+                    }
+                  }
+                } else if (guest) {
+                  dragStartRef.current = {
+                    pointerId: e.pointerId,
+                    x: e.clientX,
+                    y: e.clientY,
+                    fired: false,
+                    dragGuest: guest,
+                  }
                 }
               }
-            } else if (guest) {
-              dragStartRef.current = {
-                pointerId: e.pointerId,
-                x: e.clientX,
-                y: e.clientY,
-                fired: false,
-                dragGuest: guest,
+            }
+          : canDragLayout
+            ? (e) => onPointerDown?.(chair.id, e)
+            : undefined
+      }
+      onPointerMove={
+        canDragLiveSeat
+          ? (e) => {
+              if (!dragStartRef.current || !onStartSeatDrag) return
+              const st = dragStartRef.current
+              if (e.pointerId !== st.pointerId || st.fired) return
+              if (Math.hypot(e.clientX - st.x, e.clientY - st.y) >= 6) {
+                st.fired = true
+                onStartSeatDrag(st.dragGuest, chair.id, e.clientX, e.clientY, st.slotIndex)
               }
             }
-          }
-          return
-        }
-        onPointerDown(chair.id, e)
-      }}
-      onPointerMove={(e) => {
-        if (!liveMode || !dragStartRef.current || !onStartSeatDrag) return
-        const st = dragStartRef.current
-        if (e.pointerId !== st.pointerId || st.fired) return
-        if (Math.hypot(e.clientX - st.x, e.clientY - st.y) >= 6) {
-          st.fired = true
-          onStartSeatDrag(st.dragGuest, chair.id, e.clientX, e.clientY, st.slotIndex)
-        }
-      }}
-      onPointerUp={() => {
-        dragStartRef.current = null
-      }}
-      onPointerCancel={() => {
-        dragStartRef.current = null
-      }}
+          : undefined
+      }
+      onPointerUp={canDragLiveSeat ? () => { dragStartRef.current = null } : undefined}
+      onPointerCancel={canDragLiveSeat ? () => { dragStartRef.current = null } : undefined}
       onClick={(e) => {
         e.stopPropagation()
         if (!liveMode && parentTableSelected && !e.shiftKey) {
@@ -393,10 +399,14 @@ function FloorChairNode({
         }
         onClick(chair, e)
       }}
-      onDoubleClick={(e) => {
-        e.stopPropagation()
-        onSelectIndividual(chair.id)
-      }}
+      onDoubleClick={
+        !liveMode
+          ? (e) => {
+              e.stopPropagation()
+              onSelectIndividual(chair.id)
+            }
+          : undefined
+      }
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
@@ -406,7 +416,7 @@ function FloorChairNode({
       }}
       className={`floor-node floor-chair-node absolute select-none outline-none transition-opacity duration-150 ${
         liveMode
-          ? anySlotOccupied
+          ? canDragLiveSeat
             ? 'cursor-grab active:cursor-grabbing [touch-action:none]'
             : 'cursor-pointer [touch-action:manipulation]'
           : isLocked
@@ -707,7 +717,7 @@ function FloorChairNode({
 
       {individuallySelected && !liveMode && !isLocked && (
         <>
-          {showFreeRotate && (
+          {showFreeRotate && onRotateStart && (
             <div
               onPointerDown={(e) => onRotateStart(chair.id, e)}
               title="Tarik untuk memutar sudut bebas"
@@ -716,7 +726,7 @@ function FloorChairNode({
               <RotateCw size={12} strokeWidth={2} aria-hidden />
             </div>
           )}
-          {isSofa && (
+          {isSofa && onResizeStart && (
             <>
               <div
                 onPointerDown={(e) => onResizeStart(chair.id, 'w', e)}

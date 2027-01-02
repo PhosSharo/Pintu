@@ -16,6 +16,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 export const WELCOME_HOLD_MS = 15_000
 export const WELCOME_BURST_FLOOR_MS = 1_500
 export const WELCOME_EXIT_MS = 280
+/** Batas maksimum antrean tunggu di memori agar Layar Sapa TV stabil 4+ jam & selalu menampilkan 10 check-in terbaru. */
+export const WELCOME_MAX_PENDING = 10
 
 export interface WelcomeGreetingItem {
   id: string
@@ -41,6 +43,7 @@ export interface WelcomeQueueOptions {
   holdMs?: number
   burstFloorMs?: number
   exitMs?: number
+  maxPending?: number
   clock?: WelcomeQueueClock
 }
 
@@ -54,6 +57,7 @@ export class WelcomeQueueController<T extends WelcomeGreetingItem = WelcomeGreet
   private readonly holdMs: number
   private readonly burstFloorMs: number
   private readonly exitMs: number
+  private readonly maxPending: number
   private readonly clock: WelcomeQueueClock
   private readonly onChange: (state: WelcomeQueueState<T>) => void
 
@@ -74,6 +78,7 @@ export class WelcomeQueueController<T extends WelcomeGreetingItem = WelcomeGreet
     this.holdMs = options?.holdMs ?? WELCOME_HOLD_MS
     this.burstFloorMs = options?.burstFloorMs ?? WELCOME_BURST_FLOOR_MS
     this.exitMs = options?.exitMs ?? WELCOME_EXIT_MS
+    this.maxPending = Math.max(1, Math.floor(options?.maxPending ?? WELCOME_MAX_PENDING))
     this.clock = options?.clock ?? defaultClock
   }
 
@@ -96,6 +101,10 @@ export class WelcomeQueueController<T extends WelcomeGreetingItem = WelcomeGreet
     }
 
     this.pending.push(item)
+    if (this.pending.length > this.maxPending) {
+      // Buang item antrean paling lama agar memori tetap terikat & TV tetap menampilkan 10 check-in terbaru.
+      this.pending.splice(0, this.pending.length - this.maxPending)
+    }
 
     const elapsed = Math.max(0, this.clock.now() - this.shownAt)
     if (elapsed >= this.burstFloorMs) {
@@ -247,30 +256,40 @@ export class WelcomeQueueController<T extends WelcomeGreetingItem = WelcomeGreet
  * saat komponen dilepas (unmount) atau acara diganti.
  */
 export function useWelcomeQueue<T extends WelcomeGreetingItem = WelcomeGreetingItem>(
-  options?: Pick<WelcomeQueueOptions, 'holdMs' | 'burstFloorMs' | 'exitMs'>,
+  options?: Pick<WelcomeQueueOptions, 'holdMs' | 'burstFloorMs' | 'exitMs' | 'maxPending'>,
 ) {
   const [state, setState] = useState<WelcomeQueueState<T>>({
     current: null,
     leaving: false,
     pendingCount: 0,
   })
+  const optionsRef = useRef(options)
+  optionsRef.current = options
   const controllerRef = useRef<WelcomeQueueController<T> | null>(null)
 
-  if (!controllerRef.current) {
-    controllerRef.current = new WelcomeQueueController<T>(setState, options)
-  }
+  const getController = useCallback((): WelcomeQueueController<T> => {
+    if (!controllerRef.current) {
+      controllerRef.current = new WelcomeQueueController<T>(setState, optionsRef.current)
+    }
+    return controllerRef.current
+  }, [])
 
   useEffect(() => {
-    const ctrl = controllerRef.current
+    const ctrl = getController()
     return () => {
-      ctrl?.dispose()
-      controllerRef.current = null
+      ctrl.dispose()
+      if (controllerRef.current === ctrl) {
+        controllerRef.current = null
+      }
     }
-  }, [])
+  }, [getController])
 
-  const enqueue = useCallback((item: T) => {
-    controllerRef.current?.enqueue(item)
-  }, [])
+  const enqueue = useCallback(
+    (item: T) => {
+      getController().enqueue(item)
+    },
+    [getController],
+  )
 
   const reset = useCallback(() => {
     controllerRef.current?.reset()

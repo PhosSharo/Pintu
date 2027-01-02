@@ -404,7 +404,7 @@ export default function PublicAlbumScreen({
       slug: targetSlug,
       deviceToken,
       scope: 'mine',
-      limit: 48,
+      limit: 24,
     })
 
     if (!mountedRef.current || myPhotosReqSeqRef.current !== reqSeq) return
@@ -563,7 +563,7 @@ export default function PublicAlbumScreen({
       deviceToken,
       scope: 'mine',
       cursor: myPhotosCursor,
-      limit: 48,
+      limit: 24,
     })
     if (!mountedRef.current || myPhotosReqSeqRef.current !== reqSeq) return
     setLoadingMoreMine(false)

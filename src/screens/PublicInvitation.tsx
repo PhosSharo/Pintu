@@ -42,7 +42,7 @@ import {
 } from '../lib/inviteToken'
 import { buildGuestQrPayload } from '../lib/qrPipeline'
 import { extractInvitationRoute } from '../lib/publicRoutes'
-import { fullName } from '../lib/guests'
+import { fullName } from '../lib/guestName'
 import { formatTableBadgeLabel } from '../lib/format'
 import { formatInvitationOgTitle } from '../lib/waOgCrawler'
 import NeroLoadingScreen, {

@@ -1,15 +1,23 @@
 // Edge Function: sign-media-upload
-// Menandatangani URL PUT presigned AWS SigV4 (Web Crypto API, nol dependensi eksternal)
-// untuk Cloudflare R2 / MinIO S3 / AWS S3, atau mengembalikan `{ mode: 'supabase_fallback' }`
-// ketika variabel lingkungan S3/R2 belum dikonfigurasi.
+// Menandatangani URL PUT presigned AWS SigV4 (Web Crypto API, 100% Cloudflare R2)
+// dengan pengikatan ketat `Content-Length`, `Content-Type`, dan
+// `Cache-Control: public, max-age=31536000, immutable` di bawah `events/{eventId}/...`.
 //
 // Mendukung 3 pemanggil sah:
 //   1. `customer_admin` / `superadmin` (JWT terverifikasi, milik tenant acara)
 //   2. `couple` (JWT terverifikasi, terikat ketat pada `event_id` acara)
-//   3. Tamu Album Acara valid (`purpose = 'album_photo'` + `album_slug` + `device_token`)
+//   3. Tamu Album Acara valid (`purpose = 'album_photo' | 'album_thumb'` + `album_slug` + `device_token`)
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { countInvitationAssets, resolveEventEntitlements } from '../_shared/entitlements.ts'
+import {
+  CACHE_CONTROL_IMMUTABLE,
+  DEFAULT_MEDIA_PUBLIC_BASE_URL,
+  buildR2ObjectKey,
+  createPresignedR2PutUrl,
+  validateMediaUploadRequest,
+  type MediaPurpose,
+} from '../_shared/mediaUploadPolicy.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -19,47 +27,14 @@ const corsHeaders = {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-const ALLOWED_IMAGE_MIMES = new Set(['image/webp', 'image/jpeg', 'image/png'])
-const ALLOWED_VIDEO_MIMES = new Set(['video/mp4', 'video/webm'])
-const ALLOWED_AUDIO_MIMES = new Set(['audio/mpeg'])
-
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024 // 5 MB
-const MAX_VIDEO_BYTES = 30 * 1024 * 1024 // 30 MB
-const MAX_AUDIO_BYTES = 8 * 1024 * 1024 // 8 MB
-
-type MediaPurpose =
-  | 'invitation_cover'
-  | 'invitation_couple'
-  | 'invitation_gallery'
-  | 'invitation_story'
-  | 'invitation_qris'
-  | 'invitation_asset'
-  | 'invitation_video'
-  | 'invitation_hero_video'
-  | 'invitation_audio'
-  | 'album_photo'
-
-const VALID_PURPOSES = new Set<MediaPurpose>([
-  'invitation_cover',
-  'invitation_couple',
-  'invitation_gallery',
-  'invitation_story',
-  'invitation_qris',
-  'invitation_asset',
-  'invitation_video',
-  'invitation_hero_video',
-  'invitation_audio',
-  'album_photo',
-])
-
-// Video Latar sampul (ambient) menerima MP4/WebM dengan batas 12 MB (klien & server).
-const MAX_HERO_VIDEO_BYTES = 12 * 1024 * 1024
-
 interface SignRequestPayload {
   event_id?: string
   purpose?: MediaPurpose
   mime_type?: string
+  content_type?: string
   size_bytes?: number
+  content_length?: number
+  photo_id?: string
   current_gallery_count?: number
   album_slug?: string
   device_token?: string
@@ -71,179 +46,6 @@ function json(body: unknown, status = 200): Response {
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   })
 }
-
-function extFromMime(mime: string): string {
-  switch (mime) {
-    case 'image/webp':
-      return 'webp'
-    case 'image/jpeg':
-      return 'jpg'
-    case 'image/png':
-      return 'png'
-    case 'video/mp4':
-      return 'mp4'
-    case 'video/webm':
-      return 'webm'
-    case 'audio/mpeg':
-      return 'mp3'
-    default:
-      return 'bin'
-  }
-}
-
-function mediaCategoryOf(mime: string): 'image' | 'video' | 'audio' | null {
-  if (ALLOWED_IMAGE_MIMES.has(mime)) return 'image'
-  if (ALLOWED_VIDEO_MIMES.has(mime)) return 'video'
-  if (ALLOWED_AUDIO_MIMES.has(mime)) return 'audio'
-  return null
-}
-
-function maxBytesForCategory(cat: 'image' | 'video' | 'audio'): number {
-  if (cat === 'video') return MAX_VIDEO_BYTES
-  if (cat === 'audio') return MAX_AUDIO_BYTES
-  return MAX_IMAGE_BYTES
-}
-
-function purposeFolder(purpose: MediaPurpose): string {
-  switch (purpose) {
-    case 'invitation_cover':
-      return 'invitation/cover'
-    case 'invitation_couple':
-      return 'invitation/couple'
-    case 'invitation_gallery':
-      return 'invitation/gallery'
-    case 'invitation_story':
-      return 'invitation/story'
-    case 'invitation_qris':
-      return 'invitation/qris'
-    case 'invitation_asset':
-      return 'invitation/assets'
-    case 'invitation_video':
-      return 'invitation/video'
-    case 'invitation_hero_video':
-      return 'invitation/hero-video'
-    case 'invitation_audio':
-      return 'invitation/audio'
-    case 'album_photo':
-      return 'album'
-  }
-}
-
-/* ------------------------ AWS SigV4 (Web Crypto API) ------------------------ */
-
-const encoder = new TextEncoder()
-
-function toHex(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer)
-  let out = ''
-  for (let i = 0; i < bytes.length; i++) {
-    out += bytes[i].toString(16).padStart(2, '0')
-  }
-  return out
-}
-
-async function sha256Hex(input: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(input))
-  return toHex(digest)
-}
-
-async function hmacRaw(key: ArrayBuffer | Uint8Array, data: string): Promise<ArrayBuffer> {
-  const keyBuf = key instanceof Uint8Array ? key : new Uint8Array(key)
-  const cryptoKey = await crypto.subtle.importKey(
-    'raw',
-    keyBuf,
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  )
-  return crypto.subtle.sign('HMAC', cryptoKey, encoder.encode(data))
-}
-
-function rfc3986Encode(str: string): string {
-  return encodeURIComponent(str).replace(
-    /[!'()*]/g,
-    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
-  )
-}
-
-function formatAmzDates(now: Date): { amzDate: string; dateStamp: string } {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  const y = now.getUTCFullYear()
-  const m = pad(now.getUTCMonth() + 1)
-  const d = pad(now.getUTCDate())
-  const hh = pad(now.getUTCHours())
-  const mm = pad(now.getUTCMinutes())
-  const ss = pad(now.getUTCSeconds())
-  return {
-    dateStamp: `${y}${m}${d}`,
-    amzDate: `${y}${m}${d}T${hh}${mm}${ss}Z`,
-  }
-}
-
-async function createPresignedPutUrl(params: {
-  endpoint: string
-  bucket: string
-  accessKeyId: string
-  secretAccessKey: string
-  region: string
-  objectKey: string
-  contentType: string
-  expiresSeconds?: number
-}): Promise<string> {
-  const expires = params.expiresSeconds ?? 300
-  const endpointUrl = new URL(params.endpoint)
-  const basePath = endpointUrl.pathname.replace(/\/+$/, '')
-  const encodedKey = params.objectKey
-    .split('/')
-    .filter(Boolean)
-    .map((seg) => rfc3986Encode(seg))
-    .join('/')
-  const canonicalUri = `${basePath}/${rfc3986Encode(params.bucket)}/${encodedKey}`
-
-  const { amzDate, dateStamp } = formatAmzDates(new Date())
-  const credentialScope = `${dateStamp}/${params.region}/s3/aws4_request`
-  const signedHeaders = 'content-type;host'
-
-  const queryEntries: [string, string][] = [
-    ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
-    ['X-Amz-Credential', `${params.accessKeyId}/${credentialScope}`],
-    ['X-Amz-Date', amzDate],
-    ['X-Amz-Expires', String(expires)],
-    ['X-Amz-SignedHeaders', signedHeaders],
-  ]
-
-  const canonicalQuery = queryEntries
-    .map(([k, v]) => `${rfc3986Encode(k)}=${rfc3986Encode(v)}`)
-    .sort()
-    .join('&')
-
-  const canonicalHeaders = `content-type:${params.contentType}\nhost:${endpointUrl.host}\n`
-  const canonicalRequest = [
-    'PUT',
-    canonicalUri,
-    canonicalQuery,
-    canonicalHeaders,
-    signedHeaders,
-    'UNSIGNED-PAYLOAD',
-  ].join('\n')
-
-  const stringToSign = [
-    'AWS4-HMAC-SHA256',
-    amzDate,
-    credentialScope,
-    await sha256Hex(canonicalRequest),
-  ].join('\n')
-
-  const kDate = await hmacRaw(encoder.encode(`AWS4${params.secretAccessKey}`), dateStamp)
-  const kRegion = await hmacRaw(kDate, params.region)
-  const kService = await hmacRaw(kRegion, 's3')
-  const kSigning = await hmacRaw(kService, 'aws4_request')
-  const signature = toHex(await hmacRaw(kSigning, stringToSign))
-
-  return `${endpointUrl.origin}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`
-}
-
-/* ------------------------------- Main Handler ------------------------------- */
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
@@ -265,79 +67,19 @@ Deno.serve(async (req: Request) => {
     return json({ ok: false, code: 'invalid_format', message: 'Permintaan tidak valid.' }, 400)
   }
 
-  const purpose = body.purpose
-  if (!purpose || !VALID_PURPOSES.has(purpose)) {
-    return json({ ok: false, code: 'invalid_purpose', message: 'Tujuan unggah media tidak dikenali.' }, 400)
-  }
-
-  const mimeType = (body.mime_type ?? '').trim().toLowerCase()
-  const category = mediaCategoryOf(mimeType)
-  if (!category) {
+  const validation = validateMediaUploadRequest({
+    purpose: body.purpose,
+    mimeType: body.mime_type ?? body.content_type,
+    sizeBytes: body.size_bytes ?? body.content_length,
+  })
+  if (!validation.ok) {
     return json(
-      {
-        ok: false,
-        code: 'unsupported_mime',
-        message: 'Format berkas tidak didukung. Gunakan WebP, JPG, PNG, MP4, WebM, atau MP3.',
-      },
-      400,
+      { ok: false, code: validation.code, message: validation.message },
+      validation.status,
     )
   }
 
-  // Cocokkan tujuan dengan tipe media
-  if (purpose === 'invitation_video' && category !== 'video') {
-    return json(
-      { ok: false, code: 'mime_mismatch', message: 'Unggahan video harus berformat MP4 atau WebM.' },
-      400,
-    )
-  }
-  if (purpose === 'invitation_hero_video' && category !== 'video') {
-    return json(
-      { ok: false, code: 'mime_mismatch', message: 'Video latar sampul harus berformat MP4 atau WebM.' },
-      400,
-    )
-  }
-  if (purpose === 'invitation_audio' && category !== 'audio') {
-    return json(
-      { ok: false, code: 'mime_mismatch', message: 'Unggahan musik latar harus berformat MP3.' },
-      400,
-    )
-  }
-  if (
-    purpose !== 'invitation_video' &&
-    purpose !== 'invitation_hero_video' &&
-    purpose !== 'invitation_audio' &&
-    purpose !== 'invitation_asset' &&
-    category !== 'image'
-  ) {
-    return json(
-      { ok: false, code: 'mime_mismatch', message: 'Berkas harus berupa gambar (WebP, JPG, atau PNG).' },
-      400,
-    )
-  }
-  if (purpose === 'invitation_asset' && category === 'audio') {
-    return json(
-      { ok: false, code: 'mime_mismatch', message: 'Aset visual template harus berupa gambar atau video WebM/MP4.' },
-      400,
-    )
-  }
-
-  const sizeBytes = Number(body.size_bytes ?? 0)
-  const maxBytes =
-    purpose === 'invitation_hero_video'
-      ? Math.min(MAX_VIDEO_BYTES, MAX_HERO_VIDEO_BYTES)
-      : maxBytesForCategory(category)
-  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0 || sizeBytes > maxBytes) {
-    const limitMb = Math.round(maxBytes / (1024 * 1024))
-    return json(
-      {
-        ok: false,
-        code: 'file_too_large',
-        message: `Ukuran berkas melebihi batas maksimal ${limitMb} MB.`,
-      },
-      400,
-    )
-  }
-
+  const { purpose, mimeType, ext, sizeBytes } = validation
   const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } })
 
   // 1. Autentikasi pemanggil (Admin / Superadmin / Couple / Tamu Album)
@@ -345,8 +87,9 @@ Deno.serve(async (req: Request) => {
   let callerIsSuperadmin = false
   let callerSupportSessionId = ''
   const authHeader = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '').trim() ?? ''
+  const isGuestAlbumPurpose = purpose === 'album_photo' || purpose === 'album_thumb'
   const isGuestAlbumCall =
-    purpose === 'album_photo' &&
+    isGuestAlbumPurpose &&
     Boolean((body.album_slug ?? '').trim()) &&
     Boolean((body.device_token ?? '').trim()) &&
     (!authHeader || (Boolean(anonKey) && authHeader === anonKey))
@@ -425,7 +168,7 @@ Deno.serve(async (req: Request) => {
     callerIsSuperadmin = Boolean(superRow)
     if (!callerIsSuperadmin) {
       if (role === 'couple') {
-        if (callerEventId !== eventId || purpose === 'album_photo') {
+        if (callerEventId !== eventId || isGuestAlbumPurpose) {
           return json(
             { ok: false, code: 'forbidden', message: 'Anda tidak memiliki izin mengunggah media ke acara ini.' },
             403,
@@ -508,14 +251,13 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  const isAlbumUpload = purpose === 'album_photo'
-  const isInvitationUpload = !isAlbumUpload
+  const isAlbumGuestUpload = purpose === 'album_photo' || purpose === 'album_thumb'
+  const isAlbumCoverUpload = purpose === 'album_cover'
+  const isWelcomeBackdropUpload = purpose === 'welcome_backdrop'
+  const isInvitationUpload = !isAlbumGuestUpload && !isAlbumCoverUpload && !isWelcomeBackdropUpload
 
-  // Tegakkan entitlements modul di server:
-  // - Album upload ditolak (`403 module_disabled`) bila `entitlements.album === false`.
-  // - Seluruh media/audio/video undangan ditolak (`403 module_disabled`) bila `entitlements.invitation === false`.
-  // - Audio kustom & video SELALU diizinkan saat `entitlements.invitation === true`.
-  if (isAlbumUpload) {
+  // Tegakkan entitlements modul di server tanpa memutus fitur paket apa pun:
+  if (isAlbumGuestUpload || isAlbumCoverUpload) {
     if (!entitlements.album) {
       return json(
         {
@@ -526,10 +268,25 @@ Deno.serve(async (req: Request) => {
         403,
       )
     }
-    const flags = (eventRow.module_flags ?? {}) as Record<string, unknown>
-    if (eventRow.status !== 'aktif' || flags.album !== true) {
+    if (isAlbumGuestUpload) {
+      const flags = (eventRow.module_flags ?? {}) as Record<string, unknown>
+      if (eventRow.status !== 'aktif' || flags.album !== true) {
+        return json(
+          { ok: false, code: 'album_inactive', message: 'Album Acara sedang tidak aktif.' },
+          403,
+        )
+      }
+    }
+  }
+
+  if (isWelcomeBackdropUpload) {
+    if (!entitlements.welcome_screen && !entitlements.invitation) {
       return json(
-        { ok: false, code: 'album_inactive', message: 'Album Acara sedang tidak aktif.' },
+        {
+          ok: false,
+          code: 'module_disabled',
+          message: 'Fitur Layar Sapa / Foto Mempelai tidak aktif pada paket acara ini.',
+        },
         403,
       )
     }
@@ -587,7 +344,7 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  if (isAlbumUpload) {
+  if (isAlbumGuestUpload) {
     const { count: albumCount } = await admin
       .from('album_photos')
       .select('id', { count: 'exact', head: true })
@@ -606,37 +363,52 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  // 4. Susun object key deterministik & aman:
-  //    - Cloudflare R2 / S3: selalu berada di bawah prefiks per-acara `events/{event_id}/...`
-  //      agar pemindaian & penghapusan retensi (`purge-event-media`) bisa memakai prefix listing.
-  //    - Fallback Supabase Storage (`invitation-media` / `album-photos`): memakai `{event_id}/...`
-  //      agar selaras dengan kebijakan RLS bucket `split_part(name, '/', 1) = event_id`.
-  const fileId = crypto.randomUUID()
-  const ext = extFromMime(mimeType)
-  const folder = purposeFolder(purpose)
-  const supabaseObjectPath = `${eventId}/${folder}/${fileId}.${ext}`
-  const r2ObjectKey = `events/${eventId}/${folder}/${fileId}.${ext}`
+  // 4. Susun key objek Cloudflare R2 deterministik di bawah `events/{eventId}/...`
+  const requestedPhotoId = (body.photo_id ?? '').trim()
+  let fileId: string
+  if (isAlbumGuestUpload || isWelcomeBackdropUpload) {
+    if (requestedPhotoId) {
+      if (!UUID_RE.test(requestedPhotoId)) {
+        return json({ ok: false, code: 'invalid_photo_id', message: 'ID berkas tidak valid.' }, 400)
+      }
+      fileId = requestedPhotoId
+    } else {
+      fileId = crypto.randomUUID()
+    }
+  } else {
+    fileId = crypto.randomUUID()
+  }
 
-  // 5. Cek konfigurasi S3 / Cloudflare R2
+  const r2ObjectKey = buildR2ObjectKey({
+    eventId,
+    purpose,
+    fileId,
+    ext,
+  })
+
+  // 5. Wajib Cloudflare R2 (nol fallback ke Supabase Storage agar 100% media lewat R2)
   const s3Endpoint = (Deno.env.get('MEDIA_S3_ENDPOINT') ?? '').trim()
   const s3Bucket = (Deno.env.get('MEDIA_S3_BUCKET') ?? '').trim()
   const s3AccessKey = (Deno.env.get('MEDIA_S3_ACCESS_KEY_ID') ?? '').trim()
   const s3SecretKey = (Deno.env.get('MEDIA_S3_SECRET_ACCESS_KEY') ?? '').trim()
-  const publicBaseUrl = (Deno.env.get('MEDIA_PUBLIC_BASE_URL') ?? '').trim()
+  const publicBaseUrl = (
+    Deno.env.get('MEDIA_PUBLIC_BASE_URL') ?? DEFAULT_MEDIA_PUBLIC_BASE_URL
+  ).trim()
   const s3Region = (Deno.env.get('MEDIA_S3_REGION') ?? 'auto').trim() || 'auto'
 
-  if (!s3Endpoint || !s3Bucket || !s3AccessKey || !s3SecretKey || !publicBaseUrl) {
-    return json({
-      ok: true,
-      mode: 'supabase_fallback',
-      bucket: purpose === 'album_photo' ? 'album-photos' : 'invitation-media',
-      object_path: supabaseObjectPath,
-      max_bytes: maxBytes,
-    })
+  if (!s3Endpoint || !s3Bucket || !s3AccessKey || !s3SecretKey) {
+    return json(
+      {
+        ok: false,
+        code: 'storage_not_configured',
+        message: 'Penyimpanan media Cloudflare R2 belum dikonfigurasi pada server.',
+      },
+      503,
+    )
   }
 
   try {
-    const uploadUrl = await createPresignedPutUrl({
+    const presigned = await createPresignedR2PutUrl({
       endpoint: s3Endpoint,
       bucket: s3Bucket,
       accessKeyId: s3AccessKey,
@@ -644,6 +416,8 @@ Deno.serve(async (req: Request) => {
       region: s3Region,
       objectKey: r2ObjectKey,
       contentType: mimeType,
+      contentLength: sizeBytes,
+      cacheControl: CACHE_CONTROL_IMMUTABLE,
       expiresSeconds: 300,
     })
 
@@ -651,10 +425,13 @@ Deno.serve(async (req: Request) => {
     return json({
       ok: true,
       mode: 's3_presigned',
-      upload_url: uploadUrl,
+      upload_url: presigned.uploadUrl,
       public_url: `${cleanBase}/${r2ObjectKey}`,
       object_path: r2ObjectKey,
       content_type: mimeType,
+      content_length: sizeBytes,
+      cache_control: presigned.cacheControl,
+      required_headers: presigned.requiredHeaders,
       expires_in: 300,
     })
   } catch {

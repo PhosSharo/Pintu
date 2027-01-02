@@ -3,7 +3,7 @@
  * Berjalan penuh `100vw × 100dvh` tanpa bilah samping Admin, dengan tombol
  * kembali ke Panel Admin di sudut kiri-atas.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { useEvent, useGuests, useTables } from '../../data/repository'
 import { optimisticPatch } from '../../data/optimistic'
@@ -11,8 +11,10 @@ import { requestResync } from '../../data/refresh'
 import { getHostAlbumConfig } from '../album/albumApi'
 import { useCan } from '../../lib/permissions'
 import { resolveEventEntitlements, resolveEventPackagePreset } from '../../lib/entitlements'
-import InvitationStudioEditor from '../invitation/InvitationStudioEditor'
+import NeroLoadingScreen from '../../components/NeroLoadingScreen'
 import AdminModuleUpgradeCard from './AdminModuleUpgradeCard'
+
+const InvitationStudioEditor = lazy(() => import('../invitation/InvitationStudioEditor'))
 
 export interface AdminStudioSectionProps {
   onExit: () => void
@@ -112,35 +114,37 @@ export default function AdminStudioSection({ onExit }: AdminStudioSectionProps) 
   }
 
   return (
-    <InvitationStudioEditor
-      event={event}
-      albumSlug={albumSlug}
-      canEdit={canManageEvent}
-      onExit={onExit}
-      exitLabel="NERO Studio"
-      sampleGuest={
-        sampleGuest
-          ? {
-              id: sampleGuest.id,
-              title: sampleGuest.title,
-              name: sampleGuest.name,
-              peopleInvited: sampleGuest.peopleInvited,
-              inviteToken: sampleGuest.inviteToken,
-              tableName: sampleTableName,
-            }
-          : null
-      }
-      onSaved={({ invitationTemplate, invitationConfig }) => {
-        optimisticPatch((snap) => ({
-          ...snap,
-          event: {
-            ...snap.event,
-            invitationTemplate,
-            invitationConfig,
-          },
-        }))
-        requestResync()
-      }}
-    />
+    <Suspense fallback={<NeroLoadingScreen label="Menyiapkan NERO Studio" />}>
+      <InvitationStudioEditor
+        event={event}
+        albumSlug={albumSlug}
+        canEdit={canManageEvent}
+        onExit={onExit}
+        exitLabel="NERO Studio"
+        sampleGuest={
+          sampleGuest
+            ? {
+                id: sampleGuest.id,
+                title: sampleGuest.title,
+                name: sampleGuest.name,
+                peopleInvited: sampleGuest.peopleInvited,
+                inviteToken: sampleGuest.inviteToken,
+                tableName: sampleTableName,
+              }
+            : null
+        }
+        onSaved={({ invitationTemplate, invitationConfig }) => {
+          optimisticPatch((snap) => ({
+            ...snap,
+            event: {
+              ...snap.event,
+              invitationTemplate,
+              invitationConfig,
+            },
+          }))
+          requestResync()
+        }}
+      />
+    </Suspense>
   )
 }
