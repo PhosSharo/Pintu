@@ -10,8 +10,6 @@ import {
   RefreshCw,
   SunDim,
   SwitchCamera,
-  Volume2,
-  VolumeX,
 } from 'lucide-react'
 import {
   BALLROOM_EXPOSURE_EV,
@@ -95,8 +93,6 @@ type Props = {
   onToggleAutoCheckIn: () => void
   antiGlare: boolean
   onToggleAntiGlare: () => void
-  muted: boolean
-  onToggleMuted: () => void
   pulse?: ScanPulseTone
   pulseKey?: number
   /** Petunjuk tenang di bagian bawah viewfinder. */
@@ -176,8 +172,6 @@ export default function CameraQrScanner({
   onToggleAutoCheckIn,
   antiGlare,
   onToggleAntiGlare,
-  muted,
-  onToggleMuted,
   pulse = 'none',
   pulseKey = 0,
   cueText = 'Arahkan QR Undangan ke Kamera',
@@ -618,7 +612,7 @@ export default function CameraQrScanner({
                 className="btn-soft !min-h-[44px] !px-4 text-sm"
                 onClick={onManualFallback}
               >
-                Cari Manual
+                Daftar Tamu
               </button>
             )}
           </div>
@@ -752,29 +746,6 @@ export default function CameraQrScanner({
                   <span className="hidden sm:inline">Anti-Silau</span>
                 </button>
               )}
-
-              <button
-                type="button"
-                aria-pressed={!muted}
-                aria-label={
-                  muted
-                    ? 'Audio notifikasi bisu — ketuk untuk menyalakan lonceng scan'
-                    : 'Audio notifikasi aktif — ketuk untuk membisukan lonceng scan'
-                }
-                title={
-                  muted
-                    ? 'Audio mati — ketuk untuk menyalakan lonceng notifikasi scan'
-                    : 'Audio aktif — ketuk untuk membisukan lonceng notifikasi scan'
-                }
-                onClick={onToggleMuted}
-                className={`tap flex h-9 w-9 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 active:scale-[0.95] ${
-                  muted
-                    ? 'bg-white/5 text-[#8F9B94] hover:bg-white/12 hover:text-white'
-                    : 'bg-white/16 text-white hover:bg-white/22'
-                }`}
-              >
-                {muted ? <VolumeX size={16} aria-hidden /> : <Volume2 size={16} aria-hidden />}
-              </button>
 
               <button
                 type="button"

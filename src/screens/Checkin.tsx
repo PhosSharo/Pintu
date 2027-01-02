@@ -22,7 +22,6 @@ import {
   History,
   Loader2,
   MapPin,
-  QrCode,
   RotateCcw,
   Undo2,
   UserPlus,
@@ -76,6 +75,7 @@ import {
   parseGuestQrPayload,
 } from '../lib/qrPipeline'
 import type { ScanBanner } from '../components/CameraQrScanner'
+import { MejaRegisModeTabs } from '../components/MejaRegisModeTabs'
 import { unlockScanAudio } from '../lib/scanAudio'
 
 const ModeScanSheet = lazy(() => import('../components/ModeScanSheet'))
@@ -1288,7 +1288,7 @@ export default function Checkin({
         {!inDetail && canCheckIn && (
           <MejaRegisModeTabs
             mode="manual"
-            compact
+            fullWidth
             onSelectManual={closeScanMode}
             onSelectScan={openScanMode}
           />
@@ -1667,7 +1667,7 @@ export default function Checkin({
               {canCheckIn && (
                 <MejaRegisModeTabs
                   mode="manual"
-                  compact
+                  fullWidth
                   onSelectManual={closeScanMode}
                   onSelectScan={openScanMode}
                 />
@@ -3364,55 +3364,6 @@ function WalkInForm({
         </button>
       </div>
     </form>
-  )
-}
-
-function MejaRegisModeTabs({
-  mode,
-  onSelectManual,
-  onSelectScan,
-  compact = false,
-}: {
-  mode: 'manual' | 'scan'
-  onSelectManual: () => void
-  onSelectScan: () => void
-  compact?: boolean
-}) {
-  return (
-    <div
-      role="tablist"
-      aria-label="Mode Meja Regis"
-      className={`inline-flex shrink-0 items-center gap-1 rounded-xl border border-line bg-subtle p-1 ${
-        compact ? 'w-full' : ''
-      }`}
-    >
-      <button
-        type="button"
-        role="tab"
-        aria-selected={mode === 'manual'}
-        onClick={onSelectManual}
-        className={`flex min-h-[42px] flex-1 select-none items-center justify-center gap-2 rounded-lg px-3.5 text-sm font-semibold transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.98] ${
-          mode === 'manual' ? 'bg-surface text-ink shadow-soft' : 'text-mute hover:text-ink'
-        }`}
-      >
-        <Users size={16} aria-hidden />
-        <span>Daftar Tamu</span>
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={mode === 'scan'}
-        onClick={onSelectScan}
-        className={`flex min-h-[42px] flex-1 select-none items-center justify-center gap-2 rounded-lg px-3.5 text-sm font-semibold transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.98] ${
-          mode === 'scan'
-            ? 'bg-primary-solid text-white shadow-soft'
-            : 'text-primary-text hover:bg-primary-bg/75'
-        }`}
-      >
-        <QrCode size={16} aria-hidden />
-        <span>Mode Scan</span>
-      </button>
-    </div>
   )
 }
 

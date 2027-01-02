@@ -65,6 +65,7 @@ import { scanner, type ScannerSource } from '../services/scanner'
 import { RingsIcon, SeatIcon } from '../icons'
 import { CategoryBadge, TierBadge } from './badges'
 import { ConnectionChip } from './AppChrome'
+import { MejaRegisModeTabs } from './MejaRegisModeTabs'
 import CameraQrScanner, { type ScanPulseTone } from './CameraQrScanner'
 
 type StatsData = ReturnType<typeof computeStats>
@@ -299,7 +300,7 @@ export default function ModeScanSheet({
   const triggerSignal = useCallback((tone: Exclude<ScanPulseTone, 'none'>) => {
     if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current)
     setPulse((prev) => ({ tone, key: prev.key + 1 }))
-    playScanFeedback(tone, { muted: prefsRef.current.muted })
+    playScanFeedback(tone)
     pulseTimerRef.current = window.setTimeout(() => {
       pulseTimerRef.current = null
       setPulse((prev) => ({ ...prev, tone: 'none' }))
@@ -762,8 +763,8 @@ export default function ModeScanSheet({
       aria-label="Mode Scan QR Meja Regis"
       className="scan-sheet-in fixed inset-0 z-[65] flex h-dvh w-screen flex-col overflow-hidden bg-canvas pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
     >
-      {/* Bilah atas minimal: identitas acara + status koneksi + tombol keluar 1-ketuk Cari Manual */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-3.5 pt-[env(safe-area-inset-top)] sm:px-5">
+      {/* Bilah atas simetris: identitas acara + status koneksi + pengalih Daftar Tamu | Mode Scan */}
+      <header className="flex min-h-[56px] shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-3.5 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] sm:px-5">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-bg text-primary-text">
             <RingsIcon size={19} />
@@ -781,14 +782,11 @@ export default function ModeScanSheet({
 
         <div className="flex shrink-0 items-center gap-2">
           <ConnectionChip compact />
-          <button
-            type="button"
-            onClick={() => onExitToManual({ focusSearch: true })}
-            className="btn-soft !min-h-[42px] !px-3.5 text-sm"
-          >
-            <Search size={16} aria-hidden />
-            <span>Cari Manual</span>
-          </button>
+          <MejaRegisModeTabs
+            mode="scan"
+            onSelectManual={() => onExitToManual({ focusSearch: false })}
+            onSelectScan={() => undefined}
+          />
         </div>
       </header>
 
@@ -825,12 +823,10 @@ export default function ModeScanSheet({
             onToggleAntiGlare={() =>
               updatePrefs((prev) => ({ ...prev, antiGlare: !prev.antiGlare }))
             }
-            muted={prefs.muted}
-            onToggleMuted={() => updatePrefs((prev) => ({ ...prev, muted: !prev.muted }))}
             pulse={pulse.tone}
             pulseKey={pulse.key}
             cueText={cameraCueText}
-            onManualFallback={() => onExitToManual({ focusSearch: true })}
+            onManualFallback={() => onExitToManual({ focusSearch: false })}
           />
         </section>
 
@@ -1291,10 +1287,12 @@ export default function ModeScanSheet({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onExitToManual({ focusSearch: true })}
+                    onClick={() =>
+                      onExitToManual({ focusSearch: false, selectGuestId: stage.guestId })
+                    }
                     className="btn-soft min-h-[48px] !px-4 text-sm"
                   >
-                    Cari Manual
+                    Lihat di Daftar
                   </button>
                 </div>
               </div>
