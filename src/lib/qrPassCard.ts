@@ -1,10 +1,20 @@
 import { correction, generate } from 'lean-qr'
-import { buildGuestQrPayload } from './qrPipeline'
+import { buildCompactGuestQrPayload } from './qrPipeline'
 import { fullName } from './guests'
 import { formatTableBadgeLabel } from './format'
 import { saveBlobOrShare } from './mobileDownload'
 
 export const DUMMY_QRIS_PAYLOAD = 'https://nero.id/404-qris-contoh'
+
+/**
+ * Konstanta optik anti-silau untuk Kartu QR tamu di ballroom redup:
+ * - `#EAEAEA` vs `#000000` tetap >14:1 kontras namun menekan blooming OLED ponsel.
+ * - Minimal 4 modul quiet zone agar detektor QR mengunci finder secara instan.
+ */
+export const QR_PASS_BG_HEX = '#EAEAEA'
+export const QR_PASS_FG_HEX = '#000000'
+export const QR_PASS_QUIET_ZONE_MODULES = 4
+export const QR_PASS_DARK_BEZEL_HEX = '#141715'
 
 export type QrPassTemplateId = 'ivory-editorial' | 'keraton-noir-25d' | 'palembang-papercut'
 
@@ -28,6 +38,7 @@ export interface QrPassTheme {
   tablePillText: string
   qrBoxBg: string
   qrBoxBorder: string
+  qrFrameBg: string
   qrModuleDark: string
   codeColor: string
   footerColor: string
@@ -79,9 +90,10 @@ export function resolveQrPassTheme(
       paxPillBorder: 'rgba(216, 183, 121, 0.35)',
       tablePillBg: gold,
       tablePillText: '#111312',
-      qrBoxBg: '#FFFFFF',
+      qrBoxBg: QR_PASS_BG_HEX,
       qrBoxBorder: gold,
-      qrModuleDark: '#141414',
+      qrFrameBg: '#0B0D0C',
+      qrModuleDark: QR_PASS_FG_HEX,
       codeColor: '#F5EFE4',
       footerColor: '#B8AA92',
       pattern: 'keraton',
@@ -109,9 +121,10 @@ export function resolveQrPassTheme(
       paxPillBorder: 'rgba(201, 162, 91, 0.55)',
       tablePillBg: gold,
       tablePillText: '#3A1114',
-      qrBoxBg: '#FFFFFF',
+      qrBoxBg: QR_PASS_BG_HEX,
       qrBoxBorder: borderGold,
-      qrModuleDark: '#1E1412',
+      qrFrameBg: '#360F12',
+      qrModuleDark: QR_PASS_FG_HEX,
       codeColor: '#FAF4E8',
       footerColor: '#E5CFAF',
       pattern: 'palembang',
@@ -137,9 +150,10 @@ export function resolveQrPassTheme(
     paxPillBorder: '#DDD5C8',
     tablePillBg: accent,
     tablePillText: '#FAF7F4',
-    qrBoxBg: '#FFFFFF',
-    qrBoxBorder: '#DDD5C8',
-    qrModuleDark: '#161513',
+    qrBoxBg: QR_PASS_BG_HEX,
+    qrBoxBorder: '#2C2A27',
+    qrFrameBg: QR_PASS_DARK_BEZEL_HEX,
+    qrModuleDark: QR_PASS_FG_HEX,
     codeColor: '#161513',
     footerColor: '#6A635A',
     pattern: 'editorial',
@@ -149,19 +163,25 @@ export function resolveQrPassTheme(
 export function drawQrToCanvas(
   canvas: HTMLCanvasElement,
   payload: string,
-  opts?: { modulePx?: number; padModules?: number; dark?: string; light?: string },
+  opts?: {
+    modulePx?: number
+    padModules?: number
+    dark?: string
+    light?: string
+    correctionLevel?: typeof correction.L | typeof correction.M | typeof correction.Q | typeof correction.H
+  },
 ): void {
-  const code = generate(payload, { minCorrectionLevel: correction.L })
+  const code = generate(payload, { minCorrectionLevel: opts?.correctionLevel ?? correction.M })
   const size = code.size
   const modulePx = opts?.modulePx ?? 6
-  const pad = opts?.padModules ?? 2
+  const pad = Math.max(QR_PASS_QUIET_ZONE_MODULES, opts?.padModules ?? QR_PASS_QUIET_ZONE_MODULES)
   const total = size + pad * 2
   canvas.width = total * modulePx
   canvas.height = total * modulePx
   const ctx = canvas.getContext('2d')
   if (!ctx) return
-  const light = opts?.light ?? '#FFFFFF'
-  const dark = opts?.dark ?? '#1F1D1B'
+  const light = opts?.light ?? QR_PASS_BG_HEX
+  const dark = opts?.dark ?? QR_PASS_FG_HEX
   ctx.fillStyle = light
   ctx.fillRect(0, 0, canvas.width, canvas.height)
   ctx.fillStyle = dark
@@ -584,33 +604,47 @@ export function downloadQrPassCard(input: {
     cursorX += pw + pillGap
   })
 
-  // Kotak QR putih kontras tinggi agar pemindaian Hari-H selalu sub-detik
+  // Kotak QR anti-silau (#EAEAEA + quiet zone >= 4 modul + bezel gelap agar OLED tidak silau)
   const qrCanvas = document.createElement('canvas')
   drawQrToCanvas(
     qrCanvas,
-    buildGuestQrPayload({ token: input.inviteToken, eventSlug: input.eventSlug }),
+    buildCompactGuestQrPayload({ token: input.inviteToken, eventSlug: input.eventSlug }),
     {
-      modulePx: 14,
-      padModules: 3,
+      modulePx: 16,
+      padModules: QR_PASS_QUIET_ZONE_MODULES,
       dark: theme.qrModuleDark,
       light: theme.qrBoxBg,
+      correctionLevel: correction.M,
     },
   )
-  const qrSize = 620
-  const boxPad = 36
-  const boxSize = qrSize + boxPad * 2
+  const qrSize = 600
+  const innerPad = 24
+  const bezelPad = 28
+  const innerBoxSize = qrSize + innerPad * 2
+  const boxSize = innerBoxSize + bezelPad * 2
   const boxX = (w - boxSize) / 2
-  const boxY = pillY + pillH + 52
+  const boxY = pillY + pillH + 48
 
-  drawRoundedRect(ctx, boxX, boxY, boxSize, boxSize, 28)
-  ctx.fillStyle = theme.qrBoxBg
+  // Bezel gelap di sekeliling kotak QR agar pengukur cahaya kamera tablet tidak dibanjiri putih
+  drawRoundedRect(ctx, boxX, boxY, boxSize, boxSize, 32)
+  ctx.fillStyle = theme.qrFrameBg
   ctx.fill()
   ctx.strokeStyle = theme.qrBoxBorder
   ctx.lineWidth = 3.5
   ctx.stroke()
 
+  drawRoundedRect(ctx, boxX + bezelPad, boxY + bezelPad, innerBoxSize, innerBoxSize, 20)
+  ctx.fillStyle = theme.qrBoxBg
+  ctx.fill()
+
   ctx.imageSmoothingEnabled = false
-  ctx.drawImage(qrCanvas, boxX + boxPad, boxY + boxPad, qrSize, qrSize)
+  ctx.drawImage(
+    qrCanvas,
+    boxX + bezelPad + innerPad,
+    boxY + bezelPad + innerPad,
+    qrSize,
+    qrSize,
+  )
   ctx.imageSmoothingEnabled = true
 
   ctx.fillStyle = theme.codeColor

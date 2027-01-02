@@ -25,6 +25,8 @@ export type CameraFacing = 'environment' | 'user'
 
 export interface ScanModePrefs {
   autoCheckIn: boolean
+  /** Mode eksposur ballroom (-1.0 EV) bila kamera mendukung `exposureCompensation`. */
+  antiGlare: boolean
   muted: boolean
   facing: CameraFacing
   /** `null` = ikuti bawaan kamera (cermin aktif otomatis saat kamera depan, mati saat belakang). */
@@ -35,6 +37,7 @@ const SCAN_PREFS_KEY = 'nero:meja-regis:scan-prefs:v1'
 
 export const DEFAULT_SCAN_PREFS: ScanModePrefs = {
   autoCheckIn: true,
+  antiGlare: true,
   muted: false,
   facing: 'environment',
   mirrorOverride: null,
@@ -48,6 +51,7 @@ export function readScanModePrefs(): ScanModePrefs {
     const parsed = JSON.parse(raw) as Partial<ScanModePrefs>
     return {
       autoCheckIn: typeof parsed.autoCheckIn === 'boolean' ? parsed.autoCheckIn : true,
+      antiGlare: typeof parsed.antiGlare === 'boolean' ? parsed.antiGlare : true,
       muted: typeof parsed.muted === 'boolean' ? parsed.muted : false,
       facing: parsed.facing === 'user' ? 'user' : 'environment',
       mirrorOverride:

@@ -53,7 +53,7 @@ import type { PublicInvitationGuest, PublicRsvpDecision } from '../../data/publi
 import type { EventEntitlements } from '../../lib/entitlements'
 import { fullName } from '../../lib/guests'
 import { formatDate, formatTableBadgeLabel, relativeTime } from '../../lib/format'
-import { buildGuestQrPayload } from '../../lib/qrPipeline'
+import { buildCompactGuestQrPayload } from '../../lib/qrPipeline'
 import {
   validateWishInput,
   WISH_AUTHOR_MAX_LENGTH,
@@ -1207,21 +1207,23 @@ export function QrAccessCardBlock({
   useEffect(() => {
     if (!showQrBody || !nearViewport) return
     let cancelled = false
-    void import('../../lib/qrPassCard').then(({ drawQrToCanvas }) => {
-      if (cancelled) return
-      const canvas = qrCanvasRef.current
-      if (!canvas) return
-      drawQrToCanvas(
-        canvas,
-        buildGuestQrPayload({ token: guest.inviteToken, eventSlug }),
-        {
-          modulePx: 6,
-          padModules: 2,
-          dark: '#141414',
-          light: '#FFFFFF',
-        },
-      )
-    })
+    void import('../../lib/qrPassCard').then(
+      ({ drawQrToCanvas, QR_PASS_BG_HEX, QR_PASS_FG_HEX, QR_PASS_QUIET_ZONE_MODULES }) => {
+        if (cancelled) return
+        const canvas = qrCanvasRef.current
+        if (!canvas) return
+        drawQrToCanvas(
+          canvas,
+          buildCompactGuestQrPayload({ token: guest.inviteToken, eventSlug }),
+          {
+            modulePx: 6,
+            padModules: QR_PASS_QUIET_ZONE_MODULES,
+            dark: QR_PASS_FG_HEX,
+            light: QR_PASS_BG_HEX,
+          },
+        )
+      },
+    )
     return () => {
       cancelled = true
     }
@@ -1426,14 +1428,22 @@ export function QrAccessCardBlock({
               </button>
             ) : (
               <>
-                {/* Pure White High-Contrast QR Inset (100% scanner reliable in dark ballrooms) */}
-                <div className="mx-auto inline-block rounded-2xl border-2 border-white bg-white p-3.5 shadow-soft">
-                  <canvas
-                    ref={qrCanvasRef}
-                    className="mx-auto block max-w-full rounded-sm"
-                    style={{ imageRendering: 'pixelated' }}
-                    aria-label="Kode QR kehadiran tamu"
-                  />
+                {/* Bingkai gelap anti-silau + alas off-white #EAEAEA (quiet zone >= 4 modul, EC M) */}
+                <div
+                  className="mx-auto inline-block rounded-2xl border p-2.5 shadow-soft"
+                  style={{
+                    backgroundColor: '#141715',
+                    borderColor: isVipCard ? tokens.accentColor : '#2C2A27',
+                  }}
+                >
+                  <div className="rounded-xl p-2" style={{ backgroundColor: '#EAEAEA' }}>
+                    <canvas
+                      ref={qrCanvasRef}
+                      className="mx-auto block max-w-full rounded-sm"
+                      style={{ imageRendering: 'pixelated' }}
+                      aria-label="Kode QR kehadiran tamu"
+                    />
+                  </div>
                 </div>
 
                 <p

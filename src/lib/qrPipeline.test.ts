@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  buildCompactGuestQrPayload,
   buildGuestQrPayload,
   clampGuestHeadcount,
   createCheckInIdempotencyGuard,
@@ -47,6 +48,23 @@ describe('buildGuestQrPayload (encoder QR kanonis)', () => {
         rootDomain: null,
       }),
     ).toBe('PNT:5cPbeE82')
+  })
+
+  it('buildCompactGuestQrPayload menghasilkan string minimal untuk modul QR tebal + tetap menjaga guard lintas-acara', () => {
+    const compact = buildCompactGuestQrPayload({ token: '5cPbeE82', eventSlug: 'adi-suci' })
+    expect(compact).toBe('NERO:adi-suci:5cPbeE82')
+    expect(parseGuestQrPayload(compact, 'adi-suci')).toEqual({
+      ok: true,
+      token: '5cPbeE82',
+      eventSlug: 'adi-suci',
+      format: 'legacy_prefix',
+    })
+    expect(parseGuestQrPayload(compact, 'acara-lain')).toMatchObject({
+      ok: false,
+      reason: 'event_mismatch',
+      eventSlug: 'adi-suci',
+    })
+    expect(buildCompactGuestQrPayload({ token: '5cPbeE82', eventSlug: null })).toBe('PNT:5cPbeE82')
   })
 })
 

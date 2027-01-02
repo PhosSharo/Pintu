@@ -4,7 +4,7 @@
  * `lean-qr` agar tajam pada printer thermal maupun inkjet/laser.
  */
 import { fullName } from './guests'
-import { buildGuestQrPayload } from './qrPipeline'
+import { buildCompactGuestQrPayload } from './qrPipeline'
 
 export type QrPrintPreset = 'thermal-58' | 'thermal-80' | 'sticker-50x70' | 'card-a6'
 
@@ -86,9 +86,9 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;')
 }
 
-async function buildQrSvg(payload: string, padModules = 2): Promise<string> {
+async function buildQrSvg(payload: string, padModules = 4): Promise<string> {
   const { correction, generate } = await import('lean-qr')
-  const code = generate(payload, { minCorrectionLevel: correction.L })
+  const code = generate(payload, { minCorrectionLevel: correction.M })
   const size = code.size
   const total = size + padModules * 2
   const paths: string[] = []
@@ -168,7 +168,7 @@ function presetStyles(preset: QrPrintPreset): string {
 export async function printQrCard(input: PrintQrCardInput): Promise<void> {
   const preset = input.preset ?? getQrPrintPreset()
   const qrSvg = await buildQrSvg(
-    buildGuestQrPayload({ token: input.inviteToken, eventSlug: input.eventSlug }),
+    buildCompactGuestQrPayload({ token: input.inviteToken, eventSlug: input.eventSlug }),
   )
 
   const eventTitle = escapeHtml(input.coupleNames?.trim() || 'Kartu Akses Tamu')

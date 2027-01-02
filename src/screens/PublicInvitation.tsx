@@ -40,7 +40,7 @@ import {
   publicInvitationPath,
   resolveEventVanitySlug,
 } from '../lib/inviteToken'
-import { buildGuestQrPayload } from '../lib/qrPipeline'
+import { buildCompactGuestQrPayload } from '../lib/qrPipeline'
 import { extractInvitationRoute } from '../lib/publicRoutes'
 import { fullName } from '../lib/guestName'
 import { formatTableBadgeLabel } from '../lib/format'
@@ -223,18 +223,18 @@ export default function PublicInvitation({
     if (!effectiveQuickQrMode || !guest) return
     let cancelled = false
     void import('../lib/qrPassCard')
-      .then(({ drawQrToCanvas }) => {
+      .then(({ drawQrToCanvas, QR_PASS_BG_HEX, QR_PASS_FG_HEX, QR_PASS_QUIET_ZONE_MODULES }) => {
         if (cancelled) return
         const canvas = qrRef.current
         if (!canvas) return
         drawQrToCanvas(
           canvas,
-          buildGuestQrPayload({ token: guest.inviteToken, eventSlug: resolvedEventSlug }),
+          buildCompactGuestQrPayload({ token: guest.inviteToken, eventSlug: resolvedEventSlug }),
           {
             modulePx: 7,
-            padModules: 2,
-            dark: '#1F1D1B',
-            light: '#FFFFFF',
+            padModules: QR_PASS_QUIET_ZONE_MODULES,
+            dark: QR_PASS_FG_HEX,
+            light: QR_PASS_BG_HEX,
           },
         )
       })
@@ -536,21 +536,22 @@ export default function PublicInvitation({
             btnText: '#111312',
           }
         : {
-            pageBg: '#F8F5F0',
-            cardBg: '#FFFFFF',
-            cardBorder: '#DDD5C8',
+            // Latar gelap anti-silau khusus layar QR Hari-H agar OLED ponsel tamu tidak menyilaukan kamera tablet di ballroom redup
+            pageBg: '#101211',
+            cardBg: '#181B19',
+            cardBorder: '#34302B',
             stripeBg: qrAccent,
-            badgeBg: '#F1ECE3',
-            badgeText: qrAccent,
-            ink: '#161513',
-            mute: '#6A635A',
-            guestBoxBg: '#F8F5F0',
-            pillBg: '#FFFFFF',
-            pillBorder: '#DDD5C8',
+            badgeBg: 'rgba(158, 131, 86, 0.18)',
+            badgeText: '#E2C99A',
+            ink: '#F5F0E8',
+            mute: '#B8B0A4',
+            guestBoxBg: '#121513',
+            pillBg: '#1F2320',
+            pillBorder: '#35312B',
             tableBg: qrAccent,
             tableText: '#FAF7F4',
-            btnBg: '#161513',
-            btnText: '#FAF7F4',
+            btnBg: '#E7DCC9',
+            btnText: '#161513',
           }
 
     return (
@@ -634,16 +635,25 @@ export default function PublicInvitation({
                 </div>
 
                 <div className="mt-5 space-y-3">
+                  {/* Bingkai gelap + alas off-white #EAEAEA (anti-silau OLED, kontras >14:1) */}
                   <div
-                    className="mx-auto inline-block max-w-full rounded-2xl border bg-white p-3 shadow-soft"
-                    style={{ borderColor: qrTheme.cardBorder }}
+                    className="mx-auto inline-block max-w-full rounded-2xl border p-2.5 shadow-soft"
+                    style={{
+                      backgroundColor: '#0E100F',
+                      borderColor: qrTheme.cardBorder,
+                    }}
                   >
-                    <canvas
-                      ref={qrRef}
-                      className="mx-auto block max-w-full rounded-lg"
-                      style={{ imageRendering: 'pixelated' }}
-                      aria-label="Kode QR kehadiran tamu"
-                    />
+                    <div
+                      className="rounded-xl p-2"
+                      style={{ backgroundColor: '#EAEAEA' }}
+                    >
+                      <canvas
+                        ref={qrRef}
+                        className="mx-auto block max-w-full rounded-md"
+                        style={{ imageRendering: 'pixelated' }}
+                        aria-label="Kode QR kehadiran tamu"
+                      />
+                    </div>
                   </div>
                   <div>
                     <p

@@ -73,6 +73,27 @@ export function buildGuestQrPayload(options: BuildGuestQrPayloadOptions): string
   return `PNT:${cleanToken}`
 }
 
+/**
+ * Membentuk payload QR ringkas untuk tampilan Kartu QR di layar ponsel tamu
+ * & cetak stiker Hari-H:
+ * - Memakai format kanonis pendek `NERO:{slug}:{token}` (atau `PNT:{token}` bila
+ *   tanpa slug) agar versi matriks QR tetap rendah dan modul tetap tebal/mudah
+ *   terbaca kamera walau ada glare atau gerak halus, sambil tetap membawa
+ *   `eventSlug` untuk penjaga lintas-acara di Pintu.
+ */
+export function buildCompactGuestQrPayload(options: {
+  token: string
+  eventSlug?: string | null
+}): string {
+  const cleanToken = sanitizeRawQrInput(options.token)
+  if (!cleanToken) return ''
+  const slug = normalizeDomainSlug(options.eventSlug)
+  if (isValidDomainSlug(slug)) {
+    return `NERO:${slug}:${cleanToken}`
+  }
+  return `PNT:${cleanToken}`
+}
+
 /* ============================================================================
  * 2. PARSER QR KANONIS + PENJAGA LINTAS-ACARA
  * ========================================================================== */
