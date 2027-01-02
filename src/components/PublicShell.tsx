@@ -5,6 +5,10 @@ import {
   resolveDomainRoute,
   type DomainRoute,
 } from '../lib/domainRouter'
+import {
+  isPublicGuestSwExcludedRoute,
+  unregisterLegacyServiceWorkersQuietly,
+} from '../lib/pwaCleanup'
 import NeroLoadingScreen from './NeroLoadingScreen'
 
 const PublicInvitation = lazy(() => import('../screens/PublicInvitation'))
@@ -153,6 +157,10 @@ export default function PublicShell({
   useEffect(() => {
     if (route?.kind === 'redirect-apex') {
       maybeRedirectWwwToApex()
+      return
+    }
+    if (isPublicGuestSwExcludedRoute(route)) {
+      void unregisterLegacyServiceWorkersQuietly()
     }
   }, [route])
 

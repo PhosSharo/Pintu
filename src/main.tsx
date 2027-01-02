@@ -19,6 +19,10 @@ import PublicShell, { readCurrentShellRoute } from './components/PublicShell'
 import NeroLoadingScreen from './components/NeroLoadingScreen'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { maybeRedirectWwwToApex } from './lib/domainRouter'
+import {
+  isPublicGuestSwExcludedRoute,
+  unregisterLegacyServiceWorkersQuietly,
+} from './lib/pwaCleanup'
 import { initTheme } from './lib/theme'
 import { prefetchPublicInvitation } from './data/public-invitation'
 import {
@@ -49,6 +53,12 @@ function bootstrap() {
     initTheme()
   }
 
+  // Rute tamu publik (Undangan Digital & Live Wedding Album, termasuk `*.neromoments.com`)
+  // tidak boleh memasang Service Worker; cabut SW lama secara senyap tanpa reload loop.
+  if (isPublicGuestSwExcludedRoute(initialRoute)) {
+    void unregisterLegacyServiceWorkersQuietly()
+  }
+
   // Jalur cepat Undangan Digital: jalankan RPC terisolasi subdomain, chunk UI, template aktif, & hero paralel
   if (isInvitationRoute) {
     const quickQr = isQuickQrSearch()
@@ -65,16 +75,6 @@ function bootstrap() {
         preloadInvitationHeroAsset(res.data)
       })
       .catch(() => undefined)
-
-    // Jika ponsel sebelumnya pernah memasang Service Worker lama, segarkan diam-diam saat idle
-    if (typeof navigator !== 'undefined' && navigator.serviceWorker?.controller) {
-      window.setTimeout(() => {
-        void navigator.serviceWorker
-          .getRegistrations()
-          .then((regs) => Promise.all(regs.map((r) => r.update())))
-          .catch(() => undefined)
-      }, 4000)
-    }
   }
 
   createRoot(document.getElementById('root')!).render(
