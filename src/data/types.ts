@@ -59,6 +59,12 @@ export interface InvitationConfig {
   waShareThumbnailUrl?: string
   /** Ukuran perkiraan (byte) thumbnail kustom hasil kompresi untuk lencana Admin. */
   waShareThumbnailBytes?: number
+  /** Konfigurasi layar loading editorial undangan publik (opsional; default 'monogram'). */
+  preloader?: {
+    style?: 'monogram' | 'photo' | 'minimal' | 'off'
+    label?: string
+    photoUrl?: string | null
+  }
   [key: string]: unknown
 }
 

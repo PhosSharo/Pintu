@@ -385,7 +385,7 @@ export default function AdminCoupleAccessCard() {
               </span>
             </div>
             <p className="mt-1 text-sm text-mute">
-              Berikan akses masuk praktis memakai Nomor WhatsApp dan PIN 6 digit agar pengantin dapat mengelola daftar tamu, membalas ucapan, melihat galeri, serta Studio Undangan.
+              Berikan akses masuk praktis memakai Nomor WhatsApp dan PIN 6 digit agar pengantin dapat mengelola daftar tamu, membalas ucapan, melihat galeri, serta NERO Studio.
             </p>
           </div>
         </div>

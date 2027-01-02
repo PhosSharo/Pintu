@@ -1781,7 +1781,7 @@ function StylizedDummyQris({
       </div>
 
       <p className="mt-2.5 text-[11px] leading-relaxed" style={{ color: tokens.mutedColor }}>
-        QR contoh bawaan — unggah gambar QRIS asli Anda di Studio Undangan.
+        QR contoh bawaan — unggah gambar QRIS asli Anda di NERO Studio.
       </p>
     </div>
   )

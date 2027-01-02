@@ -5,7 +5,7 @@
  * 1. `Undang Tamu`       -> Live sync tamu + draf inline NotionGuestTable + kirim pengajuan merge ke WO
  * 2. `Ucapan & Doa`      -> Halaman komentar bergaya thread + balasan pengantin inline
  * 3. `Galeri Pengunjung` -> Grid foto pengunjung yang disetujui + lightbox + unduh 1-ketuk
- * 4. `Studio Undangan`   -> Workbench mandiri penuh layar (Katalog Tema & Editor Kanvas)
+ * 4. `NERO Studio`       -> Workbench mandiri penuh layar (Katalog Tema & Editor Kanvas)
  * 5. `Album & Foto`      -> Unggah/urutkan/hapus foto mempelai (Latar TV) & Foto Sampul Album
  */
 import {
@@ -99,7 +99,7 @@ const COUPLE_TABS: {
   { id: 'tamu', label: 'Undang Tamu', shortLabel: 'Tamu', Icon: Users },
   { id: 'ucapan', label: 'Ucapan & Doa', shortLabel: 'Ucapan', Icon: MessageSquareHeart },
   { id: 'galeri', label: 'Galeri Pengunjung', shortLabel: 'Galeri', Icon: Camera },
-  { id: 'studio', label: 'Studio Undangan', shortLabel: 'Studio', Icon: Palette },
+  { id: 'studio', label: 'NERO Studio', shortLabel: 'Studio', Icon: Palette },
   { id: 'foto', label: 'Album & Foto', shortLabel: 'Album', Icon: ImagePlus },
 ]
 
@@ -1095,7 +1095,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
   if (studioOpen && invitationEnabled) {
     return (
       <div className="flex h-dvh w-full min-h-0 flex-col overflow-hidden bg-canvas text-ink">
-        <Suspense fallback={<NeroLoadingScreen contained label="Menyiapkan Studio Undangan" />}>
+        <Suspense fallback={<NeroLoadingScreen contained label="Menyiapkan NERO Studio" />}>
           <InvitationStudioEditor
             event={workspace.event}
             albumSlug={albumEnabled ? (workspace.albumConfig?.slug ?? null) : null}

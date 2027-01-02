@@ -2,7 +2,7 @@
  * Seksi Panel Admin: Undangan & WA
  * - Kontrol Aktifkan Modul Undangan, Tautan Tamu, & Preset Cetak Kartu QR
  * - Template Pesan WhatsApp (chip placeholder + pratinjau langsung + Kuota Blast WA)
- * (Editor desain dipisahkan ke tab penuh layar `Studio Undangan`.)
+ * (Editor desain dipisahkan ke tab penuh layar `NERO Studio`.)
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -1247,7 +1247,7 @@ export default function AdminInvitationWaSection({
                   onClick={onOpenStudio}
                   className="btn-primary !min-h-[40px] !px-3.5 text-xs font-bold"
                 >
-                  <Palette size={15} aria-hidden /> Buka Studio Undangan
+                  <Palette size={15} aria-hidden /> Buka NERO Studio
                 </button>
               )}
               {sampleGuest ? (

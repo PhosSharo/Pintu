@@ -354,7 +354,7 @@ export default function ConsoleTemplateCatalogAndRequests({
                 : 'Belum ada riwayat permintaan pembelian tema'}
             </p>
             <p className="mt-1 text-xs text-mute">
-              Pengajuan dari tab Studio Undangan Admin EO maupun Portal Pengantin akan muncul otomatis di sini.
+              Pengajuan dari tab NERO Studio Admin EO maupun Portal Pengantin akan muncul otomatis di sini.
             </p>
           </div>
         ) : (

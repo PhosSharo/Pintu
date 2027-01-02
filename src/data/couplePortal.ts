@@ -43,6 +43,13 @@ import {
   type InvitationTemplateRequestStatus,
 } from '../features/invitation/schema'
 import {
+  buildRevisionSnapshotPayload,
+  DEFAULT_REVISION_LABEL,
+  mapInvitationRevisionRow,
+  MAX_INVITATION_REVISIONS,
+  type InvitationRevision,
+} from '../features/invitation/revisions'
+import {
   resolveEventEntitlements,
   resolveEventPackagePreset,
   type EventEntitlements,
@@ -718,6 +725,76 @@ export async function saveInvitationStudio(params: {
     }
   } catch {
     return { ok: false, message: 'Koneksi terganggu saat menyimpan undangan digital.' }
+  }
+}
+
+// =============================================================================
+//  RIWAYAT VERSI UNDANGAN (VERSION HISTORY — MAX 15 TERBARU PER ACARA)
+// =============================================================================
+
+export async function fetchInvitationRevisions(
+  eventId: string,
+): Promise<PortalApiResult<InvitationRevision[]>> {
+  if (!eventId) return { ok: true, data: [] }
+  try {
+    const { data, error } = await getSupabase()
+      .from('invitation_revisions')
+      .select('id, event_id, config_snapshot, label, created_by, created_at')
+      .eq('event_id', eventId)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(MAX_INVITATION_REVISIONS)
+
+    if (error) {
+      return {
+        ok: false,
+        message: error.message || 'Gagal memuat riwayat versi undangan.',
+      }
+    }
+    return {
+      ok: true,
+      data: (data ?? []).map((row) => mapInvitationRevisionRow(row as Raw)),
+    }
+  } catch {
+    return { ok: false, message: 'Koneksi terganggu saat memuat riwayat versi.' }
+  }
+}
+
+export async function createInvitationRevision(params: {
+  eventId: string
+  templateId: InvitationTemplateId
+  config: InvitationConfig
+  label?: string
+  createdBy?: string | null
+}): Promise<PortalApiResult<InvitationRevision>> {
+  if (!params.eventId) {
+    return { ok: false, message: 'Acara tidak ditemukan.' }
+  }
+  const cleanLabel = (params.label ?? '').trim().slice(0, 120) || DEFAULT_REVISION_LABEL
+  const cleanAuthor = (params.createdBy ?? '').trim().slice(0, 120) || null
+  const snapshotPayload = buildRevisionSnapshotPayload(params.templateId, params.config)
+
+  try {
+    const { data, error } = await getSupabase()
+      .from('invitation_revisions')
+      .insert({
+        event_id: params.eventId,
+        config_snapshot: snapshotPayload,
+        label: cleanLabel,
+        created_by: cleanAuthor,
+      })
+      .select('id, event_id, config_snapshot, label, created_by, created_at')
+      .single()
+
+    if (error || !data) {
+      return {
+        ok: false,
+        message: error?.message || 'Gagal mencatat snapshot riwayat versi.',
+      }
+    }
+    return { ok: true, data: mapInvitationRevisionRow(data as Raw) }
+  } catch {
+    return { ok: false, message: 'Koneksi terganggu saat menyimpan snapshot riwayat versi.' }
   }
 }
 

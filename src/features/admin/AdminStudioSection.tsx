@@ -1,7 +1,7 @@
 /**
- * Halaman Penuh Mandiri: NERO Studio Undangan (diluncurkan dari Panel Admin).
+ * Halaman Penuh Mandiri: NERO Studio (diluncurkan dari Panel Admin).
  * Berjalan penuh `100vw × 100dvh` tanpa bilah samping Admin, dengan tombol
- * kembali `← Atur Tampilan` di sudut kiri-atas.
+ * kembali ke Panel Admin di sudut kiri-atas.
  */
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
@@ -59,7 +59,7 @@ export default function AdminStudioSection({ onExit }: AdminStudioSectionProps) 
             className="inline-flex min-h-[40px] items-center gap-2 rounded-xl px-2 text-ink transition-colors hover:bg-subtle active:scale-[0.98]"
           >
             <ArrowLeft size={16} aria-hidden />
-            <span className="font-display text-base font-semibold">Atur Tampilan</span>
+            <span className="font-display text-base font-semibold">NERO Studio</span>
           </button>
         </header>
         <div className="flex min-h-0 flex-1 items-center justify-center p-6">
@@ -89,13 +89,13 @@ export default function AdminStudioSection({ onExit }: AdminStudioSectionProps) 
             className="inline-flex min-h-[40px] items-center gap-2 rounded-xl px-2 text-ink transition-colors hover:bg-subtle active:scale-[0.98]"
           >
             <ArrowLeft size={16} aria-hidden />
-            <span className="font-display text-base font-semibold">Atur Tampilan</span>
+            <span className="font-display text-base font-semibold">NERO Studio</span>
           </button>
         </header>
         <div className="flex min-h-0 flex-1 items-center justify-center p-6">
           <div className="w-full max-w-xl space-y-4">
             <AdminModuleUpgradeCard
-              moduleName="Studio Undangan Digital"
+              moduleName="NERO Studio"
               description="Editor visual undangan digital untuk memilih tema, mengatur konten acara, musik latar, video, serta pratinjau langsung."
               unlockRequirement="Tersedia di paket Invitation Lite, Signature, Exclusive, Full Suite, atau add-on Digital Invitation."
               currentPreset={packagePreset}
@@ -117,7 +117,7 @@ export default function AdminStudioSection({ onExit }: AdminStudioSectionProps) 
       albumSlug={albumSlug}
       canEdit={canManageEvent}
       onExit={onExit}
-      exitLabel="Atur Tampilan"
+      exitLabel="NERO Studio"
       sampleGuest={
         sampleGuest
           ? {

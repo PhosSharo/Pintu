@@ -42,6 +42,7 @@ export function loadInvitationTemplateChunk(rawTemplateId: string | null | undef
 }
 
 export function preloadInvitationTemplateChunk(rawTemplateId: string | null | undefined): void {
+  void import('./InvitationPreloader').catch(() => undefined)
   void loadInvitationTemplateChunk(rawTemplateId).catch(() => undefined)
 }
 

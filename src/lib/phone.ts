@@ -90,7 +90,7 @@ export function buildCoupleWhatsappShareMessage(params: {
     `📱 Nomor HP: ${displayPhone}`,
     `🔑 PIN Masuk: *${cleanPin}*`,
     '',
-    'Silakan masuk menggunakan Nomor HP dan PIN di atas untuk mengelola daftar tamu, melihat ucapan, galeri foto, serta Studio Undangan.',
+    'Silakan masuk menggunakan Nomor HP dan PIN di atas untuk mengelola daftar tamu, melihat ucapan, galeri foto, serta NERO Studio.',
     'Demi keamanan, PIN ini bisa diganti langsung di dalam Portal Pengantin kapan saja.',
   ].join('\n')
 }

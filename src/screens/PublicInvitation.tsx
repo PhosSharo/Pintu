@@ -28,8 +28,10 @@ import {
   INVITATION_HERO_DECODE_TIMEOUT_MS,
 } from '../features/invitation/preloadTemplate'
 import {
+  applyInvitationVariant,
   hydrateInvitationConfig,
   resolveLiveEventDisplay,
+  resolvePreloaderConfig,
   resolveTemplateId,
   resolveWaShareThumbnail,
   type InvitationTemplateId,
@@ -43,12 +45,13 @@ import { extractInvitationRoute } from '../lib/publicRoutes'
 import { fullName } from '../lib/guests'
 import { formatTableBadgeLabel } from '../lib/format'
 import { formatInvitationOgTitle } from '../lib/waOgCrawler'
-import {
+import NeroLoadingScreen, {
   NeroLoadingOverlay,
   invitationLoaderTone,
 } from '../components/NeroLoadingScreen'
 
 const InvitationRenderer = lazy(() => import('../features/invitation/InvitationRenderer'))
+const InvitationPreloader = lazy(() => import('../features/invitation/InvitationPreloader'))
 
 function upsertMetaTag(attr: 'property' | 'name', key: string, content: string): void {
   if (typeof document === 'undefined' || !content) return
@@ -111,9 +114,13 @@ export default function PublicInvitation({
   const [wishes, setWishes] = useState<EventWish[]>([])
   const [wishesLoading, setWishesLoading] = useState(false)
   const [invitationOpened, setInvitationOpened] = useState(false)
+  const [preloaderRevealed, setPreloaderRevealed] = useState(false)
+  const [preloaderDone, setPreloaderDone] = useState(false)
 
   const load = useCallback(
     async (fresh = false) => {
+      setPreloaderRevealed(false)
+      setPreloaderDone(false)
       if (!fresh) {
         const hit = getPrefetchedInvitation(token, eventSlug)
         if (hit) {
@@ -309,13 +316,23 @@ export default function PublicInvitation({
 
   const hydratedConfig = useMemo(() => {
     if (!data) return null
-    return hydrateInvitationConfig(data.event.invitationConfig, {
+    const base = hydrateInvitationConfig(data.event.invitationConfig, {
       eventName: data.event.name,
       eventDate: data.event.date,
       welcomeBackdropUrls: data.event.welcomeBackdropUrls,
       templateId: activeTemplateId,
     })
+    return applyInvitationVariant(base, {
+      guestSessionScope: data.guest.sessionScope,
+    })
   }, [data, activeTemplateId])
+
+  const preloaderConfig = useMemo(
+    () => resolvePreloaderConfig(hydratedConfig?.preloader),
+    [hydratedConfig?.preloader],
+  )
+  const useEditorialPreloader =
+    !effectiveQuickQrMode && Boolean(hydratedConfig) && preloaderConfig.style !== 'off'
 
   const handleSubmitWish = useCallback(
     async (input: { authorName: string; message: string }) => {
@@ -369,6 +386,14 @@ export default function PublicInvitation({
 
   const loaderTone = data ? invitationLoaderTone(activeTemplateId) : 'invitation-ivory'
   const holdingGate = loading || (!isFailed && (!data || !guest || !themeApplied || !assetsReady))
+  const showBaseOverlay = useEditorialPreloader
+    ? loading || (!isFailed && (!data || !guest || !themeApplied))
+    : holdingGate
+  const showEditorialPreloader =
+    useEditorialPreloader && Boolean(data && guest && hydratedConfig && themeApplied) && !preloaderDone
+  const shouldMountInvitation =
+    Boolean(data && guest && hydratedConfig && themeApplied) &&
+    (useEditorialPreloader ? preloaderRevealed : assetsReady)
 
   if (isFailed) {
     const isNetwork = errorReason === 'network'
@@ -671,8 +696,25 @@ export default function PublicInvitation({
   /* ==================== UNDANGAN DIGITAL LENGKAP (LAZY TEMPLATE) ==================== */
   return (
     <>
-      <NeroLoadingOverlay visible={holdingGate} tone={loaderTone} label="Menyiapkan undangan" />
-      {data && guest && hydratedConfig && themeApplied && assetsReady && (
+      <NeroLoadingOverlay visible={showBaseOverlay} tone={loaderTone} label="Menyiapkan undangan" />
+      {showEditorialPreloader && hydratedConfig && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-[96]">
+              <NeroLoadingScreen tone={loaderTone} />
+            </div>
+          }
+        >
+          <InvitationPreloader
+            templateId={activeTemplateId}
+            config={hydratedConfig}
+            externalReady={assetsReady}
+            onBeginExit={() => setPreloaderRevealed(true)}
+            onComplete={() => setPreloaderDone(true)}
+          />
+        </Suspense>
+      )}
+      {shouldMountInvitation && data && guest && hydratedConfig && (
         <Suspense fallback={null}>
           <InvitationRenderer
             templateId={activeTemplateId}

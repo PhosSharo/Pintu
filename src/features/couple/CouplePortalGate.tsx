@@ -205,7 +205,7 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
       'daftar tamu',
       info.entitlements.invitation ? 'ucapan & doa' : null,
       info.entitlements.album ? 'galeri pengunjung' : null,
-      info.entitlements.invitation ? 'Studio Undangan' : null,
+      info.entitlements.invitation ? 'NERO Studio' : null,
     ].filter((x): x is string => Boolean(x))
 
     const portalIntroText =

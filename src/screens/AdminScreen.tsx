@@ -10,7 +10,7 @@
  * 6. Album & Layar TV -> Album Acara, Latar Layar Sapa TV, 1-ketuk TV & Proyektor
  * 7. Akun & Tampilan  -> Akun Login Nomor HP & Tema (Terang | Gelap)
  *
- * Footer sidebar bersih: tombol peluncur `Studio Undangan` (halaman penuh mandiri
+ * Footer sidebar bersih: tombol peluncur `NERO Studio` (halaman penuh mandiri
  * `100vw × 100dvh`), tepat di atas `← Ke Layar Petugas` dan `Keluar dari akun`.
  */
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
@@ -162,7 +162,7 @@ export default function AdminScreen() {
   if (studioOpen) {
     return (
       <div className="app-shell-guarded flex h-dvh w-full min-h-0 flex-col overflow-hidden bg-canvas">
-        <Suspense fallback={<NeroLoadingScreen contained label="Menyiapkan Studio Undangan" />}>
+        <Suspense fallback={<NeroLoadingScreen contained label="Menyiapkan NERO Studio" />}>
           <AdminStudioSection onExit={() => setStudioOpen(false)} />
         </Suspense>
       </div>
@@ -256,9 +256,9 @@ export default function AdminScreen() {
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary-bg text-primary-text">
           <Palette size={15} aria-hidden />
         </span>
-        <span className="flex-1 text-left">Studio Undangan</span>
+        <span className="flex-1 text-left">NERO Studio</span>
         {event && !entitlements.invitation && (
-          <Lock size={13} className="shrink-0 text-mute" aria-label="Studio Undangan terkunci" />
+          <Lock size={13} className="shrink-0 text-mute" aria-label="NERO Studio terkunci" />
         )}
       </button>
       <button
@@ -395,7 +395,7 @@ export default function AdminScreen() {
                 onClick={handleOpenStudio}
                 className="btn-tint !min-h-[44px] !px-3 text-xs lg:hidden"
               >
-                <Palette size={15} aria-hidden /> Studio
+                <Palette size={15} aria-hidden /> NERO Studio
               </button>
               <button
                 type="button"

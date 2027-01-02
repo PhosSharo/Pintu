@@ -61,6 +61,84 @@ export type StudioEditableTarget = 'cover' | 'style' | 'music' | 'assets' | Invi
 /** Jenis media panggung sampul / hero: foto diam atau video latar sinematik (tanpa suara). */
 export type InvitationHeroMediaType = 'photo' | 'video'
 
+/** Gaya layar loading editorial sebelum sampul undangan tampil. */
+export type InvitationPreloaderStyle = 'monogram' | 'photo' | 'minimal' | 'off'
+
+export interface InvitationPreloaderConfig {
+  style: InvitationPreloaderStyle
+  label?: string
+  photoUrl?: string | null
+}
+
+export interface ResolvedInvitationPreloaderConfig {
+  style: InvitationPreloaderStyle
+  label: string
+  photoUrl: string | null
+}
+
+export const DEFAULT_PRELOADER_STYLE: InvitationPreloaderStyle = 'monogram'
+export const DEFAULT_PRELOADER_LABEL = 'wedding invitation'
+
+export const PRELOADER_STYLE_OPTIONS: readonly {
+  id: InvitationPreloaderStyle
+  label: string
+  hint: string
+}[] = [
+  { id: 'monogram', label: 'Monogram', hint: 'Inisial serif & progres' },
+  { id: 'photo', label: 'Foto & Tanggal', hint: 'Kartu potret & tanggal' },
+  { id: 'minimal', label: 'Minimal', hint: 'Tipografi nama bersih' },
+  { id: 'off', label: 'Nonaktif', hint: 'Langsung ke sampul' },
+]
+
+export function isValidPreloaderStyle(value: unknown): value is InvitationPreloaderStyle {
+  return value === 'monogram' || value === 'photo' || value === 'minimal' || value === 'off'
+}
+
+export function resolvePreloaderConfig(raw: unknown): ResolvedInvitationPreloaderConfig {
+  const obj = raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : null
+  const style: InvitationPreloaderStyle =
+    obj && isValidPreloaderStyle(obj.style) ? obj.style : DEFAULT_PRELOADER_STYLE
+  const rawLabel = obj && typeof obj.label === 'string' ? obj.label.trim() : ''
+  const label = rawLabel || DEFAULT_PRELOADER_LABEL
+  const rawPhoto = obj && typeof obj.photoUrl === 'string' ? sanitizeAssetUrl(obj.photoUrl) : null
+  return {
+    style,
+    label,
+    photoUrl: rawPhoto,
+  }
+}
+
+/** Lingkup jadwal untuk fitur Split Invitation (Akad / Resepsi / Semua Tamu). */
+export type SplitInvitationSessionScope = 'keduanya' | 'akad' | 'resepsi'
+
+export interface InvitationVariantConfig {
+  id: string
+  label: string
+  sessionScope: SplitInvitationSessionScope
+  eyebrowOverride?: string
+  subtitleOverride?: string
+  hiddenSections?: InvitationSectionId[]
+  sampleTableName?: string | null
+  sampleGuestName?: string
+}
+
+export interface ResolvedInvitationVariant {
+  id: string
+  label: string
+  description: string
+  sessionScope: SplitInvitationSessionScope
+  isDefault: boolean
+  eyebrowOverride?: string
+  subtitleOverride?: string
+  hiddenSections: InvitationSectionId[]
+  sampleTableName: string | null
+  sampleGuestName?: string
+}
+
+export const DEFAULT_INVITATION_VARIANT_ID = 'all'
+
 export interface AccentPreset {
   id: string
   label: string
@@ -836,6 +914,10 @@ export interface InvitationStudioConfig {
     audioUrl: string
     autoplayOnOpen: boolean
   }
+  /** Layar loading editorial pembuka (selalu tersedia di semua tier undangan). */
+  preloader?: InvitationPreloaderConfig
+  /** Varian opsional untuk Split Invitation (mis. Akad, Resepsi, VIP). */
+  variants?: InvitationVariantConfig[]
   customAssets: InvitationCustom25dAssets
 }
 
@@ -1327,17 +1409,306 @@ function cleanStr(v: unknown, fallback = ''): string {
   return typeof v === 'string' ? v.trim() : fallback
 }
 
+const COUPLE_CEREMONY_PREFIX_RE =
+  /^\s*(the\s+wedding\s+of|wedding\s+of|undangan\s+pernikahan|resepsi\s+pernikahan|resepsi|pernikahan|akad\s+nikah|walimatul\s+ursy|ngunduh\s+mantu)\s+/i
+
+const COUPLE_HONORIFIC_WORDS = new Set([
+  'bpk',
+  'bapak',
+  'ibu',
+  'sdr',
+  'sdri',
+  'saudara',
+  'h',
+  'hj',
+  'dr',
+  'drg',
+  'drs',
+  'dra',
+  'ir',
+  'prof',
+  'kh',
+  'tn',
+  'ny',
+  'nn',
+  'r',
+  'rr',
+  'tb',
+])
+
+function extractNameInitial(rawName: string | null | undefined): string {
+  if (!rawName) return ''
+  const words = rawName
+    .replace(/[^\p{L}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+  if (words.length === 0) return ''
+  const meaningful = words.filter((w) => !COUPLE_HONORIFIC_WORDS.has(w.toLowerCase()))
+  const chosen = (meaningful[0] ?? words[0] ?? '').trim()
+  return chosen ? chosen.charAt(0).toUpperCase() : ''
+}
+
 function splitCoupleNames(raw: string): [string, string] {
-  const cleaned = raw
-    .replace(
-      /^\s*(the\s+wedding\s+of|wedding\s+of|resepsi\s+pernikahan|resepsi|pernikahan|akad\s+nikah|walimatul\s+ursy)\s+/i,
-      '',
-    )
-    .trim()
+  const cleaned = raw.replace(COUPLE_CEREMONY_PREFIX_RE, '').trim()
   const parts = cleaned.split(/\s*(?:&|\+|dan)\s*/i).map((s) => s.trim()).filter(Boolean)
   if (parts.length >= 2) return [parts[0], parts[1]]
   if (parts.length === 1) return [parts[0], 'Pasangan']
   return ['Adinda', 'Raka']
+}
+
+export interface CoupleInitialsInput {
+  coverTitle?: string | null
+  bride?: SpouseNameLike | null
+  groom?: SpouseNameLike | null
+  brideFirst?: boolean
+}
+
+/**
+ * Menurunkan inisial monogram editorial dari nama pasangan (mis. `"Adinda & Raka"` -> `"A & R"`).
+ * Membersihkan awalan acara (`The Wedding of`, `Resepsi`, dll.) serta gelar (`dr.`, `H.`, `Hj.`)
+ * dan jatuh aman ke nama panggilan mempelai atau fallback bersih bila judul tidak mengandung pasangan.
+ */
+export function deriveCoupleInitials(input: string | CoupleInitialsInput): string {
+  if (typeof input === 'string') {
+    const cleaned = input.replace(COUPLE_CEREMONY_PREFIX_RE, '').trim()
+    const parts = cleaned
+      .split(/\s*(?:&|\+|dan)\s*/i)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (parts.length >= 2) {
+      const a = extractNameInitial(parts[0])
+      const b = extractNameInitial(parts[1])
+      if (a && b) return `${a} & ${b}`
+    }
+    const single = extractNameInitial(cleaned)
+    return single || 'A & R'
+  }
+
+  const rawTitle = (input.coverTitle ?? '').replace(COUPLE_CEREMONY_PREFIX_RE, '').trim()
+  if (rawTitle) {
+    const parts = rawTitle
+      .split(/\s*(?:&|\+|dan)\s*/i)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (parts.length >= 2) {
+      const a = extractNameInitial(parts[0])
+      const b = extractNameInitial(parts[1])
+      if (a && b) return `${a} & ${b}`
+    }
+  }
+
+  const ordered: [SpouseNameLike | null | undefined, SpouseNameLike | null | undefined] =
+    input.brideFirst === true ? [input.bride, input.groom] : [input.groom, input.bride]
+  const firstNick = resolveSpouseNickName(ordered[0]) || resolveSpouseFullName(ordered[0])
+  const secondNick = resolveSpouseNickName(ordered[1]) || resolveSpouseFullName(ordered[1])
+  const a = extractNameInitial(firstNick)
+  const b = extractNameInitial(secondNick)
+  if (a && b) return `${a} & ${b}`
+
+  const single = extractNameInitial(rawTitle) || a || b
+  return single || 'A & R'
+}
+
+/**
+ * Menyelesaikan nama pasangan bersih untuk tampilan preloader (`photo` & `minimal`),
+ * menghapus awalan seperti `The Wedding of` agar tidak berulang dengan label `wedding invitation`.
+ */
+export function resolveCoupleDisplayNames(input: CoupleInitialsInput): string {
+  const cleanedTitle = (input.coverTitle ?? '').replace(COUPLE_CEREMONY_PREFIX_RE, '').trim()
+  if (cleanedTitle) {
+    const parts = cleanedTitle
+      .split(/\s*(?:&|\+|dan)\s*/i)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (parts.length >= 2) {
+      return `${parts[0]} & ${parts[1]}`
+    }
+  }
+
+  const ordered: [SpouseNameLike | null | undefined, SpouseNameLike | null | undefined] =
+    input.brideFirst === true ? [input.bride, input.groom] : [input.groom, input.bride]
+  const firstNick = resolveSpouseNickName(ordered[0])
+  const secondNick = resolveSpouseNickName(ordered[1])
+  if (firstNick && secondNick) return `${firstNick} & ${secondNick}`
+
+  return cleanedTitle || 'Adinda & Raka'
+}
+
+/**
+ * Resolusi URL foto untuk gaya preloader `'photo'`:
+ * `preloader.photoUrl` (opsional) -> `cover.heroPhotoUrl` -> foto sampul bawaan template.
+ */
+export function resolvePreloaderPhotoUrl(
+  config: Pick<InvitationStudioConfig, 'preloader' | 'cover'>,
+  templateId: InvitationTemplateId | string,
+): string {
+  const preloader = resolvePreloaderConfig(config.preloader)
+  if (preloader.photoUrl) return preloader.photoUrl
+  const hero = sanitizeAssetUrl(config.cover.heroPhotoUrl)
+  if (hero) return hero
+  return TEMPLATE_SHOWCASE_MEDIA[resolveTemplateId(templateId)].hero
+}
+
+/**
+ * Menyelesaikan daftar opsi `Versi Undangan` (Split Invitation) untuk switcher NERO Studio:
+ * selalu menyertakan `Semua Tamu (Bawaan)` diikuti varian terkonfigurasi (`config.variants`)
+ * serta varian praktis Akad, Resepsi, dan VIP yang relevan.
+ */
+export function resolveSplitInvitationVariants(
+  config: Pick<InvitationStudioConfig, 'schedules' | 'variants'>,
+): ResolvedInvitationVariant[] {
+  const out: ResolvedInvitationVariant[] = [
+    {
+      id: DEFAULT_INVITATION_VARIANT_ID,
+      label: 'Semua Tamu (Bawaan)',
+      description: 'Tampilan lengkap untuk seluruh tamu undangan',
+      sessionScope: 'keduanya',
+      isDefault: true,
+      hiddenSections: [],
+      sampleTableName: null,
+    },
+  ]
+
+  const seen = new Set<string>([DEFAULT_INVITATION_VARIANT_ID])
+
+  if (Array.isArray(config.variants)) {
+    for (const v of config.variants) {
+      const id = v.id.trim().toLowerCase()
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      const scope: SplitInvitationSessionScope =
+        v.sessionScope === 'akad' || v.sessionScope === 'resepsi' ? v.sessionScope : 'keduanya'
+      out.push({
+        id,
+        label: v.label.trim() || id.toUpperCase(),
+        description:
+          scope === 'akad'
+            ? 'Hanya menampilkan jadwal Akad'
+            : scope === 'resepsi'
+              ? 'Hanya menampilkan jadwal Resepsi'
+              : 'Varian khusus undangan',
+        sessionScope: scope,
+        isDefault: false,
+        eyebrowOverride: v.eyebrowOverride?.trim() || undefined,
+        subtitleOverride: v.subtitleOverride?.trim() || undefined,
+        hiddenSections: Array.isArray(v.hiddenSections) ? v.hiddenSections : [],
+        sampleTableName: v.sampleTableName ?? null,
+        sampleGuestName: v.sampleGuestName?.trim() || undefined,
+      })
+    }
+  }
+
+  if (config.schedules.akad.enabled && !seen.has('akad')) {
+    seen.add('akad')
+    out.push({
+      id: 'akad',
+      label: 'Akad',
+      description: 'Hanya menampilkan jadwal sesi Akad Nikah',
+      sessionScope: 'akad',
+      isDefault: false,
+      hiddenSections: [],
+      sampleTableName: null,
+    })
+  }
+
+  if (config.schedules.resepsi.enabled && !seen.has('resepsi')) {
+    seen.add('resepsi')
+    out.push({
+      id: 'resepsi',
+      label: 'Resepsi',
+      description: 'Hanya menampilkan jadwal sesi Resepsi',
+      sessionScope: 'resepsi',
+      isDefault: false,
+      hiddenSections: [],
+      sampleTableName: null,
+    })
+  }
+
+  if (!seen.has('vip')) {
+    seen.add('vip')
+    out.push({
+      id: 'vip',
+      label: 'VIP',
+      description: 'Pratinjau tamu kehormatan & meja prioritas VIP',
+      sessionScope: 'keduanya',
+      isDefault: false,
+      hiddenSections: [],
+      sampleTableName: 'VIP-01',
+      sampleGuestName: 'Hendra Wijaya & Keluarga (VIP)',
+    })
+  }
+
+  return out
+}
+
+/**
+ * Menerapkan versi Split Invitation (dari switcher Studio atau `guest.sessionScope` di undangan publik)
+ * secara non-destruktif ke `InvitationStudioConfig`.
+ */
+export function applyInvitationVariant(
+  config: InvitationStudioConfig,
+  options: {
+    variantId?: string | null
+    guestSessionScope?: SplitInvitationSessionScope | null
+  },
+): InvitationStudioConfig {
+  const variants = resolveSplitInvitationVariants(config)
+  const requestedId = options.variantId?.trim().toLowerCase() || ''
+
+  let matched: ResolvedInvitationVariant | null = null
+  if (requestedId && requestedId !== DEFAULT_INVITATION_VARIANT_ID) {
+    matched = variants.find((v) => v.id === requestedId) ?? null
+  } else if (options.guestSessionScope === 'akad' || options.guestSessionScope === 'resepsi') {
+    matched =
+      variants.find((v) => !v.isDefault && v.sessionScope === options.guestSessionScope) ?? {
+        id: options.guestSessionScope,
+        label: options.guestSessionScope === 'akad' ? 'Akad' : 'Resepsi',
+        description: '',
+        sessionScope: options.guestSessionScope,
+        isDefault: false,
+        hiddenSections: [],
+        sampleTableName: null,
+      }
+  }
+
+  if (!matched || matched.isDefault) return config
+
+  const nextSchedules =
+    matched.sessionScope === 'akad'
+      ? {
+          ...config.schedules,
+          akad: { ...config.schedules.akad, enabled: true },
+          resepsi: { ...config.schedules.resepsi, enabled: false },
+        }
+      : matched.sessionScope === 'resepsi'
+        ? {
+            ...config.schedules,
+            akad: { ...config.schedules.akad, enabled: false },
+            resepsi: { ...config.schedules.resepsi, enabled: true },
+          }
+        : config.schedules
+
+  const hiddenSet = new Set<InvitationSectionId>(matched.hiddenSections)
+  const nextSections =
+    hiddenSet.size > 0
+      ? config.sections.map((s) => (hiddenSet.has(s.id) ? { ...s, visible: false } : s))
+      : config.sections
+
+  const nextCover =
+    matched.eyebrowOverride || matched.subtitleOverride
+      ? {
+          ...config.cover,
+          eyebrow: matched.eyebrowOverride || config.cover.eyebrow,
+          subtitle: matched.subtitleOverride || config.cover.subtitle,
+        }
+      : config.cover
+
+  return {
+    ...config,
+    cover: nextCover,
+    schedules: nextSchedules,
+    sections: nextSections,
+  }
 }
 
 function parseLegacyBankLine(raw: string): InvitationGiftAccount | null {
@@ -1767,6 +2138,39 @@ export function hydrateInvitationConfig(
       ? Math.round(rawWaThumbBytes)
       : undefined
 
+  const preloader = resolvePreloaderConfig(r.preloader)
+
+  const validSectionSet = new Set<InvitationSectionId>(DEFAULT_SECTION_ORDER)
+  const parsedVariants: InvitationVariantConfig[] | undefined = Array.isArray(r.variants)
+    ? r.variants
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .slice(0, 8)
+        .map((item, idx): InvitationVariantConfig => {
+          const rawScope = item.sessionScope
+          const sessionScope: SplitInvitationSessionScope =
+            rawScope === 'akad' || rawScope === 'resepsi' ? rawScope : 'keduanya'
+          const hiddenSections = Array.isArray(item.hiddenSections)
+            ? item.hiddenSections.filter(
+                (sec): sec is InvitationSectionId =>
+                  typeof sec === 'string' && validSectionSet.has(sec as InvitationSectionId),
+              )
+            : undefined
+          return {
+            id: cleanStr(item.id).toLowerCase() || `variant-${idx + 1}`,
+            label: cleanStr(item.label) || `Versi ${idx + 1}`,
+            sessionScope,
+            eyebrowOverride: cleanStr(item.eyebrowOverride) || undefined,
+            subtitleOverride: cleanStr(item.subtitleOverride) || undefined,
+            hiddenSections: hiddenSections && hiddenSections.length > 0 ? hiddenSections : undefined,
+            sampleTableName:
+              typeof item.sampleTableName === 'string' && item.sampleTableName.trim()
+                ? item.sampleTableName.trim()
+                : null,
+            sampleGuestName: cleanStr(item.sampleGuestName) || undefined,
+          }
+        })
+    : undefined
+
   return {
     version: 2,
     desktopBackdropUrl: cleanStr(r.desktopBackdropUrl) || cleanStr(rawCover.desktopBackdropUrl),
@@ -1904,6 +2308,8 @@ export function hydrateInvitationConfig(
       audioUrl: cleanStr(rawMusic.audioUrl),
       autoplayOnOpen: rawMusic.autoplayOnOpen !== false,
     },
+    preloader,
+    ...(parsedVariants && parsedVariants.length > 0 ? { variants: parsedVariants } : {}),
     customAssets: {
       bgTextureUrl: cleanStr(rawAssets.bgTextureUrl),
       topArchUrl: cleanStr(rawAssets.topArchUrl),
@@ -1974,6 +2380,8 @@ export function serializeInvitationConfig(cfg: InvitationStudioConfig): Invitati
     gift: cfg.gift,
     wishes: cfg.wishes,
     music: cfg.music,
+    preloader: resolvePreloaderConfig(cfg.preloader),
+    ...(cfg.variants && cfg.variants.length > 0 ? { variants: cfg.variants } : {}),
     customAssets: cfg.customAssets,
   }
 }

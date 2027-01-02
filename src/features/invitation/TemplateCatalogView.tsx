@@ -1,5 +1,5 @@
 /**
- * View 1 Studio Undangan: Katalog Tema (Viding-Style Browsing & Request-to-Buy Gallery)
+ * View 1 NERO Studio: Katalog Tema (Viding-Style Browsing & Request-to-Buy Gallery)
  * + Modal Permintaan Pembelian Hybrid (Log ke Konsol Superadmin + Konfirmasi 1-Ketuk WhatsApp).
  *
  * Bebas label tier "Basic" / "Premium": memakai penanda estetika kerajinan
@@ -610,7 +610,7 @@ export function TemplatePurchaseModal({
                   onClick={onClose}
                   className="btn-soft !min-h-[42px] w-full text-xs font-bold"
                 >
-                  Kembali ke Studio
+                  Kembali ke NERO Studio
                 </button>
               </div>
             </div>

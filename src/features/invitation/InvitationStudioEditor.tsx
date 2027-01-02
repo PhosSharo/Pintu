@@ -24,11 +24,13 @@ import {
   Check,
   ChevronRight,
   Copy,
+  Eye,
   ExternalLink,
   FileText,
   Gift,
   GripVertical,
   Heart,
+  History,
   Images,
   Layers,
   Loader2,
@@ -36,8 +38,11 @@ import {
   Maximize2,
   Monitor,
   Palette,
+  Play,
+  RefreshCw,
   RotateCcw,
   Smartphone,
+  Sparkles,
   Trash2,
   Upload,
   Users,
@@ -46,23 +51,31 @@ import {
 import type { EventRecord, EventWish, RsvpStatus } from '../../data/types'
 import type { PublicRsvpDecision } from '../../data/public-invitation'
 import {
+  createInvitationRevision,
   fetchEventInvitationEntitlements,
+  fetchInvitationRevisions,
   saveInvitationStudio,
 } from '../../data/couplePortal'
 import { uploadStudioMedia } from '../../lib/mediaStorage'
 import { buildGuestInvitationUrl, resolveEventVanitySlug } from '../../lib/invitationUrl'
 import { formatDate } from '../../lib/format'
+import { accountLabel, useAuth } from '../../lib/session'
 import { ThemeToggleButton } from '../../components/ThemeToggle'
 import { useToast } from '../../components/ui'
 import InvitationRenderer from './InvitationRenderer'
+import InvitationPreloader from './InvitationPreloader'
 import StudioInspector, { StudioMusicPanel } from './StudioInspector'
 import {
+  applyInvitationVariant,
   DEFAULT_INVITATION_ENTITLEMENTS,
+  DEFAULT_INVITATION_VARIANT_ID,
   FONT_PAIRING_OPTIONS,
   getTemplateMeta,
   hydrateInvitationConfig,
   INVITATION_TEMPLATES,
   normalizeEventDateIso,
+  resolvePreloaderConfig,
+  resolveSplitInvitationVariants,
   resolveTemplateId,
   SECTION_LABELS,
   serializeInvitationConfig,
@@ -80,6 +93,17 @@ import {
   type StudioEditableTarget,
 } from './schema'
 import {
+  DEFAULT_REVISION_LABEL,
+  executeRestoreInvitationRevision,
+  extractTemplateFromSnapshot,
+  formatRevisionTimestamp,
+  hasInvitationConfigChanged,
+  PRE_RESTORE_REVISION_LABEL,
+  prependRevisionCapped,
+  stripRevisionSnapshotMeta,
+  type InvitationRevision,
+} from './revisions'
+import {
   canAccessThemeTier,
   countInvitationAssets,
   resolveEventEntitlements,
@@ -88,7 +112,8 @@ import {
 type RailTab = 'desain' | 'sampul' | 'konten' | 'susunan'
 type DesignSubTab = 'template' | 'warna' | 'tipografi'
 type ContentGroupId = 'couple' | 'schedule' | 'story' | 'media' | 'gift'
-type PreviewViewportMode = 'mobile' | 'landscape'
+type PreviewViewportMode = 'mobile' | 'desktop'
+type CanvasViewMode = 'cover' | 'body'
 type MobilePane = 'edit' | 'preview'
 
 const VIRTUAL_DESKTOP_W = 1280
@@ -406,10 +431,15 @@ export default function InvitationStudioEditor({
   approvedWishes,
   canEdit = true,
   onExit,
-  exitLabel = 'Atur Tampilan',
+  exitLabel = 'NERO Studio',
   onSaved,
 }: InvitationStudioEditorProps) {
   const toast = useToast()
+  const { session, claims } = useAuth()
+  const actorLabel = useMemo(
+    () => (claims.role === 'couple' ? 'Pengantin' : accountLabel(session, 'Admin')),
+    [claims.role, session],
+  )
 
   const [entitlements, setEntitlements] = useState<InvitationEntitlements>(
     DEFAULT_INVITATION_ENTITLEMENTS,
@@ -431,6 +461,14 @@ export default function InvitationStudioEditor({
     buildInitialConfig(initialTemplate),
   )
 
+  const savedBaselineRef = useRef<{
+    templateId: InvitationTemplateId
+    config: EventRecord['invitationConfig']
+  }>({
+    templateId: initialTemplate,
+    config: serializeInvitationConfig(buildInitialConfig(initialTemplate)),
+  })
+
   const [savedSnapshotKey, setSavedSnapshotKey] = useState<string>(() =>
     JSON.stringify({
       t: initialTemplate,
@@ -445,8 +483,11 @@ export default function InvitationStudioEditor({
   const [contentSubTab, setContentSubTab] = useState<StudioEditableTarget | 'album-qr'>('couple')
   const [mobilePane, setMobilePane] = useState<MobilePane>('edit')
 
-  // Preview & Interactive Stage State — mulai di mode 'guest' (Pratinjau) agar animasi pembuka langsung hidup
-  const [canvasMode, setCanvasMode] = useState<'edit' | 'guest'>('guest')
+  // Split Invitation (`Versi Undangan`) active preview variant
+  const [activeVariantId, setActiveVariantId] = useState<string>(DEFAULT_INVITATION_VARIANT_ID)
+
+  // Preview & Interactive Stage State — Sampul | Isi Undangan + Mobile | Desktop + Test Loading
+  const [canvasView, setCanvasView] = useState<CanvasViewMode>('cover')
   const [previewViewport, setPreviewViewport] = useState<PreviewViewportMode>('mobile')
   const [fullPreviewViewport, setFullPreviewViewport] = useState<'auto' | 'mobile' | 'desktop'>(
     'auto',
@@ -454,6 +495,8 @@ export default function InvitationStudioEditor({
   const [guestPreviewKey, setGuestPreviewKey] = useState(0)
   const [fullPreviewKey, setFullPreviewKey] = useState(0)
   const [previewOpened, setPreviewOpened] = useState(false)
+  const [preloaderReplayKey, setPreloaderReplayKey] = useState(0)
+  const [preloaderTesting, setPreloaderTesting] = useState(false)
   const [previewRsvp, setPreviewRsvp] = useState<{
     status: RsvpStatus
     pax: number | null
@@ -462,6 +505,14 @@ export default function InvitationStudioEditor({
   const [selectedTarget, setSelectedTarget] = useState<StudioEditableTarget | null>(null)
   const [fullPreviewOpen, setFullPreviewOpen] = useState(false)
   const [copiedUrl, setCopiedUrl] = useState(false)
+
+  // Riwayat Versi (Version History) State
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [revisions, setRevisions] = useState<InvitationRevision[]>([])
+  const [revisionsLoading, setRevisionsLoading] = useState(false)
+  const [revisionsError, setRevisionsError] = useState<string | null>(null)
+  const [previewingRevision, setPreviewingRevision] = useState<InvitationRevision | null>(null)
+  const [restoringRevisionId, setRestoringRevisionId] = useState<string | null>(null)
 
   // Drag & Drop State for `Susunan`
   const [draggingSectionId, setDraggingSectionId] = useState<InvitationSectionId | null>(null)
@@ -532,11 +583,17 @@ export default function InvitationStudioEditor({
       })
       setTemplateId(nextTpl)
       setConfig(hydrated)
-      setSavedSnapshotKey(
-        JSON.stringify({ t: nextTpl, c: serializeInvitationConfig(hydrated) }),
-      )
+      const serializedHydrated = serializeInvitationConfig(hydrated)
+      savedBaselineRef.current = { templateId: nextTpl, config: serializedHydrated }
+      setSavedSnapshotKey(JSON.stringify({ t: nextTpl, c: serializedHydrated }))
       setSavedJustNow(false)
       setResetArmed(false)
+      setActiveVariantId(DEFAULT_INVITATION_VARIANT_ID)
+      setPreviewingRevision(null)
+      setRevisions([])
+      setRevisionsError(null)
+      setHistoryOpen(false)
+      setPreloaderTesting(false)
       prevEventRef.current = { id: event.id, name: event.name, date: event.date }
       return
     }
@@ -558,9 +615,9 @@ export default function InvitationStudioEditor({
           templateId,
         })
         if (!dirtyRef.current) {
-          setSavedSnapshotKey(
-            JSON.stringify({ t: templateId, c: serializeInvitationConfig(nextHydrated) }),
-          )
+          const serializedNext = serializeInvitationConfig(nextHydrated)
+          savedBaselineRef.current = { templateId, config: serializedNext }
+          setSavedSnapshotKey(JSON.stringify({ t: templateId, c: serializedNext }))
         }
         return nextHydrated
       })
@@ -589,6 +646,28 @@ export default function InvitationStudioEditor({
       alive = false
     }
   }, [event.id, event.allowedInvitationTemplates])
+
+  const loadRevisions = useCallback(async () => {
+    setRevisionsLoading(true)
+    setRevisionsError(null)
+    const res = await fetchInvitationRevisions(event.id)
+    setRevisionsLoading(false)
+    if (!res.ok) {
+      setRevisionsError(res.message)
+      return
+    }
+    setRevisions(res.data)
+  }, [event.id])
+
+  useEffect(() => {
+    if (!historyOpen) return
+    void loadRevisions()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !restoringRevisionId) setHistoryOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [historyOpen, loadRevisions, restoringRevisionId])
 
   const currentSerialized = useMemo(() => serializeInvitationConfig(config), [config])
   const currentSnapshotKey = useMemo(
@@ -647,6 +726,51 @@ export default function InvitationStudioEditor({
   const activeTemplateRequiredTierLabel = THEME_TIER_LABELS[activeTemplateMeta.tier]
   const lockedTemplateUpgradePrompt = `Tema ini tersedia di paket ${activeTemplateRequiredTierLabel} — hubungi admin NERO untuk upgrade.`
 
+  const previewedHistoryData = useMemo(() => {
+    if (!previewingRevision) return null
+    const revTpl = extractTemplateFromSnapshot(
+      previewingRevision.configSnapshot,
+      previewingRevision.templateId ?? templateId,
+    )
+    const revCfg = hydrateInvitationConfig(
+      stripRevisionSnapshotMeta(previewingRevision.configSnapshot),
+      {
+        eventName: event.name,
+        eventDate: event.date,
+        welcomeBackdropUrls: event.welcomeBackdropUrls,
+        templateId: revTpl,
+      },
+    )
+    return { templateId: revTpl, config: revCfg }
+  }, [previewingRevision, templateId, event.name, event.date, event.welcomeBackdropUrls])
+
+  const activeCanvasTemplateId = previewedHistoryData?.templateId ?? templateId
+  const activeDisplayConfig = previewedHistoryData?.config ?? config
+
+  const splitVariants = useMemo(
+    () => resolveSplitInvitationVariants(activeDisplayConfig),
+    [activeDisplayConfig],
+  )
+  const activeVariantMeta = useMemo(
+    () => splitVariants.find((v) => v.id === activeVariantId) ?? splitVariants[0],
+    [splitVariants, activeVariantId],
+  )
+
+  useEffect(() => {
+    if (!splitVariants.some((v) => v.id === activeVariantId)) {
+      setActiveVariantId(DEFAULT_INVITATION_VARIANT_ID)
+    }
+  }, [splitVariants, activeVariantId])
+
+  const effectivePreviewConfig = useMemo(
+    () => applyInvitationVariant(activeDisplayConfig, { variantId: activeVariantMeta.id }),
+    [activeDisplayConfig, activeVariantMeta.id],
+  )
+
+  const effectiveCanvasView: CanvasViewMode =
+    canvasView === 'body' || previewOpened ? 'body' : 'cover'
+  const canvasEditMode = !previewingRevision && canvasView === 'body'
+
   const previewGuest = useMemo(() => {
     const base = sampleGuest
       ? {
@@ -667,12 +791,15 @@ export default function InvitationStudioEditor({
         }
     return {
       ...base,
+      name: activeVariantMeta.sampleGuestName ?? base.name,
+      tableName: activeVariantMeta.sampleTableName ?? base.tableName,
+      sessionScope: activeVariantMeta.sessionScope,
       rsvpStatus: previewRsvp.status,
       rsvpPax: previewRsvp.pax,
       rsvpNote: previewRsvp.note,
       rsvpAt: null,
     }
-  }, [sampleGuest, previewRsvp])
+  }, [sampleGuest, previewRsvp, activeVariantMeta])
 
   const handlePreviewRsvp = useCallback(
     async (input: { status: PublicRsvpDecision; pax?: number | null; note?: string | null }) => {
@@ -752,12 +879,13 @@ export default function InvitationStudioEditor({
   const liveEventDateBadge = liveEventDateIso ? formatDate(liveEventDateIso) : null
 
   const updateConfig = (updater: (prev: InvitationStudioConfig) => InvitationStudioConfig) => {
+    if (previewingRevision) setPreviewingRevision(null)
     setSavedJustNow(false)
     setConfig(updater)
   }
 
-  const replayPreviewAnimation = useCallback(() => {
-    setCanvasMode('guest')
+  const switchToCoverView = useCallback(() => {
+    setCanvasView('cover')
     setPreviewOpened(false)
     setGuestPreviewKey((k) => k + 1)
     if (phoneViewportRef.current) {
@@ -765,7 +893,32 @@ export default function InvitationStudioEditor({
     }
   }, [])
 
+  const switchToBodyView = useCallback(() => {
+    setPreloaderTesting(false)
+    setCanvasView('body')
+    setPreviewOpened(true)
+  }, [])
+
+  const handleTestPreloader = useCallback(() => {
+    const preloader = resolvePreloaderConfig(effectivePreviewConfig.preloader)
+    if (preloader.style === 'off') {
+      toast('Layar Loading sedang nonaktif — pilih gaya di tab Sampul untuk mengujinya')
+      setRailTab('sampul')
+      return
+    }
+    setCanvasView('cover')
+    setPreviewOpened(false)
+    setGuestPreviewKey((k) => k + 1)
+    if (phoneViewportRef.current) {
+      phoneViewportRef.current.scrollTop = 0
+    }
+    setPreloaderReplayKey((k) => k + 1)
+    setPreloaderTesting(true)
+    setMobilePane('preview')
+  }, [effectivePreviewConfig.preloader, toast])
+
   const handleSelectTemplate = (nextId: InvitationTemplateId) => {
+    if (previewingRevision) setPreviewingRevision(null)
     const nextMeta = getTemplateMeta(nextId)
     setTemplateId(nextId)
     setSavedJustNow(false)
@@ -782,7 +935,7 @@ export default function InvitationStudioEditor({
       }))
     }
     // Selalu putar ulang pratinjau animasi pembuka ketika tema diklik
-    replayPreviewAnimation()
+    switchToCoverView()
   }
 
   const handleMoveSection = (id: InvitationSectionId, dir: -1 | 1) => {
@@ -854,6 +1007,10 @@ export default function InvitationStudioEditor({
       toast(validation.message)
       return
     }
+    const configChanged = hasInvitationConfigChanged(savedBaselineRef.current, {
+      templateId,
+      config: currentSerialized,
+    })
     setSaving(true)
     const res = await saveInvitationStudio({
       eventId: event.id,
@@ -865,13 +1022,87 @@ export default function InvitationStudioEditor({
       toast(res.message)
       return
     }
-    setSavedSnapshotKey(currentSnapshotKey)
+    const savedKey = JSON.stringify({
+      t: res.data.invitationTemplate,
+      c: res.data.invitationConfig,
+    })
+    savedBaselineRef.current = {
+      templateId: res.data.invitationTemplate,
+      config: res.data.invitationConfig,
+    }
+    setSavedSnapshotKey(savedKey)
     setSavedJustNow(true)
+    setPreviewingRevision(null)
     onSaved?.({
       invitationTemplate: res.data.invitationTemplate,
       invitationConfig: res.data.invitationConfig,
     })
     toast('Perubahan undangan disimpan & diterbitkan')
+
+    // Auto-snapshot ke `invitation_revisions` hanya bila konfigurasi benar-benar berubah
+    if (configChanged) {
+      void createInvitationRevision({
+        eventId: event.id,
+        templateId: res.data.invitationTemplate,
+        config: res.data.invitationConfig,
+        label: DEFAULT_REVISION_LABEL,
+        createdBy: actorLabel,
+      }).then((revRes) => {
+        if (revRes.ok) {
+          setRevisions((prev) => prependRevisionCapped(prev, revRes.data))
+        }
+      })
+    }
+  }
+
+  const handleRestoreRevision = async (rev: InvitationRevision) => {
+    if (!canEdit || restoringRevisionId) return
+    setRestoringRevisionId(rev.id)
+    const res = await executeRestoreInvitationRevision({
+      eventId: event.id,
+      currentLiveTemplateId: savedBaselineRef.current.templateId,
+      currentLiveConfig: savedBaselineRef.current.config,
+      targetRevision: rev,
+      allowedTemplates: effectiveStudioEntitlements.allowedTemplates,
+      createdBy: actorLabel,
+      createSnapshot: createInvitationRevision,
+      saveLive: saveInvitationStudio,
+    })
+    setRestoringRevisionId(null)
+
+    if (!res.ok) {
+      toast(res.message)
+      return
+    }
+
+    const hydratedRestored = hydrateInvitationConfig(res.restoredConfig, {
+      eventName: event.name,
+      eventDate: event.date,
+      welcomeBackdropUrls: event.welcomeBackdropUrls,
+      templateId: res.restoredTemplateId,
+    })
+    const serializedRestored = serializeInvitationConfig(hydratedRestored)
+
+    setTemplateId(res.restoredTemplateId)
+    setConfig(hydratedRestored)
+    savedBaselineRef.current = {
+      templateId: res.restoredTemplateId,
+      config: serializedRestored,
+    }
+    setSavedSnapshotKey(
+      JSON.stringify({ t: res.restoredTemplateId, c: serializedRestored }),
+    )
+    setSavedJustNow(true)
+    setPreviewingRevision(null)
+    setHistoryOpen(false)
+    if (res.preRestoreRevision) {
+      setRevisions((prev) => prependRevisionCapped(prev, res.preRestoreRevision!))
+    }
+    onSaved?.({
+      invitationTemplate: res.restoredTemplateId,
+      invitationConfig: res.restoredConfig,
+    })
+    toast('Versi undangan berhasil dipulihkan & diterbitkan')
   }
 
   const handleResetDefaults = () => {
@@ -990,11 +1221,14 @@ export default function InvitationStudioEditor({
     if (next === 'konten') {
       setContentGroup(null)
     }
+    if (next === 'sampul' && effectiveCanvasView === 'body') {
+      switchToCoverView()
+    }
   }
 
   return (
     <section
-      aria-label="NERO Studio Undangan"
+      aria-label="NERO Studio"
       className="flex h-dvh w-full min-h-0 flex-col overflow-hidden bg-canvas text-ink"
     >
       {/* ==================== MOBILE / TABLET (< 1024px) TOP SWITCHER BAR ==================== */}
@@ -1003,13 +1237,27 @@ export default function InvitationStudioEditor({
           type="button"
           onClick={onExit}
           disabled={!onExit}
+          aria-label={exitLabel && exitLabel !== 'NERO Studio' ? `Kembali (${exitLabel})` : 'Kembali'}
           className="inline-flex min-h-[40px] min-w-0 items-center gap-2 rounded-xl px-2 text-left text-ink transition-colors hover:bg-subtle active:scale-[0.98] disabled:opacity-50"
         >
           <ArrowLeft size={17} className="shrink-0" aria-hidden />
-          <span className="truncate font-display text-base font-semibold">{exitLabel}</span>
+          <span className="truncate font-display text-base font-semibold">NERO Studio</span>
         </button>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(true)}
+            aria-label="Riwayat Versi"
+            title="Riwayat Versi"
+            className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
+              previewingRevision
+                ? 'border-warn-text/45 bg-warn-bg text-warn-text'
+                : 'border-line bg-canvas text-ink hover:bg-subtle'
+            }`}
+          >
+            <History size={16} aria-hidden />
+          </button>
           <div
             role="tablist"
             aria-label="Mode layar studio"
@@ -1032,7 +1280,6 @@ export default function InvitationStudioEditor({
               aria-selected={mobilePane === 'preview'}
               onClick={() => {
                 setMobilePane('preview')
-                if (canvasMode === 'guest') replayPreviewAnimation()
               }}
               className={`min-h-[34px] rounded-[9px] px-3 text-xs font-bold transition-[background-color,color] duration-150 ${
                 mobilePane === 'preview' ? 'bg-surface text-primary-text shadow-soft' : 'text-mute'
@@ -1053,34 +1300,36 @@ export default function InvitationStudioEditor({
             mobilePane === 'edit' ? 'flex w-full lg:w-auto' : 'hidden lg:flex'
           }`}
         >
-          {/* Desktop Top-Left Exit Header (`← Atur Tampilan` / `← Kembali`) */}
+          {/* Desktop Top-Left Exit Header (`← NERO Studio` + `Riwayat Versi`) */}
           <div className="hidden h-14 shrink-0 items-center justify-between gap-2 border-b border-line px-3.5 lg:flex">
             <button
               type="button"
               onClick={onExit}
               disabled={!onExit}
-              className="inline-flex min-h-[40px] min-w-0 items-center gap-2.5 rounded-xl px-2 text-left text-ink transition-[background-color,transform] duration-150 hover:bg-subtle active:scale-[0.98] disabled:cursor-default disabled:hover:bg-transparent"
+              title={exitLabel && exitLabel !== 'NERO Studio' ? `Kembali ke ${exitLabel}` : 'Kembali'}
+              className="inline-flex min-h-[40px] min-w-0 items-center gap-2.5 rounded-xl px-1.5 text-left text-ink transition-[background-color,transform] duration-150 hover:bg-subtle active:scale-[0.98] disabled:cursor-default disabled:hover:bg-transparent"
             >
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-canvas text-ink">
                 <ArrowLeft size={15} aria-hidden />
               </span>
               <span className="truncate font-display text-[17px] font-semibold leading-tight">
-                {exitLabel}
+                NERO Studio
               </span>
             </button>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              {!entitlementsLoading && (
-                <span
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
-                    assetLimitReached
-                      ? 'bg-warn-bg text-warn-text'
-                      : 'bg-subtle text-mute'
-                  }`}
-                >
-                  {assetCounterLabel}
-                </span>
-              )}
+              <button
+                type="button"
+                onClick={() => setHistoryOpen(true)}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-bold transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97] ${
+                  previewingRevision
+                    ? 'border-warn-text/45 bg-warn-bg text-warn-text'
+                    : 'border-line bg-canvas text-ink hover:bg-subtle'
+                }`}
+              >
+                <History size={13} aria-hidden />
+                <span>Riwayat Versi</span>
+              </button>
               <ThemeToggleButton variant="icon" />
             </div>
           </div>
@@ -1145,6 +1394,60 @@ export default function InvitationStudioEditor({
 
             {/* B. ADJACENT CLEAN EDITOR PANEL */}
             <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-surface lg:w-[360px] lg:flex-none xl:w-[410px]">
+              {/* Top-of-Panel `Versi Undangan` Switcher (Split Invitation) */}
+              <div className="shrink-0 border-b border-line bg-canvas/70 px-4 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-mute">
+                    Versi Undangan
+                  </span>
+                  {!activeVariantMeta.isDefault ? (
+                    <span className="truncate rounded-full bg-primary-bg px-2 py-0.5 text-[10px] font-bold text-primary-text">
+                      {activeVariantMeta.label}
+                    </span>
+                  ) : !entitlementsLoading ? (
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                        assetLimitReached ? 'bg-warn-bg text-warn-text' : 'bg-subtle text-mute'
+                      }`}
+                    >
+                      {assetCounterLabel}
+                    </span>
+                  ) : null}
+                </div>
+
+                <div
+                  role="tablist"
+                  aria-label="Versi Undangan (Split Invitation)"
+                  className="mt-2 flex flex-wrap gap-1.5"
+                >
+                  {splitVariants.map((variant) => {
+                    const active = activeVariantMeta.id === variant.id
+                    return (
+                      <button
+                        key={variant.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setActiveVariantId(variant.id)}
+                        className={`inline-flex min-h-[30px] items-center rounded-full border px-2.5 text-[11px] font-bold transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97] ${
+                          active
+                            ? 'border-primary-solid bg-primary-solid text-white shadow-soft'
+                            : 'border-line bg-surface text-mute hover:border-[var(--border-hover)] hover:text-ink'
+                        }`}
+                      >
+                        {variant.label}
+                      </button>
+                    )
+                  })}
+                </div>
+
+                {!activeVariantMeta.isDefault && (
+                  <p className="mt-1.5 text-[10.5px] leading-snug text-mute">
+                    {activeVariantMeta.description}
+                  </p>
+                )}
+              </div>
+
               {/* Panel Top Header */}
               <div className="shrink-0 border-b border-line px-5 py-3">
                 <div className="flex items-center justify-between gap-2">
@@ -1626,6 +1929,7 @@ export default function InvitationStudioEditor({
                     onChange={updateConfig}
                     onSelectTarget={handleCanvasSelectTarget}
                     onNotify={toast}
+                    onTestPreloader={handleTestPreloader}
                   />
                 )}
 
@@ -1650,9 +1954,8 @@ export default function InvitationStudioEditor({
                             setContentGroup(group.id)
                             setContentSubTab(group.defaultTarget)
                             setSelectedTarget(group.defaultTarget)
-                            if (canvasMode === 'guest' && !previewOpened) {
-                              setCanvasMode('edit')
-                              setPreviewOpened(true)
+                            if (effectiveCanvasView === 'cover') {
+                              switchToBodyView()
                             }
                           }}
                           className="group flex min-h-[64px] w-full items-center gap-3.5 rounded-2xl border border-line bg-canvas px-3.5 py-3 text-left transition-[border-color,background-color,transform] duration-150 hover:border-[var(--border-hover)] hover:bg-subtle/60 active:scale-[0.99]"
@@ -2004,7 +2307,7 @@ export default function InvitationStudioEditor({
                 <button
                   type="button"
                   onClick={() => {
-                    setFullPreviewViewport(previewViewport === 'landscape' ? 'desktop' : 'mobile')
+                    setFullPreviewViewport(previewViewport === 'desktop' ? 'desktop' : 'mobile')
                     setFullPreviewKey((k) => k + 1)
                     setFullPreviewOpen(true)
                   }}
@@ -2017,18 +2320,56 @@ export default function InvitationStudioEditor({
             </div>
           </div>
 
-          {/* Centered Minimal Device & Mode Switcher Row */}
+          {/* Floating Canvas Preview Toolbar: Sampul | Isi Undangan · Mobile | Desktop · Test Loading · Fullscreen */}
           <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 px-4 py-1.5">
-            <div className="inline-flex items-center rounded-xl border border-line bg-surface p-1 shadow-soft">
-              <div role="group" aria-label="Ukuran layar pratinjau" className="inline-flex items-center gap-0.5">
+            <div className="inline-flex flex-wrap items-center justify-center gap-0.5 rounded-xl border border-line bg-surface p-1 shadow-soft">
+              {/* Sampul | Isi Undangan Segmented Toggle */}
+              <div
+                role="tablist"
+                aria-label="Bagian kanvas pratinjau"
+                className="inline-flex items-center gap-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveCanvasView === 'cover'}
+                  onClick={switchToCoverView}
+                  className={`h-8 rounded-lg px-2.5 text-xs font-bold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
+                    effectiveCanvasView === 'cover'
+                      ? 'bg-primary-solid text-white shadow-soft'
+                      : 'text-mute hover:bg-subtle hover:text-ink'
+                  }`}
+                >
+                  Sampul
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveCanvasView === 'body'}
+                  onClick={switchToBodyView}
+                  className={`h-8 rounded-lg px-2.5 text-xs font-bold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
+                    effectiveCanvasView === 'body'
+                      ? 'bg-primary-solid text-white shadow-soft'
+                      : 'text-mute hover:bg-subtle hover:text-ink'
+                  }`}
+                >
+                  Isi Undangan
+                </button>
+              </div>
+
+              <span aria-hidden className="mx-1.5 h-4 w-px bg-line" />
+
+              {/* Mobile (390px) | Desktop Viewport Switcher */}
+              <div
+                role="group"
+                aria-label="Ukuran layar pratinjau"
+                className="inline-flex items-center gap-0.5"
+              >
                 <button
                   type="button"
                   aria-pressed={previewViewport === 'mobile'}
-                  onClick={() => {
-                    setPreviewViewport('mobile')
-                    if (canvasMode === 'guest') replayPreviewAnimation()
-                  }}
-                  title="Tampilan Ponsel"
+                  onClick={() => setPreviewViewport('mobile')}
+                  title="Tampilan Mobile (390px)"
                   className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
                     previewViewport === 'mobile'
                       ? 'bg-primary-bg text-primary-text'
@@ -2036,89 +2377,104 @@ export default function InvitationStudioEditor({
                   }`}
                 >
                   <Smartphone size={14} aria-hidden />
-                  <span>Ponsel</span>
+                  <span>Mobile</span>
                 </button>
                 <button
                   type="button"
-                  aria-pressed={previewViewport === 'landscape'}
-                  onClick={() => {
-                    setPreviewViewport('landscape')
-                    if (canvasMode === 'guest') replayPreviewAnimation()
-                  }}
-                  title="Tampilan Lanskap"
+                  aria-pressed={previewViewport === 'desktop'}
+                  onClick={() => setPreviewViewport('desktop')}
+                  title="Tampilan Desktop"
                   className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
-                    previewViewport === 'landscape'
+                    previewViewport === 'desktop'
                       ? 'bg-primary-bg text-primary-text'
                       : 'text-mute hover:bg-subtle hover:text-ink'
                   }`}
                 >
                   <Monitor size={14} aria-hidden />
-                  <span>Lanskap</span>
+                  <span>Desktop</span>
                 </button>
               </div>
 
               <span aria-hidden className="mx-1.5 h-4 w-px bg-line" />
 
-              <div role="group" aria-label="Mode interaksi pratinjau" className="inline-flex items-center gap-0.5">
-                <button
-                  type="button"
-                  aria-pressed={canvasMode === 'edit'}
-                  onClick={() => {
-                    setCanvasMode('edit')
-                    setPreviewOpened(true)
-                  }}
-                  className={`h-8 rounded-lg px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
-                    canvasMode === 'edit'
-                      ? 'bg-subtle text-ink'
-                      : 'text-mute hover:text-ink'
-                  }`}
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={canvasMode === 'guest'}
-                  onClick={replayPreviewAnimation}
-                  className={`h-8 rounded-lg px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
-                    canvasMode === 'guest'
-                      ? 'bg-subtle text-ink'
-                      : 'text-mute hover:text-ink'
-                  }`}
-                >
-                  Pratinjau
-                </button>
-                <button
-                  type="button"
-                  onClick={replayPreviewAnimation}
-                  aria-label="Putar ulang animasi pembuka"
-                  title="Putar ulang animasi pembuka"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.95]"
-                >
-                  <RotateCcw size={13} aria-hidden />
-                </button>
-              </div>
+              {/* Quick Test Loading Icon Button */}
+              <button
+                type="button"
+                onClick={handleTestPreloader}
+                aria-label="Test Loading"
+                title="Test Loading (Putar ulang preloader)"
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
+                  preloaderTesting
+                    ? 'bg-primary-bg text-primary-text'
+                    : 'text-mute hover:bg-subtle hover:text-ink'
+                }`}
+              >
+                <Sparkles size={13} aria-hidden />
+                <span className="hidden xl:inline">Test Loading</span>
+              </button>
 
-              <span aria-hidden className="mx-1.5 h-4 w-px bg-line" />
+              <span aria-hidden className="mx-1 h-4 w-px bg-line" />
 
               <button
                 type="button"
                 onClick={() => {
-                  setFullPreviewViewport(previewViewport === 'landscape' ? 'desktop' : 'mobile')
+                  setFullPreviewViewport(previewViewport === 'desktop' ? 'desktop' : 'mobile')
                   setFullPreviewKey((k) => k + 1)
                   setFullPreviewOpen(true)
                 }}
                 aria-label="Layar Penuh"
                 title="Layar Penuh"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.97]"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-mute transition-[background-color,color,transform] duration-150 hover:bg-subtle hover:text-ink active:scale-[0.96]"
               >
                 <Maximize2 size={13} aria-hidden />
-                <span className="hidden xl:inline">Layar Penuh</span>
               </button>
             </div>
           </div>
 
+          {/* Non-Destructive Read-Only Banner when Viewing a Saved Revision */}
+          {previewingRevision && (
+            <div className="flex shrink-0 justify-center px-4 pb-1">
+              <div
+                role="status"
+                className="flex max-w-full flex-wrap items-center justify-center gap-2 rounded-2xl border border-warn-text/35 bg-warn-bg px-3.5 py-1.5 text-xs font-semibold text-warn-text shadow-soft"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Eye size={13} className="shrink-0" aria-hidden />
+                  <span>
+                    Pratinjau Riwayat · {formatRevisionTimestamp(previewingRevision.createdAt)} (
+                    {previewingRevision.label})
+                  </span>
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewingRevision(null)}
+                    className="rounded-full bg-surface px-2.5 py-0.5 text-[11px] font-bold text-ink ring-1 ring-line transition-colors hover:bg-subtle"
+                  >
+                    Keluar Pratinjau
+                  </button>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      disabled={restoringRevisionId !== null}
+                      onClick={() => void handleRestoreRevision(previewingRevision)}
+                      className="inline-flex items-center gap-1 rounded-full bg-primary-solid px-2.5 py-0.5 text-[11px] font-bold text-white transition-opacity hover:opacity-95 disabled:opacity-50"
+                    >
+                      {restoringRevisionId === previewingRevision.id ? (
+                        <Loader2 size={11} className="animate-spin" aria-hidden />
+                      ) : (
+                        <RotateCcw size={11} aria-hidden />
+                      )}
+                      <span>Pulihkan</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Subtle Non-Overlapping Notice when Quota Exceeded or Higher-Tier Theme Previewed */}
-          {!validation.ok && (
+          {!previewingRevision && !validation.ok && (
             <div className="flex shrink-0 justify-center px-4 pb-1">
               <div
                 role="status"
@@ -2169,7 +2525,7 @@ export default function InvitationStudioEditor({
                   }}
                   className="rounded-[44px] border border-white/10 bg-[#141517] p-[7px] shadow-[0_24px_56px_-16px_rgb(0_0_0/0.42)]"
                 >
-                  <div className="flex h-full flex-col overflow-hidden rounded-[37px] bg-[#0B0C0C]">
+                  <div className="relative flex h-full flex-col overflow-hidden rounded-[37px] bg-[#0B0C0C]">
                     <div
                       aria-hidden
                       className="flex h-9 shrink-0 select-none items-center justify-between border-b border-white/10 bg-[#0B0C0C] px-5"
@@ -2187,38 +2543,51 @@ export default function InvitationStudioEditor({
                       </span>
                     </div>
 
-                    <div
-                      ref={phoneViewportRef}
-                      className={`relative min-h-0 flex-1 overflow-x-hidden [overscroll-behavior:contain] ${
-                        canvasMode === 'edit' || previewOpened
-                          ? 'overflow-y-auto'
-                          : 'overflow-y-hidden'
-                      }`}
-                    >
-                      <InvitationRenderer
-                        key={`mob-${templateId}-${canvasMode}-${guestPreviewKey}`}
-                        templateId={templateId}
-                        viewportMode="mobile"
-                        config={config}
-                        guest={previewGuest}
-                        eventName={event.name}
-                        eventSlug={eventVanitySlug}
-                        albumHref={albumHref}
-                        videoMode={effectiveStudioEntitlements.videoMode}
-                        eventEntitlements={eventEntitlements}
-                        wishes={previewWishes}
-                        onSubmitWish={handlePreviewWish}
-                        onSubmitRsvp={handlePreviewRsvp}
-                        editMode={canvasMode === 'edit'}
-                        previewInStudio
-                        scrollContainerRef={phoneViewportRef}
-                        forceOpened={canvasMode === 'edit'}
-                        onOpenedChange={setPreviewOpened}
-                        selectedTarget={selectedTarget}
-                        onSelectTarget={handleCanvasSelectTarget}
-                        onMoveSection={handleMoveSection}
-                        onToggleSection={handleToggleSection}
-                      />
+                    <div className="relative min-h-0 flex-1 overflow-hidden">
+                      <div
+                        ref={phoneViewportRef}
+                        className={`relative h-full w-full overflow-x-hidden [overscroll-behavior:contain] ${
+                          effectiveCanvasView === 'body'
+                            ? 'overflow-y-auto'
+                            : 'overflow-y-hidden'
+                        }`}
+                      >
+                        <InvitationRenderer
+                          key={`mob-${activeCanvasTemplateId}-${canvasView}-${activeVariantMeta.id}-${guestPreviewKey}`}
+                          templateId={activeCanvasTemplateId}
+                          viewportMode="mobile"
+                          config={effectivePreviewConfig}
+                          guest={previewGuest}
+                          eventName={event.name}
+                          eventSlug={eventVanitySlug}
+                          albumHref={albumHref}
+                          videoMode={effectiveStudioEntitlements.videoMode}
+                          eventEntitlements={eventEntitlements}
+                          wishes={previewWishes}
+                          onSubmitWish={handlePreviewWish}
+                          onSubmitRsvp={handlePreviewRsvp}
+                          editMode={canvasEditMode}
+                          previewInStudio
+                          scrollContainerRef={phoneViewportRef}
+                          forceOpened={canvasView === 'body'}
+                          onOpenedChange={setPreviewOpened}
+                          selectedTarget={selectedTarget}
+                          onSelectTarget={handleCanvasSelectTarget}
+                          onMoveSection={handleMoveSection}
+                          onToggleSection={handleToggleSection}
+                        />
+                      </div>
+
+                      {preloaderTesting && (
+                        <InvitationPreloader
+                          key={`mob-pre-${preloaderReplayKey}`}
+                          templateId={activeCanvasTemplateId}
+                          config={effectivePreviewConfig}
+                          contained
+                          compact
+                          onComplete={() => setPreloaderTesting(false)}
+                        />
+                      )}
                     </div>
                   </div>
                 </div>
@@ -2255,13 +2624,13 @@ export default function InvitationStudioEditor({
                     <span className="w-10" />
                   </div>
 
-                  <div className="min-h-0 flex-1">
+                  <div className="relative min-h-0 flex-1 overflow-hidden">
                     <InvitationRenderer
-                      key={`desk-${templateId}-${canvasMode}-${guestPreviewKey}`}
-                      templateId={templateId}
+                      key={`desk-${activeCanvasTemplateId}-${canvasView}-${activeVariantMeta.id}-${guestPreviewKey}`}
+                      templateId={activeCanvasTemplateId}
                       viewportMode="desktop"
                       fillContainer
-                      config={config}
+                      config={effectivePreviewConfig}
                       guest={previewGuest}
                       eventName={event.name}
                       eventSlug={eventVanitySlug}
@@ -2271,15 +2640,25 @@ export default function InvitationStudioEditor({
                       wishes={previewWishes}
                       onSubmitWish={handlePreviewWish}
                       onSubmitRsvp={handlePreviewRsvp}
-                      editMode={canvasMode === 'edit'}
+                      editMode={canvasEditMode}
                       previewInStudio
-                      forceOpened={canvasMode === 'edit'}
+                      forceOpened={canvasView === 'body'}
                       onOpenedChange={setPreviewOpened}
                       selectedTarget={selectedTarget}
                       onSelectTarget={handleCanvasSelectTarget}
                       onMoveSection={handleMoveSection}
                       onToggleSection={handleToggleSection}
                     />
+
+                    {preloaderTesting && (
+                      <InvitationPreloader
+                        key={`desk-pre-${preloaderReplayKey}`}
+                        templateId={activeCanvasTemplateId}
+                        config={effectivePreviewConfig}
+                        contained
+                        onComplete={() => setPreloaderTesting(false)}
+                      />
+                    )}
                   </div>
                 </div>
               </div>
@@ -2287,6 +2666,170 @@ export default function InvitationStudioEditor({
           </div>
         </div>
       </div>
+
+      {/* ==================== DRAWER RIWAYAT VERSI (VERSION HISTORY) ==================== */}
+      {historyOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="studio-history-title"
+          className="fixed inset-0 z-[75] flex justify-end"
+        >
+          <div
+            className="animate-fade absolute inset-0 bg-[var(--scrim-backdrop)]"
+            onClick={() => !restoringRevisionId && setHistoryOpen(false)}
+            aria-hidden
+          />
+          <aside className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-line bg-surface shadow-soft">
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-5 py-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <History size={16} className="shrink-0 text-primary-text" aria-hidden />
+                  <h2
+                    id="studio-history-title"
+                    className="font-display text-lg font-semibold text-ink"
+                  >
+                    Riwayat Versi
+                  </h2>
+                </div>
+                <p className="mt-0.5 text-xs text-mute">
+                  Menyimpan otomatis hingga 15 versi terakhir. Pilih <strong className="text-ink">Lihat</strong> untuk pratinjau aman atau <strong className="text-ink">Pulihkan</strong>.
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={revisionsLoading}
+                  onClick={() => void loadRevisions()}
+                  aria-label="Muat ulang riwayat versi"
+                  title="Muat ulang"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-canvas text-mute transition-colors hover:bg-subtle hover:text-ink disabled:opacity-45"
+                >
+                  <RefreshCw size={14} className={revisionsLoading ? 'animate-spin' : ''} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  disabled={restoringRevisionId !== null}
+                  onClick={() => setHistoryOpen(false)}
+                  aria-label="Tutup Riwayat Versi"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-canvas text-mute transition-colors hover:bg-subtle hover:text-ink disabled:opacity-45"
+                >
+                  <X size={16} aria-hidden />
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5 [overscroll-behavior:contain]">
+              {revisionsError && (
+                <div
+                  role="alert"
+                  className="mb-3 rounded-xl bg-warn-bg px-3.5 py-2.5 text-xs font-semibold text-warn-text"
+                >
+                  {revisionsError}
+                </div>
+              )}
+
+              {revisionsLoading ? (
+                <div className="space-y-2.5" aria-busy="true">
+                  {[0, 1, 2, 3].map((i) => (
+                    <div key={i} className="skeleton h-20 rounded-2xl border border-line" />
+                  ))}
+                </div>
+              ) : revisions.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-line bg-canvas px-5 py-10 text-center">
+                  <History size={24} className="mx-auto text-mute/70" aria-hidden />
+                  <p className="mt-2.5 text-sm font-bold text-ink">Belum ada riwayat tersimpan</p>
+                  <p className="mt-1 text-xs leading-relaxed text-mute">
+                    Setiap kali Anda menekan <strong className="text-ink">Simpan Perubahan</strong>, snapshot versi akan tercatat otomatis di sini.
+                  </p>
+                </div>
+              ) : (
+                <ul className="space-y-2.5">
+                  {revisions.map((rev, idx) => {
+                    const isViewing = previewingRevision?.id === rev.id
+                    const isRestoringThis = restoringRevisionId === rev.id
+                    const isPreRestore = rev.label === PRE_RESTORE_REVISION_LABEL
+                    const revTplMeta = rev.templateId ? getTemplateMeta(rev.templateId) : null
+
+                    return (
+                      <li
+                        key={rev.id}
+                        className={`rounded-2xl border p-3.5 transition-colors ${
+                          isViewing
+                            ? 'border-warn-text/45 bg-warn-bg/35'
+                            : 'border-line bg-canvas'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-bold tabular-nums text-ink">
+                                {formatRevisionTimestamp(rev.createdAt)}
+                              </span>
+                              <span
+                                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  isPreRestore
+                                    ? 'bg-warn-bg text-warn-text'
+                                    : idx === 0
+                                      ? 'bg-primary-bg text-primary-text'
+                                      : 'bg-subtle text-mute'
+                                }`}
+                              >
+                                {rev.label}
+                              </span>
+                            </div>
+                            <p className="mt-1 truncate text-[11px] text-mute">
+                              {[revTplMeta?.name, rev.createdBy].filter(Boolean).join(' · ') ||
+                                'Snapshot NERO Studio'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="mt-3 flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={restoringRevisionId !== null}
+                            onClick={() => {
+                              if (isViewing) {
+                                setPreviewingRevision(null)
+                              } else {
+                                setPreviewingRevision(rev)
+                                setMobilePane('preview')
+                              }
+                            }}
+                            className={`!min-h-[34px] flex-1 !rounded-xl !px-3 text-xs font-bold ${
+                              isViewing ? 'btn-tint' : 'btn-soft'
+                            }`}
+                          >
+                            <Eye size={13} aria-hidden />
+                            <span>{isViewing ? 'Keluar Pratinjau' : 'Lihat'}</span>
+                          </button>
+
+                          {canEdit && (
+                            <button
+                              type="button"
+                              disabled={restoringRevisionId !== null}
+                              onClick={() => void handleRestoreRevision(rev)}
+                              className="btn-primary !min-h-[34px] flex-1 !rounded-xl !px-3 text-xs font-bold"
+                            >
+                              {isRestoringThis ? (
+                                <Loader2 size={13} className="animate-spin" aria-hidden />
+                              ) : (
+                                <RotateCcw size={13} aria-hidden />
+                              )}
+                              <span>{isRestoringThis ? 'Memulihkan…' : 'Pulihkan'}</span>
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
 
       {/* ==================== MODAL PRATINJAU LAYAR PENUH ==================== */}
       {fullPreviewOpen && (
@@ -2299,13 +2842,18 @@ export default function InvitationStudioEditor({
           <div className="relative z-[70] flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-4 py-2.5">
             <div className="flex items-center gap-2">
               <span className="text-sm font-bold text-ink">
-                Pratinjau Layar Penuh — {activeTemplateMeta.name}
+                Pratinjau Layar Penuh — {getTemplateMeta(activeCanvasTemplateId).name}
               </span>
-                  {isCurrentTemplateLocked && (
-                    <span className="rounded-full bg-warn-bg px-2.5 py-0.5 text-[11px] font-bold text-warn-text">
-                      Pratinjau · {activeTemplateRequiredTierLabel}
-                    </span>
-                  )}
+              {!activeVariantMeta.isDefault && (
+                <span className="rounded-full bg-primary-bg px-2.5 py-0.5 text-[11px] font-bold text-primary-text">
+                  Versi: {activeVariantMeta.label}
+                </span>
+              )}
+              {isCurrentTemplateLocked && !previewingRevision && (
+                <span className="rounded-full bg-warn-bg px-2.5 py-0.5 text-[11px] font-bold text-warn-text">
+                  Pratinjau · {activeTemplateRequiredTierLabel}
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <div
@@ -2322,7 +2870,7 @@ export default function InvitationStudioEditor({
                       : 'text-mute hover:text-ink'
                   }`}
                 >
-                  <Smartphone size={13} aria-hidden /> Ponsel
+                  <Smartphone size={13} aria-hidden /> Mobile
                 </button>
                 <button
                   type="button"
@@ -2333,7 +2881,7 @@ export default function InvitationStudioEditor({
                       : 'text-mute hover:text-ink'
                   }`}
                 >
-                  <Monitor size={13} aria-hidden /> Lanskap
+                  <Monitor size={13} aria-hidden /> Desktop
                 </button>
               </div>
               <button
@@ -2343,7 +2891,7 @@ export default function InvitationStudioEditor({
                 title="Putar ulang animasi"
                 className="btn-soft !min-h-[38px] !px-3 text-xs font-bold"
               >
-                <RotateCcw size={14} aria-hidden />
+                <Play size={13} aria-hidden />
                 <span className="hidden sm:inline">Putar Ulang</span>
               </button>
               <button
@@ -2362,11 +2910,11 @@ export default function InvitationStudioEditor({
             }`}
           >
             <InvitationRenderer
-              key={`full-${templateId}-${fullPreviewViewport}-${fullPreviewKey}`}
-              templateId={templateId}
+              key={`full-${activeCanvasTemplateId}-${activeVariantMeta.id}-${fullPreviewViewport}-${fullPreviewKey}`}
+              templateId={activeCanvasTemplateId}
               viewportMode={fullPreviewViewport}
               fillContainer
-              config={config}
+              config={effectivePreviewConfig}
               guest={previewGuest}
               eventName={event.name}
               eventSlug={eventVanitySlug}

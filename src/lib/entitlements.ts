@@ -11,7 +11,7 @@
  * Catatan kebijakan produk:
  * - Fitur inti Undangan (Video Section, Custom Music Upload, Split Invitation,
  *   Nama Tamu Personal, Online RSVP, Ucapan & Doa, Peta, Hitung Mundur,
- *   Studio Undangan, dan Portal Pengantin) SELALU terbuka saat `invitation: true`.
+ *   NERO Studio, dan Portal Pengantin) SELALU terbuka saat `invitation: true`.
  * - Fitur inti Guestbook (QR Check-in, Meja Regis, PIN Kru/Usher, Walk-in,
  *   Ekspor Kehadiran) SELALU terbuka saat `guestbook: true`.
  */

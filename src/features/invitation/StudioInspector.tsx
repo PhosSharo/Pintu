@@ -28,6 +28,7 @@ import {
   QrCode,
   Quote,
   RotateCcw,
+  Sparkles,
   Square,
   Trash2,
   Upload,
@@ -38,13 +39,17 @@ import { formatDate } from '../../lib/format'
 import { uploadStudioMedia, type MediaPurpose } from '../../lib/mediaStorage'
 import {
   applyEventDateToTargetIso,
+  DEFAULT_PRELOADER_LABEL,
   isEmbedPageVideoLink,
   normalizeEventDateIso,
   parseVideoEmbedUrl,
+  PRELOADER_STYLE_OPTIONS,
+  resolvePreloaderConfig,
   sanitizeAssetUrl,
   sanitizeHeroVideoUrl,
   SECTION_LABELS,
   type InvitationEntitlements,
+  type InvitationPreloaderStyle,
   type InvitationStudioConfig,
   type StudioEditableTarget,
 } from './schema'
@@ -647,6 +652,8 @@ export interface StudioInspectorProps {
   onChange: (updater: (prev: InvitationStudioConfig) => InvitationStudioConfig) => void
   onSelectTarget: (target: StudioEditableTarget) => void
   onNotify: (msg: string) => void
+  /** Putar ulang preloader di dalam kanvas pratinjau NERO Studio. */
+  onTestPreloader?: () => void
 }
 
 export default function StudioInspector({
@@ -663,6 +670,7 @@ export default function StudioInspector({
   onChange,
   onSelectTarget,
   onNotify,
+  onTestPreloader,
 }: StudioInspectorProps) {
   const [uploadError, setUploadError] = useState<string | null>(null)
   const galleryMultiRef = useRef<HTMLInputElement>(null)
@@ -1231,6 +1239,156 @@ export default function StudioInspector({
               />
             )}
           </div>
+
+          {/* Layar Loading (Preloader) — terbuka di seluruh paket undangan */}
+          {(() => {
+            const preloader = resolvePreloaderConfig(config.preloader)
+            const updatePreloader = (
+              patch: Partial<{ style: InvitationPreloaderStyle; label: string; photoUrl: string | null }>,
+            ) => {
+              onChange((p) => {
+                const curr = resolvePreloaderConfig(p.preloader)
+                return {
+                  ...p,
+                  preloader: {
+                    ...curr,
+                    ...patch,
+                  },
+                }
+              })
+            }
+
+            return (
+              <div className="space-y-3 rounded-2xl border border-line bg-canvas p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Sparkles size={14} className="shrink-0 text-primary-text" aria-hidden />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-bold text-ink">
+                        Layar Loading (Preloader)
+                      </p>
+                      <p className="truncate text-[10.5px] text-mute">
+                        Tirai editorial sebelum Sampul tampil
+                      </p>
+                    </div>
+                  </div>
+                  {onTestPreloader && (
+                    <button
+                      type="button"
+                      disabled={preloader.style === 'off'}
+                      onClick={onTestPreloader}
+                      className="btn-soft !min-h-[32px] shrink-0 !rounded-lg !px-2.5 text-[11px] font-bold disabled:opacity-45"
+                    >
+                      <Play size={11} fill="currentColor" aria-hidden />
+                      <span>Test Loading</span>
+                    </button>
+                  )}
+                </div>
+
+                <div
+                  role="radiogroup"
+                  aria-label="Gaya layar loading preloader"
+                  className="grid grid-cols-2 gap-1.5"
+                >
+                  {PRELOADER_STYLE_OPTIONS.map((opt) => {
+                    const active = preloader.style === opt.id
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        disabled={disabled}
+                        onClick={() => updatePreloader({ style: opt.id })}
+                        className={`flex flex-col rounded-xl border px-2.5 py-2 text-left transition-[border-color,background-color,transform] duration-150 active:scale-[0.98] ${
+                          active
+                            ? 'border-primary-solid bg-primary-bg/45 text-ink ring-1 ring-primary-solid/25'
+                            : 'border-line bg-surface text-ink hover:border-[var(--border-hover)]'
+                        }`}
+                      >
+                        <span className="flex items-center justify-between gap-1">
+                          <span className="truncate text-[11.5px] font-bold">{opt.label}</span>
+                          {active && (
+                            <Check size={11} className="shrink-0 text-primary-text" aria-hidden />
+                          )}
+                        </span>
+                        <span className="mt-0.5 truncate text-[10px] text-mute">{opt.hint}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+
+                {(preloader.style === 'monogram' || preloader.style === 'minimal') && (
+                  <div>
+                    <label
+                      className="mb-1 block text-[11px] font-semibold text-mute"
+                      htmlFor="st-preloader-label"
+                    >
+                      Label Teks Preloader
+                    </label>
+                    <input
+                      id="st-preloader-label"
+                      className="field !min-h-[38px] text-xs"
+                      disabled={disabled}
+                      value={config.preloader?.label ?? DEFAULT_PRELOADER_LABEL}
+                      placeholder={DEFAULT_PRELOADER_LABEL}
+                      onChange={(e) => updatePreloader({ label: e.target.value })}
+                    />
+                  </div>
+                )}
+
+                {preloader.style === 'photo' && (
+                  <div className="space-y-2 border-t border-line pt-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold text-ink">Foto Preloader (Opsional)</p>
+                        <p className="text-[10.5px] text-mute">
+                          Kosong = otomatis pakai foto sampul
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {preloader.photoUrl && (
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => updatePreloader({ photoUrl: null })}
+                            className="btn-soft !min-h-[34px] !px-2 text-[11px] text-absent-text"
+                            title="Gunakan foto sampul bawaan"
+                          >
+                            <Trash2 size={12} aria-hidden />
+                          </button>
+                        )}
+                        <MediaUploadButton
+                          eventId={eventId}
+                          purpose="invitation_cover"
+                          accept="image/*"
+                          label={preloader.photoUrl ? 'Ganti Foto' : 'Pilih Foto'}
+                          disabled={disabled}
+                          onUploaded={(url) => {
+                            updatePreloader({ photoUrl: url })
+                            onNotify('Foto preloader diperbarui')
+                          }}
+                          onError={handleUploadError}
+                        />
+                      </div>
+                    </div>
+                    {preloader.photoUrl && (
+                      <div className="flex items-center gap-2.5 rounded-xl border border-line bg-surface p-2">
+                        <img
+                          src={preloader.photoUrl}
+                          alt="Pratinjau foto preloader"
+                          className="h-12 w-12 shrink-0 rounded-lg object-cover object-top"
+                        />
+                        <p className="min-w-0 flex-1 text-[11px] text-mute">
+                          Foto khusus aktif untuk kartu Preloader gaya Foto &amp; Tanggal.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })()}
         </div>
       )}
 

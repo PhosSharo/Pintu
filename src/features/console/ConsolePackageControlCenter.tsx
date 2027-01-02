@@ -366,7 +366,7 @@ export function PackageEntitlementsEditor({
               <div className="min-w-0">
                 <p className="text-sm font-bold text-ink">Digital Invitation</p>
                 <p className="mt-0.5 text-xs text-mute">
-                  Studio Undangan, Portal Pengantin, Video, Musik Kustom, Split Invitation, RSVP, Ucapan, Peta &amp; Countdown selalu termasuk.
+                  NERO Studio, Portal Pengantin, Video, Musik Kustom, Split Invitation, RSVP, Ucapan, Peta &amp; Countdown selalu termasuk.
                 </p>
               </div>
             </div>
