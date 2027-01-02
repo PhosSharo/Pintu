@@ -9,6 +9,7 @@
 //   `"Email/Nomor HP atau kata sandi salah."` mencegah enumerasi akun.
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { clientIp, normalizeIndonesianPhone, sha256Hex } from '../_shared/phone.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -20,46 +21,12 @@ const MAX_ATTEMPTS = 12
 const WINDOW_MINUTES = 10
 const GENERIC_AUTH_ERROR = 'Email/Nomor HP atau kata sandi salah.'
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
-const PHONE_ALLOWED_RE = /^[+\d\s().-]+$/
-const CANONICAL_PHONE_RE = /^62\d{8,13}$/
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   })
-}
-
-function normalizeIndonesianPhone(raw: string): string | null {
-  const trimmed = raw.trim()
-  if (!trimmed || trimmed.includes('@') || !PHONE_ALLOWED_RE.test(trimmed)) return null
-  let digits = trimmed.replace(/\D/g, '')
-  if (!digits) return null
-  if (digits.startsWith('0062')) digits = `62${digits.slice(4)}`
-  else if (digits.startsWith('0')) digits = `62${digits.slice(1)}`
-  else if (digits.startsWith('8') && digits.length >= 8 && digits.length <= 13) digits = `62${digits}`
-  if (digits.startsWith('620')) digits = `62${digits.slice(2).replace(/^0+/, '')}`
-  return CANONICAL_PHONE_RE.test(digits) ? digits : null
-}
-
-async function sha256Hex(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('')
-}
-
-function clientIp(req: Request): string {
-  const cfIp = req.headers.get('cf-connecting-ip')?.trim()
-  if (cfIp) return cfIp
-  const realIp = req.headers.get('x-real-ip')?.trim()
-  if (realIp) return realIp
-  const forwarded = req.headers.get('x-forwarded-for')
-  if (forwarded) {
-    const parts = forwarded.split(',').map((s) => s.trim()).filter(Boolean)
-    if (parts.length > 0) return parts[parts.length - 1]
-  }
-  return 'unknown'
 }
 
 Deno.serve(async (req: Request) => {

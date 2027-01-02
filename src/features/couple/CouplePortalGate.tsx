@@ -1,9 +1,9 @@
 /**
- * Gerbang autentikasi & isolasi acara khusus Couple Portal (`<slug>.nero.com/bride` & `/bride/:slug`).
+ * Gerbang autentikasi & isolasi acara khusus Couple Portal (`{slug}.neromoments.com` & `/bride/:slug`).
  *
- * - Pengunjung belum login melihat layar **Login Pengantin — NERO** (menampilkan nama
- *   acara dari `slug`, input Email atau Nomor HP + Kata Sandi, saklar tema, tanpa tab
- *   `Aktivasi` dan tanpa input `Kode Acara`).
+ * - Menyapa pengantin dengan nama pasangan / nama acara dari `slug`.
+ * - Meminta HANYA **Nomor HP** dan **PIN** (tanpa kolom email; email internal
+ *   tidak pernah terekspos ke browser).
  * - Pengantin yang mencoba membuka slug acara lain langsung melihat peringatan akses
  *   ditolak dengan tombol kembali ke portal acaranya sendiri.
  */
@@ -14,16 +14,18 @@ import {
   Eye,
   EyeOff,
   HeartHandshake,
+  KeyRound,
   Loader2,
   Lock,
   LogOut,
+  Phone,
   ShieldAlert,
   WifiOff,
 } from 'lucide-react'
 import {
   fetchCouplePortalPublicInfo,
   resolveOwnCouplePortalSlug,
-  signInCouple,
+  signInCoupleWithPin,
   type CouplePortalPublicInfo,
 } from '../../data/couplePortal'
 import { couplePortalHref } from '../../lib/coupleRouting'
@@ -51,9 +53,9 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
   const [infoError, setInfoError] = useState<string | null>(null)
   const [ownSlug, setOwnSlug] = useState<string | null>(null)
 
-  const [identifier, setIdentifier] = useState('')
-  const [password, setPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
+  const [phone, setPhone] = useState('')
+  const [pin, setPin] = useState('')
+  const [showPin, setShowPin] = useState(false)
   const [busy, setBusy] = useState(false)
   const [loginError, setLoginError] = useState<string | null>(null)
 
@@ -95,20 +97,23 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (busy || offline || !identifier.trim() || !password) return
+    if (busy || offline || !phone.trim() || !pin.trim()) return
     setBusy(true)
     setLoginError(null)
-    const res = await signInCouple({ slug, identifier, password })
+    const res = await signInCoupleWithPin({
+      eventSlug: info?.portalSlug || slug,
+      phone,
+      pin,
+    })
     setBusy(false)
     if (!res.ok) {
-      setLoginError(res.message ?? 'Email/Nomor HP atau kata sandi salah.')
+      setLoginError(res.message ?? 'Nomor HP atau PIN salah.')
     }
   }
 
-  // 1. Tahan gerbang muat hingga sesi autentikasi & metadata portal selesai (cross-fade 240ms)
+  // 1. Tahan gerbang muat hingga sesi autentikasi & metadata portal selesai
   const holdingGate = !ready || infoLoading
 
-  // 4. Terautentikasi sah sebagai `couple` untuk acara ini -> masuk workspace
   let content: ReactNode = null
 
   if (!holdingGate && !info) {
@@ -159,7 +164,7 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
               Akun Anda Tidak Terdaftar di Acara Ini
             </h1>
             <p className="text-sm leading-relaxed text-mute">
-              Setiap akun pengantin hanya terhubung ke satu acara. Kembali ke portal acara Anda sendiri atau keluar terlebih dahulu untuk masuk dengan akun lain.
+              Setiap akses pengantin hanya terhubung ke satu acara. Kembali ke portal acara Anda sendiri atau keluar terlebih dahulu untuk masuk dengan akun lain.
             </p>
           </div>
           <div className="flex flex-col gap-2.5">
@@ -190,7 +195,8 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
   } else if (!holdingGate && info) {
     const displayTitle = info.coupleNames || info.eventName
     const formattedDate = info.eventDate ? formatDate(info.eventDate) : null
-    const accountUnavailable = !info.hasCoupleAccount || !info.coupleActive
+    const eventClosed = info.isPurged || info.eventStatus !== 'aktif'
+    const accountUnavailable = eventClosed || !info.hasCoupleAccount || !info.coupleActive
 
     content = (
       <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:px-6 [overscroll-behavior:contain]">
@@ -208,7 +214,7 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
               <HeartHandshake size={26} aria-hidden />
             </span>
             <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary-text sm:text-xs">
-              Portal Pengantin
+              Selamat Datang · Portal Pengantin
             </p>
             <h1 className="mt-1.5 break-words font-display text-2xl font-semibold leading-tight text-ink sm:text-3xl">
               {displayTitle}
@@ -225,20 +231,24 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
             {accountUnavailable ? (
               <div className="space-y-3 text-center">
                 <p className="text-base font-semibold text-ink">
-                  {!info.hasCoupleAccount
-                    ? 'Akses pengantin belum diaktifkan'
-                    : 'Akses pengantin sedang dijeda'}
+                  {eventClosed
+                    ? 'Masa aktif portal acara telah berakhir'
+                    : !info.hasCoupleAccount
+                      ? 'Akses pengantin belum diaktifkan'
+                      : 'Akses pengantin sedang dijeda'}
                 </p>
                 <p className="text-sm leading-relaxed text-mute">
-                  {!info.hasCoupleAccount
-                    ? 'Hubungi Wedding Organizer Anda untuk mengaktifkan akun masuk Portal Pengantin di Panel Admin NERO.'
-                    : 'Wedding Organizer Anda sedang menonaktifkan akses sementara untuk portal ini.'}
+                  {eventClosed
+                    ? 'Acara ini telah diarsipkan oleh Wedding Organizer. Hubungi WO Anda bila membutuhkan informasi lebih lanjut.'
+                    : !info.hasCoupleAccount
+                      ? 'Hubungi Wedding Organizer Anda untuk mengaktifkan akses Portal Pengantin dan mendapatkan PIN masuk.'
+                      : 'Wedding Organizer Anda sedang menonaktifkan akses sementara untuk portal ini.'}
                 </p>
               </div>
             ) : (
               <form className="space-y-4" onSubmit={handleSubmit}>
                 <p className="text-sm leading-relaxed text-mute">
-                  Masuk untuk mengelola daftar tamu undangan, membalas ucapan &amp; doa, melihat galeri pengunjung, serta mengatur foto mempelai.
+                  Masuk dengan Nomor HP dan PIN dari Wedding Organizer untuk mengelola daftar tamu, ucapan &amp; doa, galeri pengunjung, serta Studio Undangan.
                 </p>
 
                 {offline && (
@@ -252,55 +262,65 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
                 )}
 
                 <div>
-                  <label className="label" htmlFor="couple-login-identifier">
-                    Email atau Nomor HP
+                  <label className="label" htmlFor="couple-login-phone">
+                    Nomor HP (WhatsApp)
                   </label>
-                  <input
-                    id="couple-login-identifier"
-                    type="text"
-                    inputMode="text"
-                    autoComplete="username"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    value={identifier}
-                    onChange={(e) => {
-                      setIdentifier(e.target.value)
-                      if (loginError) setLoginError(null)
-                    }}
-                    placeholder="pengantin@email.com atau 081234567890"
-                    disabled={busy}
-                    required
-                    className="field"
-                  />
+                  <div className="relative">
+                    <Phone
+                      size={16}
+                      className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-mute"
+                      aria-hidden
+                    />
+                    <input
+                      id="couple-login-phone"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      value={phone}
+                      onChange={(e) => {
+                        setPhone(e.target.value)
+                        if (loginError) setLoginError(null)
+                      }}
+                      placeholder="0812-3456-7890"
+                      disabled={busy}
+                      required
+                      className="field !pl-10 tabular-nums"
+                    />
+                  </div>
                 </div>
 
                 <div>
-                  <label className="label" htmlFor="couple-login-password">
-                    Kata Sandi
+                  <label className="label" htmlFor="couple-login-pin">
+                    PIN Masuk
                   </label>
                   <div className="relative">
+                    <KeyRound
+                      size={16}
+                      className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-mute"
+                      aria-hidden
+                    />
                     <input
-                      id="couple-login-password"
-                      type={showPassword ? 'text' : 'password'}
+                      id="couple-login-pin"
+                      type={showPin ? 'text' : 'password'}
+                      inputMode="numeric"
                       autoComplete="current-password"
-                      value={password}
+                      value={pin}
                       onChange={(e) => {
-                        setPassword(e.target.value)
+                        setPin(e.target.value)
                         if (loginError) setLoginError(null)
                       }}
-                      placeholder="Masukkan kata sandi dari WO"
+                      placeholder="Masukkan 6 digit PIN dari WO"
                       disabled={busy}
                       required
-                      className="field !pr-12"
+                      className="field !pl-10 !pr-12 tracking-widest tabular-nums"
                     />
                     <button
                       type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                      onClick={() => setShowPin((v) => !v)}
+                      aria-label={showPin ? 'Sembunyikan PIN' : 'Lihat PIN'}
                       className="absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-xl text-mute transition-colors hover:bg-subtle hover:text-ink"
                     >
-                      {showPassword ? <EyeOff size={17} aria-hidden /> : <Eye size={17} aria-hidden />}
+                      {showPin ? <EyeOff size={17} aria-hidden /> : <Eye size={17} aria-hidden />}
                     </button>
                   </div>
                 </div>
@@ -316,7 +336,7 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
 
                 <button
                   type="submit"
-                  disabled={busy || offline || !identifier.trim() || !password}
+                  disabled={busy || offline || !phone.trim() || !pin.trim()}
                   className="btn-primary min-h-[54px] w-full rounded-2xl text-base font-bold"
                 >
                   {busy ? (

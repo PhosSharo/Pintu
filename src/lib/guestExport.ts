@@ -357,7 +357,15 @@ export async function downloadGuestTemplate(): Promise<void> {
   try {
     const res = await fetch('/template-tamu.xlsx')
     if (!res.ok) throw new Error(String(res.status))
-    const blob = await res.blob()
+    const contentType = (res.headers.get('content-type') || '').toLowerCase()
+    if (contentType.includes('text/html')) throw new Error('html-fallback')
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    if (bytes.byteLength < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+      throw new Error('invalid-xlsx')
+    }
+    const blob = new Blob([bytes], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
     triggerBlobDownload(blob, 'Template-Daftar-Tamu-NERO.xlsx')
   } catch {
     const sampleRows: ExportableGuestRow[] = GUEST_TEMPLATE_SAMPLES.map(

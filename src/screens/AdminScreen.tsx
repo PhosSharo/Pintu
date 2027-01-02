@@ -32,13 +32,14 @@ import {
   X,
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
-import { useEvent, useEventId } from '../data/repository'
+import { useEvent, useEventId, useMediaRetentionPolicy } from '../data/repository'
 import { useEventRealtime } from '../data/realtime'
 import { accountLabel, useAuth } from '../lib/session'
 import { signOutToFrontDoor } from '../lib/eventPass'
 import { useAdminEvents } from '../lib/adminEvents'
 import { formatDate } from '../lib/guests'
 import NeroLoadingScreen from '../components/NeroLoadingScreen'
+import RetentionWarningBanner from '../components/RetentionWarningBanner'
 import { useModerationPendingCounts } from '../features/admin/useModerationBadge'
 
 const AdminEventCrewSection = lazy(() => import('../features/admin/AdminEventCrewSection'))
@@ -78,6 +79,7 @@ export default function AdminScreen() {
   const { session, claims, ready } = useAuth()
   const event = useEvent()
   const eventId = useEventId()
+  const retentionPolicy = useMediaRetentionPolicy()
   const queryClient = useQueryClient()
   const adminEvents = useAdminEvents()
 
@@ -402,6 +404,14 @@ export default function AdminScreen() {
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4 lg:px-6 lg:py-5 [overscroll-behavior:contain]">
+          <RetentionWarningBanner
+            event={event}
+            policy={retentionPolicy}
+            audience="admin"
+            onOpenAlbum={() => handleSelectSection('layar')}
+            onOpenGuests={() => handleSelectSection('tamu')}
+            className="mx-auto mb-4 max-w-6xl"
+          />
           <Suspense fallback={<NeroLoadingScreen contained label={`Menyiapkan ${activeMeta.label}`} />}>
             {section === 'acara' && <AdminEventCrewSection />}
             {section === 'kru' && <AdminCrewSection />}

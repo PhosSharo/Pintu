@@ -17,6 +17,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,6 +26,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
+import { createPortal } from 'react-dom'
 import {
   AlertCircle,
   Check,
@@ -259,6 +261,8 @@ export default function NotionGuestTable({
   const toast = useToast()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const exportMenuRef = useRef<HTMLDivElement>(null)
+  const exportBtnRef = useRef<HTMLButtonElement>(null)
+  const exportPanelRef = useRef<HTMLDivElement>(null)
   const tableContainerRef = useRef<HTMLDivElement>(null)
   const scrollWrapRef = useRef<HTMLDivElement>(null)
   const tableElRef = useRef<HTMLTableElement>(null)
@@ -276,7 +280,13 @@ export default function NotionGuestTable({
   const [tierFilter, setTierFilter] = useState<string>(ALL)
   const [waFilter, setWaFilter] = useState<WaStatusFilter>('all')
   const [internalSelectedIds, setInternalSelectedIds] = useState<Set<string>>(() => new Set())
-  const [exportOpen, setExportOpen] = useState(false)
+  const [exportMenuPos, setExportMenuPos] = useState<{
+    left: number
+    top?: number
+    bottom?: number
+    flipUp: boolean
+  } | null>(null)
+  const exportOpen = exportMenuPos !== null
   const [importingFile, setImportingFile] = useState(false)
   const [mobileLayout, setMobileLayout] = useState<'cards' | 'table'>('cards')
   const [scrolledX, setScrolledX] = useState(false)
@@ -601,22 +611,98 @@ export default function NotionGuestTable({
     syncHorizontalScroll()
   }, [syncHorizontalScroll, totalTableWidth, visibleRows.length])
 
-  // Tutup popover ekspor saat klik di luar atau tekan Escape.
+  // Posisikan ulang & tutup popover ekspor agar selalu berada di dalam viewport (aman di HP 390px & desktop).
+  const openExportMenu = () => {
+    const rect = exportBtnRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const estWidth = 236
+    const estHeight = 120
+    const margin = 8
+    const spaceBelow = window.innerHeight - rect.bottom - margin
+    const flipUp = spaceBelow < estHeight + 8 && rect.top > estHeight + 16
+    const left = Math.max(
+      margin,
+      Math.min(rect.right - estWidth, window.innerWidth - estWidth - margin),
+    )
+    setExportMenuPos({
+      left,
+      flipUp,
+      ...(flipUp ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
+    })
+  }
+
+  const toggleExportMenu = () => {
+    if (exportOpen) {
+      setExportMenuPos(null)
+      return
+    }
+    openExportMenu()
+  }
+
+  useLayoutEffect(() => {
+    if (!exportOpen || !exportMenuPos || !exportPanelRef.current || !exportBtnRef.current) return
+    const panelRect = exportPanelRef.current.getBoundingClientRect()
+    const triggerRect = exportBtnRef.current.getBoundingClientRect()
+    const margin = 8
+
+    let nextLeft = Math.max(
+      margin,
+      Math.min(triggerRect.right - panelRect.width, window.innerWidth - panelRect.width - margin),
+    )
+    if (nextLeft < margin) nextLeft = margin
+
+    let nextTop = exportMenuPos.top
+    let nextBottom = exportMenuPos.bottom
+    let nextFlipUp = exportMenuPos.flipUp
+    if (
+      !exportMenuPos.flipUp &&
+      panelRect.bottom > window.innerHeight - margin &&
+      triggerRect.top > panelRect.height + 14
+    ) {
+      nextTop = undefined
+      nextBottom = window.innerHeight - triggerRect.top + 6
+      nextFlipUp = true
+    }
+
+    if (
+      Math.abs(nextLeft - exportMenuPos.left) > 0.5 ||
+      nextTop !== exportMenuPos.top ||
+      nextBottom !== exportMenuPos.bottom ||
+      nextFlipUp !== exportMenuPos.flipUp
+    ) {
+      setExportMenuPos((prev) =>
+        prev
+          ? { ...prev, left: nextLeft, top: nextTop, bottom: nextBottom, flipUp: nextFlipUp }
+          : prev,
+      )
+    }
+  }, [exportOpen, exportMenuPos])
+
   useEffect(() => {
     if (!exportOpen) return
+    const close = () => setExportMenuPos(null)
     const onDown = (e: PointerEvent) => {
-      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
-        setExportOpen(false)
+      const target = e.target as Node
+      if (exportMenuRef.current?.contains(target) || exportPanelRef.current?.contains(target)) {
+        return
       }
+      setExportMenuPos(null)
     }
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setExportOpen(false)
+      if (e.key === 'Escape') {
+        setExportMenuPos(null)
+        exportBtnRef.current?.focus()
+      }
     }
     window.addEventListener('pointerdown', onDown)
     window.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
     return () => {
       window.removeEventListener('pointerdown', onDown)
       window.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', close)
     }
   }, [exportOpen])
 
@@ -900,6 +986,31 @@ export default function NotionGuestTable({
     toast(`${parsed.length} baris ditempel dari papan klip`)
   }
 
+  // Izinkan tempel langsung dari Excel/Google Sheets meskipun daftar tamu masih kosong (belum ada input baris).
+  const handleContainerPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented || readOnly || !onAppendRows) return
+    const target = e.target as HTMLElement | null
+    if (
+      target &&
+      (target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target.isContentEditable)
+    ) {
+      return
+    }
+    const text = e.clipboardData?.getData('text/plain') ?? ''
+    if (!text.trim()) return
+    const insideEmptyPasteZone = Boolean(target?.closest('[data-empty-paste-zone="true"]'))
+    if (!text.includes('\t') && !text.includes('\n') && !insideEmptyPasteZone) return
+
+    const parsed = parsePastedGuestRows(text, resolvedDefaultTier)
+    if (parsed.length === 0) return
+
+    e.preventDefault()
+    onAppendRows(parsed)
+    toast(`${parsed.length} baris ditempel dari papan klip`)
+  }
+
   const handleFileImport = async (file?: File) => {
     if (!file || !onAppendRows || readOnly) return
     setImportingFile(true)
@@ -958,18 +1069,29 @@ export default function NotionGuestTable({
   }, [isFiltered, rows, visibleRows])
 
   const handleExport = (format: 'xlsx' | 'csv') => {
-    setExportOpen(false)
-    if (exportRows.length === 0) {
-      toast('Belum ada baris tamu yang dapat diekspor.')
-      return
-    }
+    setExportMenuPos(null)
     if (format === 'xlsx') {
       downloadGuestXlsx(exportRows, eventName)
-      toast(`${exportRows.length} tamu diekspor ke Excel (.xlsx)`)
+      toast(
+        exportRows.length > 0
+          ? `${exportRows.length} tamu diekspor ke Excel (.xlsx)`
+          : 'Daftar tamu kosong diekspor ke Excel (.xlsx)',
+      )
     } else {
       downloadGuestCsv(exportRows, eventName)
-      toast(`${exportRows.length} tamu diekspor ke CSV (.csv)`)
+      toast(
+        exportRows.length > 0
+          ? `${exportRows.length} tamu diekspor ke CSV (.csv)`
+          : 'Daftar tamu kosong diekspor ke CSV (.csv)',
+      )
     }
+  }
+
+  const handleResetFilters = () => {
+    setQuery('')
+    setCategoryFilter(ALL)
+    setTierFilter(ALL)
+    setWaFilter('all')
   }
 
   const handleDownloadTemplate = async () => {
@@ -1062,8 +1184,65 @@ export default function NotionGuestTable({
     />
   )
 
+  const renderEmptyStateActions = () => {
+    if (isFiltered) {
+      return (
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={handleResetFilters}
+            className="btn-soft !min-h-[38px] !px-3.5 text-xs font-bold"
+          >
+            <RotateCcw size={14} aria-hidden />
+            <span>Reset Filter</span>
+          </button>
+        </div>
+      )
+    }
+    const showAdd = !readOnly && allowAddRow && Boolean(onAddBlankRow)
+    const showImport = allowImport && !readOnly && Boolean(onAppendRows)
+    const showTemplate = allowTemplateDownload
+    if (!showAdd && !showImport && !showTemplate) return null
+    return (
+      <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+        {showAdd && (
+          <button
+            type="button"
+            data-top-add-row-btn="true"
+            onClick={handleAddTopRowClick}
+            className="btn-primary !min-h-[38px] !px-3.5 text-xs font-bold"
+          >
+            <Plus size={14} aria-hidden />
+            <span>Tambah Baris</span>
+          </button>
+        )}
+        {showImport && (
+          <button
+            type="button"
+            disabled={importingFile}
+            onClick={() => fileInputRef.current?.click()}
+            className="btn-soft !min-h-[38px] !px-3 text-xs font-bold"
+          >
+            <FileUp size={14} aria-hidden />
+            <span>{importingFile ? 'Membaca…' : 'Impor Excel/CSV'}</span>
+          </button>
+        )}
+        {showTemplate && (
+          <button
+            type="button"
+            onClick={() => void handleDownloadTemplate()}
+            className="btn-soft !min-h-[38px] !px-3 text-xs font-bold"
+          >
+            <Download size={14} aria-hidden />
+            <span>Template Excel</span>
+          </button>
+        )}
+      </div>
+    )
+  }
+
   return (
-    <div ref={tableContainerRef} className="space-y-3">
+    <div ref={tableContainerRef} onPaste={handleContainerPaste} className="space-y-3">
       {/* Bilah Alat 2-Tingkat: Baris 1 (Pencarian + Aksi Utama sejajar 42px), Baris 2 (Filter & Reset Lebar stabil) */}
       <div className="relative z-10 space-y-2">
         <div className="notion-toolbar-top">
@@ -1174,10 +1353,11 @@ export default function NotionGuestTable({
               {allowExport && (
                 <div ref={exportMenuRef} className="relative">
                   <button
+                    ref={exportBtnRef}
                     type="button"
                     aria-haspopup="menu"
                     aria-expanded={exportOpen}
-                    onClick={() => setExportOpen((v) => !v)}
+                    onClick={toggleExportMenu}
                     className="btn-tint !min-h-[42px] whitespace-nowrap !px-3 text-xs font-bold"
                   >
                     <FileSpreadsheet size={14} aria-hidden />
@@ -1189,46 +1369,63 @@ export default function NotionGuestTable({
                     />
                   </button>
 
-                  {exportOpen && (
-                    <div
-                      role="menu"
-                      aria-label="Format ekspor daftar tamu"
-                      className="animate-pop absolute left-0 top-[calc(100%+0.35rem)] z-40 w-max min-w-[14.5rem] max-w-[calc(100vw-1rem)] origin-top-left space-y-0.5 rounded-2xl border border-line bg-surface p-1.5 shadow-island sm:left-auto sm:right-0 sm:origin-top-right"
-                    >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => handleExport('xlsx')}
-                        className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-[background-color,transform] duration-150 hover:bg-subtle active:scale-[0.985]"
+                  {exportOpen &&
+                    exportMenuPos &&
+                    createPortal(
+                      <div
+                        ref={exportPanelRef}
+                        role="menu"
+                        aria-label="Format ekspor daftar tamu"
+                        style={{
+                          position: 'fixed',
+                          left: exportMenuPos.left,
+                          top: exportMenuPos.top,
+                          bottom: exportMenuPos.bottom,
+                          zIndex: 120,
+                        }}
+                        className={`animate-pop w-max min-w-[14.5rem] max-w-[calc(100vw-1rem)] space-y-0.5 rounded-2xl border border-line bg-surface p-1.5 shadow-island ${
+                          exportMenuPos.flipUp ? 'origin-bottom-right' : 'origin-top-right'
+                        }`}
                       >
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary-bg text-primary-text">
-                          <FileSpreadsheet size={15} aria-hidden />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block whitespace-nowrap text-xs font-bold text-ink">Excel (.xlsx)</span>
-                          <span className="block whitespace-nowrap text-[11px] font-normal text-mute">
-                            Template resmi NERO
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => handleExport('xlsx')}
+                          className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-[background-color,transform] duration-150 hover:bg-subtle active:scale-[0.985]"
+                        >
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary-bg text-primary-text">
+                            <FileSpreadsheet size={15} aria-hidden />
                           </span>
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => handleExport('csv')}
-                        className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-[background-color,transform] duration-150 hover:bg-subtle active:scale-[0.985]"
-                      >
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-subtle text-mute">
-                          <FileText size={15} aria-hidden />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block whitespace-nowrap text-xs font-bold text-ink">CSV (.csv)</span>
-                          <span className="block whitespace-nowrap text-[11px] font-normal text-mute">
-                            Teks terpisah koma
+                          <span className="min-w-0">
+                            <span className="block whitespace-nowrap text-xs font-bold text-ink">
+                              Excel (.xlsx)
+                            </span>
+                            <span className="block whitespace-nowrap text-[11px] font-normal text-mute">
+                              Template resmi NERO
+                            </span>
                           </span>
-                        </span>
-                      </button>
-                    </div>
-                  )}
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => handleExport('csv')}
+                          className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-[background-color,transform] duration-150 hover:bg-subtle active:scale-[0.985]"
+                        >
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-subtle text-mute">
+                            <FileText size={15} aria-hidden />
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block whitespace-nowrap text-xs font-bold text-ink">
+                              CSV (.csv)
+                            </span>
+                            <span className="block whitespace-nowrap text-[11px] font-normal text-mute">
+                              Teks terpisah koma
+                            </span>
+                          </span>
+                        </button>
+                      </div>,
+                      document.body,
+                    )}
                 </div>
               )}
             </div>
@@ -1313,13 +1510,18 @@ export default function NotionGuestTable({
       {mobileLayout === 'cards' && (
         <div className="space-y-2.5 md:hidden">
           {visibleRows.length === 0 ? (
-            <div className="border border-line bg-surface px-5 py-9 text-center">
+            <div
+              tabIndex={!readOnly && !isFiltered && onAppendRows ? 0 : undefined}
+              data-empty-paste-zone={!readOnly && !isFiltered && onAppendRows ? 'true' : undefined}
+              className="focus-inset border border-line bg-surface px-5 py-9 text-center"
+            >
               <p className="text-sm font-semibold text-ink">
                 {isFiltered ? 'Tidak ada tamu yang cocok dengan filter.' : emptyTitle}
               </p>
               <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-mute">
                 {isFiltered ? 'Ubah kata kunci pencarian atau pilih "Semua" pada filter.' : emptyHint}
               </p>
+              {renderEmptyStateActions()}
             </div>
           ) : (
             visibleRows.map((row, rowIndex) => {
@@ -1827,7 +2029,9 @@ export default function NotionGuestTable({
                 <tr>
                   <td
                     colSpan={totalColCount}
-                    className="border-b border-line px-6 py-10 text-center"
+                    tabIndex={!readOnly && !isFiltered && onAppendRows ? 0 : undefined}
+                    data-empty-paste-zone={!readOnly && !isFiltered && onAppendRows ? 'true' : undefined}
+                    className="notion-cell-focus border-b border-line px-6 py-10 text-center"
                   >
                     <p className="text-sm font-semibold text-ink">
                       {isFiltered ? 'Tidak ada tamu yang cocok dengan filter.' : emptyTitle}
@@ -1835,6 +2039,7 @@ export default function NotionGuestTable({
                     <p className="mx-auto mt-1 max-w-md text-xs text-mute">
                       {isFiltered ? 'Ubah kata kunci pencarian atau pilih "Semua" pada filter.' : emptyHint}
                     </p>
+                    {renderEmptyStateActions()}
                   </td>
                 </tr>
               ) : (

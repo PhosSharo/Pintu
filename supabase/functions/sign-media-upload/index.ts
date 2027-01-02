@@ -572,11 +572,16 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  // 4. Susun object key deterministik & aman
+  // 4. Susun object key deterministik & aman:
+  //    - Cloudflare R2 / S3: selalu berada di bawah prefiks per-acara `events/{event_id}/...`
+  //      agar pemindaian & penghapusan retensi (`purge-event-media`) bisa memakai prefix listing.
+  //    - Fallback Supabase Storage (`invitation-media` / `album-photos`): memakai `{event_id}/...`
+  //      agar selaras dengan kebijakan RLS bucket `split_part(name, '/', 1) = event_id`.
   const fileId = crypto.randomUUID()
   const ext = extFromMime(mimeType)
   const folder = purposeFolder(purpose)
-  const objectPath = `${eventId}/${folder}/${fileId}.${ext}`
+  const supabaseObjectPath = `${eventId}/${folder}/${fileId}.${ext}`
+  const r2ObjectKey = `events/${eventId}/${folder}/${fileId}.${ext}`
 
   // 5. Cek konfigurasi S3 / Cloudflare R2
   const s3Endpoint = (Deno.env.get('MEDIA_S3_ENDPOINT') ?? '').trim()
@@ -591,7 +596,7 @@ Deno.serve(async (req: Request) => {
       ok: true,
       mode: 'supabase_fallback',
       bucket: purpose === 'album_photo' ? 'album-photos' : 'invitation-media',
-      object_path: objectPath,
+      object_path: supabaseObjectPath,
       max_bytes: maxBytes,
     })
   }
@@ -603,7 +608,7 @@ Deno.serve(async (req: Request) => {
       accessKeyId: s3AccessKey,
       secretAccessKey: s3SecretKey,
       region: s3Region,
-      objectKey: objectPath,
+      objectKey: r2ObjectKey,
       contentType: mimeType,
       expiresSeconds: 300,
     })
@@ -613,8 +618,8 @@ Deno.serve(async (req: Request) => {
       ok: true,
       mode: 's3_presigned',
       upload_url: uploadUrl,
-      public_url: `${cleanBase}/${objectPath}`,
-      object_path: objectPath,
+      public_url: `${cleanBase}/${r2ObjectKey}`,
+      object_path: r2ObjectKey,
       content_type: mimeType,
       expires_in: 300,
     })

@@ -5,10 +5,17 @@
 import { getSupabase } from '../lib/supabase'
 import { parseEdgeFunctionError } from '../lib/edgeError'
 import { parseAdminIdentifier } from '../lib/adminIdentity'
+import { isValidCouplePin, normalizeIndonesianPhone } from '../lib/phone'
 import { normalizePortalSlug } from '../lib/coupleRouting'
 import { clampGuestHeadcount, normalizePhoneTo628 } from '../lib/qrPipeline'
 import type { MergeResolutionItem } from '../lib/guestDuplicate'
-import { buildGuests, mapCategory, mapEvent, mapTier } from './queries'
+import {
+  buildGuests,
+  fetchMediaRetentionPolicy,
+  mapCategory,
+  mapEvent,
+  mapTier,
+} from './queries'
 import { mapWishRow } from './wishes'
 import type {
   CoupleAccountSummary,
@@ -23,6 +30,7 @@ import type {
   GuestTier,
   InvitationConfig,
   InvitationVideoMode,
+  MediaRetentionPolicy,
 } from './types'
 import {
   DEFAULT_INVITATION_ENTITLEMENTS,
@@ -69,6 +77,7 @@ export interface CouplePortalPublicInfo {
   eventDate: string | null
   portalSlug: string
   eventStatus: 'aktif' | 'arsip'
+  isPurged: boolean
   hasCoupleAccount: boolean
   coupleActive: boolean
 }
@@ -106,12 +115,118 @@ export async function fetchCouplePortalPublicInfo(
             : null,
         portalSlug: str(root.portal_slug, slug),
         eventStatus: root.event_status === 'arsip' ? 'arsip' : 'aktif',
+        isPurged: Boolean(root.is_purged),
         hasCoupleAccount: Boolean(root.has_couple_account),
         coupleActive: Boolean(root.couple_active),
       },
     }
   } catch {
     return { ok: false, message: 'Koneksi terganggu. Periksa jaringan lalu coba lagi.' }
+  }
+}
+
+/**
+ * Masuk Portal Pengantin menggunakan Nomor HP + PIN melalui Edge Function `couple-pin-login`.
+ * Email internal tidak pernah dikirim ke atau diketahui oleh peramban.
+ */
+export async function signInCoupleWithPin(params: {
+  eventSlug: string
+  phone: string
+  pin: string
+}): Promise<{ ok: boolean; message?: string }> {
+  const eventSlug = normalizePortalSlug(params.eventSlug)
+  const normalizedPhone = normalizeIndonesianPhone(params.phone)
+  const cleanPin = params.pin.trim()
+
+  if (!eventSlug) {
+    return { ok: false, message: 'Alamat portal pengantin tidak valid.' }
+  }
+  if (!normalizedPhone) {
+    return { ok: false, message: 'Masukkan nomor HP Indonesia yang valid (contoh: 0812-3456-7890).' }
+  }
+  if (!cleanPin || cleanPin.length < 6) {
+    return { ok: false, message: 'Masukkan PIN masuk 6 digit dari Wedding Organizer Anda.' }
+  }
+
+  const supabase = getSupabase()
+  let data: unknown
+  let error: unknown
+  try {
+    const res = await invokeWithTimeout(
+      supabase.functions.invoke('couple-pin-login', {
+        body: {
+          event_slug: eventSlug,
+          phone: normalizedPhone,
+          pin: cleanPin,
+        },
+      }),
+    )
+    data = res.data
+    error = res.error
+  } catch (err) {
+    const isTimeout = err instanceof Error && err.message === 'timeout'
+    return {
+      ok: false,
+      message: isTimeout
+        ? 'Server tidak merespons tepat waktu. Periksa koneksi internet lalu coba lagi.'
+        : 'Gagal menghubungi server. Periksa koneksi internet lalu coba lagi.',
+    }
+  }
+
+  if (error) {
+    const parsedErr = await parseEdgeFunctionError(error)
+    if (parsedErr.isNetworkError) {
+      return { ok: false, message: 'Gagal menghubungi server. Periksa sambungan internet lalu coba lagi.' }
+    }
+    if (parsedErr.status === 429) {
+      return {
+        ok: false,
+        message: parsedErr.message ?? 'Terlalu banyak percobaan masuk. Tunggu beberapa menit lalu coba lagi.',
+      }
+    }
+    return {
+      ok: false,
+      message: parsedErr.message ?? 'Nomor HP atau PIN salah.',
+    }
+  }
+
+  const payload = (data ?? {}) as {
+    session?: { access_token?: string; refresh_token?: string }
+    access_token?: string
+    refresh_token?: string
+  }
+  const accessToken = payload.session?.access_token ?? payload.access_token
+  const refreshToken = payload.session?.refresh_token ?? payload.refresh_token
+
+  if (!accessToken || !refreshToken) {
+    return { ok: false, message: 'Respons server tidak lengkap. Silakan coba lagi.' }
+  }
+
+  const { error: sessionErr } = await supabase.auth.setSession({
+    access_token: accessToken,
+    refresh_token: refreshToken,
+  })
+  if (sessionErr) {
+    return { ok: false, message: sessionErr.message }
+  }
+
+  return { ok: true }
+}
+
+/** Mengubah PIN masuk sendiri oleh pengantin yang sedang terautentikasi di Portal Pengantin. */
+export async function updateOwnCouplePin(newPin: string): Promise<PortalApiResult<null>> {
+  const clean = newPin.trim()
+  if (!isValidCouplePin(clean)) {
+    return { ok: false, message: 'PIN baru harus terdiri dari tepat 6 digit angka.' }
+  }
+  try {
+    const { error } = await getSupabase().auth.updateUser({ password: clean })
+    if (error) {
+      return { ok: false, message: error.message || 'Gagal mengubah PIN masuk.' }
+    }
+    return { ok: true, data: null }
+  } catch {
+    return { ok: false, message: 'Koneksi terganggu saat mengubah PIN.' }
   }
 }
 
@@ -332,6 +447,7 @@ export interface CoupleWorkspaceData {
   albumConfig: AlbumConfig | null
   albumPhotos: AlbumPhoto[]
   mergeRequests: GuestMergeRequest[]
+  retentionPolicy: MediaRetentionPolicy
 }
 
 export async function fetchCoupleEventWorkspace(
@@ -348,6 +464,7 @@ export async function fetchCoupleEventWorkspace(
       albumCfgRes,
       albumPhotosRes,
       mergeRes,
+      retentionPolicy,
     ] = await Promise.all([
       supabase.from('events').select('*').eq('id', eventId).single(),
       supabase.from('guest_categories').select('*').eq('event_id', eventId).order('sort_order'),
@@ -375,6 +492,7 @@ export async function fetchCoupleEventWorkspace(
         .eq('event_id', eventId)
         .order('created_at', { ascending: false })
         .limit(30),
+      fetchMediaRetentionPolicy(),
     ])
 
     if (eventRes.error || !eventRes.data) {
@@ -405,6 +523,7 @@ export async function fetchCoupleEventWorkspace(
         albumConfig: albumCfgRes.data ? mapCoupleAlbumConfig(albumCfgRes.data as Raw) : null,
         albumPhotos: (albumPhotosRes.data ?? []).map((p) => mapCoupleAlbumPhoto(p as Raw)),
         mergeRequests: (mergeRes.data ?? []).map((m) => mapMergeRequest(m as Raw)),
+        retentionPolicy,
       },
     }
   } catch {
@@ -835,6 +954,81 @@ export async function fetchEventCoupleAccount(
     return { ok: true, data: data ? mapCoupleAccount(data as Raw) : null }
   } catch {
     return { ok: false, message: 'Gagal membaca konfigurasi akun pengantin.' }
+  }
+}
+
+export interface ProvisionCoupleAccessResult {
+  phone: string
+  pin?: string
+  created: boolean
+  reset: boolean
+  active: boolean
+}
+
+/**
+ * WO Admin / Superadmin provisioning tunggal akses Portal Pengantin (Nomor HP + PIN 6 digit).
+ * Tidak pernah membuat user duplikat pada panggilan ulang untuk `event_id` yang sama.
+ */
+export async function provisionCoupleAccess(params: {
+  eventId: string
+  couplePhone: string
+  resetPin?: boolean
+  active?: boolean
+}): Promise<PortalApiResult<ProvisionCoupleAccessResult>> {
+  const normalizedPhone = normalizeIndonesianPhone(params.couplePhone)
+  if (!normalizedPhone) {
+    return {
+      ok: false,
+      message: 'Masukkan nomor HP / WhatsApp Indonesia yang valid (10–15 digit, contoh: 0812-3456-7890).',
+    }
+  }
+
+  try {
+    const { data, error } = await invokeWithTimeout(
+      getSupabase().functions.invoke('provision-couple-access', {
+        body: {
+          event_id: params.eventId,
+          couple_phone: normalizedPhone,
+          ...(params.resetPin !== undefined ? { reset_pin: params.resetPin } : {}),
+          ...(params.active !== undefined ? { active: params.active } : {}),
+        },
+      }),
+    )
+
+    if (error) {
+      const parsedErr = await parseEdgeFunctionError(error)
+      if (parsedErr.isNetworkError) {
+        return { ok: false, message: 'Gagal menghubungi server. Periksa sambungan internet.' }
+      }
+      if (parsedErr.status === 404 && !parsedErr.code) {
+        return {
+          ok: false,
+          message: 'Fungsi server provision-couple-access belum di-deploy. Deploy Edge Function terlebih dahulu.',
+        }
+      }
+      return { ok: false, message: parsedErr.message ?? 'Gagal mengatur akses pengantin.' }
+    }
+
+    const root = (data ?? {}) as Raw
+    const phone = str(root.phone, normalizedPhone)
+    return {
+      ok: true,
+      data: {
+        phone,
+        pin: typeof root.pin === 'string' && root.pin.trim() ? root.pin.trim() : undefined,
+        created: Boolean(root.created),
+        reset: Boolean(root.reset),
+        active: root.active !== false,
+      },
+    }
+  } catch (err) {
+    const isTimeout = err instanceof Error && err.message === 'timeout'
+    return {
+      ok: false,
+      message: isTimeout
+        ? 'Server tidak merespons tepat waktu. Coba lagi.'
+        : 'Gagal menghubungi server akses pengantin.',
+    }
   }
 }
 

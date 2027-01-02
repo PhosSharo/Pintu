@@ -26,7 +26,10 @@ import {
   Clock,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   ImagePlus,
+  KeyRound,
   Loader2,
   LogOut,
   MessageSquareHeart,
@@ -47,8 +50,10 @@ import {
   fetchCoupleEventWorkspace,
   submitGuestMergeRequest,
   updateCoupleEventPhotos,
+  updateOwnCouplePin,
   type CoupleWorkspaceData,
 } from '../../data/couplePortal'
+import { isValidCouplePin } from '../../lib/phone'
 import { replyToEventWish } from '../../data/wishes'
 import type { Guest, GuestMergeRequestRowPayload } from '../../data/types'
 import { processAlbumCover } from '../album/imagePipeline'
@@ -68,6 +73,7 @@ import { ThemeToggleButton } from '../../components/ThemeToggle'
 import { Modal, useToast } from '../../components/ui'
 import { RingsIcon } from '../../icons'
 import NeroLoadingScreen from '../../components/NeroLoadingScreen'
+import RetentionWarningBanner from '../../components/RetentionWarningBanner'
 import { resolveLiveEventDisplay } from '../invitation/schema'
 import CoupleWishesFeed from './CoupleWishesFeed'
 
@@ -183,6 +189,14 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
   const [photoError, setPhotoError] = useState<string | null>(null)
   const [dragActive, setDragActive] = useState(false)
   const [coverBusy, setCoverBusy] = useState(false)
+
+  // Modal Ubah PIN mandiri oleh Pengantin
+  const [pinModalOpen, setPinModalOpen] = useState(false)
+  const [newPin, setNewPin] = useState('')
+  const [confirmNewPin, setConfirmNewPin] = useState('')
+  const [showNewPin, setShowNewPin] = useState(false)
+  const [pinBusy, setPinBusy] = useState(false)
+  const [pinError, setPinError] = useState<string | null>(null)
 
   const backdropFileRef = useRef<HTMLInputElement>(null)
   const coverFileRef = useRef<HTMLInputElement>(null)
@@ -853,6 +867,40 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
     void handleUploadBackdrops(e.dataTransfer.files)
   }
 
+  const handleOpenPinModal = () => {
+    setNewPin('')
+    setConfirmNewPin('')
+    setShowNewPin(false)
+    setPinError(null)
+    setPinModalOpen(true)
+  }
+
+  const handleSaveNewPin = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (pinBusy) return
+    const clean = newPin.trim()
+    if (!isValidCouplePin(clean)) {
+      setPinError('PIN baru harus terdiri dari tepat 6 digit angka.')
+      return
+    }
+    if (clean !== confirmNewPin.trim()) {
+      setPinError('Konfirmasi PIN tidak cocok.')
+      return
+    }
+    setPinBusy(true)
+    setPinError(null)
+    const res = await updateOwnCouplePin(clean)
+    setPinBusy(false)
+    if (!res.ok) {
+      setPinError(res.message)
+      return
+    }
+    setPinModalOpen(false)
+    setNewPin('')
+    setConfirmNewPin('')
+    toast('PIN masuk Anda berhasil diperbarui')
+  }
+
   if (loading && !workspace) {
     return (
       <main className="min-h-[100dvh] bg-canvas p-4 sm:p-6">
@@ -999,6 +1047,16 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                 <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} aria-hidden />
                 <span className="hidden sm:inline">Segarkan</span>
               </button>
+              <button
+                type="button"
+                onClick={handleOpenPinModal}
+                aria-label="Ubah PIN masuk"
+                title="Ubah PIN"
+                className="btn-soft !min-h-[40px] !px-2.5 text-xs md:!min-h-[42px] md:!px-3"
+              >
+                <KeyRound size={15} aria-hidden />
+                <span className="hidden md:inline">Ubah PIN</span>
+              </button>
               <ThemeToggleButton variant="icon" />
               <button
                 type="button"
@@ -1077,6 +1135,14 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
             : 'pb-[calc(5.25rem+env(safe-area-inset-bottom))]'
         }`}
       >
+        <RetentionWarningBanner
+          event={workspace.event}
+          policy={workspace.retentionPolicy}
+          audience="couple"
+          onOpenAlbum={() => setTab('galeri')}
+          onOpenGuests={() => setTab('tamu')}
+          className="mb-4"
+        />
         {/* ======================== TAB 1: UNDANG TAMU ======================== */}
         {tab === 'tamu' && (
           <div className="screen-in space-y-4 md:space-y-5">
@@ -1826,6 +1892,100 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
               WO akan meninjau terlebih dahulu sebelum menghapus tamu tersebut dari daftar resmi acara.
             </p>
           </div>
+        </Modal>
+      )}
+
+      {/* Modal Ubah PIN mandiri oleh Pengantin */}
+      {pinModalOpen && (
+        <Modal
+          title="Ubah PIN Masuk"
+          onClose={() => !pinBusy && setPinModalOpen(false)}
+          dismissOnBackdrop={!pinBusy}
+        >
+          <form onSubmit={handleSaveNewPin} className="space-y-4">
+            <p className="text-xs leading-relaxed text-mute">
+              Ganti PIN sementara dari Wedding Organizer dengan PIN pribadi 6 digit angka pilihan Anda.
+            </p>
+
+            <div>
+              <label className="label" htmlFor="couple-self-new-pin">
+                PIN Baru (6 digit angka)
+              </label>
+              <div className="relative">
+                <input
+                  id="couple-self-new-pin"
+                  type={showNewPin ? 'text' : 'password'}
+                  inputMode="numeric"
+                  maxLength={6}
+                  autoComplete="new-password"
+                  value={newPin}
+                  onChange={(e) => {
+                    setNewPin(e.target.value.replace(/\D/g, '').slice(0, 6))
+                    if (pinError) setPinError(null)
+                  }}
+                  placeholder="Contoh: 482915"
+                  disabled={pinBusy}
+                  required
+                  className="field !pr-11 tracking-widest tabular-nums"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPin((v) => !v)}
+                  aria-label={showNewPin ? 'Sembunyikan PIN' : 'Tampilkan PIN'}
+                  className="absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-xl text-mute hover:bg-subtle hover:text-ink"
+                >
+                  {showNewPin ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="label" htmlFor="couple-self-confirm-pin">
+                Ulangi PIN Baru
+              </label>
+              <input
+                id="couple-self-confirm-pin"
+                type={showNewPin ? 'text' : 'password'}
+                inputMode="numeric"
+                maxLength={6}
+                autoComplete="new-password"
+                value={confirmNewPin}
+                onChange={(e) => {
+                  setConfirmNewPin(e.target.value.replace(/\D/g, '').slice(0, 6))
+                  if (pinError) setPinError(null)
+                }}
+                placeholder="Ketik ulang 6 digit PIN baru"
+                disabled={pinBusy}
+                required
+                className="field tracking-widest tabular-nums"
+              />
+            </div>
+
+            {pinError && (
+              <p role="alert" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-xs font-semibold text-warn-text">
+                {pinError}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={pinBusy}
+                onClick={() => setPinModalOpen(false)}
+                className="btn-soft !min-h-[42px] !px-4 text-xs font-bold"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={pinBusy || newPin.length !== 6 || confirmNewPin.length !== 6}
+                className="btn-primary !min-h-[42px] !px-4 text-xs font-bold"
+              >
+                {pinBusy ? <Loader2 size={15} className="animate-spin" aria-hidden /> : <KeyRound size={15} aria-hidden />}
+                <span>{pinBusy ? 'Menyimpan…' : 'Simpan PIN Baru'}</span>
+              </button>
+            </div>
+          </form>
         </Modal>
       )}
 

@@ -6,6 +6,7 @@
 // Rahasia (`service_role`) hanya hidup di lingkungan fungsi ini.
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { findAuthUserIdByEmail } from '../_shared/phone.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -124,44 +125,74 @@ Deno.serve(async (req: Request) => {
     staff_name: staffRow.name,
   }
 
-  // 3. Akun bayangan: dibuat/diperbarui lewat service_role, lalu sesi asli dibuat.
+  // 3. Akun bayangan: SELALU pakai ulang 1 user Auth per slot staf (`staf.<staff_id>@pintu.local`)
+  //    agar `auth.users` tetap bersih tanpa duplikat, termasuk saat login paralel.
   let authUserId: string | null = staffRow.auth_user_id ?? null
   const staffEmail = `staf.${staffRow.id}@pintu.local`
   // Kata sandi acak (<= 72 karakter, batas bcrypt) dibuat baru setiap login;
   // staf tidak pernah tahu nilainya karena masuk hanya dengan PIN.
   const strongPassword = `pintu-${crypto.randomUUID()}-${crypto.randomUUID().slice(0, 8)}`
 
-  if (!authUserId) {
-    const { data: created, error: createError } = await admin.auth.admin.createUser({
-      email: staffEmail,
-      password: strongPassword,
-      email_confirm: true,
-      app_metadata: appMetadata,
-    })
-    if (createError || !created.user) {
-      console.error('createUser failed', createError)
-      return json({ message: 'Gagal menyiapkan akun staf.' }, 500)
-    }
-    authUserId = created.user.id
-    await admin.from('staff_members').update({ auth_user_id: authUserId }).eq('id', staffRow.id)
-  } else {
+  let reuseSucceeded = false
+  if (authUserId) {
     const { error: updateError } = await admin.auth.admin.updateUserById(authUserId, {
+      password: strongPassword,
       app_metadata: appMetadata,
       email_confirm: true,
     })
-    if (updateError) {
-      console.error('updateUser failed', updateError)
-      return json({ message: 'Gagal memperbarui akun staf.' }, 500)
+    if (!updateError) {
+      reuseSucceeded = true
+    } else {
+      // Jika pointer `auth_user_id` basi (mis. user sempat dihapus), coba pulihkan lewat email deterministik.
+      authUserId = null
     }
   }
 
-  const { error: resetError } = await admin.auth.admin.updateUserById(authUserId, {
-    password: strongPassword,
-    email_confirm: true,
-  })
-  if (resetError) {
-    console.error('password reset failed', resetError)
-    return json({ message: 'Gagal membuat sesi staf.' }, 500)
+  if (!reuseSucceeded) {
+    const existingByEmail = await findAuthUserIdByEmail(admin, staffEmail)
+    if (existingByEmail) {
+      const { error: updateError } = await admin.auth.admin.updateUserById(existingByEmail, {
+        password: strongPassword,
+        app_metadata: appMetadata,
+        email_confirm: true,
+      })
+      if (updateError) {
+        console.error('staff shadow reuse failed', updateError)
+        return json({ message: 'Gagal memperbarui akun staf.' }, 500)
+      }
+      authUserId = existingByEmail
+    } else {
+      const { data: created, error: createError } = await admin.auth.admin.createUser({
+        email: staffEmail,
+        password: strongPassword,
+        email_confirm: true,
+        app_metadata: appMetadata,
+      })
+      if (createError || !created.user) {
+        // Race condition: login paralel baru saja membuat user dengan email yang sama.
+        const racedUserId = await findAuthUserIdByEmail(admin, staffEmail)
+        if (!racedUserId) {
+          console.error('createUser failed', createError)
+          return json({ message: 'Gagal menyiapkan akun staf.' }, 500)
+        }
+        const { error: raceUpdateErr } = await admin.auth.admin.updateUserById(racedUserId, {
+          password: strongPassword,
+          app_metadata: appMetadata,
+          email_confirm: true,
+        })
+        if (raceUpdateErr) {
+          console.error('staff race reuse failed', raceUpdateErr)
+          return json({ message: 'Gagal menyiapkan akun staf.' }, 500)
+        }
+        authUserId = racedUserId
+      } else {
+        authUserId = created.user.id
+      }
+    }
+
+    if (authUserId !== staffRow.auth_user_id) {
+      await admin.from('staff_members').update({ auth_user_id: authUserId }).eq('id', staffRow.id)
+    }
   }
 
   // 4. Buat sesi nyata dengan anon key (token berisi app_metadata terbaru).
@@ -181,7 +212,6 @@ Deno.serve(async (req: Request) => {
       code: (signInError as { code?: string } | null)?.code,
       email: staffEmail,
       hasSession: Boolean(sessionData.session),
-      resetOk: !resetError,
     })
     return json({ message: 'Gagal membuat sesi staf.' }, 500)
   }

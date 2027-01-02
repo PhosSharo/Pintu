@@ -4,6 +4,7 @@
 // yang terikat ketat pada SATU `event_id`.
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { buildCoupleInternalAuthEmail, normalizeIndonesianPhone } from '../_shared/phone.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -13,8 +14,6 @@ const corsHeaders = {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
-const PHONE_ALLOWED_RE = /^[+\d\s().-]+$/
-const CANONICAL_PHONE_RE = /^62\d{8,13}$/
 const MIN_PASSWORD_LEN = 6
 
 type Action = 'upsert' | 'reset_password' | 'set_active'
@@ -35,18 +34,6 @@ function json(body: unknown, status = 200): Response {
   })
 }
 
-function normalizeIndonesianPhone(raw: string): string | null {
-  const trimmed = raw.trim()
-  if (!trimmed || trimmed.includes('@') || !PHONE_ALLOWED_RE.test(trimmed)) return null
-  let digits = trimmed.replace(/\D/g, '')
-  if (!digits) return null
-  if (digits.startsWith('0062')) digits = `62${digits.slice(4)}`
-  else if (digits.startsWith('0')) digits = `62${digits.slice(1)}`
-  else if (digits.startsWith('8') && digits.length >= 8 && digits.length <= 13) digits = `62${digits}`
-  if (digits.startsWith('620')) digits = `62${digits.slice(2).replace(/^0+/, '')}`
-  return CANONICAL_PHONE_RE.test(digits) ? digits : null
-}
-
 function parseCoupleIdentifier(
   raw: string,
   eventId: string,
@@ -60,9 +47,8 @@ function parseCoupleIdentifier(
   }
   const phone = normalizeIndonesianPhone(trimmed)
   if (!phone) return null
-  const shortId = eventId.replace(/-/g, '').slice(0, 10)
   return {
-    authEmail: `couple.${shortId}.${phone}@pintu.local`,
+    authEmail: buildCoupleInternalAuthEmail(eventId),
     contactEmail: null,
     phone,
   }

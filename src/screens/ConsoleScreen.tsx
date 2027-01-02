@@ -79,12 +79,13 @@ import {
   type InvitationTemplateId,
 } from '../features/invitation/schema'
 import ConsoleTemplateCatalogAndRequests from '../features/console/ConsoleTemplateCatalogAndRequests'
+import ConsoleRetentionSection from '../features/console/ConsoleRetentionSection'
 import { isSupabaseConfigured } from '../lib/supabase'
 import { ThemeToggleButton } from '../components/ThemeToggle'
 import { SelectDropdown, useToast } from '../components/ui'
 import { RingsIcon } from '../icons'
 
-type ConsoleTab = 'instansi' | 'katalog' | 'akun' | 'dukungan'
+type ConsoleTab = 'instansi' | 'katalog' | 'retensi' | 'akun' | 'dukungan'
 
 async function copyToClipboard(text: string): Promise<boolean> {
   try {
@@ -416,6 +417,7 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
   const [statusFilter, setStatusFilter] = useState<ConsoleTenantStatusFilter>('semua')
   const [rowBusyKey, setRowBusyKey] = useState<string | null>(null)
   const [pendingTemplateRequests, setPendingTemplateRequests] = useState(0)
+  const [expiredRetentionCount, setExpiredRetentionCount] = useState(0)
 
   const toast = useToast()
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
@@ -424,6 +426,16 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
     const res = await consoleApi.listTemplateRequests()
     if (!res.ok) return
     setPendingTemplateRequests(res.data.filter((r) => r.status === 'pending').length)
+  }, [])
+
+  const loadExpiredRetentionCount = useCallback(async () => {
+    const res = await consoleApi.listRetentionEvents()
+    if (!res.ok) return
+    const nowMs = Date.now()
+    const expired = res.data.filter(
+      (ev) => !ev.is_demo && !ev.media_purged_at && ev.expires_at && Date.parse(ev.expires_at) <= nowMs,
+    ).length
+    setExpiredRetentionCount(expired)
   }, [])
 
   const loadTenants = useCallback(async (showSpinner = false) => {
@@ -445,10 +457,15 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
     setPendingTemplateRequests((prev) => (prev === pending ? prev : pending))
   }, [])
 
+  const handleExpiredRetentionCountChanged = useCallback((expired: number) => {
+    setExpiredRetentionCount((prev) => (prev === expired ? prev : expired))
+  }, [])
+
   useEffect(() => {
     void loadTenants()
     void loadPendingRequestCount()
-  }, [loadTenants, loadPendingRequestCount])
+    void loadExpiredRetentionCount()
+  }, [loadTenants, loadPendingRequestCount, loadExpiredRetentionCount])
 
   const counts = useMemo(() => {
     let aktif = 0
@@ -560,6 +577,7 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
               [
                 { id: 'instansi', label: 'Instansi', badge: 0 },
                 { id: 'katalog', label: 'Katalog & Permintaan', badge: pendingTemplateRequests },
+                { id: 'retensi', label: 'Retensi & Penyimpanan', badge: expiredRetentionCount },
                 { id: 'akun', label: 'Akun Admin EO', badge: 0 },
                 { id: 'dukungan', label: 'Dukungan & Jejak', badge: 0 },
               ] as const
@@ -947,6 +965,8 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
         </div>
       ) : tab === 'katalog' ? (
         <ConsoleTemplateCatalogAndRequests onRequestsChanged={handleTemplateRequestsChanged} />
+      ) : tab === 'retensi' ? (
+        <ConsoleRetentionSection onExpiredCountChanged={handleExpiredRetentionCountChanged} />
       ) : tab === 'akun' ? (
         <EoAdminSection tenants={tenants} onChanged={() => loadTenants()} />
       ) : (

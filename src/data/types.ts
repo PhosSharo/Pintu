@@ -121,6 +121,12 @@ export interface CoupleAccountSummary {
   updatedAt: string
 }
 
+export interface MediaRetentionPolicy {
+  defaultRetentionDays: number
+  retentionWarningDays: number
+  updatedAt: string | null
+}
+
 export interface EventRecord {
   id: string
   tenantId: string
@@ -144,6 +150,13 @@ export interface EventRecord {
   welcomeBackdropUrls: string[]
   welcomeSlideshowSeconds: number
   seatedTrackingEnabled: boolean
+  retentionDays: number | null
+  expiresAt: string | null
+  expiresAtManual: boolean
+  isDemo: boolean
+  mediaPurgedAt: string | null
+  couplePhone: string | null
+  coupleUserId: string | null
   createdAt: string
   updatedAt: string
 }

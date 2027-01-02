@@ -1,3 +1,6 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { readSheet } from 'read-excel-file/node'
 import { describe, expect, it } from 'vitest'
 import {
   analyzeMergeBatchDuplicates,
@@ -11,7 +14,9 @@ import {
   type GuestMergeDraftRow,
 } from './guestDuplicate'
 import { buildGuestCsvString, buildGuestXlsxBytes, parsePastedGuestRows } from './guestExport'
-import { parseGuestCsv } from './csvImport'
+import { GUEST_TEMPLATE_HEADERS, parseGuestCsv } from './csvImport'
+import NotionGuestTable from '../components/NotionGuestTable'
+import { ToastProvider } from '../components/ui'
 
 const EXISTING_GUESTS: ExistingGuestMatchRef[] = [
   {
@@ -265,6 +270,49 @@ describe('ekspor CSV/XLSX & tempel TSV 6 kolom resmi', () => {
     expect(bytes[1]).toBe(0x4b)
     expect(bytes[2]).toBe(0x03)
     expect(bytes[3]).toBe(0x04)
+  })
+
+  it('tetap menghasilkan CSV & .xlsx valid berisi 6 header resmi saat daftar tamu masih kosong (0 baris)', async () => {
+    const emptyCsv = buildGuestCsvString([])
+    const parsedCsv = parseGuestCsv(emptyCsv)
+    expect(parsedCsv.rows).toHaveLength(0)
+    expect(parsedCsv.headers).toEqual(['nama', 'gelar', 'jumlah orang', 'kategori', 'tipe', 'no hp'])
+
+    const emptyXlsx = buildGuestXlsxBytes([])
+    expect(emptyXlsx[0]).toBe(0x50)
+    expect(emptyXlsx[1]).toBe(0x4b)
+    const sheet = await readSheet(Buffer.from(emptyXlsx))
+    expect(sheet).toEqual([[...GUEST_TEMPLATE_HEADERS]])
+  })
+
+  it('menampilkan seluruh aksi pertama kali (Tambah Baris, Template, Impor, Ekspor, zona tempel) saat daftar tamu Admin & Pengantin kosong', () => {
+    for (const variant of ['admin-guests', 'couple-guests'] as const) {
+      const html = renderToStaticMarkup(
+        createElement(
+          ToastProvider,
+          null,
+          createElement(NotionGuestTable, {
+            tableVariant: variant,
+            rows: [],
+            categories: ['Pihak Wanita', 'Pihak Pria'],
+            tiers: ['VIP', 'Reguler', 'Umum'],
+            defaultTier: 'Reguler',
+            showWaColumn: variant === 'admin-guests',
+            enableBulkSelection: variant === 'admin-guests',
+            onUpdateRow: () => {},
+            onAddBlankRow: () => 'new:1',
+            onAppendRows: () => {},
+            onDeleteRow: () => {},
+            onRevertRow: () => {},
+          }),
+        ),
+      )
+      expect(html).toContain('Tambah Baris')
+      expect(html).toContain('Template')
+      expect(html).toContain('Impor')
+      expect(html).toContain('Ekspor')
+      expect(html).toContain('data-empty-paste-zone="true"')
+    }
   })
 
   it('mengurai tempelan multi-baris TSV dari Excel/Google Sheets dan melewati header otomatis', () => {

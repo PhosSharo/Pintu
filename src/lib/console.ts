@@ -12,6 +12,7 @@
 import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js'
 import { useSyncExternalStore } from 'react'
 import { getSupabase, SUPABASE_ANON_KEY, SUPABASE_URL } from './supabase'
+import { parseEdgeFunctionError } from './edgeError'
 import { storage } from '../services/storage'
 
 /* -------------------------------- Tipe data -------------------------------- */
@@ -173,6 +174,68 @@ export interface ConsoleIssuedCode {
   activation_code: string
   code_expires_at: string
   revoked_count: number
+}
+
+export interface ConsoleRetentionPolicy {
+  ok?: boolean
+  default_retention_days: number
+  retention_warning_days: number
+  recalculated_events?: number
+  updated_at: string | null
+}
+
+export interface ConsoleRetentionEvent {
+  id: string
+  tenant_id: string
+  tenant_name: string
+  name: string
+  slug: string | null
+  portal_slug: string | null
+  date: string | null
+  status: 'aktif' | 'arsip'
+  retention_days: number | null
+  effective_retention_days: number
+  expires_at: string | null
+  expires_at_manual: boolean
+  is_demo: boolean
+  media_purged_at: string | null
+  created_at: string
+  album_photo_count: number
+  welcome_backdrop_count: number
+}
+
+export interface ConsolePurgeDryRunResult {
+  ok: true
+  dry_run: true
+  event_id: string
+  event_name: string
+  object_count: number
+  total_bytes: number
+  sample_keys: string[]
+  legacy_supabase_count: number
+  legacy_supabase_bytes: number
+  r2_object_count: number
+  r2_total_bytes: number
+  r2_configured: boolean
+  ephemeral_auth_users_count?: number
+}
+
+export interface ConsolePurgeExecuteResult {
+  ok: true
+  dry_run: false
+  event_id: string
+  event_name: string
+  deleted_r2_count: number
+  deleted_r2_bytes: number
+  deleted_supabase_count: number
+  deleted_supabase_bytes: number
+  deleted_total_count: number
+  reclaimed_bytes: number
+  deleted_album_photo_rows: number
+  deleted_auth_users_count?: number
+  failed_keys: string[]
+  media_purged_at: string
+  status: 'arsip'
 }
 
 /** Status Mode Dukungan yang disimpan di perangkat selama sesi berlangsung. */
@@ -544,6 +607,71 @@ export const consoleApi = {
       'Permintaan pembelian tema tidak dapat diproses.',
     )
   },
+
+  async getRetentionPolicy(): Promise<ActionResult<ConsoleRetentionPolicy>> {
+    return rpc<ConsoleRetentionPolicy>(
+      'get_media_retention_policy',
+      {},
+      'Kebijakan retensi media tidak dapat dimuat.',
+    )
+  },
+
+  async updateRetentionPolicy(input: {
+    defaultRetentionDays: number
+    retentionWarningDays: number
+    recalculateExisting?: boolean
+  }): Promise<ActionResult<ConsoleRetentionPolicy>> {
+    return rpc<ConsoleRetentionPolicy>(
+      'console_update_retention_policy',
+      {
+        p_default_retention_days: input.defaultRetentionDays,
+        p_retention_warning_days: input.retentionWarningDays,
+        p_recalculate_existing: Boolean(input.recalculateExisting),
+      },
+      'Kebijakan retensi media tidak dapat diperbarui.',
+    )
+  },
+
+  async listRetentionEvents(): Promise<ActionResult<ConsoleRetentionEvent[]>> {
+    return rpc<ConsoleRetentionEvent[]>(
+      'console_list_retention_events',
+      {},
+      'Daftar retensi acara tidak dapat dimuat.',
+    )
+  },
+
+  async updateEventRetention(input: {
+    eventId: string
+    expiresAt?: string | null
+    extendDays?: number | null
+    isDemo?: boolean | null
+    retentionDays?: number | null
+    resetAuto?: boolean
+  }): Promise<
+    ActionResult<{
+      ok: boolean
+      id: string
+      retention_days: number | null
+      effective_retention_days: number
+      expires_at: string | null
+      expires_at_manual: boolean
+      is_demo: boolean
+      media_purged_at: string | null
+    }>
+  > {
+    return rpc(
+      'console_update_event_retention',
+      {
+        p_event_id: input.eventId,
+        p_expires_at: input.expiresAt ?? null,
+        p_extend_days: input.extendDays ?? null,
+        p_is_demo: input.isDemo ?? null,
+        p_retention_days: input.retentionDays ?? null,
+        p_reset_auto: Boolean(input.resetAuto),
+      },
+      'Pengaturan retensi acara tidak dapat diperbarui.',
+    )
+  },
 }
 
 /* ------------------------------- Mode Dukungan ------------------------------ */
@@ -650,15 +778,36 @@ export async function endSupportSessionFromConsole(sessionId: string): Promise<A
 async function invokeConsole<T>(name: string, body: Record<string, unknown>, fallback: string): Promise<ActionResult<T>> {
   const { data, error } = await getConsoleClient().functions.invoke(name, { body })
   if (error) {
-    let message = fallback
-    const context = (error as { context?: { body?: unknown } }).context
-    const payload = context?.body
-    if (payload && typeof payload === 'object' && typeof (payload as Record<string, unknown>).message === 'string') {
-      message = (payload as Record<string, unknown>).message as string
+    const parsed = await parseEdgeFunctionError(error)
+    return {
+      ok: false,
+      code: parsed.code || 'CONSOLE_FUNCTION_FAILED',
+      message: parsed.message || fallback,
     }
-    return { ok: false, code: 'CONSOLE_FUNCTION_FAILED', message }
   }
   return { ok: true, data: data as T }
+}
+
+/** Cek ukuran (Dry Run) media acara di Cloudflare R2 & legacy Supabase Storage tanpa menghapus apa pun. */
+export async function purgeEventMediaDryRun(
+  eventId: string,
+): Promise<ActionResult<ConsolePurgeDryRunResult>> {
+  return invokeConsole<ConsolePurgeDryRunResult>(
+    'purge-event-media',
+    { event_id: eventId, dry_run: true },
+    'Gagal memeriksa ukuran media acara.',
+  )
+}
+
+/** Hapus media acara permanen di Cloudflare R2 & legacy Supabase Storage, lalu arsipkan acara. */
+export async function purgeEventMediaExecute(
+  eventId: string,
+): Promise<ActionResult<ConsolePurgeExecuteResult>> {
+  return invokeConsole<ConsolePurgeExecuteResult>(
+    'purge-event-media',
+    { event_id: eventId, dry_run: false },
+    'Gagal menghapus media acara.',
+  )
 }
 
 /* -------------------------- Instansi: ubah & hapus -------------------------- */

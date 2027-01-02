@@ -24,6 +24,7 @@ export {
   useStaff,
   useStaffCounts,
   useAuditLogs,
+  useMediaRetentionPolicy,
   sortRundownItems,
 } from './hooks'
 

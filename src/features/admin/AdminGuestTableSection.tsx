@@ -7,18 +7,19 @@
  * serta mengekspor `.xlsx` / `.csv` langsung dari Panel Admin tanpa flicker.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, Check, Loader2, RotateCcw, Send, Table2, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Check, Loader2, RefreshCw, RotateCcw, Send, Table2, Trash2, X } from 'lucide-react'
 import {
   addCategory,
   deleteGuest,
   saveGuest,
   useCategories,
-  useEvent,
   useEventId,
+  useEventSnapshot,
   useGuests,
   useTiers,
   type Guest,
 } from '../../data/repository'
+import { useAdminEvents } from '../../lib/adminEvents'
 import { fullName } from '../../lib/guests'
 import {
   extractSelectedGuestIds,
@@ -72,8 +73,19 @@ export interface AdminGuestTableSectionProps {
 export default function AdminGuestTableSection({
   onSendInvitations,
 }: AdminGuestTableSectionProps) {
-  const event = useEvent()
+  const {
+    snapshot,
+    isLoading: snapshotLoading,
+    error: snapshotError,
+    refetch: refetchSnapshot,
+  } = useEventSnapshot()
+  const adminEvents = useAdminEvents()
   const eventId = useEventId()
+  const fallbackEvent = useMemo(
+    () => (eventId ? adminEvents.events.find((e) => e.id === eventId) ?? null : null),
+    [adminEvents.events, eventId],
+  )
+  const event = snapshot?.event ?? fallbackEvent
   const guests = useGuests()
   const categories = useCategories()
   const tiers = useTiers()
@@ -366,6 +378,7 @@ export default function AdminGuestTableSection({
     let savedUpdated = 0
     let savedAdded = 0
     let savedDeleted = 0
+    let firstError: string | null = null
     const failedEdited: Record<string, NotionGuestAppendInput> = {}
     const failedDeleted: Record<string, true> = {}
     const failedAdded: NewAdminGuestRow[] = []
@@ -373,7 +386,10 @@ export default function AdminGuestTableSection({
     for (const guest of pendingDeleteGuests) {
       const res = await deleteGuest(guest.id)
       if (res.ok) savedDeleted += 1
-      else failedDeleted[guest.id] = true
+      else {
+        failedDeleted[guest.id] = true
+        if (!firstError) firstError = res.message
+      }
     }
 
     for (const guestId of pendingEditIds) {
@@ -398,7 +414,10 @@ export default function AdminGuestTableSection({
         guestId,
       )
       if (res.ok) savedUpdated += 1
-      else failedEdited[guestId] = draft
+      else {
+        failedEdited[guestId] = draft
+        if (!firstError) firstError = res.message
+      }
     }
 
     for (const row of validAddedRows) {
@@ -415,7 +434,10 @@ export default function AdminGuestTableSection({
         phoneWa: row.phoneWa.trim() || null,
       })
       if (res.ok) savedAdded += 1
-      else failedAdded.push(row)
+      else {
+        failedAdded.push(row)
+        if (!firstError) firstError = res.message
+      }
     }
 
     setEditedById(failedEdited)
@@ -427,7 +449,11 @@ export default function AdminGuestTableSection({
       Object.keys(failedEdited).length + Object.keys(failedDeleted).length + failedAdded.length
     const totalOk = savedAdded + savedUpdated + savedDeleted
     if (failedCount > 0) {
-      toast(`${totalOk} perubahan tersimpan, ${failedCount} baris gagal diproses.`)
+      toast(
+        firstError
+          ? `${totalOk} perubahan tersimpan, ${failedCount} gagal: ${firstError}`
+          : `${totalOk} perubahan tersimpan, ${failedCount} baris gagal diproses.`,
+      )
     } else {
       const parts: string[] = []
       if (savedAdded > 0) parts.push(`${savedAdded} ditambah`)
@@ -490,7 +516,42 @@ export default function AdminGuestTableSection({
     }
   }
 
-  if (!event || !eventId) return null
+  if (!eventId) return null
+
+  if (snapshotLoading && !snapshot) {
+    return (
+      <section className="card space-y-3 p-5" aria-busy="true" aria-label="Memuat daftar tamu">
+        <div className="skeleton h-6 w-52 rounded-full" />
+        <div className="skeleton h-11 w-full rounded-xl" />
+        <div className="skeleton h-48 w-full rounded-xl" />
+      </section>
+    )
+  }
+
+  if (snapshotError && !snapshot) {
+    return (
+      <section className="card space-y-3 p-6 text-center">
+        <p className="font-display text-lg font-semibold text-ink">
+          Gagal memuat daftar tamu acara
+        </p>
+        <p className="mx-auto max-w-md text-xs text-mute">
+          {snapshotError.message || 'Periksa sambungan internet lalu coba muat ulang.'}
+        </p>
+        <div>
+          <button
+            type="button"
+            onClick={() => void refetchSnapshot()}
+            className="btn-soft !min-h-[40px] !px-4 text-xs font-bold"
+          >
+            <RefreshCw size={14} aria-hidden />
+            <span>Coba Lagi</span>
+          </button>
+        </div>
+      </section>
+    )
+  }
+
+  const activeEventName = event?.name ?? 'Daftar Tamu'
 
   const checkedInDeleteCount = pendingDeleteGuests.filter(
     (g) => g.attendanceStatus === 'hadir',
@@ -602,7 +663,7 @@ export default function AdminGuestTableSection({
         categoryColors={categoryColors}
         tierColors={tierColors}
         defaultTier={defaultTierName}
-        eventName={event.name}
+        eventName={activeEventName}
         readOnly={!canEditGuests}
         showWaColumn
         enableBulkSelection

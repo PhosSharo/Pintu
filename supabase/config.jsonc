@@ -486,6 +486,12 @@
     "couple-login": {
       "verify_jwt": false
     },
+    "couple-pin-login": {
+      "verify_jwt": false
+    },
+    "provision-couple-access": {
+      "verify_jwt": false
+    },
     "manage-couple-account": {
       "verify_jwt": false
     },

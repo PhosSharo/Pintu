@@ -18,6 +18,7 @@ import type {
   Guest,
   GuestCategory,
   GuestTier,
+  MediaRetentionPolicy,
   Room,
   RundownItem,
   RsvpStatus,
@@ -26,6 +27,11 @@ import type {
   StaffMember,
   WaInviteStatus,
 } from './types'
+import {
+  clampRetentionDays,
+  clampWarningDays,
+  DEFAULT_MEDIA_RETENTION_POLICY,
+} from '../lib/mediaRetention'
 
 export { mapInvitationConfig, mapInvitationVideoMode, mapWelcomeBackdropUrls }
 
@@ -105,6 +111,22 @@ export const mapEvent = (r: Raw): EventRecord => ({
   welcomeBackdropUrls: mapWelcomeBackdropUrls(r.welcome_backdrop_urls),
   welcomeSlideshowSeconds: mapWelcomeSlideshowSeconds(r.welcome_slideshow_seconds),
   seatedTrackingEnabled: Boolean(r.seated_tracking_enabled),
+  retentionDays: mapNullableInt(r.retention_days),
+  expiresAt: typeof r.expires_at === 'string' && r.expires_at.trim() ? r.expires_at.trim() : null,
+  expiresAtManual: Boolean(r.expires_at_manual),
+  isDemo: Boolean(r.is_demo),
+  mediaPurgedAt:
+    typeof r.media_purged_at === 'string' && r.media_purged_at.trim()
+      ? r.media_purged_at.trim()
+      : null,
+  couplePhone:
+    typeof r.couple_phone === 'string' && r.couple_phone.trim()
+      ? r.couple_phone.trim()
+      : null,
+  coupleUserId:
+    typeof r.couple_user_id === 'string' && r.couple_user_id.trim()
+      ? r.couple_user_id.trim()
+      : null,
   createdAt: String(r.created_at),
   updatedAt: String(r.updated_at),
 })
@@ -450,6 +472,44 @@ export async function fetchEventSnapshot(
 export interface StaffRoleCounts {
   registration: number
   usher: number
+}
+
+/**
+ * Membaca kebijakan retensi media global (`default_retention_days`, `retention_warning_days`)
+ * dari `platform_settings` untuk perhitungan banner peringatan masa tenggang di Panel Admin & Portal Pengantin.
+ * Jatuh ke nilai bawaan aman (120 / 15 hari) jika migrasi belum diterapkan.
+ */
+export async function fetchMediaRetentionPolicy(): Promise<MediaRetentionPolicy> {
+  try {
+    const supabase = getSupabase()
+    const { data, error } = await supabase
+      .from('platform_settings')
+      .select('default_retention_days, retention_warning_days, updated_at')
+      .eq('key', 'media_retention')
+      .maybeSingle()
+
+    if (!error && data) {
+      const row = data as Raw
+      return {
+        defaultRetentionDays: clampRetentionDays(Number(row.default_retention_days)),
+        retentionWarningDays: clampWarningDays(Number(row.retention_warning_days)),
+        updatedAt: typeof row.updated_at === 'string' ? row.updated_at : null,
+      }
+    }
+
+    const rpcRes = await supabase.rpc('get_media_retention_policy')
+    if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === 'object') {
+      const row = rpcRes.data as Raw
+      return {
+        defaultRetentionDays: clampRetentionDays(Number(row.default_retention_days)),
+        retentionWarningDays: clampWarningDays(Number(row.retention_warning_days)),
+        updatedAt: typeof row.updated_at === 'string' ? row.updated_at : null,
+      }
+    }
+  } catch {
+    /* fallback aman ke default 120 / 15 hari */
+  }
+  return { ...DEFAULT_MEDIA_RETENTION_POLICY }
 }
 
 /**

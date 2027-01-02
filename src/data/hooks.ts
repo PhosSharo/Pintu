@@ -4,7 +4,14 @@
  */
 import { useEffect, useMemo } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { fetchEventSnapshot, fetchEventStaffCounts, type EventSnapshot, type StaffRoleCounts } from './queries'
+import {
+  fetchEventSnapshot,
+  fetchEventStaffCounts,
+  fetchMediaRetentionPolicy,
+  type EventSnapshot,
+  type StaffRoleCounts,
+} from './queries'
+import { DEFAULT_MEDIA_RETENTION_POLICY } from '../lib/mediaRetention'
 import { useAdminEvent, usePairedDevice } from './device'
 import { useAuth, useRole, useSession } from '../lib/session'
 import { useConnection } from '../lib/connection'
@@ -17,6 +24,7 @@ import type {
   Guest,
   GuestCategory,
   GuestTier,
+  MediaRetentionPolicy,
   Room,
   RundownItem,
   SeatTable,
@@ -205,6 +213,19 @@ export function useStaffCounts(eventIdOverride?: string | null): StaffRoleCounts
 export function useAuditLogs(): AuditLogEntry[] {
   const isAdmin = useRole() === 'customer_admin'
   return useEventSnapshot({ includeAudit: isAdmin }).snapshot?.auditLogs ?? EMPTY
+}
+
+/** Kebijakan retensi media global untuk banner peringatan masa tenggang di Panel Admin. */
+export function useMediaRetentionPolicy(): MediaRetentionPolicy {
+  const { ready, session } = useAuth()
+  const query = useQuery({
+    queryKey: ['platform', 'media-retention-policy'],
+    queryFn: fetchMediaRetentionPolicy,
+    enabled: ready && Boolean(session),
+    staleTime: 5 * 60_000,
+    retry: 1,
+  })
+  return query.data ?? DEFAULT_MEDIA_RETENTION_POLICY
 }
 
 export function sortRundownItems(items: RundownItem[]): RundownItem[] {
