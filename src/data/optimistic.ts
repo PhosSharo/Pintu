@@ -230,6 +230,34 @@ function resetGuestSeatedInSnapshot(snapshot: EventSnapshot, guestId: string): E
   return reseat({ ...snapshot, chairs, occupancy: deriveOccupancy(chairs, snapshot.event.id) })
 }
 
+/** Ubah jumlah orang pada satu baris kedatangan secara bedah (tidak menimpa Realtime tamu lain). */
+export function optimisticUpdateArrivalPeople(
+  arrivalId: string,
+  peopleArrived: number,
+): OptimisticHandle {
+  const safePeople = Math.max(1, Math.min(999, Math.round(peopleArrived)))
+  const before = readSnapshot()
+  const prevRow = before?.arrivals.find((a) => a.id === arrivalId)
+  const prevPeople = prevRow?.peopleArrived
+  patchSnapshot((snapshot) => ({
+    ...snapshot,
+    arrivals: snapshot.arrivals.map((a) =>
+      a.id === arrivalId ? { ...a, peopleArrived: safePeople } : a,
+    ),
+  }))
+  return {
+    undo: () => {
+      if (prevPeople === undefined) return
+      patchSnapshot((snapshot) => ({
+        ...snapshot,
+        arrivals: snapshot.arrivals.map((a) =>
+          a.id === arrivalId ? { ...a, peopleArrived: prevPeople } : a,
+        ),
+      }))
+    },
+  }
+}
+
 /** Batalkan satu gelombang kedatangan; tamu kembali "belum hadir" bila tidak bersisa. */
 export function optimisticUndoArrival(arrivalId: string): OptimisticHandle {
   const before = readSnapshot()

@@ -31,6 +31,7 @@ export {
 export {
   checkIn,
   undoCheckIn,
+  adjustArrivalPax,
   setGuestAttendance,
   seatGuestAtTable,
   seatGuestAtLooseChairs,

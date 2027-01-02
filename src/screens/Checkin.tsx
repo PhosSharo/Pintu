@@ -75,9 +75,10 @@ import {
   formatAlreadyCheckedInLabel,
   parseGuestQrPayload,
 } from '../lib/qrPipeline'
-import type { CameraStatus, DockPill, ScanBanner } from '../components/CameraQrScanner'
+import type { ScanBanner } from '../components/CameraQrScanner'
+import { unlockScanAudio } from '../lib/scanAudio'
 
-const CameraQrScanner = lazy(() => import('../components/CameraQrScanner'))
+const ModeScanSheet = lazy(() => import('../components/ModeScanSheet'))
 import { CategoryBadge, MetaText, TierBadge, AttendanceBadge, PaxCountBadge } from '../components/badges'
 import {
   EmptyState,
@@ -97,6 +98,32 @@ const PORTRAIT_TABLET_MEDIA_QUERY = '(orientation: portrait) and (max-width: 102
 const ID_NUMERIC_COLLATOR = new Intl.Collator('id', { numeric: true })
 const EMPTY_TABLE_LOADS: TableLoad[] = []
 const MEJA_REGIS_SEARCH_DEBOUNCE_MS = 120
+
+function isScanModeHashActive(): boolean {
+  if (typeof window === 'undefined') return false
+  const queryPart = window.location.hash.split('?')[1]
+  if (!queryPart) return false
+  return new URLSearchParams(queryPart).get('mode') === 'scan'
+}
+
+function syncScanModeHash(open: boolean): void {
+  if (typeof window === 'undefined' || typeof window.history?.replaceState !== 'function') return
+  const rawHash = window.location.hash || '#/pintu'
+  const [routePart, queryPart = ''] = rawHash.split('?')
+  if (!/^#\/?pintu$/i.test(routePart) && routePart !== '' && routePart !== '#') return
+  const params = new URLSearchParams(queryPart)
+  if (open) {
+    params.set('mode', 'scan')
+  } else {
+    params.delete('mode')
+  }
+  const qs = params.toString()
+  const baseRoute = routePart && routePart !== '#' ? routePart : '#/pintu'
+  const nextHash = qs ? `${baseRoute}?${qs}` : baseRoute
+  if (nextHash !== window.location.hash) {
+    window.history.replaceState(null, '', nextHash)
+  }
+}
 
 interface PortraitCheckinNotice {
   id: number
@@ -185,10 +212,7 @@ export default function Checkin({
   const [areaFilter, setAreaFilter] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [walkIn, setWalkIn] = useState<string | null>(null)
-  const [cameraOpen, setCameraOpen] = useState(false)
-  const [cameraStatus, setCameraStatus] = useState<CameraStatus>('idle')
-  const [dockPill, setDockPill] = useState<DockPill | null>(null)
-  const [scanPulse, setScanPulse] = useState<'none' | 'success' | 'warn'>('none')
+  const [scanModeOpen, setScanModeOpen] = useState<boolean>(() => isScanModeHashActive())
   const lastScanRef = useRef<{ key: string; at: number } | null>(null)
   const scanSeqRef = useRef(0)
   const [scanBanner, setScanBanner] = useState<ScanBanner | null>(null)
@@ -299,29 +323,10 @@ export default function Checkin({
     | Omit<Extract<ScanBanner, { kind: 'absent' }>, 'id'>
     | Omit<Extract<ScanBanner, { kind: 'warning' }>, 'id'>
 
-  const triggerDockFeedback = useCallback((tone: 'success' | 'warn' | 'neutral', text: string) => {
+  const pushScanBanner = useCallback((next: ScanBannerInput) => {
     scanSeqRef.current += 1
-    setDockPill({ id: scanSeqRef.current, tone, text })
-    setScanPulse(tone === 'success' ? 'success' : 'warn')
+    setScanBanner({ ...next, id: scanSeqRef.current })
   }, [])
-
-  const pushScanBanner = useCallback(
-    (next: ScanBannerInput) => {
-      scanSeqRef.current += 1
-      setScanBanner({ ...next, id: scanSeqRef.current })
-      if (next.kind === 'partial') {
-        triggerDockFeedback('warn', `Hadir sebagian · ${next.guestName} (${next.arrived}/${next.invited})`)
-      } else if (next.kind === 'complete') {
-        const statusText = next.statusLabel || formatAlreadyCheckedInLabel(next.checkedInAt).message
-        triggerDockFeedback('neutral', `${statusText} · ${next.guestName}`)
-      } else if (next.kind === 'absent') {
-        triggerDockFeedback('warn', `${next.guestName} · Tidak hadir`)
-      } else {
-        triggerDockFeedback('warn', next.message)
-      }
-    },
-    [triggerDockFeedback],
-  )
 
   useEffect(() => {
     if (!scanBanner) return
@@ -331,39 +336,35 @@ export default function Checkin({
     return () => window.clearTimeout(timer)
   }, [scanBanner])
 
-  useEffect(() => {
-    if (!dockPill) return
-    const timer = window.setTimeout(() => {
-      setDockPill((cur) => (cur?.id === dockPill.id ? null : cur))
-    }, 2200)
-    return () => window.clearTimeout(timer)
-  }, [dockPill])
+  const openScanMode = useCallback(() => {
+    if (!canCheckIn) return
+    unlockScanAudio()
+    setScanModeOpen(true)
+    syncScanModeHash(true)
+  }, [canCheckIn])
+
+  const closeScanMode = useCallback(() => {
+    setScanModeOpen(false)
+    syncScanModeHash(false)
+  }, [])
 
   useEffect(() => {
-    if (scanPulse === 'none') return
-    const timer = window.setTimeout(() => setScanPulse('none'), 450)
-    return () => window.clearTimeout(timer)
-  }, [scanPulse])
+    if (!canCheckIn && scanModeOpen) {
+      closeScanMode()
+    }
+  }, [canCheckIn, scanModeOpen, closeScanMode])
 
-  const toggleCamera = useCallback(() => {
-    setCameraOpen((prev) => {
-      if (prev) {
-        setCameraStatus('idle')
-        setDockPill(null)
-        setScanPulse('none')
-        return false
+  useEffect(() => {
+    const onHashChange = () => {
+      if (isScanModeHashActive() && canCheckIn) {
+        setScanModeOpen(true)
+      } else if (!isScanModeHashActive()) {
+        setScanModeOpen(false)
       }
-      setCameraStatus('starting')
-      return true
-    })
-  }, [])
-
-  const closeCamera = useCallback(() => {
-    setCameraOpen(false)
-    setCameraStatus('idle')
-    setDockPill(null)
-    setScanPulse('none')
-  }, [])
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [canCheckIn])
 
   useEffect(() => {
     if (areaFilterRequest) {
@@ -426,6 +427,10 @@ export default function Checkin({
   )
   const areaById = useMemo(
     () => new Map(blocks.filter((b) => b.elementType === 'area').map((b) => [b.id, b])),
+    [blocks],
+  )
+  const areaLabelById = useMemo(
+    () => new Map(blocks.filter((b) => b.elementType === 'area').map((b) => [b.id, b.label])),
     [blocks],
   )
   const guestById = useMemo(() => new Map(guests.map((g) => [g.id, g])), [guests])
@@ -508,7 +513,7 @@ export default function Checkin({
     [list],
   )
   const hasMoreListMatches = list.length > MEJA_REGIS_MAX_VISIBLE_ROWS
-  const scannerPaused = Boolean(modalOpen) || walkIn !== null
+  const isScanSheetVisible = canCheckIn && scanModeOpen
 
   const soleMatch =
     !isPortraitTablet && !selectionDismissed && query.trim() && deferredQuery === query && list.length === 1
@@ -796,7 +801,6 @@ export default function Checkin({
         const label = fullName(g)
         const arrivalId = res.arrivalId
         setScanBanner(null)
-        triggerDockFeedback('success', `${label} · Hadir`)
         flashInline(
           `${label} hadir (+${remaining} orang)`,
           arrivalId
@@ -828,7 +832,6 @@ export default function Checkin({
       showGreeting,
       showPortraitNotice,
       tapGuard,
-      triggerDockFeedback,
     ],
   )
 
@@ -908,7 +911,6 @@ export default function Checkin({
         // Optimistis instan (0ms): umpan balik & sapaan langsung tampil selagi Supabase menulis di latar.
         const writePromise = checkIn({ guests, arrivals }, g.id, pax, false)
         setScanBanner(null)
-        triggerDockFeedback('success', `${label} · Hadir`)
         const feedbackSeq = flashInline(`${label} hadir (${pax} orang)`)
         setWalkIn(null)
         readyForNext()
@@ -987,7 +989,6 @@ export default function Checkin({
       showPortraitNotice,
       stats.arrivedByGuest,
       tapGuard,
-      triggerDockFeedback,
     ],
   )
 
@@ -1077,9 +1078,28 @@ export default function Checkin({
   )
 
   useEffect(() => {
-    if (!canCheckIn || modalOpen) return
+    if (!canCheckIn || modalOpen || isScanSheetVisible) return
     return scanner.watchKeyboard(handleScan)
-  }, [canCheckIn, modalOpen, handleScan])
+  }, [canCheckIn, modalOpen, isScanSheetVisible, handleScan])
+
+  const exitScanModeToManual = useCallback(
+    (opts?: { focusSearch?: boolean; selectGuestId?: string }) => {
+      closeScanMode()
+      if (opts?.selectGuestId) {
+        focusScannedGuest(opts.selectGuestId)
+        return
+      }
+      if (opts?.focusSearch) {
+        setWalkIn(null)
+        setSelectedId(null)
+        setSelectionDismissed(false)
+        window.requestAnimationFrame(() => {
+          searchRef.current?.focus()
+        })
+      }
+    },
+    [closeScanMode, focusScannedGuest],
+  )
 
   const pct = stats.totalInvited ? Math.min(1, stats.totalArrived / stats.totalInvited) : 0
   const portraitMetricItems = useMemo<StatStripItem[]>(
@@ -1214,6 +1234,42 @@ export default function Checkin({
     )
   }
 
+  if (isScanSheetVisible) {
+    return (
+      <Suspense
+        fallback={
+          <div className="fixed inset-0 z-[65] flex h-dvh w-screen flex-col items-center justify-center gap-3 bg-canvas text-ink">
+            <Loader2 size={24} className="animate-spin text-primary-solid" aria-hidden />
+            <p className="font-display text-lg font-semibold">Menyiapkan Mode Scan…</p>
+          </div>
+        }
+      >
+        <ModeScanSheet
+          event={event}
+          guests={guests}
+          arrivals={arrivals}
+          stats={stats}
+          guestById={guestById}
+          guestByToken={guestByToken}
+          tableName={tableName}
+          tableById={tableById}
+          chairById={chairById}
+          roomNameById={roomNameById}
+          hasMultiRoom={hasMultiRoom}
+          firstRoomId={firstRoomId}
+          areaLabelById={areaLabelById}
+          lastArrivedAt={lastArrivedAt}
+          activeEventSlug={activeEventSlug}
+          alternateEventSlugs={alternateEventSlugs}
+          checkInGuard={checkInGuardRef.current}
+          isStale={isStale}
+          paused={Boolean(modalOpen)}
+          onExitToManual={exitScanModeToManual}
+        />
+      </Suspense>
+    )
+  }
+
   if (isPortraitTablet) {
     const inDetail = walkIn !== null || selected !== null
     return (
@@ -1226,6 +1282,15 @@ export default function Checkin({
             undoBusy={portraitUndoBusy}
             onDismiss={dismissPortraitNotice}
             onUndo={undoPortraitNotice}
+          />
+        )}
+
+        {!inDetail && canCheckIn && (
+          <MejaRegisModeTabs
+            mode="manual"
+            compact
+            onSelectManual={closeScanMode}
+            onSelectScan={openScanMode}
           />
         )}
 
@@ -1373,81 +1438,18 @@ export default function Checkin({
                   Filter
                 </button>
                 {canCheckIn && (
-                  <>
-                    <button
-                      type="button"
-                      aria-pressed={cameraOpen}
-                      aria-label={!cameraOpen ? 'Aktifkan kamera scan QR' : 'Matikan kamera scan QR'}
-                      className={`!min-h-[44px] shrink-0 !px-3.5 text-sm transition-[transform,background-color,box-shadow,filter] duration-150 ${
-                        !cameraOpen
-                          ? 'btn-tint'
-                          : cameraStatus === 'error'
-                            ? 'btn-danger border border-warn-text/30'
-                            : cameraStatus === 'starting' || cameraStatus === 'paused'
-                              ? 'btn-tint border border-primary-solid/40'
-                              : `btn-primary ring-2 ring-offset-1 ring-offset-surface ${
-                                  scanPulse === 'success'
-                                    ? 'ring-primary-solid brightness-105'
-                                    : scanPulse === 'warn'
-                                      ? 'ring-warn-text/60'
-                                      : 'ring-primary-solid/30'
-                                }`
-                      }`}
-                      onClick={toggleCamera}
-                      title={!cameraOpen ? 'Aktifkan kamera scan QR' : 'Kamera QR aktif — ketuk untuk mematikan'}
-                    >
-                      {cameraOpen && cameraStatus === 'starting' ? (
-                        <Loader2 size={17} className="animate-spin" aria-hidden />
-                      ) : cameraOpen && cameraStatus === 'active' ? (
-                        <span className="h-2 w-2 shrink-0 rounded-full bg-white" aria-hidden />
-                      ) : (
-                        <QrCode size={18} aria-hidden />
-                      )}
-                      <span className="hidden sm:inline">
-                        {!cameraOpen
-                          ? 'Scan QR'
-                          : cameraStatus === 'starting'
-                            ? 'Memuat…'
-                            : cameraStatus === 'paused'
-                              ? 'QR Dijeda'
-                              : cameraStatus === 'error'
-                                ? 'Kamera'
-                                : 'QR Aktif'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Tambah walk-in"
-                      className="btn-tint !min-h-[44px] shrink-0 !px-3.5 text-sm"
-                      onClick={() => setWalkIn(query.trim())}
-                      title="Tamu walk-in"
-                    >
-                      <UserPlus size={18} aria-hidden />
-                      <span className="hidden sm:inline">Walk-in</span>
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    aria-label="Tambah walk-in"
+                    className="btn-tint !min-h-[44px] shrink-0 !px-3.5 text-sm"
+                    onClick={() => setWalkIn(query.trim())}
+                    title="Tamu walk-in"
+                  >
+                    <UserPlus size={18} aria-hidden />
+                    <span className="hidden sm:inline">Walk-in</span>
+                  </button>
                 )}
               </div>
-
-              {canCheckIn && cameraOpen && (
-                <Suspense
-                  fallback={
-                    <div className="dock-in flex h-[192px] w-full shrink-0 items-center justify-center gap-2 rounded-xl border border-line bg-subtle text-xs font-semibold text-mute">
-                      <Loader2 size={16} className="animate-spin text-primary-solid" aria-hidden />
-                      Menyiapkan kamera…
-                    </div>
-                  }
-                >
-                  <CameraQrScanner
-                    paused={scannerPaused}
-                    onClose={closeCamera}
-                    onScan={(raw) => handleScan(raw, 'camera')}
-                    onStatusChange={setCameraStatus}
-                    pill={dockPill}
-                    pulse={scanPulse}
-                  />
-                </Suspense>
-              )}
 
               {filtersOpen && (
                 <div className="grid grid-cols-3 gap-2 border-t border-line/80 pt-2">
@@ -1646,7 +1648,7 @@ export default function Checkin({
         <EventStatsStrip items={portraitMetricItems} />
       </div>
 
-      {scanBanner && !cameraOpen && (
+      {scanBanner && (
         <ScanBannerStrip
           banner={scanBanner}
           busy={scanActionBusy}
@@ -1657,11 +1659,20 @@ export default function Checkin({
       )}
 
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden max-md:gap-2 md:landscape:grid md:landscape:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] md:landscape:gap-3 md:landscape:overflow-hidden lg:landscape:grid lg:landscape:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:landscape:overflow-hidden">
-          {/* Kiri: pencarian, walk-in, dan daftar tamu */}
+          {/* Kiri: mode tab, pencarian, walk-in, dan daftar tamu */}
           <section
             className="card flex shrink-0 flex-col gap-1.5 overflow-hidden p-2.5 max-md:gap-1.5 portrait:flex-none md:landscape:min-h-0 md:landscape:shrink md:landscape:gap-2.5 md:landscape:overflow-visible md:landscape:p-3.5 lg:landscape:min-h-0 lg:landscape:shrink lg:landscape:max-h-none lg:landscape:overflow-visible"
             aria-label="Cari tamu"
           >
+              {canCheckIn && (
+                <MejaRegisModeTabs
+                  mode="manual"
+                  compact
+                  onSelectManual={closeScanMode}
+                  onSelectScan={openScanMode}
+                />
+              )}
+
               <div className="flex min-w-0 items-center gap-2">
                 <SearchBar
                   compact
@@ -1709,87 +1720,17 @@ export default function Checkin({
                   Filter
                 </button>
                 {canCheckIn && (
-                  <>
-                    <button
-                      type="button"
-                      aria-pressed={cameraOpen}
-                      className={`!min-h-[38px] shrink-0 !px-2.5 text-sm transition-[transform,background-color,box-shadow,filter] duration-150 max-md:!text-xs md:landscape:!min-h-[46px] md:landscape:!px-3 md:landscape:!text-sm ${
-                        !cameraOpen
-                          ? 'btn-tint'
-                          : cameraStatus === 'error'
-                            ? 'btn-danger border border-warn-text/30'
-                            : cameraStatus === 'starting' || cameraStatus === 'paused'
-                              ? 'btn-tint border border-primary-solid/40'
-                              : `btn-primary ring-2 ring-offset-1 ring-offset-surface ${
-                                  scanPulse === 'success'
-                                    ? 'ring-primary-solid brightness-105'
-                                    : scanPulse === 'warn'
-                                      ? 'ring-warn-text/60'
-                                      : 'ring-primary-solid/30'
-                                }`
-                      }`}
-                      onClick={toggleCamera}
-                      title={
-                        !cameraOpen
-                          ? 'Aktifkan kamera scan QR'
-                          : cameraStatus === 'starting'
-                            ? 'Menyiapkan kamera… Ketuk untuk membatalkan'
-                            : cameraStatus === 'paused'
-                              ? 'Kamera QR dijeda sementara'
-                              : 'Kamera QR aktif — ketuk untuk mematikan'
-                      }
-                    >
-                      {cameraOpen && cameraStatus === 'starting' ? (
-                        <Loader2 size={17} className="animate-spin" aria-hidden />
-                      ) : cameraOpen && cameraStatus === 'active' ? (
-                        <span className="h-2 w-2 shrink-0 rounded-full bg-white" aria-hidden />
-                      ) : (
-                        <QrCode size={18} aria-hidden />
-                      )}
-                      <span className="hidden sm:inline">
-                        {!cameraOpen
-                          ? 'Scan QR'
-                          : cameraStatus === 'starting'
-                            ? 'Memuat…'
-                            : cameraStatus === 'paused'
-                              ? 'QR Dijeda'
-                              : cameraStatus === 'error'
-                                ? 'Kamera'
-                                : 'QR Aktif'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-tint !min-h-[38px] shrink-0 !px-2 text-sm max-md:!text-xs md:landscape:!min-h-[46px] md:landscape:!px-3 md:landscape:!text-sm"
-                      onClick={() => setWalkIn(query.trim())}
-                      title="Tamu walk-in"
-                    >
-                      <UserPlus size={18} aria-hidden />
-                      <span className="hidden sm:inline">Walk-in</span>
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    className="btn-tint !min-h-[38px] shrink-0 !px-2.5 text-sm max-md:!text-xs md:landscape:!min-h-[46px] md:landscape:!px-3.5 md:landscape:!text-sm"
+                    onClick={() => setWalkIn(query.trim())}
+                    title="Tamu walk-in"
+                  >
+                    <UserPlus size={18} aria-hidden />
+                    <span className="hidden sm:inline">Walk-in</span>
+                  </button>
                 )}
               </div>
-
-              {canCheckIn && cameraOpen && (
-                <Suspense
-                  fallback={
-                    <div className="dock-in flex h-[184px] w-full shrink-0 items-center justify-center gap-2 rounded-xl border border-line bg-subtle text-xs font-semibold text-mute sm:h-[192px]">
-                      <Loader2 size={16} className="animate-spin text-primary-solid" aria-hidden />
-                      Menyiapkan kamera…
-                    </div>
-                  }
-                >
-                  <CameraQrScanner
-                    paused={scannerPaused}
-                    onClose={closeCamera}
-                    onScan={(raw) => handleScan(raw, 'camera')}
-                    onStatusChange={setCameraStatus}
-                    pill={dockPill}
-                    pulse={scanPulse}
-                  />
-                </Suspense>
-              )}
 
               {filtersOpen && (
                 <div className="grid grid-cols-3 gap-2 border-t border-line/80 pt-2">
@@ -3423,6 +3364,55 @@ function WalkInForm({
         </button>
       </div>
     </form>
+  )
+}
+
+function MejaRegisModeTabs({
+  mode,
+  onSelectManual,
+  onSelectScan,
+  compact = false,
+}: {
+  mode: 'manual' | 'scan'
+  onSelectManual: () => void
+  onSelectScan: () => void
+  compact?: boolean
+}) {
+  return (
+    <div
+      role="tablist"
+      aria-label="Mode Meja Regis"
+      className={`inline-flex shrink-0 items-center gap-1 rounded-xl border border-line bg-subtle p-1 ${
+        compact ? 'w-full' : ''
+      }`}
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={mode === 'manual'}
+        onClick={onSelectManual}
+        className={`flex min-h-[42px] flex-1 select-none items-center justify-center gap-2 rounded-lg px-3.5 text-sm font-semibold transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.98] ${
+          mode === 'manual' ? 'bg-surface text-ink shadow-soft' : 'text-mute hover:text-ink'
+        }`}
+      >
+        <Users size={16} aria-hidden />
+        <span>Daftar Tamu</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={mode === 'scan'}
+        onClick={onSelectScan}
+        className={`flex min-h-[42px] flex-1 select-none items-center justify-center gap-2 rounded-lg px-3.5 text-sm font-semibold transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.98] ${
+          mode === 'scan'
+            ? 'bg-primary-solid text-white shadow-soft'
+            : 'text-primary-text hover:bg-primary-bg/75'
+        }`}
+      >
+        <QrCode size={16} aria-hidden />
+        <span>Mode Scan</span>
+      </button>
+    </div>
   )
 }
 

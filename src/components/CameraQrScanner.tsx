@@ -1,11 +1,25 @@
-import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Check, Loader2, Pause, RefreshCw, SwitchCamera, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  AlertTriangle,
+  Flashlight,
+  FlashlightOff,
+  FlipHorizontal2,
+  Loader2,
+  Pause,
+  RefreshCw,
+  SwitchCamera,
+  Volume2,
+  VolumeX,
+  Zap,
+} from 'lucide-react'
+import type { CameraFacing } from '../lib/scanMode'
 
 /** Batas frekuensi dekode QR kamera untuk menjaga suhu & kelancaran tablet Android kelas menengah (~10 fps). */
 export const QR_SCAN_MAX_FPS = 10
 export const QR_DECODE_INTERVAL_MS = Math.round(1000 / QR_SCAN_MAX_FPS)
 
 export type CameraStatus = 'idle' | 'starting' | 'active' | 'paused' | 'error'
+export type ScanPulseTone = 'none' | 'success' | 'duplicate' | 'error'
 
 export type ScanBanner =
   | {
@@ -45,32 +59,81 @@ export interface DockPill {
   text: string
 }
 
+type TorchCapabilities = MediaTrackCapabilities & { torch?: boolean }
+type TorchConstraintSet = MediaTrackConstraintSet & { torch?: boolean }
+
 type Props = {
-  onClose: () => void
   onScan: (raw: string) => void
   onStatusChange?: (status: CameraStatus) => void
-  /** Jeda kamera & lepas MediaStream ketika modal terbuka atau tampilan pemindai tidak aktif. */
+  /** Jeda kamera & lepas MediaStream ketika modal terbuka atau tab latar belakang. */
   paused?: boolean
-  pill?: DockPill | null
-  pulse?: 'none' | 'success' | 'warn'
+  facing: CameraFacing
+  onFlipCamera: () => void
+  mirrored: boolean
+  onToggleMirror: () => void
+  autoCheckIn: boolean
+  onToggleAutoCheckIn: () => void
+  muted: boolean
+  onToggleMuted: () => void
+  pulse?: ScanPulseTone
+  pulseKey?: number
+  /** Petunjuk tenang di bagian bawah viewfinder. */
+  cueText?: string
+  /** Aksi alternatif cepat saat kamera tidak tersedia / izin ditolak. */
+  onManualFallback?: () => void
+}
+
+const FRONT_LABEL_RE = /\b(front|user|facetime|depan|selfie)\b/i
+const BACK_LABEL_RE = /\b(back|rear|environment|belakang|wide|ultra)\b/i
+
+function pickDeviceIdForFacing(
+  devices: MediaDeviceInfo[],
+  facing: CameraFacing,
+  currentId?: string,
+): string | undefined {
+  const videoDevices = devices.filter((d) => d.kind === 'videoinput' && Boolean(d.deviceId))
+  if (videoDevices.length <= 1) return undefined
+
+  const re = facing === 'user' ? FRONT_LABEL_RE : BACK_LABEL_RE
+  const byLabel = videoDevices.find((d) => re.test(d.label))
+  if (byLabel && byLabel.deviceId !== currentId) return byLabel.deviceId
+
+  // Jika label belum terisi atau webcam desktop tanpa arah depan/belakang, pilih kamera lain.
+  const alternate = videoDevices.find((d) => d.deviceId !== currentId)
+  return alternate?.deviceId
 }
 
 /**
- * Inline Camera Dock non-blocking di kolom kiri Pintu.
- * Hanya dimount saat toggle `Scan QR` aktif; membatasi dekode ke ~10 fps dan
- * melepas seluruh MediaStream tracks seketika saat dijeda (modal terbuka / tab
- * latar belakang), ditutup, pindah tab, atau unmount.
+ * Viewfinder Kamera QR Hangat (Warm Stream) untuk Mode Scan penuh-layar.
+ *
+ * - Menjaga stream tetap hidup terus-menerus antar pindai (nol jeda inisialisasi ulang).
+ * - Membatasi dekode ke ~10 fps agar tablet Android kelas menengah tetap dingin.
+ * - Kontrol petugas melayang di sudut atas (Auto, Suara, Senter bila didukung,
+ *   Cermin, Balik Kamera) — mudah dijangkau petugas, tidak mengganggu tamu.
+ * - Melepas seluruh `MediaStreamTrack` (`track.stop()`) secara ketat saat dijeda,
+ *   tab tersembunyi, ganti kamera, atau keluar dari Mode Scan.
  */
 export default function CameraQrScanner({
-  onClose,
   onScan,
   onStatusChange,
   paused = false,
-  pill = null,
+  facing,
+  onFlipCamera,
+  mirrored,
+  onToggleMirror,
+  autoCheckIn,
+  onToggleAutoCheckIn,
+  muted,
+  onToggleMuted,
   pulse = 'none',
+  pulseKey = 0,
+  cueText = 'Arahkan QR Undangan ke Kamera',
+  onManualFallback,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null)
-  const lastDecodedRef = useRef<{ raw: string; at: number } | null>(null)
+  const trackRef = useRef<MediaStreamTrack | null>(null)
+  const devicesRef = useRef<MediaDeviceInfo[]>([])
+  const preferredDeviceIdRef = useRef<string | undefined>(undefined)
   const onScanRef = useRef(onScan)
   const onStatusRef = useRef(onStatusChange)
   onScanRef.current = onScan
@@ -80,15 +143,26 @@ export default function CameraQrScanner({
     paused ? 'paused' : 'starting',
   )
   const [error, setError] = useState<string | null>(null)
-  const [cameraIds, setCameraIds] = useState<string[]>([])
-  const [cameraIdx, setCameraIdx] = useState(0)
+  const [cameraCount, setCameraCount] = useState(0)
+  const [isCoarsePointer, setIsCoarsePointer] = useState(false)
+  const [torchSupported, setTorchSupported] = useState(false)
+  const [torchOn, setTorchOn] = useState(false)
   const [retrySeq, setRetrySeq] = useState(0)
+  const [flipSeq, setFlipSeq] = useState(0)
   const [isPageVisible, setIsPageVisible] = useState<boolean>(() =>
     typeof document === 'undefined' ? true : document.visibilityState === 'visible',
   )
 
-  const activeDeviceId = cameraIds.length > 1 ? cameraIds[cameraIdx % cameraIds.length] : undefined
   const effectivelyPaused = paused || !isPageVisible
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mql = window.matchMedia('(pointer: coarse)')
+    setIsCoarsePointer(mql.matches)
+    const onChange = (e: MediaQueryListEvent) => setIsCoarsePointer(e.matches)
+    mql.addEventListener('change', onChange)
+    return () => mql.removeEventListener('change', onChange)
+  }, [])
 
   useEffect(() => {
     if (typeof document === 'undefined') return
@@ -97,13 +171,37 @@ export default function CameraQrScanner({
     return () => document.removeEventListener('visibilitychange', onVisChange)
   }, [])
 
-  useEffect(() => {
-    if (!pill) lastDecodedRef.current = null
-  }, [pill])
+  const handleFlip = useCallback(() => {
+    const nextFacing: CameraFacing = facing === 'environment' ? 'user' : 'environment'
+    const currentDeviceId = trackRef.current?.getSettings?.().deviceId
+    preferredDeviceIdRef.current = pickDeviceIdForFacing(
+      devicesRef.current,
+      nextFacing,
+      currentDeviceId,
+    )
+    setFlipSeq((n) => n + 1)
+    onFlipCamera()
+  }, [facing, onFlipCamera])
+
+  const handleToggleTorch = useCallback(async () => {
+    const track = trackRef.current
+    if (!track || !torchSupported) return
+    const next = !torchOn
+    setTorchOn(next)
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: next } as TorchConstraintSet],
+      })
+    } catch {
+      setTorchOn(!next)
+    }
+  }, [torchOn, torchSupported])
 
   useEffect(() => {
     if (effectivelyPaused) {
-      lastDecodedRef.current = null
+      setTorchOn(false)
+      setTorchSupported(false)
+      trackRef.current = null
       setStatus('paused')
       onStatusRef.current?.('paused')
       if (videoRef.current) videoRef.current.srcObject = null
@@ -126,16 +224,35 @@ export default function CameraQrScanner({
         globalThis.clearTimeout(timer)
         timer = null
       }
+      if (trackRef.current) {
+        try {
+          const caps =
+            typeof trackRef.current.getCapabilities === 'function'
+              ? (trackRef.current.getCapabilities() as TorchCapabilities)
+              : null
+          if (caps?.torch) {
+            void trackRef.current
+              .applyConstraints({ advanced: [{ torch: false } as TorchConstraintSet] })
+              .catch(() => undefined)
+          }
+        } catch {
+          /* abaikan saat mematikan senter */
+        }
+        trackRef.current = null
+      }
       stream?.getTracks().forEach((t) => t.stop())
       stream = null
       if (videoRef.current) videoRef.current.srcObject = null
     }
 
-    lastDecodedRef.current = null
     setError(null)
+    setTorchOn(false)
+    setTorchSupported(false)
     setPhase('starting')
 
-    const loop = async (detector: { detect: (src: ImageBitmapSource) => Promise<{ rawValue: string }[]> }) => {
+    const loop = async (detector: {
+      detect: (src: ImageBitmapSource) => Promise<{ rawValue: string }[]>
+    }) => {
       if (stopped) return
       const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
       const video = videoRef.current
@@ -144,12 +261,7 @@ export default function CameraQrScanner({
           const codes = await detector.detect(video)
           const raw = codes[0]?.rawValue?.trim()
           if (raw) {
-            const now = Date.now()
-            const prev = lastDecodedRef.current
-            if (!prev || prev.raw !== raw || now - prev.at >= 1200) {
-              lastDecodedRef.current = { raw, at: now }
-              onScanRef.current(raw)
-            }
+            onScanRef.current(raw)
           }
         } catch {
           /* lewati frame yang gagal didekode */
@@ -165,29 +277,54 @@ export default function CameraQrScanner({
       }
     }
 
+    const openMediaStream = async (): Promise<MediaStream> => {
+      const base = {
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 20, max: 30 },
+      }
+      const preferredId = preferredDeviceIdRef.current
+      const attempts: MediaTrackConstraints[] = []
+
+      if (preferredId) {
+        attempts.push({ ...base, deviceId: { exact: preferredId } })
+      }
+      attempts.push({ ...base, facingMode: { exact: facing } })
+      attempts.push({ ...base, facingMode: { ideal: facing } })
+      attempts.push(base)
+
+      let lastErr: unknown = null
+      for (const videoConstraint of attempts) {
+        try {
+          return await navigator.mediaDevices.getUserMedia({
+            video: videoConstraint,
+            audio: false,
+          })
+        } catch (err) {
+          lastErr = err
+          const name = err instanceof DOMException ? err.name : ''
+          if (name === 'NotAllowedError' || name === 'SecurityError') {
+            throw err
+          }
+        }
+      }
+      throw lastErr ?? new Error('camera-unavailable')
+    }
+
     void (async () => {
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
           throw new Error('no-media')
         }
-        const videoConstraint: MediaTrackConstraints = activeDeviceId
-          ? {
-              deviceId: { exact: activeDeviceId },
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
-              frameRate: { ideal: 15, max: 20 },
-            }
-          : {
-              facingMode: { ideal: 'environment' },
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
-              frameRate: { ideal: 15, max: 20 },
-            }
 
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: videoConstraint,
-          audio: false,
-        })
+        const nextStream = await openMediaStream()
+        if (stopped) {
+          nextStream.getTracks().forEach((t) => t.stop())
+          return
+        }
+        stream = nextStream
+        preferredDeviceIdRef.current = undefined
+
         const video = videoRef.current
         if (!video || stopped) {
           releaseStream()
@@ -200,26 +337,26 @@ export default function CameraQrScanner({
           return
         }
 
-        // Deteksi jumlah kamera setelah izin diberikan agar tombol ganti kamera
-        // hanya muncul bila perangkat punya lebih dari satu kamera.
+        const videoTrack = stream.getVideoTracks()[0] ?? null
+        trackRef.current = videoTrack
+        if (videoTrack && typeof videoTrack.getCapabilities === 'function') {
+          try {
+            const caps = videoTrack.getCapabilities() as TorchCapabilities
+            setTorchSupported(Boolean(caps?.torch))
+          } catch {
+            setTorchSupported(false)
+          }
+        }
+
         if (navigator.mediaDevices.enumerateDevices) {
           try {
             const devices = await navigator.mediaDevices.enumerateDevices()
             if (!stopped) {
-              const ids = devices
-                .filter((d) => d.kind === 'videoinput' && Boolean(d.deviceId))
-                .map((d) => d.deviceId)
-              if (ids.length > 1) {
-                const currentTrackId = stream.getVideoTracks()[0]?.getSettings().deviceId
-                setCameraIds((prev) => {
-                  const same = prev.length === ids.length && prev.every((v, i) => v === ids[i])
-                  return same ? prev : ids
-                })
-                if (!activeDeviceId && currentTrackId) {
-                  const foundIdx = ids.indexOf(currentTrackId)
-                  if (foundIdx >= 0) setCameraIdx(foundIdx)
-                }
-              }
+              const videoInputs = devices.filter(
+                (d) => d.kind === 'videoinput' && Boolean(d.deviceId),
+              )
+              devicesRef.current = videoInputs
+              setCameraCount(videoInputs.length)
             }
           } catch {
             /* abaikan jika enumerasi perangkat tidak didukung */
@@ -244,9 +381,14 @@ export default function CameraQrScanner({
         }
         setPhase('active')
         void loop(detector)
-      } catch {
+      } catch (err) {
         if (!stopped) {
-          setError('Kamera tidak dapat dibuka. Izinkan akses kamera lalu coba lagi.')
+          const name = err instanceof DOMException ? err.name : ''
+          setError(
+            name === 'NotAllowedError' || name === 'SecurityError'
+              ? 'Izin kamera ditolak. Aktifkan izin kamera pada peramban lalu coba lagi.'
+              : 'Kamera tidak dapat dibuka. Pastikan tidak dipakai aplikasi lain lalu coba lagi.',
+          )
           setPhase('error')
         }
       }
@@ -256,141 +398,239 @@ export default function CameraQrScanner({
       releaseStream()
       onStatusRef.current?.('idle')
     }
-  }, [activeDeviceId, retrySeq, effectivelyPaused])
+  }, [facing, flipSeq, retrySeq, effectivelyPaused])
 
-  const frameAccent =
-    pulse === 'success'
-      ? 'border-primary-solid ring-2 ring-primary-solid/50'
-      : pulse === 'warn'
-        ? 'border-warn-text ring-2 ring-warn-text/40'
-        : 'border-line'
+  const canFlipCamera = cameraCount > 1 || isCoarsePointer
 
   const reticleTone =
     pulse === 'success'
-      ? 'border-primary-bg'
-      : pulse === 'warn'
-        ? 'border-warn-bg'
-        : 'border-white/75'
+      ? 'border-[#8AD0AE]'
+      : pulse === 'duplicate'
+        ? 'border-[#F2BA68]'
+        : pulse === 'error'
+          ? 'border-[#F89696]'
+          : 'border-white/80'
+
+  const pulseBorderClass =
+    pulse === 'success'
+      ? 'border-[#64B98F]'
+      : pulse === 'duplicate'
+        ? 'border-[#F2BA68]'
+        : pulse === 'error'
+          ? 'border-[#F89696]'
+          : ''
 
   return (
     <div
-      className={`dock-in relative h-[184px] w-full shrink-0 overflow-hidden rounded-xl border bg-[#0E1310] shadow-soft transition-[border-color,box-shadow] duration-150 sm:h-[192px] ${frameAccent}`}
+      className="relative h-full w-full overflow-hidden rounded-2xl border border-line bg-[#0D1310] shadow-soft select-none"
       aria-label="Kamera scan QR"
     >
       {status === 'paused' ? (
-        <div className="flex h-full flex-col items-center justify-center gap-2 bg-[#0E1310] px-4 text-center text-white/85">
-          <Pause size={20} className="shrink-0 opacity-80" aria-hidden />
-          <p className="text-xs font-semibold">Kamera dijeda sementara</p>
-          <button
-            type="button"
-            className="btn-ghost !min-h-[34px] !px-3 text-xs text-white/80 hover:bg-white/10 hover:text-white"
-            onClick={onClose}
-          >
-            Tutup
-          </button>
+        <div className="flex h-full flex-col items-center justify-center gap-3 bg-[#0D1310] px-6 text-center text-[#F2EFE9]">
+          <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/15 bg-white/5">
+            <Pause size={22} className="opacity-85" aria-hidden />
+          </span>
+          <p className="font-display text-lg font-semibold">Kamera dijeda sementara</p>
+          <p className="max-w-xs text-xs text-[#A3ADA7]">
+            Kamera otomatis menyala kembali begitu dialog ditutup.
+          </p>
         </div>
       ) : status === 'error' ? (
-        <div className="flex h-full flex-col items-center justify-center gap-2.5 bg-warn-bg px-4 text-center text-warn-text">
-          <AlertTriangle size={22} className="shrink-0" aria-hidden />
-          <p className="max-w-xs text-xs font-semibold leading-snug">{error}</p>
-          <div className="flex items-center gap-2">
+        <div className="flex h-full flex-col items-center justify-center gap-3.5 bg-[#161B18] px-6 text-center text-[#F2EFE9]">
+          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-warn-bg text-warn-text">
+            <AlertTriangle size={22} aria-hidden />
+          </span>
+          <div className="max-w-sm space-y-1">
+            <p className="font-display text-lg font-semibold">Kamera belum tersambung</p>
+            <p className="text-sm leading-relaxed text-[#A3ADA7]">{error}</p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
             <button
               type="button"
-              className="btn-soft !min-h-[36px] !px-3 text-xs"
+              className="btn-primary !min-h-[44px] !px-4 text-sm"
               onClick={() => setRetrySeq((n) => n + 1)}
             >
-              <RefreshCw size={14} aria-hidden /> Coba lagi
+              <RefreshCw size={16} aria-hidden /> Coba lagi
             </button>
-            <button type="button" className="btn-ghost !min-h-[36px] !px-3 text-xs" onClick={onClose}>
-              Tutup
-            </button>
+            {onManualFallback && (
+              <button
+                type="button"
+                className="btn-soft !min-h-[44px] !px-4 text-sm"
+                onClick={onManualFallback}
+              >
+                Cari Manual
+              </button>
+            )}
           </div>
         </div>
       ) : (
         <>
-          <video ref={videoRef} className="h-full w-full object-cover" playsInline muted autoPlay />
+          <video
+            ref={videoRef}
+            className={`h-full w-full object-cover ${mirrored ? '-scale-x-100' : ''}`}
+            playsInline
+            muted
+            autoPlay
+          />
 
-          {/* Panduan sudut minimal di tengah viewfinder */}
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden>
-            <div className="relative h-28 w-28 sm:h-32 sm:w-32">
+          {/* Vignette lembut di tepi atas/bawah agar kontrol & petunjuk selalu kontras tinggi */}
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 top-0 h-20"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(11,17,14,0.58) 0%, rgba(11,17,14,0) 100%)',
+            }}
+          />
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-20"
+            style={{
+              background:
+                'linear-gradient(0deg, rgba(11,17,14,0.62) 0%, rgba(11,17,14,0) 100%)',
+            }}
+          />
+
+          {/* Reticle sudut presisi (tanpa garis pemindai berulang yang mengganggu) */}
+          <div
+            className="pointer-events-none absolute inset-0 flex items-center justify-center"
+            aria-hidden
+          >
+            <div className="relative aspect-square w-[min(54%,240px)] landscape:w-[min(46%,260px)]">
               <span
-                className={`absolute left-0 top-0 h-4 w-4 rounded-tl-md border-l-2 border-t-2 transition-colors duration-150 ${reticleTone}`}
+                className={`absolute left-0 top-0 h-7 w-7 rounded-tl-xl border-l-[3px] border-t-[3px] transition-colors duration-150 ${reticleTone}`}
               />
               <span
-                className={`absolute right-0 top-0 h-4 w-4 rounded-tr-md border-r-2 border-t-2 transition-colors duration-150 ${reticleTone}`}
+                className={`absolute right-0 top-0 h-7 w-7 rounded-tr-xl border-r-[3px] border-t-[3px] transition-colors duration-150 ${reticleTone}`}
               />
               <span
-                className={`absolute bottom-0 left-0 h-4 w-4 rounded-bl-md border-b-2 border-l-2 transition-colors duration-150 ${reticleTone}`}
+                className={`absolute bottom-0 left-0 h-7 w-7 rounded-bl-xl border-b-[3px] border-l-[3px] transition-colors duration-150 ${reticleTone}`}
               />
               <span
-                className={`absolute bottom-0 right-0 h-4 w-4 rounded-br-md border-b-2 border-r-2 transition-colors duration-150 ${reticleTone}`}
+                className={`absolute bottom-0 right-0 h-7 w-7 rounded-br-xl border-b-[3px] border-r-[3px] transition-colors duration-150 ${reticleTone}`}
               />
             </div>
           </div>
 
-          {/* Bilah sudut atas kontras tinggi (solid, tanpa backdrop-blur): status + ganti kamera (>1) + tutup */}
-          <div className="pointer-events-none absolute inset-x-2 top-2 flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0E1310]/85 px-2.5 py-1 text-[11px] font-semibold text-white">
+          {/* Cincin denyut tepi komposit GPU (hanya opacity & transform) saat scan terbaca */}
+          {pulse !== 'none' && pulseKey > 0 && (
+            <div
+              key={`${pulse}-${pulseKey}`}
+              aria-hidden
+              className={`scan-pulse-ring pointer-events-none absolute inset-0 rounded-2xl border-[4px] ${pulseBorderClass}`}
+            />
+          )}
+
+          {/* Bilah melayang atas: status senyap kiri + dok kontrol petugas kanan */}
+          <div className="pointer-events-none absolute inset-x-3 top-3 flex items-start justify-between gap-2">
+            <span className="inline-flex min-h-[34px] items-center gap-2 rounded-full border border-white/12 bg-[#0D1410]/82 px-3 py-1 text-xs font-semibold text-[#F2EFE9]">
               {status === 'starting' ? (
                 <>
-                  <Loader2 size={12} className="animate-spin" aria-hidden /> Menyiapkan kamera…
+                  <Loader2 size={13} className="animate-spin text-[#8AD0AE]" aria-hidden />
+                  <span>Menyiapkan kamera…</span>
                 </>
               ) : (
                 <>
-                  <span className="h-2 w-2 rounded-full bg-[#4ADE80]" aria-hidden /> Arahkan ke QR tamu
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-[#64B98F]" aria-hidden />
+                  <span>{facing === 'user' ? 'Kamera depan' : 'Kamera belakang'}</span>
                 </>
               )}
             </span>
 
-            <div className="pointer-events-auto flex items-center gap-1">
-              {cameraIds.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => setCameraIdx((i) => (i + 1) % cameraIds.length)}
-                  aria-label="Ganti kamera"
-                  title="Ganti kamera"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0E1310]/85 text-white transition-[transform,background-color] duration-150 hover:bg-[#0E1310] active:scale-[0.97]"
-                >
-                  <SwitchCamera size={15} aria-hidden />
-                </button>
-              )}
+            {/* Kontrol petugas: melayang bersih, mudah dijangkau, tak mencolok bagi tamu */}
+            <div
+              role="toolbar"
+              aria-label="Kontrol kamera dan pemindaian"
+              className="pointer-events-auto flex items-center gap-1 rounded-full border border-white/14 bg-[#0D1410]/84 p-1 text-[#F2EFE9]"
+            >
               <button
                 type="button"
-                onClick={onClose}
-                aria-label="Tutup kamera"
-                title="Tutup kamera"
-                className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0E1310]/85 text-white transition-[transform,background-color] duration-150 hover:bg-[#0E1310] active:scale-[0.97]"
+                aria-pressed={autoCheckIn}
+                onClick={onToggleAutoCheckIn}
+                title={
+                  autoCheckIn
+                    ? 'Auto Check-In aktif — ketuk untuk konfirmasi manual sebelum simpan'
+                    : 'Auto Check-In mati — ketuk untuk check-in otomatis saat QR terbaca'
+                }
+                className={`tap inline-flex h-9 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold transition-[transform,background-color,color] duration-150 active:scale-[0.96] ${
+                  autoCheckIn
+                    ? 'bg-primary-solid text-white'
+                    : 'text-[#C6CFC9] hover:bg-white/10 hover:text-white'
+                }`}
               >
-                <X size={16} aria-hidden />
+                <Zap size={13} aria-hidden />
+                <span>Auto</span>
               </button>
+
+              <button
+                type="button"
+                aria-pressed={!muted}
+                aria-label={muted ? 'Aktifkan suara notifikasi scan' : 'Bisukan suara notifikasi scan'}
+                title={muted ? 'Suara mati — ketuk untuk aktifkan' : 'Suara aktif — ketuk untuk bisukan'}
+                onClick={onToggleMuted}
+                className={`tap flex h-9 w-9 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 active:scale-[0.95] ${
+                  muted
+                    ? 'bg-white/10 text-[#A3ADA7] hover:text-white'
+                    : 'text-[#F2EFE9] hover:bg-white/12'
+                }`}
+              >
+                {muted ? <VolumeX size={16} aria-hidden /> : <Volume2 size={16} aria-hidden />}
+              </button>
+
+              {torchSupported && (
+                <button
+                  type="button"
+                  aria-pressed={torchOn}
+                  aria-label={torchOn ? 'Matikan lampu flash kamera' : 'Nyalakan lampu flash kamera'}
+                  title={torchOn ? 'Matikan flash' : 'Nyalakan flash'}
+                  onClick={() => void handleToggleTorch()}
+                  className={`tap flex h-9 w-9 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 active:scale-[0.95] ${
+                    torchOn
+                      ? 'bg-[#F2BA68] text-[#1F1D1B]'
+                      : 'text-[#F2EFE9] hover:bg-white/12'
+                  }`}
+                >
+                  {torchOn ? <Flashlight size={16} aria-hidden /> : <FlashlightOff size={16} aria-hidden />}
+                </button>
+              )}
+
+              <button
+                type="button"
+                aria-pressed={mirrored}
+                aria-label={mirrored ? 'Matikan tampilan cermin' : 'Aktifkan tampilan cermin'}
+                title={mirrored ? 'Cermin aktif — ketuk untuk normal' : 'Cermin mati — ketuk untuk cermin'}
+                onClick={onToggleMirror}
+                className={`tap flex h-9 w-9 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 active:scale-[0.95] ${
+                  mirrored
+                    ? 'bg-white/20 text-white'
+                    : 'text-[#C6CFC9] hover:bg-white/12 hover:text-white'
+                }`}
+              >
+                <FlipHorizontal2 size={16} aria-hidden />
+              </button>
+
+              {canFlipCamera && (
+                <button
+                  type="button"
+                  aria-label="Balik kamera depan atau belakang"
+                  title="Balik kamera depan / belakang"
+                  onClick={handleFlip}
+                  className="tap flex h-9 w-9 items-center justify-center rounded-full text-[#F2EFE9] transition-[transform,background-color,color] duration-150 hover:bg-white/12 active:scale-[0.95]"
+                >
+                  <SwitchCamera size={16} aria-hidden />
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Pil tipis non-blocking di tepi bawah viewfinder (~2 dtk) */}
-          <div
-            className={`pointer-events-none absolute inset-x-2.5 bottom-2 flex justify-center transition-[opacity,transform] duration-150 ${
-              pill ? 'translate-y-0 opacity-100' : 'translate-y-1.5 opacity-0'
-            }`}
-            role="status"
-            aria-live="polite"
-            aria-hidden={!pill}
-          >
-            {pill && (
-              <span
-                className={`inline-flex max-w-full items-center gap-1.5 truncate rounded-full px-3 py-1 text-xs font-bold shadow-soft ${
-                  pill.tone === 'success'
-                    ? 'bg-primary-solid text-white'
-                    : pill.tone === 'warn'
-                      ? 'border border-warn-text/30 bg-warn-bg text-warn-text'
-                      : 'border border-line bg-surface text-ink'
-                }`}
-              >
-                {pill.tone === 'success' && <Check size={13} className="shrink-0" aria-hidden />}
-                {pill.tone === 'warn' && <AlertTriangle size={13} className="shrink-0" aria-hidden />}
-                <span className="truncate">{pill.text}</span>
+          {/* Petunjuk tenang untuk tamu di bagian bawah viewfinder */}
+          {status === 'active' && (
+            <div className="pointer-events-none absolute inset-x-3 bottom-3 flex justify-center">
+              <span className="inline-flex max-w-full items-center gap-2 rounded-full border border-white/12 bg-[#0D1410]/82 px-4 py-1.5 text-xs font-semibold text-[#F2EFE9] sm:text-sm">
+                <span className="truncate">{cueText}</span>
               </span>
-            )}
-          </div>
+            </div>
+          )}
         </>
       )}
     </div>

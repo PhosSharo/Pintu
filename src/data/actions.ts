@@ -16,6 +16,7 @@ import {
   updateEvent,
   addWalkIn,
   undoArrival,
+  updateArrivalPeople,
   markGuestTidakHadir,
   restoreGuestFromTidakHadir,
   setChairSeatedState,
@@ -41,6 +42,7 @@ import {
   optimisticSeatedForGuest,
   optimisticSeatedSlots,
   optimisticUndoArrival,
+  optimisticUpdateArrivalPeople,
   optimisticUnseat,
 } from './optimistic'
 import { requestResync } from './refresh'
@@ -619,6 +621,29 @@ export async function undoCheckIn(arrivalId: string): Promise<SeatOutcome> {
     }
   }
   return { ok: true, chairIds: [], message: 'Check-in dibatalkan' }
+}
+
+/**
+ * Ubah jumlah orang (pax) pada catatan kedatangan yang baru dibuat (mis. tamu
+ * membawa plus-one di Mode Scan). Tampil instan 0ms secara optimistis dan
+ * tersinkron lewat Realtime tanpa menggandakan baris `arrivals`.
+ */
+export async function adjustArrivalPax(
+  arrivalId: string,
+  peopleArrived: number,
+): Promise<SeatOutcome> {
+  const safePeople = Math.max(1, Math.min(999, Math.round(peopleArrived)))
+  const optimistic = optimisticUpdateArrivalPeople(arrivalId, safePeople)
+  const res = await updateArrivalPeople(arrivalId, safePeople)
+  if (!res.ok) {
+    optimistic.undo()
+    return { ok: false, message: res.message, code: res.code }
+  }
+  return {
+    ok: true,
+    chairIds: [],
+    message: `Jumlah hadir diperbarui menjadi ${res.data.peopleArrived} orang`,
+  }
 }
 
 export async function setGuestAttendance(

@@ -1052,6 +1052,18 @@ export async function undoArrival(arrivalId: string): Promise<ActionResult> {
   return error ? fail(error) : doneLive(undefined)
 }
 
+export async function updateArrivalPeople(
+  arrivalId: string,
+  peopleArrived: number,
+): Promise<ActionResult<{ id: string; peopleArrived: number }>> {
+  const safePeople = clampGuestHeadcount(peopleArrived)
+  const { error } = await getSupabase()
+    .from('arrivals')
+    .update({ people_arrived: safePeople })
+    .eq('id', arrivalId)
+  return error ? fail(error) : doneLive({ id: arrivalId, peopleArrived: safePeople })
+}
+
 /**
  * Menandai tamu tidak hadir. Kursi sengaja DIPERTAHANKAN supaya tampil merah
  * di Denah dan Usher dapat mengalihkannya.

@@ -164,11 +164,11 @@ export default {
     const isReadMethod = request.method === 'GET' || request.method === 'HEAD'
     // Untuk rute undangan (`/i/:token`, `/:guest/i/:token`, `/:couple/:guest/i/:token`),
     // Worker ini sudah menangani routing subdomain & injeksi OG crawler sendiri — ambil
-    // `/index.html` statis langsung dari CDN Pages (dikecualikan di `_routes.json`) agar
-    // `functions/[[path]].ts` tidak terpicu ganda maupun menjalankan RPC OG dua kali.
+    // shell HTML statis langsung dari `/` di CDN Pages (dikecualikan di `_routes.json`) agar
+    // `functions/[[path]].ts` tidak terpicu ganda maupun terkena redirect 308 `/index.html` -> `/`.
     const upstreamPath =
       matchedInviteToken && isReadMethod
-        ? '/index.html'
+        ? '/'
         : `${incomingUrl.pathname}${incomingUrl.search}`
     const upstreamUrl = new URL(upstreamPath, `${pagesOrigin}/`)
 

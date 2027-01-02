@@ -730,9 +730,78 @@
   animation: wish-bubble-in 320ms var(--ease-out) both;
 }
 
+/* Mode Scan Meja Regis: transisi GPU-composited (hanya transform & opacity) */
+@keyframes scan-sheet-in {
+  from {
+    opacity: 0;
+    transform: scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.scan-sheet-in {
+  animation: scan-sheet-in 210ms var(--ease-out) both;
+}
+
+@keyframes scan-stage-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+.scan-stage-in {
+  animation: scan-stage-in 200ms var(--ease-out) both;
+}
+
+@keyframes scan-pulse-ring {
+  0% {
+    opacity: 0.95;
+    transform: scale(1);
+  }
+  55% {
+    opacity: 0.72;
+    transform: scale(0.996);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+.scan-pulse-ring {
+  animation: scan-pulse-ring 480ms var(--ease-out) forwards;
+}
+
+@keyframes scan-countdown-shrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+.scan-countdown-bar {
+  transform-origin: left center;
+  animation: scan-countdown-shrink var(--scan-reset-ms, 3500ms) linear forwards;
+}
+
 /* Gerak dikurangi: tetap ada kejelasan lewat pudar, tanpa pergeseran atau skala */
 @media (prefers-reduced-motion: reduce) {
-  .animate-pop, .dock-in, .drawer-panel, .sheet-panel, .portrait-detail-in, .portrait-notice-in, .floor-pop-up, .floor-pop-down, .sapa-greet-in, .wish-bubble-in { animation-name: fade-in; }
+  .animate-pop, .dock-in, .drawer-panel, .sheet-panel, .portrait-detail-in, .portrait-notice-in, .floor-pop-up, .floor-pop-down, .sapa-greet-in, .wish-bubble-in, .scan-sheet-in, .scan-stage-in { animation-name: fade-in; }
+  .scan-pulse-ring {
+    animation: fade-out 360ms ease forwards;
+    transform: none;
+  }
+  .scan-countdown-bar {
+    animation: none;
+    transform: scaleX(1);
+    opacity: 0.35;
+  }
   .greet-panel { animation-name: fade-in; }
   .greet-panel--leaving, .portrait-notice-out, .sapa-greet-out { animation-name: fade-out; }
   .screen-in { animation-name: fade-in; }
