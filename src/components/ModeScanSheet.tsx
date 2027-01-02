@@ -841,10 +841,10 @@ export default function ModeScanSheet({
                 key="idle"
                 className="scan-stage-in card flex h-full min-h-0 flex-col justify-between overflow-hidden p-4 sm:p-5"
               >
-                {/* Identitas Mempelai / Concierge Digital */}
-                <div className="flex min-h-0 flex-1 flex-row items-center gap-4 landscape:flex-col landscape:justify-center landscape:text-center">
+                {/* Identitas Mempelai / Concierge Digital (terpusat di Potret maupun Lanskap) */}
+                <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-center sm:gap-3.5">
                   {showCoverPhoto && coverPhotoUrl ? (
-                    <div className="relative h-28 w-24 shrink-0 overflow-hidden rounded-2xl border border-line bg-subtle shadow-soft sm:h-32 sm:w-28 landscape:h-28 landscape:w-44 xl:landscape:h-36 xl:landscape:w-56">
+                    <div className="relative h-24 w-40 shrink-0 overflow-hidden rounded-xl border border-line bg-subtle shadow-soft sm:h-28 sm:w-48 xl:landscape:h-36 xl:landscape:w-56">
                       <img
                         src={coverPhotoUrl}
                         alt={coupleHeading}
@@ -856,10 +856,10 @@ export default function ModeScanSheet({
                       />
                     </div>
                   ) : (
-                    <BrandMark size={72} shape="circle" className="shadow-soft" />
+                    <BrandMark size={64} className="shadow-soft" />
                   )}
 
-                  <div className="min-w-0 flex-1 space-y-1.5 landscape:flex-none">
+                  <div className="min-w-0 max-w-md space-y-1">
                     <p className="text-xs font-semibold text-primary-text sm:text-sm">
                       Selamat datang di resepsi
                     </p>

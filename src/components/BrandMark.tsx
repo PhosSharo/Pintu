@@ -1,34 +1,28 @@
 /**
  * Emblem merek resmi NERO (`public/icon.svg`) yang terpusat untuk seluruh aplikasi.
  *
- * Merender `/icon.svg` dengan dimensi eksplisit (mencegah CLS), klip sudut bersih
- * (`rounded-xl`/`rounded-2xl`/`rounded-full`), dan `object-cover` agar seragam
- * di mode Terang maupun Gelap.
+ * Merender `/icon.svg` dengan dimensi eksplisit (mencegah CLS) dan bingkai persegi
+ * bersudut halus (`rounded-xl` untuk ukuran hero/idle, `rounded-lg` untuk ukuran
+ * kecil/header) agar siluet gapura vertikal selalu duduk proporsional tanpa terpotong.
  */
 export interface BrandMarkProps {
   /** Ukuran sisi persegi dalam piksel (bawaan 40). */
   size?: number
-  /** Bentuk potongan ikon: `'rounded'` (bawaan) atau `'circle'`. */
-  shape?: 'rounded' | 'circle'
   /** Setel `true` bila ikon murni dekoratif di samping teks "NERO" agar pembaca layar tidak mengulang. */
   decorative?: boolean
   className?: string
 }
 
-function radiusClassFor(size: number, shape: 'rounded' | 'circle'): string {
-  if (shape === 'circle') return 'rounded-full'
-  if (size >= 44) return 'rounded-2xl'
-  if (size >= 28) return 'rounded-xl'
-  return 'rounded-md'
+function radiusClassFor(size: number): string {
+  return size >= 44 ? 'rounded-xl' : 'rounded-lg'
 }
 
 export function BrandMark({
   size = 40,
-  shape = 'rounded',
   decorative = false,
   className = '',
 }: BrandMarkProps) {
-  const radius = radiusClassFor(size, shape)
+  const radius = radiusClassFor(size)
   return (
     <img
       src="/icon.svg"

@@ -285,7 +285,7 @@ export default function CoupleWishesFeed({
                           {coupleMonogram}
                         </span>
                       ) : (
-                        <BrandMark size={32} shape="circle" decorative />
+                        <BrandMark size={32} decorative />
                       )}
                     </div>
 
@@ -372,7 +372,7 @@ export default function CoupleWishesFeed({
                           {coupleMonogram}
                         </span>
                       ) : (
-                        <BrandMark size={32} shape="circle" decorative />
+                        <BrandMark size={32} decorative />
                       )}
                     </div>
 
