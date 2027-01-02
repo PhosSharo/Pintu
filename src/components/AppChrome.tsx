@@ -36,7 +36,8 @@ import { useIsLeadUsher, roleLabel, type Role } from '../lib/session'
 import { useCan } from '../lib/permissions'
 import { useConnection } from '../lib/connection'
 import { formatDateShort, initials } from '../lib/format'
-import { GateIcon, LeadUsherIcon, RingsIcon, RoundTableIcon } from '../icons'
+import { GateIcon, LeadUsherIcon, RoundTableIcon } from '../icons'
+import BrandMark from './BrandMark'
 import { ThemeToggleButton } from './ThemeToggle'
 
 export type Tab = 'pintu' | 'tamu' | 'meja' | 'ringkasan' | 'denah' | 'rundown'
@@ -205,9 +206,7 @@ export function EventRail({
       {/* Identitas acara — satu-satunya tempat nama acara tinggal di lanskap. */}
       <div className="shrink-0 px-3 pb-3 pt-[max(0.85rem,env(safe-area-inset-top))]">
         <div className={`flex items-start gap-2.5 ${collapsed ? 'justify-center' : ''}`}>
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-            <RingsIcon size={24} />
-          </span>
+          <BrandMark size={44} decorative={!collapsed} />
           {!collapsed && (
             <div className="min-w-0 flex-1 pt-0.5">
               <p className="text-[11px] font-semibold text-mute">NERO · Acara aktif</p>

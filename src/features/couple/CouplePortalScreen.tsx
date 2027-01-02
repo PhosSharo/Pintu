@@ -84,7 +84,7 @@ import NotionGuestTable, {
 } from '../../components/NotionGuestTable'
 import { ThemeToggleButton } from '../../components/ThemeToggle'
 import { Modal, SelectDropdown, useToast, type SelectOption } from '../../components/ui'
-import { RingsIcon } from '../../icons'
+import BrandMark from '../../components/BrandMark'
 import NeroLoadingScreen from '../../components/NeroLoadingScreen'
 import RetentionWarningBanner from '../../components/RetentionWarningBanner'
 import { resolveLiveEventDisplay } from '../invitation/schema'
@@ -1212,10 +1212,8 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         <div className="mx-auto max-w-6xl px-3.5 pt-[max(0.6rem,env(safe-area-inset-top))] sm:px-6 md:pt-[max(0.75rem,env(safe-area-inset-top))]">
           <div className="flex items-center justify-between gap-2 pb-2.5 md:gap-3 md:pb-3">
             <div className="flex min-w-0 flex-1 items-center gap-2.5 md:gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-bg text-primary-text md:h-11 md:w-11 md:rounded-2xl">
-                <RingsIcon size={20} className="md:hidden" />
-                <RingsIcon size={23} className="hidden md:block" />
-              </span>
+              <BrandMark size={36} decorative className="md:hidden" />
+              <BrandMark size={44} decorative className="hidden md:inline-block" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 md:gap-2">
                   <span className="truncate text-[10px] font-bold uppercase tracking-[0.16em] text-primary-text md:text-[11px] md:tracking-[0.18em]">

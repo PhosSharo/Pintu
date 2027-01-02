@@ -13,7 +13,7 @@ import { Loader2, MessageCircle, MessageSquareHeart, Pencil, Send } from 'lucide
 import type { EventWish, Guest } from '../../data/types'
 import { initials, relativeTime } from '../../lib/format'
 import { SearchBar } from '../../components/ui'
-import { RingsIcon } from '../../icons'
+import BrandMark from '../../components/BrandMark'
 import {
   countCoupleWishes,
   filterCoupleWishes,
@@ -277,12 +277,16 @@ export default function CoupleWishesFeed({
                 {replied && !isComposerOpen ? (
                   <div className="grid grid-cols-[40px_1fr] gap-3">
                     <div className="flex justify-center pt-0.5">
-                      <span
-                        aria-hidden
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-solid text-[11px] font-bold text-white"
-                      >
-                        {coupleMonogram ? coupleMonogram : <RingsIcon size={15} />}
-                      </span>
+                      {coupleMonogram ? (
+                        <span
+                          aria-hidden
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-solid text-[11px] font-bold text-white"
+                        >
+                          {coupleMonogram}
+                        </span>
+                      ) : (
+                        <BrandMark size={32} shape="circle" decorative />
+                      )}
                     </div>
 
                     <div className="min-w-0">
@@ -360,12 +364,16 @@ export default function CoupleWishesFeed({
                 {isComposerOpen ? (
                   <div className="grid grid-cols-[40px_1fr] gap-3">
                     <div className="flex justify-center pt-0.5">
-                      <span
-                        aria-hidden
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-solid text-[11px] font-bold text-white"
-                      >
-                        {coupleMonogram ? coupleMonogram : <RingsIcon size={15} />}
-                      </span>
+                      {coupleMonogram ? (
+                        <span
+                          aria-hidden
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-solid text-[11px] font-bold text-white"
+                        >
+                          {coupleMonogram}
+                        </span>
+                      ) : (
+                        <BrandMark size={32} shape="circle" decorative />
+                      )}
                     </div>
 
                     <div className="min-w-0">

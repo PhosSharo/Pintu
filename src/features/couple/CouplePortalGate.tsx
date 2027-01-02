@@ -34,7 +34,7 @@ import { signOut, useAuth } from '../../lib/session'
 import { useConnection } from '../../lib/connection'
 import { ThemeToggleButton } from '../../components/ThemeToggle'
 import NeroLoadingScreen, { NeroLoadingOverlay } from '../../components/NeroLoadingScreen'
-import { RingsIcon } from '../../icons'
+import BrandMark from '../../components/BrandMark'
 
 const CouplePortalScreen = lazy(() => import('./CouplePortalScreen'))
 
@@ -219,7 +219,7 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
       <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:px-6 [overscroll-behavior:contain]">
         <div className="flex w-full shrink-0 items-center justify-between">
           <span className="inline-flex items-center gap-2 text-xs font-bold tracking-[0.16em] text-mute uppercase">
-            <RingsIcon size={18} className="text-primary-text" />
+            <BrandMark size={22} decorative />
             NERO
           </span>
           <ThemeToggleButton variant="icon" />

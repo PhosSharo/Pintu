@@ -62,7 +62,8 @@ import {
 } from '../lib/scanMode'
 import { useTapGuard } from '../lib/useTapGuard'
 import { scanner, type ScannerSource } from '../services/scanner'
-import { RingsIcon, SeatIcon } from '../icons'
+import { SeatIcon } from '../icons'
+import BrandMark from './BrandMark'
 import { CategoryBadge, TierBadge } from './badges'
 import { ConnectionChip } from './AppChrome'
 import { MejaRegisModeTabs } from './MejaRegisModeTabs'
@@ -766,9 +767,7 @@ export default function ModeScanSheet({
       {/* Bilah atas simetris: identitas acara + status koneksi + pengalih Daftar Tamu | Mode Scan */}
       <header className="flex min-h-[56px] shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-3.5 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] sm:px-5">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-bg text-primary-text">
-            <RingsIcon size={19} />
-          </span>
+          <BrandMark size={36} decorative />
           <div className="min-w-0">
             <p
               className="truncate font-display text-base font-semibold leading-tight text-ink sm:text-lg"
@@ -857,9 +856,7 @@ export default function ModeScanSheet({
                       />
                     </div>
                   ) : (
-                    <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full border border-primary-solid/25 bg-primary-bg text-primary-text sm:h-24 sm:w-24">
-                      <RingsIcon size={36} />
-                    </div>
+                    <BrandMark size={72} shape="circle" className="shadow-soft" />
                   )}
 
                   <div className="min-w-0 flex-1 space-y-1.5 landscape:flex-none">

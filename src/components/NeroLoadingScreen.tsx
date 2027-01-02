@@ -1,7 +1,7 @@
 /**
  * Layar Boot & Muat Terpadu NERO (anti-glitch, nol spinner, murni GPU).
  *
- * - Menampilkan monogram cincin arsitektural NERO + wordmark serif tenang +
+ * - Menampilkan ikon merek resmi NERO (`/icon.svg`) + wordmark serif tenang +
  *   garis kemajuan tipis 1,5px (`transform: translate3d`).
  * - Selaras geometris dengan `.boot` di `index.html` sehingga transisi HTML -> React
  *   memiliki 0px pergeseran tata letak (CLS = 0).
@@ -11,6 +11,7 @@
  *   dan tanpa `transition: all`) sebelum dilepas bersih dari DOM.
  */
 import { useEffect, useState, type CSSProperties } from 'react'
+import BrandMark from './BrandMark'
 
 export type NeroLoadingTone =
   | 'auto'
@@ -120,21 +121,7 @@ export function NeroLoadingScreen({
       aria-label={ariaLabel}
     >
       <div className="flex flex-col items-center gap-4 text-center">
-        <svg
-          width="38"
-          height="38"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.55"
-          strokeLinecap="round"
-          aria-hidden="true"
-          style={{ color: palette.accentColor }}
-        >
-          <circle cx="9" cy="14" r="4.2" />
-          <circle cx="15" cy="14" r="4.2" />
-          <path d="M12 3.2 14.1 8h-4.2L12 3.2Z" fill="currentColor" stroke="none" />
-        </svg>
+        <BrandMark size={44} decorative />
 
         <span
           className="font-display pl-[0.26em] text-[17px] font-semibold tracking-[0.26em]"

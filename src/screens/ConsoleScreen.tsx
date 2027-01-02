@@ -96,7 +96,7 @@ import {
 import { isSupabaseConfigured } from '../lib/supabase'
 import { ThemeToggleButton } from '../components/ThemeToggle'
 import { SelectDropdown, useToast } from '../components/ui'
-import { RingsIcon } from '../icons'
+import BrandMark from '../components/BrandMark'
 
 type ConsoleTab = 'instansi' | 'paket' | 'katalog' | 'retensi' | 'akun' | 'dukungan'
 
@@ -163,9 +163,7 @@ function ConsoleShell({
     <div className="flex h-dvh flex-col overflow-hidden bg-canvas">
       <header className="no-print flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-            <RingsIcon size={22} />
-          </span>
+          <BrandMark size={40} decorative />
           <div className="min-w-0">
             <h1 className="truncate font-display text-lg font-semibold text-ink sm:text-xl">{title}</h1>
             {subtitle && <p className="truncate text-xs text-mute">{subtitle}</p>}

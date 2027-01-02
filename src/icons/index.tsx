@@ -27,17 +27,6 @@ export function LeadUsherIcon({ size, ...p }: P) {
   )
 }
 
-/** Dua cincin bertaut - logo aplikasi. */
-export function RingsIcon({ size, ...p }: P) {
-  return (
-    <svg {...base(size)} {...p}>
-      <circle cx="9" cy="14" r="5.5" />
-      <circle cx="15.5" cy="14" r="5.5" />
-      <path d="M7 5.2 9 2.5l2 2.7-2 1.6z" />
-    </svg>
-  )
-}
-
 /** Gapura pintu masuk - tab Pintu. */
 export function GateIcon({ size, ...p }: P) {
   return (

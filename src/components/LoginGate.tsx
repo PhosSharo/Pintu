@@ -47,7 +47,7 @@ import { AdminPinModal } from './AdminPinModal'
 import { ThemeToggleButton } from './ThemeToggle'
 import NeroLoadingScreen from './NeroLoadingScreen'
 import { useToast } from './ui'
-import { RingsIcon } from '../icons'
+import BrandMark from './BrandMark'
 
 // Konsol Developer dan Panel Admin adalah alat pengelolaan, bukan layar
 // operasional. Keduanya diunduh malas hanya bila rutenya benar-benar dibuka
@@ -497,9 +497,7 @@ function AutoEntryLoading({ code }: { code: string }) {
   return (
     <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-5 py-6 [overscroll-behavior:contain]">
       <div className="card animate-pop mx-auto my-auto w-full max-w-[400px] space-y-5 p-8 text-center">
-        <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-          <RingsIcon size={30} />
-        </span>
+        <BrandMark size={56} className="mx-auto shadow-soft" />
         <div className="space-y-1.5">
           <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary-text">
             MASUK KE ACARA
@@ -588,9 +586,7 @@ function CrewEventEntry({
       </div>
       <div className="mx-auto my-auto w-full max-w-[420px] py-4">
         <div className="mb-6 text-center">
-          <span className="mx-auto mb-3.5 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-            <RingsIcon size={30} />
-          </span>
+          <BrandMark size={56} decorative className="mx-auto mb-3.5 shadow-soft" />
           <p className="font-display text-3xl font-semibold tracking-tight text-ink">NERO</p>
           <p className="mt-2 text-[11px] font-bold uppercase tracking-[0.22em] text-primary-text">
             MASUK KE ACARA
@@ -807,9 +803,7 @@ function AdminPortalCard({
       </div>
       <div className="mx-auto my-auto w-full max-w-[440px] py-4">
         <div className="mb-5 text-center">
-          <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-            <RingsIcon size={30} />
-          </span>
+          <BrandMark size={56} decorative className="mx-auto mb-3 shadow-soft" />
           <p className="font-display text-3xl font-semibold tracking-tight text-ink">NERO</p>
           <p className="mt-1.5 text-[11px] font-bold uppercase tracking-[0.22em] text-primary-text">
             {presentation.eyebrow}
@@ -1213,9 +1207,7 @@ function StaffPinEntry({
       </div>
       <div className="mx-auto my-auto w-full max-w-2xl py-4">
         <div className="mb-6 text-center">
-          <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-            <RingsIcon size={32} />
-          </span>
+          <BrandMark size={56} className="mx-auto mb-3 shadow-soft" />
           <h1 className="font-display text-3xl font-semibold text-ink xl:text-4xl" translate="no">
             {resolvedName}
           </h1>
@@ -1445,9 +1437,7 @@ function CoupleIsolationNotice({ eventId }: { eventId: string }) {
         <ThemeToggleButton variant="icon" />
       </div>
       <div className="card animate-pop mx-auto my-auto w-full max-w-md space-y-5 p-7 text-center">
-        <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-bg text-primary-text">
-          <RingsIcon size={28} />
-        </span>
+        <BrandMark size={56} decorative className="mx-auto shadow-soft" />
         <div className="space-y-1.5">
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary-text">
             NERO · Akun Pengantin

@@ -11,7 +11,7 @@
  */
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle, RotateCw } from 'lucide-react'
-import { RingsIcon } from '../icons'
+import BrandMark from './BrandMark'
 
 interface Props {
   children: ReactNode
@@ -59,7 +59,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <RotateCw size={19} aria-hidden /> Muat Ulang
           </button>
           <p className="flex items-center justify-center gap-1.5 text-xs font-semibold text-mute">
-            <RingsIcon size={15} aria-hidden /> NERO
+            <BrandMark size={18} decorative /> NERO
           </p>
         </div>
       </main>
