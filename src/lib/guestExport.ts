@@ -1,13 +1,20 @@
 /**
  * Ekspor & tempel papan klip daftar tamu NERO (tanpa dependensi npm tambahan).
  *
- * Menggunakan skema 6 kolom resmi yang identik dengan template & pengimpor:
- * `Nama`, `Gelar`, `Jumlah Orang`, `Kategori`, `Tipe`, `No HP`
+ * Menggunakan skema 7 kolom resmi yang identik dengan template & pengimpor:
+ * `Nama`, `Gelar`, `Jumlah Orang`, `Kategori`, `Tipe`, `Sesi`, `No HP`
  * sehingga berkas `.xlsx` maupun `.csv` yang diekspor dapat langsung diimpor
  * ulang tanpa pemetaan tambahan.
  */
 import Papa from 'papaparse'
 import { GUEST_TEMPLATE_HEADERS, GUEST_TEMPLATE_SAMPLES, parseCount } from './csvImport'
+import {
+  formatGuestSessionLabel,
+  looksLikeGuestSessionToken,
+  normalizeGuestSessionScope,
+  parseOptionalGuestSessionImport,
+  type GuestSessionScope,
+} from './guestSession'
 import { crc32 } from '../features/album/albumZip'
 
 export interface ExportableGuestRow {
@@ -16,6 +23,7 @@ export interface ExportableGuestRow {
   pax: number
   category?: string | null
   tier?: string | null
+  sessionScope?: GuestSessionScope | null
   phoneWa?: string | null
 }
 
@@ -180,7 +188,7 @@ function neutralizeCsvFormula(value: string): string {
 }
 
 /**
- * Menghasilkan konten CSV (UTF-8 dengan BOM) menggunakan 6 kolom resmi template NERO.
+ * Menghasilkan konten CSV (UTF-8 dengan BOM) menggunakan 7 kolom resmi template NERO.
  * Melindungi dari injeksi formula spreadsheet (`=`, `+`, `-`, `@`) saat dibuka di Excel.
  */
 export function buildGuestCsvString(rows: readonly ExportableGuestRow[]): string {
@@ -190,6 +198,7 @@ export function buildGuestCsvString(rows: readonly ExportableGuestRow[]): string
     Math.max(1, Math.round(row.pax) || 1),
     neutralizeCsvFormula(row.category ?? ''),
     neutralizeCsvFormula(row.tier ?? ''),
+    neutralizeCsvFormula(formatGuestSessionLabel(row.sessionScope)),
     neutralizeCsvFormula(row.phoneWa ?? ''),
   ])
   const csv = Papa.unparse({
@@ -220,7 +229,7 @@ export function buildGuestXlsxBytes(rows: readonly ExportableGuestRow[]): Uint8A
   const headerCells = GUEST_TEMPLATE_HEADERS.map((h, i) => inlineCell(`${colLetter(i)}1`, h, 1)).join('')
   xmlRows.push(`<row r="1" ht="26" customHeight="1">${headerCells}</row>`)
 
-  // Baris 2..N: Data tamu (kolom 6 / No HP memakai gaya 2 berformat teks `@`)
+  // Baris 2..N: Data tamu (kolom 7 / No HP memakai gaya 2 berformat teks `@`)
   rows.forEach((row, idx) => {
     const r = idx + 2
     const cells = [
@@ -229,7 +238,8 @@ export function buildGuestXlsxBytes(rows: readonly ExportableGuestRow[]): Uint8A
       numberCell(`C${r}`, row.pax, 0),
       inlineCell(`D${r}`, (row.category ?? '').trim(), 0),
       inlineCell(`E${r}`, (row.tier ?? '').trim(), 0),
-      inlineCell(`F${r}`, (row.phoneWa ?? '').trim(), 2),
+      inlineCell(`F${r}`, formatGuestSessionLabel(row.sessionScope), 0),
+      inlineCell(`G${r}`, (row.phoneWa ?? '').trim(), 2),
     ].join('')
     xmlRows.push(`<row r="${r}" ht="21" customHeight="1">${cells}</row>`)
   })
@@ -238,7 +248,7 @@ export function buildGuestXlsxBytes(rows: readonly ExportableGuestRow[]): Uint8A
   const sheetXml =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-    `<dimension ref="A1:F${lastRow}"/>` +
+    `<dimension ref="A1:G${lastRow}"/>` +
     '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
     '<sheetFormatPr defaultRowHeight="21"/>' +
     '<cols>' +
@@ -247,10 +257,11 @@ export function buildGuestXlsxBytes(rows: readonly ExportableGuestRow[]): Uint8A
     '<col min="3" max="3" width="16" customWidth="1"/>' +
     '<col min="4" max="4" width="22" customWidth="1"/>' +
     '<col min="5" max="5" width="14" customWidth="1"/>' +
-    '<col min="6" max="6" width="20" customWidth="1"/>' +
+    '<col min="6" max="6" width="13" customWidth="1"/>' +
+    '<col min="7" max="7" width="20" customWidth="1"/>' +
     '</cols>' +
     `<sheetData>${xmlRows.join('')}</sheetData>` +
-    `<autoFilter ref="A1:F${lastRow}"/>` +
+    `<autoFilter ref="A1:G${lastRow}"/>` +
     '<pageMargins left="0.4" right="0.4" top="0.6" bottom="0.6" header="0.3" footer="0.3"/>' +
     '</worksheet>'
 
@@ -369,12 +380,13 @@ export async function downloadGuestTemplate(): Promise<void> {
     triggerBlobDownload(blob, 'Template-Daftar-Tamu-NERO.xlsx')
   } catch {
     const sampleRows: ExportableGuestRow[] = GUEST_TEMPLATE_SAMPLES.map(
-      ([name, title, pax, category, tier, phoneWa]) => ({
+      ([name, title, pax, category, tier, session, phoneWa]) => ({
         name,
         title,
         pax,
         category,
         tier,
+        sessionScope: normalizeGuestSessionScope(session),
         phoneWa,
       }),
     )
@@ -392,14 +404,30 @@ export interface PastedGuestRow {
   pax: number
   category: string
   tier: string
+  sessionScope?: GuestSessionScope
   phoneWa: string
 }
 
-const HEADER_TOKENS = new Set(['nama', 'nama tamu', 'name', 'gelar', 'jumlah orang', 'pax', 'kategori', 'tipe', 'no hp'])
+const HEADER_TOKENS = new Set([
+  'nama',
+  'nama tamu',
+  'name',
+  'gelar',
+  'jumlah orang',
+  'pax',
+  'kategori',
+  'tipe',
+  'sesi',
+  'sesi acara',
+  'session',
+  'no hp',
+])
+
+const SESSION_HEADER_TOKENS = new Set(['sesi', 'sesi acara', 'sesi undangan', 'session', 'session scope'])
 
 /**
  * Mengurai teks tempelan multi-baris (TSV dari Excel / Google Sheets atau baris berjajar)
- * menjadi daftar baris tamu terstruktur sesuai urutan 6 kolom tabel Notion NERO.
+ * menjadi daftar baris tamu terstruktur — mendukung format 6 kolom lama maupun 7 kolom (dengan `Sesi`).
  */
 export function parsePastedGuestRows(rawText: string, defaultTier = ''): PastedGuestRow[] {
   const normalized = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
@@ -414,11 +442,13 @@ export function parsePastedGuestRows(rawText: string, defaultTier = ''): PastedG
 
   // Lewati baris pertama jika merupakan header kolom template.
   let startIdx = 0
+  let headerHasSessionCol = false
   if (parsedLines.length > 1) {
     const firstCells = parsedLines[0].map((c) => c.toLowerCase())
     const headerHits = firstCells.filter((c) => HEADER_TOKENS.has(c)).length
     if (headerHits >= 2 || firstCells[0] === 'nama' || firstCells[0] === 'nama tamu') {
       startIdx = 1
+      headerHasSessionCol = firstCells.some((c) => SESSION_HEADER_TOKENS.has(c))
     }
   }
 
@@ -427,13 +457,29 @@ export function parsePastedGuestRows(rawText: string, defaultTier = ''): PastedG
     const cols = parsedLines[i]
     const name = (cols[0] ?? '').trim()
     if (!name) continue
+
+    const hasSevenCols = headerHasSessionCol || cols.length >= 7
+    let sessionScope: GuestSessionScope | undefined
+    let phoneWa = ''
+
+    if (hasSevenCols) {
+      sessionScope = parseOptionalGuestSessionImport(cols[5]) ?? 'all'
+      phoneWa = (cols[6] ?? '').trim()
+    } else if (cols[5] && looksLikeGuestSessionToken(cols[5])) {
+      sessionScope = normalizeGuestSessionScope(cols[5])
+      phoneWa = ''
+    } else {
+      phoneWa = (cols[5] ?? '').trim()
+    }
+
     out.push({
       name,
       title: (cols[1] ?? '').trim(),
       pax: cols[2] ? parseCount(cols[2], 1) : 1,
       category: (cols[3] ?? '').trim(),
       tier: (cols[4] ?? '').trim() || defaultTier,
-      phoneWa: (cols[5] ?? '').trim(),
+      ...(sessionScope !== undefined ? { sessionScope } : {}),
+      phoneWa,
     })
   }
   return out

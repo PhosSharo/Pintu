@@ -1,18 +1,27 @@
 import { describe, expect, it, vi } from 'vitest'
 import { getPresetEntitlements } from '../../lib/entitlements'
 import {
+  applyBulkGuestSessionScope,
+  formatGuestSessionLabel,
+  normalizeGuestSessionScope,
+} from '../../lib/guestSession'
+import { filterAndOrderNotionGuestRows } from '../../lib/notionTableRows'
+import { renderWaInviteMessage } from '../../lib/waInvite'
+import {
   applyInvitationVariant,
   DEFAULT_INVITATION_ENTITLEMENTS,
   DEFAULT_INVITATION_VARIANT_ID,
   DEFAULT_PRELOADER_LABEL,
   DEFAULT_PRELOADER_STYLE,
   deriveCoupleInitials,
+  hasMultipleActiveSessions,
   hydrateInvitationConfig,
   resolveCoupleDisplayNames,
   resolvePreloaderConfig,
   resolvePreloaderPhotoUrl,
   resolveSplitInvitationVariants,
   serializeInvitationConfig,
+  STUDIO_SESSION_PREVIEW_OPTIONS,
   TEMPLATE_SHOWCASE_MEDIA,
   validateInvitationAgainstEntitlements,
 } from './schema'
@@ -324,27 +333,147 @@ describe('Preloader progress smoothness & 2.8s hard timeout safety net', () => {
   })
 })
 
-describe('Split Invitation (Versi Undangan) switcher helpers', () => {
-  it('provides default Semua Tamu + Akad, Resepsi, VIP and applies schedule filtering non-destructively', () => {
-    const base = hydrateInvitationConfig({}, { eventName: 'Adinda & Raka' })
+describe('Split Invitation (Pratinjau Sesi & session_scope end-to-end)', () => {
+  it('removes hardcoded VIP pill and exposes Semua Sesi / Hanya Akad / Hanya Resepsi only when multiple sessions are active', () => {
+    const base = hydrateInvitationConfig(
+      {
+        version: 2,
+        schedules: {
+          akad: {
+            enabled: true,
+            title: 'Akad Nikah',
+            venueName: 'Masjid Istiqlal',
+            address: 'Jakarta Pusat',
+          },
+          resepsi: {
+            enabled: true,
+            title: 'Resepsi',
+            venueName: 'Hotel Mulia',
+            address: 'Senayan, Jakarta',
+          },
+        },
+      },
+      { eventName: 'Adinda & Raka' },
+    )
+
+    expect(hasMultipleActiveSessions(base)).toBe(true)
+    expect(STUDIO_SESSION_PREVIEW_OPTIONS.map((o) => o.label)).toEqual([
+      'Semua Sesi',
+      'Hanya Akad',
+      'Hanya Resepsi',
+    ])
+
     const variants = resolveSplitInvitationVariants(base)
     expect(variants.map((v) => v.id)).toEqual([
       DEFAULT_INVITATION_VARIANT_ID,
       'akad',
       'resepsi',
-      'vip',
     ])
-    expect(variants[0].label).toBe('Semua Tamu (Bawaan)')
+    expect(variants.some((v) => v.id === 'vip' || /vip/i.test(v.label))).toBe(false)
+    expect(variants.some((v) => /kehormatan|prioritas vip/i.test(v.description))).toBe(false)
+    expect(variants[0].label).toBe('Semua Sesi')
 
-    const akadView = applyInvitationVariant(base, { variantId: 'akad' })
+    // Single-session event hides Pratinjau Sesi dropdown
+    const akadOnlyEvent = {
+      ...base,
+      schedules: {
+        ...base.schedules,
+        resepsi: { ...base.schedules.resepsi, enabled: false },
+      },
+    }
+    expect(hasMultipleActiveSessions(akadOnlyEvent)).toBe(false)
+
+    // Non-destructive schedule + calendar location filtering per guest sessionScope
+    const akadView = applyInvitationVariant(base, { guestSessionScope: 'akad' })
     expect(akadView.schedules.akad.enabled).toBe(true)
     expect(akadView.schedules.resepsi.enabled).toBe(false)
-    // Base config remains untouched
+    expect(akadView.countdown.calendarLocation).toContain('Masjid Istiqlal')
     expect(base.schedules.resepsi.enabled).toBe(true)
 
-    const resepsiByGuestScope = applyInvitationVariant(base, { guestSessionScope: 'resepsi' })
-    expect(resepsiByGuestScope.schedules.akad.enabled).toBe(false)
-    expect(resepsiByGuestScope.schedules.resepsi.enabled).toBe(true)
+    const resepsiView = applyInvitationVariant(base, { guestSessionScope: 'resepsi' })
+    expect(resepsiView.schedules.akad.enabled).toBe(false)
+    expect(resepsiView.schedules.resepsi.enabled).toBe(true)
+    expect(resepsiView.countdown.calendarLocation).toContain('Hotel Mulia')
+
+    // Canonical 'all' and legacy 'keduanya' both show all enabled sessions
+    const allView = applyInvitationVariant(base, { guestSessionScope: 'all' })
+    expect(allView.schedules.akad.enabled).toBe(true)
+    expect(allView.schedules.resepsi.enabled).toBe(true)
+
+    const legacyView = applyInvitationVariant(base, { guestSessionScope: 'keduanya' })
+    expect(legacyView.schedules.akad.enabled).toBe(true)
+    expect(legacyView.schedules.resepsi.enabled).toBe(true)
+  })
+
+  it('filters guests by session_scope and performs bulk session updates safely', () => {
+    expect(normalizeGuestSessionScope(undefined)).toBe('all')
+    expect(normalizeGuestSessionScope('keduanya')).toBe('all')
+    expect(normalizeGuestSessionScope('Akad Nikah')).toBe('akad')
+    expect(normalizeGuestSessionScope('Hanya Resepsi')).toBe('resepsi')
+    expect(formatGuestSessionLabel('all')).toBe('Semua')
+    expect(formatGuestSessionLabel('akad')).toBe('Akad')
+    expect(formatGuestSessionLabel('resepsi')).toBe('Resepsi')
+
+    const rows = [
+      { id: 'live:g1', name: 'Andi', title: '', category: 'Pihak Pria', tier: 'VIP', sessionScope: 'all' as const, phoneWa: '' },
+      { id: 'live:g2', name: 'Budi', title: '', category: 'Pihak Pria', tier: 'Reguler', sessionScope: 'akad' as const, phoneWa: '' },
+      { id: 'live:g3', name: 'Citra', title: '', category: 'Pihak Wanita', tier: 'Reguler', sessionScope: 'resepsi' as const, phoneWa: '' },
+      { id: 'live:g4', name: 'Dewi', title: '', category: 'Pihak Wanita', tier: 'Reguler', sessionScope: 'all' as const, phoneWa: '', deleteMarked: true },
+    ]
+
+    expect(
+      filterAndOrderNotionGuestRows(rows, { autoSort: true, sessionScopeFilter: '__all__' }).map((r) => r.id),
+    ).toEqual(['live:g1', 'live:g2', 'live:g3', 'live:g4'])
+
+    expect(
+      filterAndOrderNotionGuestRows(rows, { autoSort: true, sessionScopeFilter: 'akad' }).map((r) => r.id),
+    ).toEqual(['live:g2'])
+
+    expect(
+      filterAndOrderNotionGuestRows(rows, { autoSort: true, sessionScopeFilter: 'resepsi' }).map((r) => r.id),
+    ).toEqual(['live:g3'])
+
+    expect(
+      filterAndOrderNotionGuestRows(rows, { autoSort: true, sessionScopeFilter: 'all' }).map((r) => r.id),
+    ).toEqual(['live:g1', 'live:g4'])
+
+    // Bulk session update updates selected live rows and skips delete-marked / unselected rows
+    const bulk = applyBulkGuestSessionScope(rows, ['live:g1', 'live:g3', 'live:g4'], 'akad')
+    expect(bulk.updatedCount).toBe(2)
+    expect(bulk.rows.find((r) => r.id === 'live:g1')?.sessionScope).toBe('akad')
+    expect(bulk.rows.find((r) => r.id === 'live:g2')?.sessionScope).toBe('akad')
+    expect(bulk.rows.find((r) => r.id === 'live:g3')?.sessionScope).toBe('akad')
+    expect(bulk.rows.find((r) => r.id === 'live:g4')?.sessionScope).toBe('all')
+  })
+
+  it('adapts WA invite messages for single-session guests without hardcoding "Akad & Resepsi"', () => {
+    const template = 'Halo [nama tamu], kami mengundang Anda pada Akad & Resepsi ([sesi]) [nama acara].'
+
+    const akadMsg = renderWaInviteMessage(
+      template,
+      { name: 'Budi', inviteToken: 'tok-akad', sessionScope: 'akad' },
+      { name: 'Adinda & Raka' },
+      'https://nero.example.com',
+    )
+    expect(akadMsg).toContain('Akad Nikah')
+    expect(akadMsg).not.toMatch(/resepsi/i)
+
+    const resepsiMsg = renderWaInviteMessage(
+      template,
+      { name: 'Citra', inviteToken: 'tok-res', sessionScope: 'resepsi' },
+      { name: 'Adinda & Raka' },
+      'https://nero.example.com',
+    )
+    expect(resepsiMsg).toContain('Resepsi')
+    expect(resepsiMsg).not.toMatch(/akad/i)
+
+    const allMsg = renderWaInviteMessage(
+      template,
+      { name: 'Andi', inviteToken: 'tok-all', sessionScope: 'all' },
+      { name: 'Adinda & Raka' },
+      'https://nero.example.com',
+    )
+    expect(allMsg).toContain('Akad & Resepsi')
   })
 })
 

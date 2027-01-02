@@ -2,7 +2,8 @@
  * Helper undangan WhatsApp: normalisasi nomor HP Indonesia, template pesan per acara,
  * penggantian placeholder, dan pembentukan tautan `https://wa.me/...` yang aman.
  */
-import type { WaInviteStatus } from '../data/types'
+import type { GuestSessionScope, WaInviteStatus } from '../data/types'
+import { formatGuestSessionWaLabel, normalizeGuestSessionScope } from './guestSession'
 import { buildGuestInvitationUrl, buildGuestQrUrl } from './invitationUrl'
 
 export const DEFAULT_WA_INVITE_TEMPLATE = [
@@ -26,6 +27,7 @@ export interface WaPlaceholderMeta {
 export const WA_INVITE_PLACEHOLDERS: readonly WaPlaceholderMeta[] = [
   { token: '[nama tamu]', label: 'Nama Tamu' },
   { token: '[nama acara]', label: 'Nama Acara' },
+  { token: '[sesi]', label: 'Sesi' },
   { token: '[link undangan]', label: 'Link Undangan' },
   { token: '[link qr]', label: 'Link QR' },
   { token: '[meja]', label: 'Meja' },
@@ -36,6 +38,7 @@ export interface WaInviteGuestInput {
   name: string
   inviteToken?: string | null
   tableName?: string | null
+  sessionScope?: GuestSessionScope | null
 }
 
 export interface WaInviteEventInput {
@@ -131,7 +134,10 @@ export function buildPublicQrUrl(
 /**
  * Susun teks pesan undangan WhatsApp dari template acara.
  * Placeholder tidak peka huruf besar/kecil dan toleran spasi/garis bawah:
- * `[nama tamu]`, `[nama acara]`, `[link undangan]` / `[link]`, `[link qr]`, `[meja]`.
+ * `[nama tamu]`, `[nama acara]`, `[sesi]`, `[link undangan]` / `[link]`, `[link qr]`, `[meja]`.
+ *
+ * Untuk tamu sesi tunggal (`akad` atau `resepsi`), frasa hardcoded `"Akad & Resepsi"` /
+ * `"Akad dan Resepsi"` pada template kustom juga diselaraskan otomatis ke sesi tamu.
  */
 export function renderWaInviteMessage(
   template: string | null | undefined,
@@ -154,13 +160,22 @@ export function renderWaInviteMessage(
     publicRootDomain,
   })
   const tableName = (guest.tableName ?? '').trim() || '-'
+  const resolvedScope = normalizeGuestSessionScope(guest.sessionScope)
+  const sessionLabel = formatGuestSessionWaLabel(resolvedScope)
 
-  return source
+  let rendered = source
     .replace(/\[\s*nama[\s_]+tamu\s*\]/gi, () => guestName)
     .replace(/\[\s*nama[\s_]+acara\s*\]/gi, () => eventName)
+    .replace(/\[\s*sesi\s*\]/gi, () => sessionLabel)
     .replace(/\[\s*link[\s_]+qr\s*\]/gi, () => qrUrl)
     .replace(/\[\s*link(?:[\s_]+undangan)?\s*\]/gi, () => inviteUrl)
     .replace(/\[\s*meja\s*\]/gi, () => tableName)
+
+  if (resolvedScope === 'akad' || resolvedScope === 'resepsi') {
+    rendered = rendered.replace(/\bakad(?:\s+nikah)?\s*(?:&|dan)\s*resepsi\b/gi, () => sessionLabel)
+  }
+
+  return rendered
 }
 
 /**

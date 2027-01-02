@@ -192,6 +192,7 @@ function PendingMergeBatchCard({
           pax: item.row.pax,
           category: item.row.category,
           tier: item.row.tier,
+          sessionScope: item.row.sessionScope ?? 'all',
           phoneWa: item.row.phoneWa,
           badgeLabel: badge.label,
           badgeTone: badge.tone,

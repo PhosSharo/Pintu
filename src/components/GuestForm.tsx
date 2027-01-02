@@ -11,8 +11,10 @@ import {
   useTables,
   useTiers,
   type Guest,
+  type GuestSessionScope,
 } from '../data/repository'
 import { useCan } from '../lib/permissions'
+import { normalizeGuestSessionScope } from '../lib/guestSession'
 import { countGuestSeatsOnTable } from '../data/seating'
 import { computeTableLoads, findSimilar, fullName } from '../lib/guests'
 import { Modal, SelectDropdown, Stepper, useToast } from './ui'
@@ -51,6 +53,9 @@ export default function GuestForm({
   const [tierId, setTierId] = useState(guest?.tierId ?? defaultTierId ?? '')
   const [tableId, setTableId] = useState(guest?.tableId ?? '')
   const [areaId, setAreaId] = useState(guest?.areaId ?? '')
+  const [sessionScope, setSessionScope] = useState<GuestSessionScope>(
+    normalizeGuestSessionScope(guest?.sessionScope),
+  )
   const [phoneWa, setPhoneWa] = useState(guest?.phoneWa ?? '')
   const [note, setNote] = useState(guest?.note ?? '')
   const [error, setError] = useState<string | null>(null)
@@ -87,6 +92,7 @@ export default function GuestForm({
         areaId: areaId || null,
         note,
         phoneWa: phoneWa.trim() || null,
+        sessionScope,
       },
       guest?.id,
     )
@@ -349,6 +355,37 @@ export default function GuestForm({
               )}
             </div>
           )}
+        </div>
+
+        {/* Sesi Undangan (Split Invitation) */}
+        <div>
+          <span className="mb-1.5 block text-xs font-bold text-ink">Sesi Undangan</span>
+          <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Sesi undangan tamu">
+            {(
+              [
+                { value: 'all', label: 'Semua' },
+                { value: 'akad', label: 'Akad' },
+                { value: 'resepsi', label: 'Resepsi' },
+              ] as const
+            ).map((opt) => {
+              const active = sessionScope === opt.value
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setSessionScope(opt.value)}
+                  className={`flex min-h-[42px] select-none items-center justify-center rounded-xl border px-3 text-xs font-bold transition-colors sm:text-sm ${
+                    active
+                      ? 'border-primary-solid bg-primary-solid text-white'
+                      : 'border-line bg-surface text-ink hover:bg-subtle'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              )
+            })}
+          </div>
         </div>
 
         <div>

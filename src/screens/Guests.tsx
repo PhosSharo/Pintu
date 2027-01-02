@@ -687,6 +687,7 @@ export default function Guests({
                             name: g.name,
                             inviteToken: g.inviteToken,
                             tableName: primaryTableName ?? null,
+                            sessionScope: g.sessionScope,
                           },
                           { name: eventDisplayName, slug: eventVanitySlug },
                         )

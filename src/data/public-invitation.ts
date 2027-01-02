@@ -16,13 +16,14 @@ import {
   type PackagePreset,
 } from '../lib/entitlements'
 import type { EventWish, InvitationConfig, InvitationVideoMode, ModerationStatus, RsvpStatus } from './types'
+import { normalizeGuestSessionScope, type GuestSessionScope } from '../lib/guestSession'
 import {
   mapInvitationConfig,
   mapInvitationVideoMode,
   mapWelcomeBackdropUrls,
 } from './invitationMappers'
 
-export type PublicGuestSessionScope = 'akad' | 'resepsi' | 'keduanya'
+export type PublicGuestSessionScope = GuestSessionScope
 
 export interface PublicInvitationGuest {
   id: string
@@ -78,8 +79,7 @@ type RpcGuest = {
 const mapRsvp = (v: unknown): RsvpStatus =>
   v === 'attending' || v === 'declined' ? v : 'pending'
 
-const mapSessionScope = (v: unknown): PublicGuestSessionScope =>
-  v === 'akad' || v === 'resepsi' ? v : 'keduanya'
+const mapSessionScope = (v: unknown): PublicGuestSessionScope => normalizeGuestSessionScope(v)
 
 const PREFETCH_TTL_MS = 30_000
 const prefetchedInvitations = new Map<

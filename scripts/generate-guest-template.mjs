@@ -16,10 +16,11 @@ const OUT = path.join(ROOT, 'public', 'template-tamu.xlsx')
 
 const DATA_ROWS = 500 // baris yang diberi validasi & gaya
 const FONT = 'Segoe UI'
-const HEADERS = ['Nama', 'Gelar', 'Jumlah Orang', 'Kategori', 'Tipe', 'No HP']
+const HEADERS = ['Nama', 'Gelar', 'Jumlah Orang', 'Kategori', 'Tipe', 'Sesi', 'No HP']
 // Kolom C dilebarkan agar panah auto-filter tidak menutupi teks header.
-const WIDTHS = [30, 11, 18, 22, 14, 20]
+const WIDTHS = [30, 11, 18, 22, 14, 13, 20]
 const TIERS = ['VIP', 'Reguler', 'Umum']
+const SESSIONS = ['Semua', 'Akad', 'Resepsi']
 const CATEGORIES = ['Pihak Pria', 'Pihak Wanita']
 
 const COLOR = {
@@ -59,9 +60,9 @@ const PAGE_MARGINS = {
 }
 
 const SAMPLES = [
-  ['Bambang Wijaya', 'Bapak', 2, 'Pihak Pria', 'VIP', '081234567890'],
-  ['Siti Rahmawati', 'Ibu', 4, 'Pihak Wanita', 'Reguler', '081987654321'],
-  ['Andi Pratama', 'Sdr.', 1, 'Pihak Pria', 'Umum', ''],
+  ['Bambang Wijaya', 'Bapak', 2, 'Pihak Pria', 'VIP', 'Semua', '081234567890'],
+  ['Siti Rahmawati', 'Ibu', 4, 'Pihak Wanita', 'Reguler', 'Akad', '081987654321'],
+  ['Andi Pratama', 'Sdr.', 1, 'Pihak Pria', 'Umum', 'Resepsi', ''],
 ]
 
 const wb = new ExcelJS.Workbook()
@@ -108,7 +109,7 @@ for (let r = 2; r <= DATA_ROWS; r++) {
       indent: c === 1 ? 1 : 0,
     }
     // Format teks pada kolom No HP agar angka 0 di awal (mis. 081234567890) tidak hilang di Excel.
-    if (c === 6) {
+    if (c === 7) {
       cell.numFmt = '@'
     }
     cell.fill = {
@@ -147,6 +148,7 @@ const listValidation = (col, values, title, prompt) => {
 
 listValidation(4, CATEGORIES, 'Kategori/Pihak', 'Pilih pihak tamu, misal Pihak Pria atau Pihak Wanita.')
 listValidation(5, TIERS, 'Tipe Tamu', 'Pilih tingkat tamu, misal VIP, Reguler, atau Umum.')
+listValidation(6, SESSIONS, 'Sesi Undangan', 'Pilih sesi yang ditampilkan pada undangan: Semua, Akad, atau Resepsi.')
 
 for (let r = 2; r <= DATA_ROWS; r++) {
   ws.getCell(r, 3).dataValidation = {
@@ -216,6 +218,12 @@ const GUIDE = [
     'Opsional',
     'Bawaan: VIP, Reguler, Umum',
     'Tingkat kepentingan tamu, menentukan warna dan prioritas pada daftar. Nama kustom dari menu Pengaturan juga diterima; nama yang tidak dikenal akan memakai tipe bawaan acara.',
+  ],
+  [
+    'Sesi',
+    'Opsional',
+    'Semua, Akad, Resepsi (bawaan: Semua)',
+    'Mengatur sesi acara yang tampil pada tautan undangan digital tamu (Split Invitation). Kosongkan untuk menampilkan semua sesi.',
   ],
   [
     'No HP',

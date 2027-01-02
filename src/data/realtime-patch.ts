@@ -26,6 +26,7 @@ import {
 } from './queries'
 import { sortRundownItems } from './hooks'
 import { isOptimisticId } from './optimistic'
+import { normalizeGuestSessionScope } from '../lib/guestSession'
 import type { Guest, GuestCategory, GuestTier, RsvpStatus, SeatTable } from './types'
 
 const mapRsvpStatus = (v: unknown): RsvpStatus =>
@@ -115,6 +116,7 @@ function sameGuest(a: Guest, b: Guest): boolean {
     a.tierColor === b.tierColor &&
     a.tierIsPriority === b.tierIsPriority &&
     a.isVip === b.isVip &&
+    a.sessionScope === b.sessionScope &&
     a.chairIds.length === b.chairIds.length &&
     a.chairIds.every((id, i) => id === b.chairIds[i])
   )
@@ -150,6 +152,7 @@ function mapGuestRow(row: Row, categories: GuestCategory[], tiers: GuestTier[] =
     isWalkIn: Boolean(row.is_walk_in),
     inviteToken: String(row.invite_token ?? ''),
     phoneWa: typeof row.phone_wa === 'string' && row.phone_wa.trim() ? row.phone_wa.trim() : null,
+    sessionScope: normalizeGuestSessionScope(row.session_scope),
     waInviteStatus: mapWaInviteStatus(row.wa_invite_status, row.wa_sent_at),
     waSentAt: (row.wa_sent_at as string | null) ?? null,
     rsvpStatus: mapRsvpStatus(row.rsvp_status),

@@ -292,6 +292,18 @@ describe('validateGuestWrite & higienisasi data tamu', () => {
       },
     })
 
+    // Bawaan sessionScope adalah 'all', dan alias lama 'keduanya' ternormalisasi ke 'all'
+    expect(validateGuestWrite({ name: 'Budi', peopleInvited: 2 })).toMatchObject({
+      ok: true,
+      data: { sessionScope: 'all' },
+    })
+    expect(
+      validateGuestWrite({ name: 'Budi', peopleInvited: 2, sessionScope: 'keduanya' }),
+    ).toMatchObject({
+      ok: true,
+      data: { sessionScope: 'all' },
+    })
+
     // Menolak nama kosong, nomor HP invalid, sessionScope invalid, dan kategori tidak sah
     expect(validateGuestWrite({ name: '   ', peopleInvited: 2 })).toMatchObject({
       ok: false,

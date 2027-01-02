@@ -2923,7 +2923,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                     >
                       <PalembangEditorialScheduleRow
                         item={config.schedules.akad}
-                        label="Rangkaian Pertama"
+                        label={config.schedules.resepsi.enabled ? 'Rangkaian Pertama' : 'Rangkaian Acara'}
                         palette={palette}
                         editMode={editMode}
                         showExternalButton={!showStylizedMap}
@@ -2958,7 +2958,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                     >
                       <PalembangEditorialScheduleRow
                         item={config.schedules.resepsi}
-                        label="Rangkaian Utama"
+                        label={config.schedules.akad.enabled ? 'Rangkaian Utama' : 'Rangkaian Acara'}
                         palette={palette}
                         editMode={editMode}
                         showExternalButton={!showStylizedMap}

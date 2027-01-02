@@ -19,6 +19,7 @@ import {
   type DragEvent,
 } from 'react'
 import {
+  CalendarClock,
   Camera,
   Check,
   CheckCircle2,
@@ -41,6 +42,7 @@ import {
   Trash2,
   Upload,
   Users,
+  X,
   XCircle,
 } from 'lucide-react'
 import {
@@ -57,7 +59,7 @@ import {
 } from '../../data/couplePortal'
 import { isValidCouplePin } from '../../lib/phone'
 import { replyToEventWish } from '../../data/wishes'
-import type { Guest, GuestMergeRequestRowPayload } from '../../data/types'
+import type { Guest, GuestMergeRequestRowPayload, GuestSessionScope } from '../../data/types'
 import { processAlbumCover } from '../album/imagePipeline'
 import '../album/album.css'
 import AlbumLightbox from '../album/AlbumLightbox'
@@ -65,6 +67,8 @@ import { buildSinglePhotoDownloadName } from '../album/helpers'
 import type { AlbumPhoto } from '../album/types'
 import { formatDateShort, formatTime, relativeTime } from '../../lib/format'
 import { fullName } from '../../lib/guests'
+import { formatGuestSessionLabel, normalizeGuestSessionScope } from '../../lib/guestSession'
+import { extractSelectedGuestIds, pruneSelectedNotionRowIds } from '../../lib/notionTableRows'
 import {
   canUseWelcomeScreen,
   isInvitationOnly,
@@ -79,7 +83,7 @@ import NotionGuestTable, {
   type NotionGuestRow,
 } from '../../components/NotionGuestTable'
 import { ThemeToggleButton } from '../../components/ThemeToggle'
-import { Modal, useToast } from '../../components/ui'
+import { Modal, SelectDropdown, useToast, type SelectOption } from '../../components/ui'
 import { RingsIcon } from '../../icons'
 import NeroLoadingScreen from '../../components/NeroLoadingScreen'
 import RetentionWarningBanner from '../../components/RetentionWarningBanner'
@@ -154,6 +158,7 @@ function guestToDraftFields(guest: Guest): NotionGuestAppendInput {
     pax: guest.peopleInvited,
     category: guest.category ?? '',
     tier: guest.tier ?? '',
+    sessionScope: normalizeGuestSessionScope(guest.sessionScope),
     phoneWa: guest.phoneWa ?? '',
   }
 }
@@ -165,9 +170,16 @@ function sameDraftFields(a: NotionGuestAppendInput, b: NotionGuestAppendInput): 
     Math.max(1, Math.round(a.pax) || 1) === Math.max(1, Math.round(b.pax) || 1) &&
     a.category.trim() === b.category.trim() &&
     a.tier.trim() === b.tier.trim() &&
+    normalizeGuestSessionScope(a.sessionScope) === normalizeGuestSessionScope(b.sessionScope) &&
     a.phoneWa.trim() === b.phoneWa.trim()
   )
 }
+
+const COUPLE_BULK_SESSION_OPTIONS: SelectOption<'' | GuestSessionScope>[] = [
+  { value: 'all', label: 'Semua', sub: 'Tampilkan Akad & Resepsi' },
+  { value: 'akad', label: 'Akad', sub: 'Hanya sesi Akad', tone: 'primary' },
+  { value: 'resepsi', label: 'Resepsi', sub: 'Hanya sesi Resepsi', tone: 'warn' },
+]
 
 export interface CouplePortalScreenProps {
   eventId: string
@@ -188,6 +200,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
   const [newRows, setNewRows] = useState<DraftNewGuestRow[]>([])
   const [editedLiveById, setEditedLiveById] = useState<Record<string, NotionGuestAppendInput>>({})
   const [deletedLiveIds, setDeletedLiveIds] = useState<Record<string, true>>({})
+  const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(() => new Set())
   const [mergeNote, setMergeNote] = useState('')
   const [submittingMerge, setSubmittingMerge] = useState(false)
   const [confirmStageDeleteGuest, setConfirmStageDeleteGuest] = useState<Guest | null>(null)
@@ -348,7 +361,9 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         pax: active.pax,
         category: active.category,
         tier: active.tier,
+        sessionScope: normalizeGuestSessionScope(active.sessionScope),
         phoneWa: active.phoneWa,
+        selectable: !isMarkedDelete,
         badgeLabel: isMarkedDelete ? 'Ajukan Hapus' : isEdited ? 'Diubah' : 'Live',
         badgeTone: isMarkedDelete ? 'danger' : isEdited ? 'edited' : 'live',
         subHint: isMarkedDelete
@@ -370,7 +385,9 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
       pax: r.pax,
       category: r.category,
       tier: r.tier,
+      sessionScope: normalizeGuestSessionScope(r.sessionScope),
       phoneWa: r.phoneWa,
+      selectable: false,
       badgeLabel: 'Baru',
       badgeTone: 'new',
       canDelete: true,
@@ -380,6 +397,26 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
 
     return [...liveRows, ...draftAddedRows]
   }, [workspace?.guests, editedLiveById, deletedLiveIds, newRows])
+
+  const validGuestIdSet = useMemo(
+    () => new Set((workspace?.guests ?? []).map((g) => g.id)),
+    [workspace?.guests],
+  )
+  const validSelectableRowIds = useMemo(
+    () =>
+      new Set(
+        (workspace?.guests ?? []).filter((g) => !deletedLiveIds[g.id]).map((g) => `live:${g.id}`),
+      ),
+    [workspace?.guests, deletedLiveIds],
+  )
+
+  useEffect(() => {
+    setSelectedRowIds((prev) => {
+      if (prev.size === 0) return prev
+      const pruned = pruneSelectedNotionRowIds(prev, validSelectableRowIds)
+      return pruned.size === prev.size ? prev : pruned
+    })
+  }, [validSelectableRowIds])
 
   const stagedDeleteGuests = useMemo(
     () =>
@@ -404,6 +441,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         category: (original.category ?? '').trim(),
         tier: (original.tier ?? '').trim(),
         phoneWa: (original.phoneWa ?? '').trim(),
+        sessionScope: normalizeGuestSessionScope(original.sessionScope),
       })
     }
 
@@ -424,6 +462,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         category: edited.category.trim(),
         tier: edited.tier.trim(),
         phoneWa: edited.phoneWa.trim(),
+        sessionScope: normalizeGuestSessionScope(edited.sessionScope),
       })
     }
 
@@ -439,6 +478,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         category: row.category.trim(),
         tier: row.tier.trim() || defaultTierName,
         phoneWa: row.phoneWa.trim(),
+        sessionScope: normalizeGuestSessionScope(row.sessionScope),
       })
     }
 
@@ -609,6 +649,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         pax: 1,
         category: categoryNames[0] ?? '',
         tier: defaultTierName,
+        sessionScope: 'all',
         phoneWa: '',
       },
     ])
@@ -624,6 +665,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         pax: Math.max(1, Math.round(row.pax) || 1),
         category: row.category,
         tier: row.tier || defaultTierName,
+        sessionScope: normalizeGuestSessionScope(row.sessionScope),
         phoneWa: row.phoneWa,
       }))
       setNewRows((prev) => [...prev, ...additions])
@@ -663,6 +705,34 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
       `${fullName(target)} ditandai hapus — kirim Pengajuan Merge ke WO agar perubahan diterapkan`,
     )
   }
+
+  const handleBulkStageSessionScope = useCallback(
+    (selectedIds: string[], nextScope: GuestSessionScope) => {
+      const guestIds = extractSelectedGuestIds(selectedIds, validGuestIdSet)
+      if (guestIds.length === 0) return
+      setEditedLiveById((prev) => {
+        const next = { ...prev }
+        for (const guestId of guestIds) {
+          if (deletedLiveIds[guestId]) continue
+          const original = liveGuestById.get(guestId)
+          if (!original) continue
+          const base = guestToDraftFields(original)
+          const updated: NotionGuestAppendInput = { ...(next[guestId] ?? base), sessionScope: nextScope }
+          if (sameDraftFields(updated, base)) {
+            delete next[guestId]
+          } else {
+            next[guestId] = updated
+          }
+        }
+        return next
+      })
+      setSelectedRowIds(new Set())
+      toast(
+        `${guestIds.length} tamu diatur ke sesi ${formatGuestSessionLabel(nextScope)} — kirim Pengajuan Merge untuk menerapkan`,
+      )
+    },
+    [validGuestIdSet, deletedLiveIds, liveGuestById, toast],
+  )
 
   const handleRevertRow = useCallback((rowId: string) => {
     if (!rowId.startsWith('live:')) return
@@ -1458,6 +1528,55 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
               defaultTier={defaultTierName}
               eventName={displayTitle}
               hideTierColumn={invitationOnly}
+              enableBulkSelection
+              selectedRowIds={selectedRowIds}
+              onSelectedRowIdsChange={setSelectedRowIds}
+              renderBulkBar={({ selectedIds, clearSelection }) => {
+                const validIds = extractSelectedGuestIds(selectedIds, validGuestIdSet)
+                if (validIds.length === 0) return null
+                return (
+                  <div
+                    role="region"
+                    aria-label="Aksi massal tamu terpilih"
+                    className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-primary-solid/40 bg-primary-bg/45 px-3.5 py-2"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold tabular-nums text-primary-text sm:text-sm">
+                        <Check size={14} aria-hidden />
+                        <span>{validIds.length} tamu dipilih</span>
+                      </span>
+                      <span aria-hidden className="h-4 w-px bg-primary-solid/25" />
+                      <button
+                        type="button"
+                        onClick={clearSelection}
+                        className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 text-xs font-semibold text-mute transition-colors hover:bg-surface/80 hover:text-ink"
+                      >
+                        <X size={13} aria-hidden />
+                        <span>Hapus Pilihan</span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <SelectDropdown<'' | GuestSessionScope>
+                        variant="pill"
+                        compact
+                        noTruncate
+                        ariaLabel={`Ubah sesi untuk ${validIds.length} tamu terpilih`}
+                        placeholder="Ubah Sesi"
+                        leadingIcon={
+                          <CalendarClock size={13} className="text-primary-text" aria-hidden />
+                        }
+                        value=""
+                        disabled={submittingMerge}
+                        options={COUPLE_BULK_SESSION_OPTIONS}
+                        onChange={(next) => {
+                          if (next) handleBulkStageSessionScope(selectedIds, next)
+                        }}
+                      />
+                    </div>
+                  </div>
+                )
+              }}
               statusColumnLabel={invitationOnly ? 'RSVP & Undangan' : 'Status'}
               emptyTitle="Daftar tamu masih kosong"
               emptyHint='Klik "+ Tambah Baris", tempel dari Excel/Google Sheets, atau impor berkas .xlsx/.csv.'
@@ -1489,6 +1608,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                               name: guest.name,
                               inviteToken: guest.inviteToken,
                               tableName: null,
+                              sessionScope: guest.sessionScope,
                             },
                             { name: workspace.event.name, slug: eventVanitySlug },
                           )

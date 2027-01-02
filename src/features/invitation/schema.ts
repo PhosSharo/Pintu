@@ -11,6 +11,7 @@
  * - Generator berkas kalender `.ics` (RFC 5545) untuk tombol "Simpan ke Kalender"
  */
 import { formatDate, formatTableBadgeLabel } from '../../lib/format'
+import { normalizeGuestSessionScope, type GuestSessionScope } from '../../lib/guestSession'
 import type { InvitationConfig, InvitationVideoMode } from '../../data/types'
 import {
   canAccessThemeTier,
@@ -110,8 +111,24 @@ export function resolvePreloaderConfig(raw: unknown): ResolvedInvitationPreloade
   }
 }
 
-/** Lingkup jadwal untuk fitur Split Invitation (Akad / Resepsi / Semua Tamu). */
-export type SplitInvitationSessionScope = 'keduanya' | 'akad' | 'resepsi'
+/** Lingkup jadwal untuk fitur Split Invitation (`all` | `akad` | `resepsi`). */
+export type SplitInvitationSessionScope = GuestSessionScope
+
+export const STUDIO_SESSION_PREVIEW_OPTIONS: readonly {
+  value: GuestSessionScope
+  label: string
+}[] = [
+  { value: 'all', label: 'Semua Sesi' },
+  { value: 'akad', label: 'Hanya Akad' },
+  { value: 'resepsi', label: 'Hanya Resepsi' },
+]
+
+/** Mengembalikan `true` jika acara mengaktifkan lebih dari satu sesi (Akad & Resepsi). */
+export function hasMultipleActiveSessions(
+  config: Pick<InvitationStudioConfig, 'schedules'>,
+): boolean {
+  return Boolean(config.schedules.akad.enabled && config.schedules.resepsi.enabled)
+}
 
 export interface InvitationVariantConfig {
   id: string
@@ -1550,9 +1567,10 @@ export function resolvePreloaderPhotoUrl(
 }
 
 /**
- * Menyelesaikan daftar opsi `Versi Undangan` (Split Invitation) untuk switcher NERO Studio:
- * selalu menyertakan `Semua Tamu (Bawaan)` diikuti varian terkonfigurasi (`config.variants`)
- * serta varian praktis Akad, Resepsi, dan VIP yang relevan.
+ * Menyelesaikan daftar opsi pratinjau sesi (Split Invitation) untuk acara aktif:
+ * - `Semua Sesi` (`'all'`)
+ * - `Hanya Akad` (`'akad'`) bila sesi Akad aktif
+ * - `Hanya Resepsi` (`'resepsi'`) bila sesi Resepsi aktif
  */
 export function resolveSplitInvitationVariants(
   config: Pick<InvitationStudioConfig, 'schedules' | 'variants'>,
@@ -1560,9 +1578,9 @@ export function resolveSplitInvitationVariants(
   const out: ResolvedInvitationVariant[] = [
     {
       id: DEFAULT_INVITATION_VARIANT_ID,
-      label: 'Semua Tamu (Bawaan)',
-      description: 'Tampilan lengkap untuk seluruh tamu undangan',
-      sessionScope: 'keduanya',
+      label: 'Semua Sesi',
+      description: 'Menampilkan seluruh rangkaian acara yang aktif',
+      sessionScope: 'all',
       isDefault: true,
       hiddenSections: [],
       sampleTableName: null,
@@ -1571,38 +1589,11 @@ export function resolveSplitInvitationVariants(
 
   const seen = new Set<string>([DEFAULT_INVITATION_VARIANT_ID])
 
-  if (Array.isArray(config.variants)) {
-    for (const v of config.variants) {
-      const id = v.id.trim().toLowerCase()
-      if (!id || seen.has(id)) continue
-      seen.add(id)
-      const scope: SplitInvitationSessionScope =
-        v.sessionScope === 'akad' || v.sessionScope === 'resepsi' ? v.sessionScope : 'keduanya'
-      out.push({
-        id,
-        label: v.label.trim() || id.toUpperCase(),
-        description:
-          scope === 'akad'
-            ? 'Hanya menampilkan jadwal Akad'
-            : scope === 'resepsi'
-              ? 'Hanya menampilkan jadwal Resepsi'
-              : 'Varian khusus undangan',
-        sessionScope: scope,
-        isDefault: false,
-        eyebrowOverride: v.eyebrowOverride?.trim() || undefined,
-        subtitleOverride: v.subtitleOverride?.trim() || undefined,
-        hiddenSections: Array.isArray(v.hiddenSections) ? v.hiddenSections : [],
-        sampleTableName: v.sampleTableName ?? null,
-        sampleGuestName: v.sampleGuestName?.trim() || undefined,
-      })
-    }
-  }
-
   if (config.schedules.akad.enabled && !seen.has('akad')) {
     seen.add('akad')
     out.push({
       id: 'akad',
-      label: 'Akad',
+      label: 'Hanya Akad',
       description: 'Hanya menampilkan jadwal sesi Akad Nikah',
       sessionScope: 'akad',
       isDefault: false,
@@ -1615,7 +1606,7 @@ export function resolveSplitInvitationVariants(
     seen.add('resepsi')
     out.push({
       id: 'resepsi',
-      label: 'Resepsi',
+      label: 'Hanya Resepsi',
       description: 'Hanya menampilkan jadwal sesi Resepsi',
       sessionScope: 'resepsi',
       isDefault: false,
@@ -1624,47 +1615,63 @@ export function resolveSplitInvitationVariants(
     })
   }
 
-  if (!seen.has('vip')) {
-    seen.add('vip')
-    out.push({
-      id: 'vip',
-      label: 'VIP',
-      description: 'Pratinjau tamu kehormatan & meja prioritas VIP',
-      sessionScope: 'keduanya',
-      isDefault: false,
-      hiddenSections: [],
-      sampleTableName: 'VIP-01',
-      sampleGuestName: 'Hendra Wijaya & Keluarga (VIP)',
-    })
+  if (Array.isArray(config.variants)) {
+    for (const v of config.variants) {
+      const id = v.id.trim().toLowerCase()
+      if (!id || id === 'vip' || seen.has(id)) continue
+      seen.add(id)
+      const scope: SplitInvitationSessionScope = normalizeGuestSessionScope(v.sessionScope)
+      out.push({
+        id,
+        label: v.label.trim() || id.toUpperCase(),
+        description:
+          scope === 'akad'
+            ? 'Hanya menampilkan jadwal sesi Akad Nikah'
+            : scope === 'resepsi'
+              ? 'Hanya menampilkan jadwal sesi Resepsi'
+              : 'Menampilkan seluruh rangkaian acara yang aktif',
+        sessionScope: scope,
+        isDefault: false,
+        eyebrowOverride: v.eyebrowOverride?.trim() || undefined,
+        subtitleOverride: v.subtitleOverride?.trim() || undefined,
+        hiddenSections: Array.isArray(v.hiddenSections) ? v.hiddenSections : [],
+        sampleTableName: v.sampleTableName ?? null,
+        sampleGuestName: v.sampleGuestName?.trim() || undefined,
+      })
+    }
   }
 
   return out
 }
 
 /**
- * Menerapkan versi Split Invitation (dari switcher Studio atau `guest.sessionScope` di undangan publik)
- * secara non-destruktif ke `InvitationStudioConfig`.
+ * Menerapkan sesi Split Invitation (dari `Pratinjau Sesi` Studio atau `guest.sessionScope`
+ * di undangan publik) secara non-destruktif ke `InvitationStudioConfig`.
+ * Mendukung nilai kanonik `'all' | 'akad' | 'resepsi'` serta alias lama `'keduanya'`.
  */
 export function applyInvitationVariant(
   config: InvitationStudioConfig,
   options: {
     variantId?: string | null
-    guestSessionScope?: SplitInvitationSessionScope | null
+    guestSessionScope?: SplitInvitationSessionScope | 'keduanya' | null
   },
 ): InvitationStudioConfig {
   const variants = resolveSplitInvitationVariants(config)
   const requestedId = options.variantId?.trim().toLowerCase() || ''
+  const normalizedGuestScope = options.guestSessionScope
+    ? normalizeGuestSessionScope(options.guestSessionScope)
+    : null
 
   let matched: ResolvedInvitationVariant | null = null
   if (requestedId && requestedId !== DEFAULT_INVITATION_VARIANT_ID) {
     matched = variants.find((v) => v.id === requestedId) ?? null
-  } else if (options.guestSessionScope === 'akad' || options.guestSessionScope === 'resepsi') {
+  } else if (normalizedGuestScope === 'akad' || normalizedGuestScope === 'resepsi') {
     matched =
-      variants.find((v) => !v.isDefault && v.sessionScope === options.guestSessionScope) ?? {
-        id: options.guestSessionScope,
-        label: options.guestSessionScope === 'akad' ? 'Akad' : 'Resepsi',
+      variants.find((v) => !v.isDefault && v.sessionScope === normalizedGuestScope) ?? {
+        id: normalizedGuestScope,
+        label: normalizedGuestScope === 'akad' ? 'Hanya Akad' : 'Hanya Resepsi',
         description: '',
-        sessionScope: options.guestSessionScope,
+        sessionScope: normalizedGuestScope,
         isDefault: false,
         hiddenSections: [],
         sampleTableName: null,
@@ -1688,6 +1695,23 @@ export function applyInvitationVariant(
           }
         : config.schedules
 
+  // Selaraskan lokasi kalender (.ics) agar sesuai sesi undangan tamu
+  const activeSessionSchedule =
+    matched.sessionScope === 'akad'
+      ? config.schedules.akad
+      : matched.sessionScope === 'resepsi'
+        ? config.schedules.resepsi
+        : null
+  const sessionLocation = activeSessionSchedule
+    ? [activeSessionSchedule.venueName.trim(), activeSessionSchedule.address.trim()]
+        .filter(Boolean)
+        .join(', ')
+    : ''
+  const nextCountdown =
+    activeSessionSchedule && sessionLocation
+      ? { ...config.countdown, calendarLocation: sessionLocation }
+      : config.countdown
+
   const hiddenSet = new Set<InvitationSectionId>(matched.hiddenSections)
   const nextSections =
     hiddenSet.size > 0
@@ -1706,6 +1730,7 @@ export function applyInvitationVariant(
   return {
     ...config,
     cover: nextCover,
+    countdown: nextCountdown,
     schedules: nextSchedules,
     sections: nextSections,
   }
@@ -2146,9 +2171,9 @@ export function hydrateInvitationConfig(
         .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
         .slice(0, 8)
         .map((item, idx): InvitationVariantConfig => {
-          const rawScope = item.sessionScope
-          const sessionScope: SplitInvitationSessionScope =
-            rawScope === 'akad' || rawScope === 'resepsi' ? rawScope : 'keduanya'
+          const sessionScope: SplitInvitationSessionScope = normalizeGuestSessionScope(
+            item.sessionScope,
+          )
           const hiddenSections = Array.isArray(item.hiddenSections)
             ? item.hiddenSections.filter(
                 (sec): sec is InvitationSectionId =>

@@ -1,5 +1,6 @@
 import Papa from 'papaparse'
 import type { GuestInput } from '../data/repository'
+import { parseOptionalGuestSessionImport } from './guestSession'
 
 /** Ambil angka dari teks berantakan: "2 org" -> 2, "3 pax" -> 3, kosong -> default. */
 export function parseCount(raw: unknown, fallback = 2): number {
@@ -10,7 +11,7 @@ export function parseCount(raw: unknown, fallback = 2): number {
 
 /**
  * Daftar kolom resmi pada template Excel/CSV daftar tamu NERO.
- * `No HP` bersifat opsional; kolom `Catatan` telah dihapus dari template.
+ * `Sesi` dan `No HP` bersifat opsional; kolom `Catatan` telah dihapus dari template.
  */
 export const GUEST_TEMPLATE_HEADERS = [
   'Nama',
@@ -18,16 +19,19 @@ export const GUEST_TEMPLATE_HEADERS = [
   'Jumlah Orang',
   'Kategori',
   'Tipe',
+  'Sesi',
   'No HP',
 ] as const
 
-export const GUEST_TEMPLATE_SAMPLES: ReadonlyArray<readonly [string, string, number, string, string, string]> = [
-  ['Bambang Wijaya', 'Bapak', 2, 'Pihak Pria', 'VIP', '081234567890'],
-  ['Siti Rahmawati', 'Ibu', 4, 'Pihak Wanita', 'Reguler', '081987654321'],
-  ['Andi Pratama', 'Sdr.', 1, 'Pihak Pria', 'Umum', ''],
+export const GUEST_TEMPLATE_SAMPLES: ReadonlyArray<
+  readonly [string, string, number, string, string, string, string]
+> = [
+  ['Bambang Wijaya', 'Bapak', 2, 'Pihak Pria', 'VIP', 'Semua', '081234567890'],
+  ['Siti Rahmawati', 'Ibu', 4, 'Pihak Wanita', 'Reguler', 'Akad', '081987654321'],
+  ['Andi Pratama', 'Sdr.', 1, 'Pihak Pria', 'Umum', 'Resepsi', ''],
 ]
 
-type Field = 'name' | 'title' | 'people' | 'category' | 'tier' | 'table' | 'phone'
+type Field = 'name' | 'title' | 'people' | 'category' | 'tier' | 'session' | 'table' | 'phone'
 
 const ALIASES: Record<Field, string[]> = {
   name: ['nama', 'nama tamu', 'name', 'guest', 'tamu', 'nama lengkap'],
@@ -35,6 +39,7 @@ const ALIASES: Record<Field, string[]> = {
   people: ['jumlah', 'jumlah orang', 'pax', 'orang', 'jml', 'people', 'qty', 'jumlah undangan'],
   category: ['kategori', 'grup', 'group', 'category', 'kelompok'],
   tier: ['tipe', 'tipe tamu', 'tier', 'jenis', 'jenis tamu', 'kelas'],
+  session: ['sesi', 'sesi acara', 'sesi undangan', 'session', 'session scope', 'jadwal'],
   table: ['meja', 'table', 'no meja', 'nomor meja'],
   phone: [
     'no hp',
@@ -92,6 +97,7 @@ export const FIELD_LABEL: Record<Field, string> = {
   people: 'Jumlah Orang',
   category: 'Kategori',
   tier: 'Tipe',
+  session: 'Sesi',
   table: 'Meja',
   phone: 'No HP',
 }
@@ -160,12 +166,14 @@ function buildParsed(
       skipped++
       continue
     }
+    const parsedSession = parseOptionalGuestSessionImport(get(r, 'session'))
     rows.push({
       name,
       title: get(r, 'title') || undefined,
       peopleInvited: parseCount(get(r, 'people')),
       category: get(r, 'category') || undefined,
       tier: get(r, 'tier') || undefined,
+      ...(parsedSession !== undefined ? { sessionScope: parsedSession } : {}),
       // Kolom `Catatan` tidak lagi diimpor; berkas lama yang memuat `Catatan` diabaikan dengan aman.
       note: '',
       phoneWa: get(r, 'phone') || null,

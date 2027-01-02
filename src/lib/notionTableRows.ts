@@ -8,8 +8,9 @@
  *   otomatis menempati posisi alfabetis alaminya.
  */
 
-import type { WaInviteStatus } from '../data/types'
+import type { GuestSessionScope, WaInviteStatus } from '../data/types'
 import { matchesGuestNameQuery } from './guests'
+import { matchesGuestSessionFilter, type GuestSessionFilter } from './guestSession'
 import { matchesWaStatusFilter, type WaStatusFilter } from './waInvite'
 
 export interface NotionSortableGuestRow {
@@ -18,6 +19,7 @@ export interface NotionSortableGuestRow {
   title: string
   category: string
   tier: string
+  sessionScope?: GuestSessionScope
   phoneWa: string
   badgeLabel?: string
   waInviteStatus?: WaInviteStatus | null
@@ -41,6 +43,7 @@ export interface FilterNotionGuestRowsOptions extends OrderNotionGuestRowsOption
   query?: string
   categoryFilter?: string
   tierFilter?: string
+  sessionScopeFilter?: GuestSessionFilter
   waStatusFilter?: WaStatusFilter
   allToken?: string
   emptyCategoryToken?: string
@@ -137,6 +140,7 @@ export function filterAndOrderNotionGuestRows<T extends NotionSortableGuestRow>(
     query = '',
     categoryFilter,
     tierFilter,
+    sessionScopeFilter,
     waStatusFilter = 'all',
     allToken = '__all__',
     emptyCategoryToken = '__empty__',
@@ -164,6 +168,14 @@ export function filterAndOrderNotionGuestRows<T extends NotionSortableGuestRow>(
       if (row.tier.trim().toLowerCase() !== tierFilter.toLowerCase()) {
         return false
       }
+    }
+
+    if (
+      sessionScopeFilter &&
+      sessionScopeFilter !== allToken &&
+      !matchesGuestSessionFilter(row.sessionScope, sessionScopeFilter, allToken)
+    ) {
+      return false
     }
 
     if (

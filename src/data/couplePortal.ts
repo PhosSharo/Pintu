@@ -7,6 +7,7 @@ import { parseEdgeFunctionError } from '../lib/edgeError'
 import { parseAdminIdentifier } from '../lib/adminIdentity'
 import { isValidCouplePin, normalizeIndonesianPhone } from '../lib/phone'
 import { normalizePortalSlug } from '../lib/coupleRouting'
+import { normalizeGuestSessionScope } from '../lib/guestSession'
 import { clampGuestHeadcount, normalizePhoneTo628 } from '../lib/qrPipeline'
 import type { MergeResolutionItem } from '../lib/guestDuplicate'
 import {
@@ -358,6 +359,7 @@ function mapMergeRow(raw: Raw, idx: number): GuestMergeRequestRowPayload {
     category: str(raw.category),
     tier: str(raw.tier),
     phoneWa: str(raw.phoneWa),
+    sessionScope: normalizeGuestSessionScope(raw.sessionScope ?? raw.session_scope),
   }
 }
 
@@ -578,6 +580,7 @@ export async function submitGuestMergeRequest(params: {
       category: r.category.replace(/\s+/g, ' ').trim(),
       tier: r.tier.replace(/\s+/g, ' ').trim(),
       phoneWa: phoneRes.value ?? '',
+      sessionScope: normalizeGuestSessionScope(r.sessionScope),
     })
   }
 

@@ -683,6 +683,7 @@ function WaSelectedDispatchCard({
         name: g.name,
         inviteToken: g.inviteToken,
         tableName,
+        sessionScope: g.sessionScope,
       },
       { name: eventName, slug: eventSlug },
     )
@@ -1319,6 +1320,7 @@ export default function AdminInvitationWaSection({
                 name: sampleGuest.name,
                 inviteToken: sampleGuest.inviteToken,
                 tableName: sampleTableName,
+                sessionScope: sampleGuest.sessionScope,
               }
             : null
         }

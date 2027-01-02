@@ -36,6 +36,7 @@ import {
   resolveEventEntitlements,
   resolveEventPackagePreset,
 } from '../lib/entitlements'
+import { normalizeGuestSessionScope } from '../lib/guestSession'
 
 export { mapInvitationConfig, mapInvitationVideoMode, mapWelcomeBackdropUrls }
 
@@ -378,6 +379,7 @@ export const buildGuests = (
       isWalkIn: Boolean(r.is_walk_in),
       inviteToken: str(r.invite_token, ''),
       phoneWa: typeof r.phone_wa === 'string' && r.phone_wa.trim() ? r.phone_wa.trim() : null,
+      sessionScope: normalizeGuestSessionScope(r.session_scope),
       waInviteStatus: mapWaInviteStatus(r.wa_invite_status, r.wa_sent_at),
       waSentAt: (r.wa_sent_at as string | null) ?? null,
       rsvpStatus: mapRsvpStatus(r.rsvp_status),

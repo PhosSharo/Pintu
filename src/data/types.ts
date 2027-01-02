@@ -1,7 +1,8 @@
 /** Tipe inti aplikasi. Semua rekaman bersumber dari Postgres dan memakai UUID. */
 import type { EventEntitlements, PackagePreset } from '../lib/entitlements'
+import type { GuestSessionScope } from '../lib/guestSession'
 
-export type { EventEntitlements, PackagePreset }
+export type { EventEntitlements, GuestSessionScope, PackagePreset }
 
 export interface Geometry {
   x: number
@@ -97,6 +98,7 @@ export interface GuestMergeRequestRowPayload {
   category: string
   tier: string
   phoneWa: string
+  sessionScope?: GuestSessionScope
 }
 
 export interface GuestMergeSummary {
@@ -280,6 +282,7 @@ export interface Guest {
   isWalkIn: boolean
   inviteToken: string
   phoneWa: string | null
+  sessionScope: GuestSessionScope
   waInviteStatus: WaInviteStatus
   waSentAt: string | null
   rsvpStatus: RsvpStatus
@@ -368,7 +371,7 @@ export interface GuestInput {
   areaId?: string | null
   note: string
   phoneWa?: string | null
-  sessionScope?: 'akad' | 'resepsi' | 'keduanya'
+  sessionScope?: GuestSessionScope
 }
 
 export interface RundownInput {

@@ -17,6 +17,7 @@ import { mapEvent, type EventSnapshot } from './queries'
 import { buildZeroConfigEventDefaults, normalizeEventCode } from '../lib/eventPass'
 import { normalizePortalSlug } from '../lib/coupleRouting'
 import { normalizeEventSlug } from '../lib/invitationUrl'
+import { normalizeGuestSessionScope } from '../lib/guestSession'
 import { clampGuestHeadcount, validateGuestWrite } from '../lib/qrPipeline'
 import { syncInvitationConfigWithEvent } from '../features/invitation/schema'
 import type {
@@ -34,6 +35,7 @@ import type {
   SeatTable,
   Guest,
   GuestInput,
+  GuestSessionScope,
   RundownInput,
   RundownRoleTarget,
   RundownStatus,
@@ -52,6 +54,7 @@ const guestInviteFields = (
       Guest,
       | 'inviteToken'
       | 'phoneWa'
+      | 'sessionScope'
       | 'waInviteStatus'
       | 'waSentAt'
       | 'rsvpStatus'
@@ -66,6 +69,7 @@ const guestInviteFields = (
   Guest,
   | 'inviteToken'
   | 'phoneWa'
+  | 'sessionScope'
   | 'waInviteStatus'
   | 'waSentAt'
   | 'rsvpStatus'
@@ -77,6 +81,7 @@ const guestInviteFields = (
 > => ({
   inviteToken: '',
   phoneWa: null,
+  sessionScope: 'all',
   waInviteStatus: 'unsent',
   waSentAt: null,
   rsvpStatus: 'pending',
@@ -513,6 +518,8 @@ export async function saveGuest(
   const areaId = clean.areaId
   const trimmedNote = clean.note
   const phoneWa = clean.phoneWa
+  const hasExplicitSessionScope = input.sessionScope !== undefined
+  const sessionScope: GuestSessionScope = clean.sessionScope
 
   const body: Record<string, unknown> = {
     event_id: eventId,
@@ -526,21 +533,46 @@ export async function saveGuest(
     note: trimmedNote,
   }
   if (phoneWa !== undefined) body.phone_wa = phoneWa
+  if (hasExplicitSessionScope || !id) body.session_scope = sessionScope
   const supabase = getSupabase()
   let guestId = id
   let createdInviteToken = ''
   const now = new Date().toISOString()
 
   if (guestId) {
-    const { error } = await supabase.from('guests').update(body).eq('id', guestId)
+    let { error } = await supabase.from('guests').update(body).eq('id', guestId)
+    if (
+      error &&
+      body.session_scope === 'all' &&
+      /guests_session_scope_allowed/i.test(error.message ?? '')
+    ) {
+      const retry = await supabase
+        .from('guests')
+        .update({ ...body, session_scope: 'keduanya' })
+        .eq('id', guestId)
+      error = retry.error
+    }
     if (error) return fail(error)
   } else {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('guests')
       .insert({ ...body, attendance_status: 'belum_hadir' })
       .select('id, invite_token')
       .single()
-    if (error) return fail(error)
+    if (
+      error &&
+      body.session_scope === 'all' &&
+      /guests_session_scope_allowed/i.test(error.message ?? '')
+    ) {
+      const retry = await supabase
+        .from('guests')
+        .insert({ ...body, session_scope: 'keduanya', attendance_status: 'belum_hadir' })
+        .select('id, invite_token')
+        .single()
+      data = retry.data
+      error = retry.error
+    }
+    if (error || !data) return fail(error)
     guestId = String(data.id)
     createdInviteToken = typeof data.invite_token === 'string' ? data.invite_token : ''
   }
@@ -572,6 +604,7 @@ export async function saveGuest(
                 isVip: Boolean(cat?.isVip) || Boolean(tier?.isPriority),
                 note: trimmedNote,
                 ...(phoneWa !== undefined ? { phoneWa } : {}),
+                ...(hasExplicitSessionScope ? { sessionScope } : {}),
                 updatedAt: now,
               }
             : g,
@@ -600,6 +633,7 @@ export async function saveGuest(
       ...guestInviteFields({
         ...(createdInviteToken ? { inviteToken: createdInviteToken } : {}),
         ...(phoneWa !== undefined ? { phoneWa } : {}),
+        sessionScope,
       }),
       createdAt: now,
       updatedAt: now,
@@ -674,6 +708,90 @@ export async function saveGuest(
   }
 
   return done({ id: guestId })
+}
+
+export async function bulkUpdateGuestsSessionScope(
+  eventId: string,
+  guestIds: readonly string[],
+  sessionScope: GuestSessionScope,
+): Promise<ActionResult<{ updated: number; sessionScope: GuestSessionScope }>> {
+  const uniqueIds = Array.from(new Set(guestIds.map((id) => id.trim()).filter(Boolean)))
+  const cleanScope = normalizeGuestSessionScope(sessionScope)
+  if (!eventId || uniqueIds.length === 0) {
+    return { ok: true, data: { updated: 0, sessionScope: cleanScope } }
+  }
+
+  const now = new Date().toISOString()
+  const idSet = new Set(uniqueIds)
+  const optimistic = optimisticPatch((snapshot) => ({
+    ...snapshot,
+    guests: snapshot.guests.map((g) =>
+      idSet.has(g.id) ? { ...g, sessionScope: cleanScope, updatedAt: now } : g,
+    ),
+  }))
+
+  const supabase = getSupabase()
+  const rpcRes = await supabase.rpc('bulk_update_guests_session_scope', {
+    p_event_id: eventId,
+    p_guest_ids: uniqueIds,
+    p_session_scope: cleanScope,
+  })
+
+  if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === 'object') {
+    const root = rpcRes.data as Record<string, unknown>
+    if (root.ok) {
+      const updatedNum = Number(root.updated)
+      return done({
+        updated: Number.isFinite(updatedNum) ? updatedNum : uniqueIds.length,
+        sessionScope: cleanScope,
+      })
+    }
+    optimistic.undo()
+    const code = typeof root.error === 'string' ? root.error : 'UNKNOWN'
+    return {
+      ok: false,
+      code,
+      message:
+        code === 'forbidden'
+          ? 'Peran Anda tidak diizinkan mengubah sesi tamu pada acara ini.'
+          : 'Gagal memperbarui sesi tamu terpilih.',
+    }
+  }
+
+  const rpcErrMsg = rpcRes.error?.message ?? ''
+  if (
+    rpcRes.error &&
+    !/bulk_update_guests_session_scope|Could not find the function/i.test(rpcErrMsg)
+  ) {
+    optimistic.undo()
+    return fail(rpcRes.error)
+  }
+
+  // Fallback langsung bila migrasi RPC belum di-push ke DB
+  let { error } = await supabase
+    .from('guests')
+    .update({ session_scope: cleanScope })
+    .eq('event_id', eventId)
+    .in('id', uniqueIds)
+
+  if (
+    error &&
+    cleanScope === 'all' &&
+    /guests_session_scope_allowed/i.test(error.message ?? '')
+  ) {
+    const retry = await supabase
+      .from('guests')
+      .update({ session_scope: 'keduanya' })
+      .eq('event_id', eventId)
+      .in('id', uniqueIds)
+    error = retry.error
+  }
+
+  if (error) {
+    optimistic.undo()
+    return fail(error)
+  }
+  return done({ updated: uniqueIds.length, sessionScope: cleanScope })
 }
 
 export async function markWaSent(guestId: string): Promise<ActionResult> {

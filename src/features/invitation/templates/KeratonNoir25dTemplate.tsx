@@ -1094,7 +1094,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
                     item={config.schedules.resepsi}
                     tokens={tokens}
                     editMode={editMode}
-                    indexLabel="02 · RESEPSI"
+                    indexLabel={config.schedules.akad.enabled ? '02 · RESEPSI' : '01 · RESEPSI'}
                     hideMapsButton={config.schedules.showMap}
                   />
                 </CeremonialReveal>

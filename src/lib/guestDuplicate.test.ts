@@ -233,11 +233,27 @@ describe('analyzeMergeBatchDuplicates & resolusi merge', () => {
   })
 })
 
-describe('ekspor CSV/XLSX & tempel TSV 6 kolom resmi', () => {
-  it('menghasilkan CSV yang dapat diimpor ulang dengan tepat oleh parseGuestCsv', () => {
+describe('ekspor CSV/XLSX & tempel TSV resmi (termasuk kolom Sesi)', () => {
+  it('menghasilkan CSV berisi kolom Sesi yang dapat diimpor ulang dengan tepat oleh parseGuestCsv', () => {
     const csv = buildGuestCsvString([
-      { name: 'Bambang Wijaya', title: 'Bapak', pax: 2, category: 'Pihak Pria', tier: 'VIP', phoneWa: '081234567890' },
-      { name: 'Andi Pratama', title: '', pax: 1, category: 'Pihak Wanita', tier: 'Reguler', phoneWa: '' },
+      {
+        name: 'Bambang Wijaya',
+        title: 'Bapak',
+        pax: 2,
+        category: 'Pihak Pria',
+        tier: 'VIP',
+        sessionScope: 'akad',
+        phoneWa: '081234567890',
+      },
+      {
+        name: 'Andi Pratama',
+        title: '',
+        pax: 1,
+        category: 'Pihak Wanita',
+        tier: 'Reguler',
+        sessionScope: 'resepsi',
+        phoneWa: '',
+      },
     ])
     const parsed = parseGuestCsv(csv)
     expect(parsed.rows).toHaveLength(2)
@@ -247,8 +263,10 @@ describe('ekspor CSV/XLSX & tempel TSV 6 kolom resmi', () => {
       peopleInvited: 2,
       category: 'Pihak Pria',
       tier: 'VIP',
+      sessionScope: 'akad',
       phoneWa: '081234567890',
     })
+    expect(parsed.rows[1].sessionScope).toBe('resepsi')
 
     // Perlindungan injeksi formula spreadsheet pada ekspor CSV
     const dangerousCsv = buildGuestCsvString([
@@ -260,9 +278,17 @@ describe('ekspor CSV/XLSX & tempel TSV 6 kolom resmi', () => {
     expect(dangerousCsv).toContain("'-123")
   })
 
-  it('menghasilkan arsip OOXML .xlsx valid dengan tanda tangan PKZIP', () => {
+  it('menghasilkan arsip OOXML .xlsx valid dengan kolom Sesi dan tanda tangan PKZIP', async () => {
     const bytes = buildGuestXlsxBytes([
-      { name: 'Bambang Wijaya', title: 'Bapak', pax: 2, category: 'Pihak Pria', tier: 'VIP', phoneWa: '081234567890' },
+      {
+        name: 'Bambang Wijaya',
+        title: 'Bapak',
+        pax: 2,
+        category: 'Pihak Pria',
+        tier: 'VIP',
+        sessionScope: 'akad',
+        phoneWa: '081234567890',
+      },
     ])
     expect(bytes.byteLength).toBeGreaterThan(500)
     // PK\x03\x04 local file header signature
@@ -270,19 +296,55 @@ describe('ekspor CSV/XLSX & tempel TSV 6 kolom resmi', () => {
     expect(bytes[1]).toBe(0x4b)
     expect(bytes[2]).toBe(0x03)
     expect(bytes[3]).toBe(0x04)
+
+    const sheet = await readSheet(Buffer.from(bytes))
+    expect(sheet[0]).toEqual([...GUEST_TEMPLATE_HEADERS])
+    expect(sheet[1]).toEqual(['Bambang Wijaya', 'Bapak', 2, 'Pihak Pria', 'VIP', 'Akad', '081234567890'])
   })
 
-  it('tetap menghasilkan CSV & .xlsx valid berisi 6 header resmi saat daftar tamu masih kosong (0 baris)', async () => {
+  it('tetap menghasilkan CSV & .xlsx valid berisi 7 header resmi saat daftar tamu masih kosong (0 baris)', async () => {
     const emptyCsv = buildGuestCsvString([])
     const parsedCsv = parseGuestCsv(emptyCsv)
     expect(parsedCsv.rows).toHaveLength(0)
-    expect(parsedCsv.headers).toEqual(['nama', 'gelar', 'jumlah orang', 'kategori', 'tipe', 'no hp'])
+    expect(parsedCsv.headers).toEqual(['nama', 'gelar', 'jumlah orang', 'kategori', 'tipe', 'sesi', 'no hp'])
 
     const emptyXlsx = buildGuestXlsxBytes([])
     expect(emptyXlsx[0]).toBe(0x50)
     expect(emptyXlsx[1]).toBe(0x4b)
     const sheet = await readSheet(Buffer.from(emptyXlsx))
     expect(sheet).toEqual([[...GUEST_TEMPLATE_HEADERS]])
+  })
+
+  it('menampilkan kolom Sesi bahkan saat hideTierColumn aktif (mode Undangan Digital saja)', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        ToastProvider,
+        null,
+        createElement(NotionGuestTable, {
+          tableVariant: 'couple-guests',
+          hideTierColumn: true,
+          rows: [
+            {
+              id: 'live:1',
+              name: 'Andi Pratama',
+              title: 'Bapak',
+              pax: 2,
+              category: 'Pihak Pria',
+              tier: 'Reguler',
+              sessionScope: 'akad',
+              phoneWa: '081234567890',
+            },
+          ],
+          categories: ['Pihak Pria'],
+          tiers: ['Reguler'],
+          defaultTier: 'Reguler',
+        }),
+      ),
+    )
+    expect(html).toContain('Sesi')
+    expect(html).toContain('Semua Sesi')
+    expect(html).toContain('Akad')
+    expect(html).not.toContain('Semua Tipe')
   })
 
   it('menampilkan seluruh aksi pertama kali (Tambah Baris, Template, Impor, Ekspor, zona tempel) saat daftar tamu Admin & Pengantin kosong', () => {
@@ -337,6 +399,34 @@ describe('ekspor CSV/XLSX & tempel TSV 6 kolom resmi', () => {
         pax: 4,
         category: 'Pihak Wanita',
         tier: 'Reguler',
+        phoneWa: '081987654321',
+      },
+    ])
+
+    // Format 7 kolom terbaru dengan kolom Sesi
+    const pastedWithSession = [
+      'Nama\tGelar\tJumlah Orang\tKategori\tTipe\tSesi\tNo HP',
+      'Bambang Wijaya\tBapak\t2\tPihak Pria\tVIP\tAkad\t081234567890',
+      'Siti Rahmawati\tIbu\t4\tPihak Wanita\tReguler\tResepsi\t081987654321',
+    ].join('\n')
+
+    expect(parsePastedGuestRows(pastedWithSession, 'Reguler')).toEqual([
+      {
+        name: 'Bambang Wijaya',
+        title: 'Bapak',
+        pax: 2,
+        category: 'Pihak Pria',
+        tier: 'VIP',
+        sessionScope: 'akad',
+        phoneWa: '081234567890',
+      },
+      {
+        name: 'Siti Rahmawati',
+        title: 'Ibu',
+        pax: 4,
+        category: 'Pihak Wanita',
+        tier: 'Reguler',
+        sessionScope: 'resepsi',
         phoneWa: '081987654321',
       },
     ])

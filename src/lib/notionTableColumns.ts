@@ -14,6 +14,7 @@ export type NotionColumnId =
   | 'pax'
   | 'category'
   | 'tier'
+  | 'sessionScope'
   | 'phoneWa'
   | 'wa'
   | 'status'
@@ -46,6 +47,7 @@ export const NOTION_COLUMN_ORDER: readonly NotionColumnId[] = [
   'pax',
   'category',
   'tier',
+  'sessionScope',
   'phoneWa',
   'wa',
   'status',
@@ -57,14 +59,15 @@ const BASE_SPECS: Record<NotionColumnId, NotionColumnSpec> = {
   pax: { id: 'pax', minWidth: 100, defaultWidth: 104, maxWidth: 184 },
   category: { id: 'category', minWidth: 136, defaultWidth: 144, maxWidth: 320 },
   tier: { id: 'tier', minWidth: 98, defaultWidth: 104, maxWidth: 260 },
+  sessionScope: { id: 'sessionScope', minWidth: 88, defaultWidth: 96, maxWidth: 180 },
   phoneWa: { id: 'phoneWa', minWidth: 120, defaultWidth: 128, maxWidth: 260 },
   wa: { id: 'wa', minWidth: 104, defaultWidth: 112, maxWidth: 220 },
   status: { id: 'status', minWidth: 108, defaultWidth: 120, maxWidth: 320 },
 }
 
 /**
- * Proporsi kolom khusus Daftar Tamu Admin (dengan checkbox 38px + kolom WA + Status)
- * agar seluruh 9 kolom muat rapi tanpa scrollbar horizontal di layar desktop standar (1366px+).
+ * Proporsi kolom khusus Daftar Tamu Admin (dengan checkbox 38px + kolom Sesi + WA + Status)
+ * agar seluruh kolom muat rapi di layar desktop standar (1366px+).
  */
 const ADMIN_GUESTS_SPEC_OVERRIDES: Partial<Record<NotionColumnId, NotionColumnSpec>> = {
   name: { id: 'name', minWidth: 148, defaultWidth: 158, maxWidth: 520 },
@@ -72,6 +75,7 @@ const ADMIN_GUESTS_SPEC_OVERRIDES: Partial<Record<NotionColumnId, NotionColumnSp
   pax: { id: 'pax', minWidth: 98, defaultWidth: 100, maxWidth: 184 },
   category: { id: 'category', minWidth: 132, defaultWidth: 136, maxWidth: 320 },
   tier: { id: 'tier', minWidth: 96, defaultWidth: 98, maxWidth: 260 },
+  sessionScope: { id: 'sessionScope', minWidth: 86, defaultWidth: 92, maxWidth: 180 },
   phoneWa: { id: 'phoneWa', minWidth: 118, defaultWidth: 120, maxWidth: 260 },
   wa: { id: 'wa', minWidth: 104, defaultWidth: 110, maxWidth: 220 },
   status: { id: 'status', minWidth: 104, defaultWidth: 106, maxWidth: 320 },
@@ -111,6 +115,7 @@ export function getNotionColumnSpecs(
     pax: getNotionColumnSpec('pax', variant),
     category: getNotionColumnSpec('category', variant),
     tier: getNotionColumnSpec('tier', variant),
+    sessionScope: getNotionColumnSpec('sessionScope', variant),
     phoneWa: getNotionColumnSpec('phoneWa', variant),
     wa: getNotionColumnSpec('wa', variant),
     status: getNotionColumnSpec('status', variant),
@@ -127,6 +132,7 @@ export function getDefaultNotionColumnWidths(
     pax: specs.pax.defaultWidth,
     category: specs.category.defaultWidth,
     tier: specs.tier.defaultWidth,
+    sessionScope: specs.sessionScope.defaultWidth,
     phoneWa: specs.phoneWa.defaultWidth,
     wa: specs.wa.defaultWidth,
     status: specs.status.defaultWidth,
@@ -244,11 +250,13 @@ export function hasCustomNotionColumnWidths(
   variant: NotionTableVariant,
   includeStatus = true,
   includeWa = false,
+  hideTier = false,
 ): boolean {
   const defaults = getDefaultNotionColumnWidths(variant)
   for (const colId of NOTION_COLUMN_ORDER) {
     if (!includeStatus && colId === 'status') continue
     if (!includeWa && colId === 'wa') continue
+    if (hideTier && colId === 'tier') continue
     if (Math.round(widths[colId]) !== Math.round(defaults[colId])) {
       return true
     }
@@ -259,6 +267,7 @@ export function hasCustomNotionColumnWidths(
 export interface NotionTableWidthOptions {
   includeWa?: boolean
   includeCheckbox?: boolean
+  hideTier?: boolean
 }
 
 /** Menjumlahkan lebar total tabel untuk kolom yang aktif ditampilkan. */
@@ -269,10 +278,12 @@ export function computeNotionTableTotalWidth(
 ): number {
   const includeWa = Boolean(options?.includeWa)
   const includeCheckbox = Boolean(options?.includeCheckbox)
+  const hideTier = Boolean(options?.hideTier)
   let total = includeCheckbox ? NOTION_CHECKBOX_COL_WIDTH : 0
   for (const colId of NOTION_COLUMN_ORDER) {
     if (!includeStatus && colId === 'status') continue
     if (!includeWa && colId === 'wa') continue
+    if (hideTier && colId === 'tier') continue
     total += widths[colId]
   }
   return total
@@ -293,11 +304,13 @@ export function computeEffectiveNotionColumnWidths(
     includeStatus: boolean
     includeWa?: boolean
     includeCheckbox?: boolean
+    hideTier?: boolean
   },
 ): { widths: NotionColumnWidths; tableWidth: number } {
   const baseTotal = computeNotionTableTotalWidth(widths, options.includeStatus, {
     includeWa: options.includeWa,
     includeCheckbox: options.includeCheckbox,
+    hideTier: options.hideTier,
   })
   const safeContainer = Number.isFinite(containerWidth) ? Math.floor(containerWidth) : 0
   if (safeContainer <= baseTotal) {

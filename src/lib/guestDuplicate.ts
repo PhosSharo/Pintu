@@ -9,6 +9,7 @@
  * 2. Baris lain di dalam batch pengajuan yang sama (duplikat internal batch).
  */
 import { normalizeIndonesianPhone } from './waInvite'
+import { normalizeGuestSessionScope, type GuestSessionScope } from './guestSession'
 
 export type GuestMergeRowAction = 'add' | 'update' | 'delete'
 
@@ -22,6 +23,7 @@ export interface GuestMergeDraftRow {
   category: string
   tier: string
   phoneWa: string
+  sessionScope?: GuestSessionScope
 }
 
 export interface ExistingGuestMatchRef {
@@ -69,6 +71,7 @@ export interface MergeResolutionItem {
   category: string
   tier: string
   phoneWa: string
+  sessionScope?: GuestSessionScope
 }
 
 export interface MergeResolutionSummary {
@@ -389,6 +392,9 @@ export function buildMergeResolutionPayload(
       category: item.row.category.trim(),
       tier: item.row.tier.trim(),
       phoneWa: item.row.phoneWa.trim(),
+      ...(item.row.sessionScope !== undefined
+        ? { sessionScope: normalizeGuestSessionScope(item.row.sessionScope) }
+        : {}),
     }
   })
 }

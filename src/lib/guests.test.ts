@@ -29,6 +29,7 @@ function makeGuest(overrides: Partial<Guest> = {}): Guest {
     isWalkIn: false,
     inviteToken: 'tok-1',
     phoneWa: '081234567890',
+    sessionScope: 'all',
     waInviteStatus: 'unsent',
     waSentAt: null,
     rsvpStatus: 'pending',

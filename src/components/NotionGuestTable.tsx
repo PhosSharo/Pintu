@@ -45,8 +45,13 @@ import {
   Table2,
   Trash2,
 } from 'lucide-react'
-import type { WaInviteStatus } from '../data/types'
+import type { GuestSessionScope, WaInviteStatus } from '../data/types'
 import { parseGuestCsv, parseGuestSheet } from '../lib/csvImport'
+import {
+  formatGuestSessionLabel,
+  normalizeGuestSessionScope,
+  type GuestSessionFilter,
+} from '../lib/guestSession'
 import {
   isWaInviteSent,
   normalizeIndonesianPhone,
@@ -90,6 +95,8 @@ export interface NotionGuestRow {
   pax: number
   category: string
   tier: string
+  /** Sesi undangan tamu untuk Split Invitation (`'all' | 'akad' | 'resepsi'`, bawaan `'all'`). */
+  sessionScope?: GuestSessionScope
   phoneWa: string
   /** Status & waktu kirim undangan WhatsApp nyata (hanya ditampilkan bila `showWaColumn` aktif). */
   waInviteStatus?: WaInviteStatus | null
@@ -117,6 +124,7 @@ export interface NotionGuestAppendInput {
   pax: number
   category: string
   tier: string
+  sessionScope?: GuestSessionScope
   phoneWa: string
 }
 
@@ -163,7 +171,7 @@ export interface NotionGuestTableProps {
   renderRowAction?: (row: NotionGuestRow) => ReactNode
 }
 
-type EditableCol = 'name' | 'title' | 'pax' | 'category' | 'tier' | 'phoneWa'
+type EditableCol = 'name' | 'title' | 'pax' | 'category' | 'tier' | 'sessionScope' | 'phoneWa'
 
 const EDITABLE_COL_ORDER: readonly EditableCol[] = [
   'name',
@@ -171,10 +179,30 @@ const EDITABLE_COL_ORDER: readonly EditableCol[] = [
   'pax',
   'category',
   'tier',
+  'sessionScope',
   'phoneWa',
 ]
 
 const ALL = '__all__'
+
+const ROW_SESSION_OPTIONS: SelectOption<GuestSessionScope>[] = [
+  { value: 'all', label: 'Semua' },
+  { value: 'akad', label: 'Akad', tone: 'primary' },
+  { value: 'resepsi', label: 'Resepsi', tone: 'warn' },
+]
+
+const SESSION_FILTER_OPTIONS: SelectOption<GuestSessionFilter>[] = [
+  { value: ALL, label: 'Semua Sesi' },
+  { value: 'all', label: 'Semua (Akad & Resepsi)' },
+  { value: 'akad', label: 'Akad', tone: 'primary' },
+  { value: 'resepsi', label: 'Resepsi', tone: 'warn' },
+]
+
+function sessionScopeTone(scope: GuestSessionScope): 'default' | 'primary' | 'warn' {
+  if (scope === 'akad') return 'primary'
+  if (scope === 'resepsi') return 'warn'
+  return 'default'
+}
 
 function badgeTagClasses(tone: NotionGuestBadgeTone | undefined): string {
   switch (tone) {
@@ -281,6 +309,7 @@ export default function NotionGuestTable({
   const deferredQuery = useDeferredValue(query)
   const [categoryFilter, setCategoryFilter] = useState<string>(ALL)
   const [tierFilter, setTierFilter] = useState<string>(ALL)
+  const [sessionScopeFilter, setSessionScopeFilter] = useState<GuestSessionFilter>(ALL)
   const [waFilter, setWaFilter] = useState<WaStatusFilter>('all')
   const [internalSelectedIds, setInternalSelectedIds] = useState<Set<string>>(() => new Set())
   const [exportMenuPos, setExportMenuPos] = useState<{
@@ -421,6 +450,7 @@ export default function NotionGuestTable({
         query: deferredQuery,
         categoryFilter,
         tierFilter,
+        sessionScopeFilter,
         waStatusFilter: showWaColumn ? waFilter : 'all',
         allToken: ALL,
         emptyCategoryToken: '__empty__',
@@ -434,6 +464,7 @@ export default function NotionGuestTable({
       deferredQuery,
       categoryFilter,
       tierFilter,
+      sessionScopeFilter,
       showWaColumn,
       waFilter,
       resolvedAutoSort,
@@ -557,13 +588,14 @@ export default function NotionGuestTable({
     Boolean(deferredQuery.trim()) ||
     categoryFilter !== ALL ||
     (!hideTierColumn && tierFilter !== ALL) ||
+    sessionScopeFilter !== ALL ||
     (showWaColumn && waFilter !== 'all')
   const showStatusCol = Boolean(
     renderRowAction || onDeleteRow || onRevertRow || rows.some((r) => r.badgeLabel),
   )
 
   const totalColCount =
-    (hideTierColumn ? 5 : 6) +
+    (hideTierColumn ? 6 : 7) +
     (enableBulkSelection ? 1 : 0) +
     (showWaColumn ? 1 : 0) +
     (showStatusCol ? 1 : 0)
@@ -593,18 +625,24 @@ export default function NotionGuestTable({
         includeStatus: showStatusCol,
         includeWa: showWaColumn,
         includeCheckbox: enableBulkSelection,
+        hideTier: hideTierColumn,
       }),
-    [colWidths, containerWidth, showStatusCol, showWaColumn, enableBulkSelection],
+    [colWidths, containerWidth, showStatusCol, showWaColumn, enableBulkSelection, hideTierColumn],
   )
 
   const effectiveWidths = effectiveLayout.widths
-  const totalTableWidth = hideTierColumn
-    ? Math.max(320, effectiveLayout.tableWidth - effectiveWidths.tier)
-    : effectiveLayout.tableWidth
+  const totalTableWidth = effectiveLayout.tableWidth
 
   const isResizedFromDefault = useMemo(
-    () => hasCustomNotionColumnWidths(colWidths, resolvedVariant, showStatusCol, showWaColumn),
-    [colWidths, resolvedVariant, showStatusCol, showWaColumn],
+    () =>
+      hasCustomNotionColumnWidths(
+        colWidths,
+        resolvedVariant,
+        showStatusCol,
+        showWaColumn,
+        hideTierColumn,
+      ),
+    [colWidths, resolvedVariant, showStatusCol, showWaColumn, hideTierColumn],
   )
 
   // Sinkronkan status bayangan kanan kolom Nama lengket saat gulir horizontal / ubah ukuran layar.
@@ -943,6 +981,12 @@ export default function NotionGuestTable({
         const label = row.tier || 'Pilih Tipe'
         maxContentPx = Math.max(maxContentPx, measureTextPx(label, tagFont) + 36)
       }
+    } else if (colId === 'sessionScope') {
+      maxContentPx = measureTextPx('Sesi', headerFont)
+      for (const row of visibleRows) {
+        const label = formatGuestSessionLabel(row.sessionScope)
+        maxContentPx = Math.max(maxContentPx, measureTextPx(label, tagFont) + 36)
+      }
     } else if (colId === 'phoneWa') {
       maxContentPx = measureTextPx('No HP', headerFont)
       for (const row of visibleRows) {
@@ -1037,6 +1081,7 @@ export default function NotionGuestTable({
           pax: r.peopleInvited,
           category: r.category ?? '',
           tier: r.tier ?? resolvedDefaultTier,
+          sessionScope: normalizeGuestSessionScope(r.sessionScope),
           phoneWa: r.phoneWa ? normalizePhoneOnBlur(r.phoneWa) : '',
         }))
       } else {
@@ -1048,6 +1093,7 @@ export default function NotionGuestTable({
           pax: r.peopleInvited,
           category: r.category ?? '',
           tier: r.tier ?? resolvedDefaultTier,
+          sessionScope: normalizeGuestSessionScope(r.sessionScope),
           phoneWa: r.phoneWa ? normalizePhoneOnBlur(r.phoneWa) : '',
         }))
       }
@@ -1075,6 +1121,7 @@ export default function NotionGuestTable({
         pax: r.pax,
         category: r.category,
         tier: r.tier,
+        sessionScope: normalizeGuestSessionScope(r.sessionScope),
         phoneWa: r.phoneWa,
       }))
   }, [isFiltered, rows, visibleRows])
@@ -1102,6 +1149,7 @@ export default function NotionGuestTable({
     setQuery('')
     setCategoryFilter(ALL)
     setTierFilter(ALL)
+    setSessionScopeFilter(ALL)
     setWaFilter('all')
   }
 
@@ -1495,6 +1543,23 @@ export default function NotionGuestTable({
                 onChange={setWaFilter}
               />
             )}
+
+            <SelectDropdown<GuestSessionFilter>
+              variant="tag"
+              ariaLabel="Filter sesi undangan"
+              value={sessionScopeFilter}
+              options={SESSION_FILTER_OPTIONS}
+              tone={
+                sessionScopeFilter === 'akad'
+                  ? 'primary'
+                  : sessionScopeFilter === 'resepsi'
+                    ? 'warn'
+                    : sessionScopeFilter === 'all'
+                      ? 'primary'
+                      : 'default'
+              }
+              onChange={setSessionScopeFilter}
+            />
           </div>
 
           {isResizedFromDefault && (
@@ -1739,8 +1804,8 @@ export default function NotionGuestTable({
                     </div>
                   </div>
 
-                  {/* Kategori & Tipe */}
-                  <div className={`grid gap-2 ${hideTierColumn ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                  {/* Kategori, Tipe & Sesi */}
+                  <div className="grid grid-cols-2 gap-2">
                     <div className="min-w-0">
                       <label className="mb-1 block text-[11px] font-semibold text-mute">Kategori</label>
                       <SelectDropdown
@@ -1777,6 +1842,23 @@ export default function NotionGuestTable({
                         />
                       </div>
                     )}
+
+                    <div className={`min-w-0 ${hideTierColumn ? '' : 'col-span-2'}`}>
+                      <label className="mb-1 block text-[11px] font-semibold text-mute">Sesi</label>
+                      <SelectDropdown<GuestSessionScope>
+                        variant="tag"
+                        insetFocus
+                        dataCellRow={row.id}
+                        dataCellCol="sessionScope"
+                        ariaLabel={`Sesi ${row.name || `baris ${rowIndex + 1}`}`}
+                        value={normalizeGuestSessionScope(row.sessionScope)}
+                        disabled={isRowLocked}
+                        options={ROW_SESSION_OPTIONS}
+                        tone={sessionScopeTone(normalizeGuestSessionScope(row.sessionScope))}
+                        className="w-full"
+                        onChange={(next) => onUpdateRow?.(row.id, { sessionScope: next })}
+                      />
+                    </div>
                   </div>
 
                   {/* No HP + Status WA (read-only) + Keputusan opsional */}
@@ -1917,6 +1999,12 @@ export default function NotionGuestTable({
               )}
               <col
                 ref={(el) => {
+                  colElRefs.current.sessionScope = el
+                }}
+                style={{ width: `${effectiveWidths.sessionScope}px` }}
+              />
+              <col
+                ref={(el) => {
                   colElRefs.current.phoneWa = el
                 }}
                 style={{ width: `${effectiveWidths.phoneWa}px` }}
@@ -2011,6 +2099,13 @@ export default function NotionGuestTable({
                     {renderResizeHandle('tier', 'Tipe')}
                   </th>
                 )}
+                <th
+                  scope="col"
+                  className="sticky top-0 z-20 border-b border-r border-line bg-subtle px-2.5 py-2"
+                >
+                  <span className="block truncate">Sesi</span>
+                  {renderResizeHandle('sessionScope', 'Sesi')}
+                </th>
                 <th
                   scope="col"
                   className={`sticky top-0 z-20 border-b bg-subtle px-2.5 py-2 ${
@@ -2295,6 +2390,31 @@ export default function NotionGuestTable({
                           />
                         </td>
                       )}
+
+                      {/* 5b. Sesi (Split Invitation — selalu tampil termasuk paket Undangan Digital saja) */}
+                      <td className={`border-r border-line px-1.5 py-1.5 align-middle ${bottomBorder}`}>
+                        {(() => {
+                          const rowScope = normalizeGuestSessionScope(row.sessionScope)
+                          return (
+                            <SelectDropdown<GuestSessionScope>
+                              variant="tag"
+                              compact
+                              insetFocus
+                              dataCellRow={row.id}
+                              dataCellCol="sessionScope"
+                              ariaLabel={`Sesi ${row.name || `baris ${rowIndex + 1}`}`}
+                              value={rowScope}
+                              disabled={isRowLocked}
+                              options={ROW_SESSION_OPTIONS}
+                              tone={sessionScopeTone(rowScope)}
+                              onChange={(next) => onUpdateRow?.(row.id, { sessionScope: next })}
+                              onTriggerKeyDown={(e) =>
+                                handleCellKeyDown(e, rowIndex, 'sessionScope')
+                              }
+                            />
+                          )
+                        })()}
+                      </td>
 
                       {/* 6. No HP */}
                       <td

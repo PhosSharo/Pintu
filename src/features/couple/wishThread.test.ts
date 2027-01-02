@@ -45,6 +45,7 @@ function makeGuest(overrides: Partial<Guest> & { id: string; name: string }): Gu
     isWalkIn: false,
     inviteToken: 'tok-1',
     phoneWa: null,
+    sessionScope: 'all',
     waInviteStatus: 'unsent',
     waSentAt: null,
     rsvpStatus: 'pending',

@@ -72,7 +72,8 @@ function makeMinimalSnapshot(): EventSnapshot {
 }
 
 describe('Template Excel & Parser Daftar Tamu', () => {
-  it('menyertakan kolom No HP dan tidak menyertakan kolom Catatan pada definisi template', () => {
+  it('menyertakan kolom Sesi dan No HP serta tidak menyertakan kolom Catatan pada definisi template', () => {
+    expect(GUEST_TEMPLATE_HEADERS).toContain('Sesi')
     expect(GUEST_TEMPLATE_HEADERS).toContain('No HP')
     expect(GUEST_TEMPLATE_HEADERS).not.toContain('Catatan')
     expect([...GUEST_TEMPLATE_HEADERS]).toEqual([
@@ -81,11 +82,12 @@ describe('Template Excel & Parser Daftar Tamu', () => {
       'Jumlah Orang',
       'Kategori',
       'Tipe',
+      'Sesi',
       'No HP',
     ])
   })
 
-  it('menghasilkan berkas public/template-tamu.xlsx dengan kolom No HP, tanpa Catatan, dan dapat diurai ulang', async () => {
+  it('menghasilkan berkas public/template-tamu.xlsx dengan kolom Sesi & No HP, tanpa Catatan, dan dapat diurai ulang', async () => {
     const templatePath = path.join(ROOT, 'public', 'template-tamu.xlsx')
     const wb = new ExcelJS.Workbook()
     await wb.xlsx.readFile(templatePath)
@@ -96,7 +98,8 @@ describe('Template Excel & Parser Daftar Tamu', () => {
     expect(dataSheet).toBeDefined()
 
     const headerValues = (dataSheet!.getRow(1).values as unknown[]).slice(1).map((v) => String(v ?? ''))
-    expect(headerValues).toEqual(['Nama', 'Gelar', 'Jumlah Orang', 'Kategori', 'Tipe', 'No HP'])
+    expect(headerValues).toEqual(['Nama', 'Gelar', 'Jumlah Orang', 'Kategori', 'Tipe', 'Sesi', 'No HP'])
+    expect(headerValues).toContain('Sesi')
     expect(headerValues).toContain('No HP')
     expect(headerValues).not.toContain('Catatan')
 
@@ -114,10 +117,13 @@ describe('Template Excel & Parser Daftar Tamu', () => {
       peopleInvited: 2,
       category: 'Pihak Pria',
       tier: 'VIP',
+      sessionScope: 'all',
       phoneWa: '081234567890',
       note: '',
     })
+    expect(parsed.rows[1].sessionScope).toBe('akad')
     expect(parsed.rows[1].phoneWa).toBe('081987654321')
+    expect(parsed.rows[2].sessionScope).toBe('resepsi')
     // Baris contoh ke-3 sengaja kosong untuk menegaskan No HP bersifat opsional.
     expect(parsed.rows[2].phoneWa).toBeNull()
 
@@ -128,8 +134,40 @@ describe('Template Excel & Parser Daftar Tamu', () => {
       const val = String(guideSheet!.getCell(r, 2).value ?? '').trim()
       if (val && !val.startsWith('•')) guideColumns.push(val)
     }
+    expect(guideColumns).toContain('Sesi')
     expect(guideColumns).toContain('No HP')
     expect(guideColumns).not.toContain('Catatan')
+  })
+
+  it('mendukung kolom opsional Sesi pada impor CSV (Akad, Resepsi, Semua, dan kosong)', async () => {
+    const csv = [
+      'Nama,Jumlah Orang,Sesi,No HP',
+      'Rina Kusuma,2,Akad,081234567890',
+      'Dodi Santoso,1,Hanya Resepsi,',
+      'Tia Lestari,3,Semua,081299998888',
+      'Budi Tanpa Sesi,2,,',
+    ].join('\n')
+
+    const parsed = parseGuestCsv(csv)
+    expect(parsed.rows).toHaveLength(4)
+    expect(parsed.rows[0].sessionScope).toBe('akad')
+    expect(parsed.rows[1].sessionScope).toBe('resepsi')
+    expect(parsed.rows[2].sessionScope).toBe('all')
+    expect(parsed.rows[3].sessionScope).toBeUndefined()
+
+    saveGuestMock.mockReset().mockResolvedValue({ ok: true, data: { id: 'new-sesi' } })
+    const snapshot = makeMinimalSnapshot()
+    await importGuests('ev-1', snapshot, parsed.rows)
+    expect(saveGuestMock).toHaveBeenNthCalledWith(
+      1,
+      'ev-1',
+      expect.objectContaining({ name: 'Rina Kusuma', sessionScope: 'akad' }),
+    )
+    expect(saveGuestMock).toHaveBeenNthCalledWith(
+      2,
+      'ev-1',
+      expect.objectContaining({ name: 'Dodi Santoso', sessionScope: 'resepsi' }),
+    )
   })
 
   it('memetakan alias No HP, No HP (opsional), Telepon, dan WhatsApp dengan No HP opsional', () => {

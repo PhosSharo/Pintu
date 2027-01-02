@@ -48,7 +48,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import type { EventRecord, EventWish, RsvpStatus } from '../../data/types'
+import type { EventRecord, EventWish, GuestSessionScope, RsvpStatus } from '../../data/types'
 import type { PublicRsvpDecision } from '../../data/public-invitation'
 import {
   createInvitationRevision,
@@ -61,21 +61,20 @@ import { buildGuestInvitationUrl, resolveEventVanitySlug } from '../../lib/invit
 import { formatDate } from '../../lib/format'
 import { accountLabel, useAuth } from '../../lib/session'
 import { ThemeToggleButton } from '../../components/ThemeToggle'
-import { useToast } from '../../components/ui'
+import { SelectDropdown, useToast, type SelectOption } from '../../components/ui'
 import InvitationRenderer from './InvitationRenderer'
 import InvitationPreloader from './InvitationPreloader'
 import StudioInspector, { StudioMusicPanel } from './StudioInspector'
 import {
   applyInvitationVariant,
   DEFAULT_INVITATION_ENTITLEMENTS,
-  DEFAULT_INVITATION_VARIANT_ID,
   FONT_PAIRING_OPTIONS,
   getTemplateMeta,
+  hasMultipleActiveSessions,
   hydrateInvitationConfig,
   INVITATION_TEMPLATES,
   normalizeEventDateIso,
   resolvePreloaderConfig,
-  resolveSplitInvitationVariants,
   resolveTemplateId,
   SECTION_LABELS,
   serializeInvitationConfig,
@@ -120,6 +119,12 @@ const VIRTUAL_DESKTOP_W = 1280
 const VIRTUAL_DESKTOP_H = 760
 const VIRTUAL_PHONE_W = 404
 const VIRTUAL_PHONE_H = 700
+
+const CANVAS_SESSION_PREVIEW_OPTIONS: SelectOption<GuestSessionScope>[] = [
+  { value: 'all', label: 'Semua Sesi' },
+  { value: 'akad', label: 'Hanya Akad', tone: 'primary' },
+  { value: 'resepsi', label: 'Hanya Resepsi', tone: 'warn' },
+]
 
 const RAIL_ITEMS: readonly {
   id: RailTab
@@ -483,8 +488,8 @@ export default function InvitationStudioEditor({
   const [contentSubTab, setContentSubTab] = useState<StudioEditableTarget | 'album-qr'>('couple')
   const [mobilePane, setMobilePane] = useState<MobilePane>('edit')
 
-  // Split Invitation (`Versi Undangan`) active preview variant
-  const [activeVariantId, setActiveVariantId] = useState<string>(DEFAULT_INVITATION_VARIANT_ID)
+  // Pratinjau Sesi (Split Invitation) pada Canvas Preview Toolbar
+  const [previewSessionScope, setPreviewSessionScope] = useState<GuestSessionScope>('all')
 
   // Preview & Interactive Stage State — Sampul | Isi Undangan + Mobile | Desktop + Test Loading
   const [canvasView, setCanvasView] = useState<CanvasViewMode>('cover')
@@ -588,7 +593,7 @@ export default function InvitationStudioEditor({
       setSavedSnapshotKey(JSON.stringify({ t: nextTpl, c: serializedHydrated }))
       setSavedJustNow(false)
       setResetArmed(false)
-      setActiveVariantId(DEFAULT_INVITATION_VARIANT_ID)
+      setPreviewSessionScope('all')
       setPreviewingRevision(null)
       setRevisions([])
       setRevisionsError(null)
@@ -747,24 +752,21 @@ export default function InvitationStudioEditor({
   const activeCanvasTemplateId = previewedHistoryData?.templateId ?? templateId
   const activeDisplayConfig = previewedHistoryData?.config ?? config
 
-  const splitVariants = useMemo(
-    () => resolveSplitInvitationVariants(activeDisplayConfig),
+  const showSessionPreview = useMemo(
+    () => hasMultipleActiveSessions(activeDisplayConfig),
     [activeDisplayConfig],
   )
-  const activeVariantMeta = useMemo(
-    () => splitVariants.find((v) => v.id === activeVariantId) ?? splitVariants[0],
-    [splitVariants, activeVariantId],
-  )
+  const effectiveSessionScope: GuestSessionScope = showSessionPreview ? previewSessionScope : 'all'
 
   useEffect(() => {
-    if (!splitVariants.some((v) => v.id === activeVariantId)) {
-      setActiveVariantId(DEFAULT_INVITATION_VARIANT_ID)
+    if (!showSessionPreview && previewSessionScope !== 'all') {
+      setPreviewSessionScope('all')
     }
-  }, [splitVariants, activeVariantId])
+  }, [showSessionPreview, previewSessionScope])
 
   const effectivePreviewConfig = useMemo(
-    () => applyInvitationVariant(activeDisplayConfig, { variantId: activeVariantMeta.id }),
-    [activeDisplayConfig, activeVariantMeta.id],
+    () => applyInvitationVariant(activeDisplayConfig, { guestSessionScope: effectiveSessionScope }),
+    [activeDisplayConfig, effectiveSessionScope],
   )
 
   const effectiveCanvasView: CanvasViewMode =
@@ -791,15 +793,13 @@ export default function InvitationStudioEditor({
         }
     return {
       ...base,
-      name: activeVariantMeta.sampleGuestName ?? base.name,
-      tableName: activeVariantMeta.sampleTableName ?? base.tableName,
-      sessionScope: activeVariantMeta.sessionScope,
+      sessionScope: effectiveSessionScope,
       rsvpStatus: previewRsvp.status,
       rsvpPax: previewRsvp.pax,
       rsvpNote: previewRsvp.note,
       rsvpAt: null,
     }
-  }, [sampleGuest, previewRsvp, activeVariantMeta])
+  }, [sampleGuest, previewRsvp, effectiveSessionScope])
 
   const handlePreviewRsvp = useCallback(
     async (input: { status: PublicRsvpDecision; pax?: number | null; note?: string | null }) => {
@@ -1394,60 +1394,6 @@ export default function InvitationStudioEditor({
 
             {/* B. ADJACENT CLEAN EDITOR PANEL */}
             <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-surface lg:w-[360px] lg:flex-none xl:w-[410px]">
-              {/* Top-of-Panel `Versi Undangan` Switcher (Split Invitation) */}
-              <div className="shrink-0 border-b border-line bg-canvas/70 px-4 py-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-mute">
-                    Versi Undangan
-                  </span>
-                  {!activeVariantMeta.isDefault ? (
-                    <span className="truncate rounded-full bg-primary-bg px-2 py-0.5 text-[10px] font-bold text-primary-text">
-                      {activeVariantMeta.label}
-                    </span>
-                  ) : !entitlementsLoading ? (
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
-                        assetLimitReached ? 'bg-warn-bg text-warn-text' : 'bg-subtle text-mute'
-                      }`}
-                    >
-                      {assetCounterLabel}
-                    </span>
-                  ) : null}
-                </div>
-
-                <div
-                  role="tablist"
-                  aria-label="Versi Undangan (Split Invitation)"
-                  className="mt-2 flex flex-wrap gap-1.5"
-                >
-                  {splitVariants.map((variant) => {
-                    const active = activeVariantMeta.id === variant.id
-                    return (
-                      <button
-                        key={variant.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => setActiveVariantId(variant.id)}
-                        className={`inline-flex min-h-[30px] items-center rounded-full border px-2.5 text-[11px] font-bold transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97] ${
-                          active
-                            ? 'border-primary-solid bg-primary-solid text-white shadow-soft'
-                            : 'border-line bg-surface text-mute hover:border-[var(--border-hover)] hover:text-ink'
-                        }`}
-                      >
-                        {variant.label}
-                      </button>
-                    )
-                  })}
-                </div>
-
-                {!activeVariantMeta.isDefault && (
-                  <p className="mt-1.5 text-[10.5px] leading-snug text-mute">
-                    {activeVariantMeta.description}
-                  </p>
-                )}
-              </div>
-
               {/* Panel Top Header */}
               <div className="shrink-0 border-b border-line px-5 py-3">
                 <div className="flex items-center justify-between gap-2">
@@ -1478,7 +1424,7 @@ export default function InvitationStudioEditor({
                     </div>
                   )}
 
-                  {/* Subtle Unsaved Dot / Saved Cue */}
+                  {/* Subtle Unsaved Dot / Saved Cue / Asset Counter */}
                   <div className="flex shrink-0 items-center gap-1.5">
                     {dirty ? (
                       <span
@@ -1492,6 +1438,14 @@ export default function InvitationStudioEditor({
                       <span className="inline-flex items-center gap-1 rounded-full bg-primary-bg px-2 py-0.5 text-[10.5px] font-semibold text-primary-text">
                         <Check size={11} aria-hidden />
                         <span>Tersimpan</span>
+                      </span>
+                    ) : !entitlementsLoading ? (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                          assetLimitReached ? 'bg-warn-bg text-warn-text' : 'bg-subtle text-mute'
+                        }`}
+                      >
+                        {assetCounterLabel}
                       </span>
                     ) : null}
                   </div>
@@ -2357,6 +2311,30 @@ export default function InvitationStudioEditor({
                 </button>
               </div>
 
+              {/* Compact `Pratinjau Sesi` Dropdown (hanya tampil bila Akad & Resepsi sama-sama aktif) */}
+              {showSessionPreview && (
+                <>
+                  <span aria-hidden className="mx-1.5 h-4 w-px bg-line" />
+                  <SelectDropdown<GuestSessionScope>
+                    variant="tag"
+                    compact
+                    noTruncate
+                    ariaLabel="Pratinjau Sesi"
+                    leadingIcon={<CalendarClock size={12} className="shrink-0 opacity-80" aria-hidden />}
+                    value={effectiveSessionScope}
+                    options={CANVAS_SESSION_PREVIEW_OPTIONS}
+                    tone={
+                      effectiveSessionScope === 'akad'
+                        ? 'primary'
+                        : effectiveSessionScope === 'resepsi'
+                          ? 'warn'
+                          : 'default'
+                    }
+                    onChange={setPreviewSessionScope}
+                  />
+                </>
+              )}
+
               <span aria-hidden className="mx-1.5 h-4 w-px bg-line" />
 
               {/* Mobile (390px) | Desktop Viewport Switcher */}
@@ -2553,7 +2531,7 @@ export default function InvitationStudioEditor({
                         }`}
                       >
                         <InvitationRenderer
-                          key={`mob-${activeCanvasTemplateId}-${canvasView}-${activeVariantMeta.id}-${guestPreviewKey}`}
+                          key={`mob-${activeCanvasTemplateId}-${canvasView}-${effectiveSessionScope}-${guestPreviewKey}`}
                           templateId={activeCanvasTemplateId}
                           viewportMode="mobile"
                           config={effectivePreviewConfig}
@@ -2626,7 +2604,7 @@ export default function InvitationStudioEditor({
 
                   <div className="relative min-h-0 flex-1 overflow-hidden">
                     <InvitationRenderer
-                      key={`desk-${activeCanvasTemplateId}-${canvasView}-${activeVariantMeta.id}-${guestPreviewKey}`}
+                      key={`desk-${activeCanvasTemplateId}-${canvasView}-${effectiveSessionScope}-${guestPreviewKey}`}
                       templateId={activeCanvasTemplateId}
                       viewportMode="desktop"
                       fillContainer
@@ -2844,9 +2822,9 @@ export default function InvitationStudioEditor({
               <span className="text-sm font-bold text-ink">
                 Pratinjau Layar Penuh — {getTemplateMeta(activeCanvasTemplateId).name}
               </span>
-              {!activeVariantMeta.isDefault && (
+              {effectiveSessionScope !== 'all' && (
                 <span className="rounded-full bg-primary-bg px-2.5 py-0.5 text-[11px] font-bold text-primary-text">
-                  Versi: {activeVariantMeta.label}
+                  {effectiveSessionScope === 'akad' ? 'Hanya Akad' : 'Hanya Resepsi'}
                 </span>
               )}
               {isCurrentTemplateLocked && !previewingRevision && (
@@ -2910,7 +2888,7 @@ export default function InvitationStudioEditor({
             }`}
           >
             <InvitationRenderer
-              key={`full-${activeCanvasTemplateId}-${activeVariantMeta.id}-${fullPreviewViewport}-${fullPreviewKey}`}
+              key={`full-${activeCanvasTemplateId}-${effectiveSessionScope}-${fullPreviewViewport}-${fullPreviewKey}`}
               templateId={activeCanvasTemplateId}
               viewportMode={fullPreviewViewport}
               fillContainer

@@ -549,10 +549,14 @@ export function createCheckInIdempotencyGuard(
  * 4. VALIDASI & HIGIENISASI PENULISAN DATA TAMU
  * ========================================================================== */
 
-export const GUEST_SESSION_SCOPES = ['akad', 'resepsi', 'keduanya'] as const
-export type GuestSessionScope = (typeof GUEST_SESSION_SCOPES)[number]
+import {
+  GUEST_SESSION_SCOPES,
+  parseStrictGuestSessionScope,
+  type GuestSessionScope,
+} from './guestSession'
 
-const VALID_SESSION_SCOPE_SET: ReadonlySet<string> = new Set(GUEST_SESSION_SCOPES)
+export { GUEST_SESSION_SCOPES }
+export type { GuestSessionScope }
 
 export interface GuestWriteRawInput {
   title?: string | null
@@ -649,7 +653,7 @@ export function normalizePhoneTo628(
  * - Memangkas spasi berlebih pada nama, gelar, catatan, dan kategori.
  * - Menormalkan nomor HP/WA ke `628...`.
  * - Menjepit jumlah orang `>= 1`.
- * - Menegakkan `sessionScope` (`akad` | `resepsi` | `keduanya`) & kategori yang sah.
+ * - Menegakkan `sessionScope` (`all` | `akad` | `resepsi`) & kategori yang sah.
  */
 export function validateGuestWrite(
   input: GuestWriteRawInput,
@@ -683,19 +687,16 @@ export function validateGuestWrite(
     phoneWa = phoneRes.value
   }
 
-  // Validasi sessionScope (bawaan 'keduanya' bila tidak diisi)
-  const rawScope = (input.sessionScope ?? '').trim().toLowerCase()
-  let sessionScope: GuestSessionScope = 'keduanya'
-  if (rawScope) {
-    if (!VALID_SESSION_SCOPE_SET.has(rawScope)) {
-      return {
-        ok: false,
-        code: 'INVALID_SESSION_SCOPE',
-        message: 'Sesi acara tidak valid. Pilih akad, resepsi, atau keduanya.',
-      }
+  // Validasi sessionScope (bawaan 'all' bila tidak diisi; menerima alias lama 'keduanya')
+  const parsedScope = parseStrictGuestSessionScope(input.sessionScope)
+  if (!parsedScope) {
+    return {
+      ok: false,
+      code: 'INVALID_SESSION_SCOPE',
+      message: 'Sesi acara tidak valid. Pilih semua (all), akad, atau resepsi.',
     }
-    sessionScope = rawScope as GuestSessionScope
   }
+  const sessionScope: GuestSessionScope = parsedScope
 
   // Validasi categoryId & category teks
   const categoryId = input.categoryId?.trim() || null

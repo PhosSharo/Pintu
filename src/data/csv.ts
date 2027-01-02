@@ -69,6 +69,7 @@ export async function importGuests(
       tableId: null,
       note: '',
       phoneWa: row.phoneWa ?? null,
+      ...(row.sessionScope !== undefined ? { sessionScope: row.sessionScope } : {}),
     })
     if (saved.ok) result.added++
     else result.errors.push(`${row.name}: ${saved.message}`)

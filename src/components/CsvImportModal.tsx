@@ -3,6 +3,7 @@ import { AlertTriangle, Download, FileUp, ShieldCheck } from 'lucide-react'
 import { useEventSnapshot, useGuests } from '../data/repository'
 import { importGuests } from '../data/csv'
 import { parseGuestCsv, parseGuestSheet, type ParsedCsv } from '../lib/csvImport'
+import { formatGuestSessionLabel } from '../lib/guestSession'
 import { nameKey } from '../lib/guests'
 import { Modal, useToast } from './ui'
 
@@ -169,8 +170,8 @@ export default function CsvImportModal({
             {fileName ?? 'Pilih berkas Excel atau CSV berisi daftar tamu'}
           </p>
           <p className="mt-1 text-xs text-mute">
-            Kolom yang dikenali: Nama, Gelar, Jumlah Orang, Kategori, Tipe, No HP (opsional). Berkas .csv boleh
-            memakai pemisah koma atau titik koma.
+            Kolom yang dikenali: Nama, Gelar, Jumlah Orang, Kategori, Tipe, Sesi (opsional), No HP (opsional).
+            Berkas .csv boleh memakai pemisah koma atau titik koma.
           </p>
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
             <button type="button" className="btn-soft" onClick={() => fileRef.current?.click()}>
@@ -255,6 +256,7 @@ export default function CsvImportModal({
                     <th className="px-3 py-2 font-bold">Jumlah</th>
                     <th className="px-3 py-2 font-bold">Kategori</th>
                     <th className="px-3 py-2 font-bold">Tipe</th>
+                    <th className="px-3 py-2 font-bold">Sesi</th>
                     <th className="px-3 py-2 font-bold">No HP</th>
                   </tr>
                 </thead>
@@ -276,6 +278,7 @@ export default function CsvImportModal({
                         <td className="px-3 py-1.5 tabular-nums">{r.peopleInvited}</td>
                         <td className="px-3 py-1.5">{r.category ?? '—'}</td>
                         <td className="px-3 py-1.5 text-mute">{r.tier ?? 'Bawaan'}</td>
+                        <td className="px-3 py-1.5 text-mute">{formatGuestSessionLabel(r.sessionScope)}</td>
                         <td className="max-w-[11rem] truncate px-3 py-1.5 tabular-nums text-mute">
                           {r.phoneWa || '—'}
                         </td>

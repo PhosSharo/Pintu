@@ -102,23 +102,29 @@ describe('notionTableColumns (penjepitan lebar, auto-fit, & persistensi per vari
     const withStatus = computeNotionTableTotalWidth(defaults, true)
     const withoutStatus = computeNotionTableTotalWidth(defaults, false)
     expect(withStatus - withoutStatus).toBe(defaults.status)
-    // Total lebar bawaan pas di layar desktop standar agar kolom Status tidak terpotong ("Statu")
-    expect(withStatus).toBeLessThanOrEqual(920)
+    // Total lebar bawaan tetap ringkas dengan kolom Sesi agar kolom Status tidak terpotong
+    expect(withStatus).toBeLessThanOrEqual(1020)
     expect(defaults.pax).toBeGreaterThanOrEqual(100)
     expect(defaults.category).toBeGreaterThanOrEqual(136)
     expect(defaults.tier).toBeGreaterThanOrEqual(98)
+    expect(defaults.sessionScope).toBeGreaterThanOrEqual(88)
     expect(defaults.status).toBeGreaterThanOrEqual(116)
+
+    // Mode Undangan Digital saja menyembunyikan Tipe namun tetap mempertahankan kolom Sesi
+    const withoutTier = computeNotionTableTotalWidth(defaults, true, { hideTier: true })
+    expect(withStatus - withoutTier).toBe(defaults.tier)
   })
 
-  it('menyeimbangkan lebar bawaan Daftar Tamu Admin (checkbox + WA + Status) dan mendistribusikan ruang kanvas lebar', () => {
+  it('menyeimbangkan lebar bawaan Daftar Tamu Admin (checkbox + Sesi + WA + Status) dan mendistribusikan ruang kanvas lebar', () => {
     const adminDefaults = getDefaultNotionColumnWidths('admin-guests')
     const adminTotal = computeNotionTableTotalWidth(adminDefaults, true, {
       includeWa: true,
       includeCheckbox: true,
     })
 
-    // Seluruh 9 kolom muat nyaman di desktop 1366px (konten ~1020px) tanpa scrollbar horizontal bawaan
-    expect(adminTotal).toBeLessThanOrEqual(1010)
+    // Seluruh 10 kolom (termasuk Sesi) muat nyaman di desktop lebar
+    expect(adminTotal).toBeLessThanOrEqual(1110)
+    expect(adminDefaults.sessionScope).toBeGreaterThanOrEqual(86)
     expect(adminDefaults.wa).toBeGreaterThanOrEqual(104)
     expect(hasCustomNotionColumnWidths(adminDefaults, 'admin-guests', true, true)).toBe(false)
 
@@ -135,6 +141,7 @@ describe('notionTableColumns (penjepitan lebar, auto-fit, & persistensi per vari
     expect(expanded.widths.phoneWa).toBeGreaterThan(adminDefaults.phoneWa)
     expect(expanded.widths.wa).toBeGreaterThan(adminDefaults.wa)
     expect(expanded.widths.pax).toBe(adminDefaults.pax)
+    expect(expanded.widths.sessionScope).toBe(adminDefaults.sessionScope)
     expect(adminDefaults.title).toBeGreaterThanOrEqual(136)
     expect(adminDefaults.name).toBeLessThanOrEqual(160)
     expect(
@@ -144,6 +151,7 @@ describe('notionTableColumns (penjepitan lebar, auto-fit, & persistensi per vari
         expanded.widths.pax +
         expanded.widths.category +
         expanded.widths.tier +
+        expanded.widths.sessionScope +
         expanded.widths.phoneWa +
         expanded.widths.wa +
         expanded.widths.status,

@@ -243,6 +243,53 @@ describe('notionTableRows (paku baris draf atas & commit ke urutan alfabetis)', 
     ).toEqual(['new:draft-1', 'live:1', 'live:3'])
   })
 
+  it('memfilter berdasarkan Sesi Undangan (Semua Sesi / Semua / Akad / Resepsi)', () => {
+    const rows = [
+      makeRow('live:1', 'Andi Pratama', { sessionScope: 'all' }),
+      makeRow('live:2', 'Budi Santoso', { sessionScope: 'akad' }),
+      makeRow('live:3', 'Citra Dewi', { sessionScope: 'resepsi' }),
+      makeRow('live:4', 'Dian Kusuma'), // default tanpa sessionScope -> 'all'
+      makeRow('new:draft-1', '', { sessionScope: 'all' }),
+    ]
+
+    expect(
+      filterAndOrderNotionGuestRows(rows, {
+        autoSort: true,
+        sessionScopeFilter: '__all__',
+      }).map((r) => r.id),
+    ).toEqual(['live:1', 'live:2', 'live:3', 'live:4', 'new:draft-1'])
+
+    expect(
+      filterAndOrderNotionGuestRows(rows, {
+        autoSort: true,
+        sessionScopeFilter: 'akad',
+      }).map((r) => r.id),
+    ).toEqual(['live:2'])
+
+    expect(
+      filterAndOrderNotionGuestRows(rows, {
+        autoSort: true,
+        sessionScopeFilter: 'resepsi',
+      }).map((r) => r.id),
+    ).toEqual(['live:3'])
+
+    expect(
+      filterAndOrderNotionGuestRows(rows, {
+        autoSort: true,
+        sessionScopeFilter: 'all',
+      }).map((r) => r.id),
+    ).toEqual(['live:1', 'live:4', 'new:draft-1'])
+
+    // Baris draf yang dipaku tetap terlihat meski filter sesi aktif
+    expect(
+      filterAndOrderNotionGuestRows(rows, {
+        autoSort: true,
+        pinnedTopRowId: 'new:draft-1',
+        sessionScopeFilter: 'akad',
+      }).map((r) => r.id),
+    ).toEqual(['new:draft-1', 'live:2'])
+  })
+
   it('mengelola seleksi massal (pilih semua terfilter, indeterminate, bersihkan, dan handoff ke Undangan & WA)', () => {
     const rows = [
       makeRow('live:g1', 'Andi', { selectable: true }),

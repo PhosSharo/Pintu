@@ -7,9 +7,21 @@
  * serta mengekspor `.xlsx` / `.csv` langsung dari Panel Admin tanpa flicker.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, Check, Loader2, RefreshCw, RotateCcw, Send, Table2, Trash2, X } from 'lucide-react'
+import {
+  AlertTriangle,
+  CalendarClock,
+  Check,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  Table2,
+  Trash2,
+  X,
+} from 'lucide-react'
 import {
   addCategory,
+  bulkUpdateGuestsSessionScope,
   deleteGuest,
   saveGuest,
   useCategories,
@@ -18,9 +30,12 @@ import {
   useGuests,
   useTiers,
   type Guest,
+  type GuestSessionScope,
 } from '../../data/repository'
 import { useAdminEvents } from '../../lib/adminEvents'
+import { isInvitationOnly, resolveEventEntitlements } from '../../lib/entitlements'
 import { fullName } from '../../lib/guests'
+import { formatGuestSessionLabel, normalizeGuestSessionScope } from '../../lib/guestSession'
 import {
   extractSelectedGuestIds,
   pruneSelectedNotionRowIds,
@@ -30,7 +45,7 @@ import NotionGuestTable, {
   type NotionGuestAppendInput,
   type NotionGuestRow,
 } from '../../components/NotionGuestTable'
-import { Modal, useToast } from '../../components/ui'
+import { Modal, SelectDropdown, useToast, type SelectOption } from '../../components/ui'
 
 interface NewAdminGuestRow extends NotionGuestAppendInput {
   id: string
@@ -50,6 +65,7 @@ function guestToFields(guest: Guest): NotionGuestAppendInput {
     pax: guest.peopleInvited,
     category: guest.category ?? '',
     tier: guest.tier ?? '',
+    sessionScope: normalizeGuestSessionScope(guest.sessionScope),
     phoneWa: guest.phoneWa ?? '',
   }
 }
@@ -61,9 +77,16 @@ function sameFields(a: NotionGuestAppendInput, b: NotionGuestAppendInput): boole
     Math.max(1, Math.round(a.pax) || 1) === Math.max(1, Math.round(b.pax) || 1) &&
     a.category.trim() === b.category.trim() &&
     a.tier.trim() === b.tier.trim() &&
+    normalizeGuestSessionScope(a.sessionScope) === normalizeGuestSessionScope(b.sessionScope) &&
     a.phoneWa.trim() === b.phoneWa.trim()
   )
 }
+
+const BULK_SESSION_OPTIONS: SelectOption<'' | GuestSessionScope>[] = [
+  { value: 'all', label: 'Semua', sub: 'Tampilkan Akad & Resepsi' },
+  { value: 'akad', label: 'Akad', sub: 'Hanya sesi Akad', tone: 'primary' },
+  { value: 'resepsi', label: 'Resepsi', sub: 'Hanya sesi Resepsi', tone: 'warn' },
+]
 
 export interface AdminGuestTableSectionProps {
   /** Beralih ke seksi `Undangan & WA` dengan daftar ID tamu terpilih yang siap dikirim. */
@@ -98,6 +121,12 @@ export default function AdminGuestTableSection({
   const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(() => new Set())
   const [saving, setSaving] = useState(false)
   const [bulkDeleting, setBulkDeleting] = useState(false)
+  const [bulkUpdatingSession, setBulkUpdatingSession] = useState(false)
+
+  const invitationOnly = useMemo(
+    () => (event ? isInvitationOnly(resolveEventEntitlements(event)) : false),
+    [event],
+  )
 
   // Gerbang konfirmasi anti salah-ketuk (tingkat baris, simpan permanen, & hapus massal)
   const [confirmStageDeleteGuest, setConfirmStageDeleteGuest] = useState<Guest | null>(null)
@@ -144,6 +173,7 @@ export default function AdminGuestTableSection({
         pax: active.pax,
         category: active.category,
         tier: active.tier,
+        sessionScope: normalizeGuestSessionScope(active.sessionScope),
         phoneWa: active.phoneWa,
         waInviteStatus: g.waInviteStatus,
         waSentAt: g.waSentAt,
@@ -167,6 +197,7 @@ export default function AdminGuestTableSection({
       pax: r.pax,
       category: r.category,
       tier: r.tier,
+      sessionScope: normalizeGuestSessionScope(r.sessionScope),
       phoneWa: r.phoneWa,
       waInviteStatus: 'unsent',
       waSentAt: null,
@@ -276,6 +307,7 @@ export default function AdminGuestTableSection({
         pax: 1,
         category: categoryNames[0] ?? '',
         tier: defaultTierName,
+        sessionScope: 'all',
         phoneWa: '',
       },
     ])
@@ -291,6 +323,7 @@ export default function AdminGuestTableSection({
         pax: Math.max(1, Math.round(r.pax) || 1),
         category: r.category,
         tier: r.tier || defaultTierName,
+        sessionScope: normalizeGuestSessionScope(r.sessionScope),
         phoneWa: r.phoneWa,
       }))
       setAddedRows((prev) => [...prev, ...next])
@@ -410,6 +443,7 @@ export default function AdminGuestTableSection({
           areaId: orig.areaId,
           note: orig.note,
           phoneWa: draft.phoneWa.trim() || null,
+          sessionScope: normalizeGuestSessionScope(draft.sessionScope),
         },
         guestId,
       )
@@ -432,6 +466,7 @@ export default function AdminGuestTableSection({
         tableId: null,
         note: '',
         phoneWa: row.phoneWa.trim() || null,
+        sessionScope: normalizeGuestSessionScope(row.sessionScope),
       })
       if (res.ok) savedAdded += 1
       else {
@@ -476,6 +511,46 @@ export default function AdminGuestTableSection({
     const guestIds = extractSelectedGuestIds(selectedIds, validGuestIdSet)
     if (guestIds.length === 0) return
     onSendInvitations?.(guestIds)
+  }
+
+  const handleBulkUpdateSessionScope = async (
+    selectedIds: string[],
+    nextScope: GuestSessionScope,
+  ) => {
+    if (!eventId || bulkUpdatingSession || saving || bulkDeleting) return
+    const guestIds = extractSelectedGuestIds(selectedIds, validGuestIdSet)
+    if (guestIds.length === 0) return
+
+    setBulkUpdatingSession(true)
+    const res = await bulkUpdateGuestsSessionScope(eventId, guestIds, nextScope)
+    setBulkUpdatingSession(false)
+
+    if (!res.ok) {
+      toast(res.message)
+      return
+    }
+
+    // Selaraskan draf lokal agar baris yang baru diubah massal tidak tetap bertanda "Diubah"
+    setEditedById((prev) => {
+      let changed = false
+      const copy = { ...prev }
+      for (const gid of guestIds) {
+        const draft = copy[gid]
+        if (!draft) continue
+        const orig = guestById.get(gid)
+        const updatedDraft = { ...draft, sessionScope: nextScope }
+        if (orig && sameFields(updatedDraft, { ...guestToFields(orig), sessionScope: nextScope })) {
+          delete copy[gid]
+        } else {
+          copy[gid] = updatedDraft
+        }
+        changed = true
+      }
+      return changed ? copy : prev
+    })
+
+    setSelectedRowIds(new Set())
+    toast(`${guestIds.length} tamu diubah ke sesi ${formatGuestSessionLabel(nextScope)}`)
   }
 
   const executeBulkDelete = async () => {
@@ -666,6 +741,7 @@ export default function AdminGuestTableSection({
         eventName={activeEventName}
         readOnly={!canEditGuests}
         showWaColumn
+        hideTierColumn={invitationOnly}
         enableBulkSelection
         selectedRowIds={selectedRowIds}
         onSelectedRowIdsChange={setSelectedRowIds}
@@ -696,9 +772,31 @@ export default function AdminGuestTableSection({
 
               <div className="flex flex-wrap items-center gap-2">
                 {canEditGuests && (
+                  <SelectDropdown<'' | GuestSessionScope>
+                    variant="pill"
+                    compact
+                    noTruncate
+                    ariaLabel={`Ubah sesi untuk ${validIds.length} tamu terpilih`}
+                    placeholder={bulkUpdatingSession ? 'Mengubah sesi…' : 'Ubah Sesi'}
+                    leadingIcon={
+                      bulkUpdatingSession ? (
+                        <Loader2 size={13} className="animate-spin text-primary-text" aria-hidden />
+                      ) : (
+                        <CalendarClock size={13} className="text-primary-text" aria-hidden />
+                      )
+                    }
+                    value=""
+                    disabled={saving || bulkDeleting || bulkUpdatingSession}
+                    options={BULK_SESSION_OPTIONS}
+                    onChange={(next) => {
+                      if (next) void handleBulkUpdateSessionScope(selectedIds, next)
+                    }}
+                  />
+                )}
+                {canEditGuests && (
                   <button
                     type="button"
-                    disabled={saving || bulkDeleting}
+                    disabled={saving || bulkDeleting || bulkUpdatingSession}
                     onClick={() => setConfirmBulkDeleteOpen(true)}
                     className="btn-absent !min-h-[36px] !px-3 text-xs font-bold"
                   >
@@ -709,7 +807,7 @@ export default function AdminGuestTableSection({
                 {onSendInvitations && (
                   <button
                     type="button"
-                    disabled={saving || bulkDeleting}
+                    disabled={saving || bulkDeleting || bulkUpdatingSession}
                     onClick={() => handleBulkSendInvitations(selectedIds)}
                     className="btn-primary !min-h-[36px] !px-3.5 text-xs font-bold"
                   >
