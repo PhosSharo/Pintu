@@ -3227,15 +3227,27 @@ export function useInvitationAudio(
     const onVideoPlay = () => {
       if (!audio.paused) audio.pause()
     }
+    const onVisibilityChange = () => {
+      if (document.hidden || document.visibilityState === 'hidden') {
+        if (!audio.paused) audio.pause()
+      }
+    }
+    const onPageHide = () => {
+      if (!audio.paused) audio.pause()
+    }
     audio.addEventListener('play', onPlay)
     audio.addEventListener('pause', onPause)
     window.addEventListener(INVITATION_VIDEO_PLAY_EVENT, onVideoPlay)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    window.addEventListener('pagehide', onPageHide)
     audioRef.current = audio
     return () => {
       audio.pause()
       audio.removeEventListener('play', onPlay)
       audio.removeEventListener('pause', onPause)
       window.removeEventListener(INVITATION_VIDEO_PLAY_EVENT, onVideoPlay)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('pagehide', onPageHide)
       if (audioRef.current === audio) audioRef.current = null
     }
   }, [safeAudio])

@@ -180,6 +180,11 @@ const RPC_ERROR_MAP: Record<string, { code: AlbumErrorCode; message: string }> =
     code: 'INVALID_INPUT',
     message: 'Ukuran berkas foto melebihi batas maksimal 5 MB.',
   },
+  rate_limited: {
+    code: 'RATE_LIMITED',
+    message:
+      'Terlalu banyak permintaan unggah foto (maksimal 30 foto per jam). Tunggu beberapa menit lalu coba lagi.',
+  },
 }
 
 /** Memetakan kode galat RPC, Postgres, atau jaringan ke pesan Bahasa Indonesia. */
@@ -194,11 +199,28 @@ export function mapAlbumError(
 
   const errObj =
     error && typeof error === 'object'
-      ? (error as { code?: string | null; message?: string | null })
+      ? (error as { code?: string | null; hint?: string | null; status?: number | null; message?: string | null })
       : null
   const rawCode = (errObj?.code ?? '').trim()
+  const rawHint = (errObj?.hint ?? '').trim()
   const rawMessage = (errObj?.message ?? '').trim()
   const lowerMsg = rawMessage.toLowerCase()
+
+  if (
+    rawCode === 'PT429' ||
+    rawCode === 'rate_limited' ||
+    rawHint === 'rate_limited' ||
+    errObj?.status === 429 ||
+    lowerMsg.includes('terlalu banyak permintaan unggah') ||
+    lowerMsg.includes('terlalu banyak unggahan foto')
+  ) {
+    return {
+      code: 'RATE_LIMITED',
+      message:
+        rawMessage ||
+        'Terlalu banyak permintaan unggah foto (maksimal 30 foto per jam). Tunggu beberapa menit lalu coba lagi.',
+    }
+  }
 
   if (rawMessage && RPC_ERROR_MAP[rawMessage]) {
     return RPC_ERROR_MAP[rawMessage]

@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isSupabaseConfigured, getSupabase } from '../lib/supabase'
+import { startManagedRealtimeChannel } from '../lib/realtimeReconnect'
 import type { EventWish, ModerationStatus } from './types'
 
 type Raw = Record<string, unknown>
@@ -52,7 +53,13 @@ function mapWishError(err: unknown): string {
     return WISH_ERROR_MESSAGES[err] ?? err
   }
   if (err && typeof err === 'object' && 'message' in err) {
-    const raw = String((err as { message?: unknown }).message ?? '').trim()
+    const errObj = err as { code?: unknown; hint?: unknown; status?: unknown; message?: unknown }
+    const raw = String(errObj.message ?? '').trim()
+    const rawCode = String(errObj.code ?? '').trim()
+    const rawHint = String(errObj.hint ?? '').trim()
+    if (rawCode === 'PT429' || rawHint === 'rate_limited' || errObj.status === 429) {
+      return raw || WISH_ERROR_MESSAGES.terlalu_cepat
+    }
     if (WISH_ERROR_MESSAGES[raw]) return WISH_ERROR_MESSAGES[raw]
     if (/failed to fetch|network/i.test(raw)) {
       return 'Koneksi terganggu. Periksa jaringan internet Anda lalu coba lagi.'
@@ -404,49 +411,68 @@ export function useLiveApprovedWishes(eventId: string | null | undefined, enable
     void refresh()
 
     const supabase = getSupabase()
-    const dbChannel = supabase
-      .channel(`public-wishes-db:${eventId}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'event_wishes', filter: `event_id=eq.${eventId}` },
-        (payload) => {
-          if (!mountedRef.current) return
-          if (payload.eventType === 'DELETE') {
-            const oldRow = payload.old as Raw | undefined
-            const oldId = oldRow?.id ? String(oldRow.id) : ''
-            if (oldId) {
-              setWishes((prev) => prev.filter((w) => w.id !== oldId))
-            }
-            return
-          }
-          const newRow = payload.new as Raw | undefined
-          if (!newRow?.id) return
-          const mapped = mapWishRow(newRow)
-          if (mapped.moderationStatus === 'approved') {
-            setWishes((prev) => {
-              const filtered = prev.filter((w) => w.id !== mapped.id)
-              return [mapped, ...filtered].slice(0, 60)
-            })
-          } else {
-            setWishes((prev) => prev.filter((w) => w.id !== mapped.id))
-          }
-        },
-      )
-      .subscribe()
+    const managedDb = startManagedRealtimeChannel({
+      supabase,
+      createChannel: () =>
+        supabase
+          .channel(`public-wishes-db:${eventId}`)
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'event_wishes', filter: `event_id=eq.${eventId}` },
+            (payload) => {
+              if (!mountedRef.current) return
+              if (payload.eventType === 'DELETE') {
+                const oldRow = payload.old as Raw | undefined
+                const oldId = oldRow?.id ? String(oldRow.id) : ''
+                if (oldId) {
+                  setWishes((prev) => prev.filter((w) => w.id !== oldId))
+                }
+                return
+              }
+              const newRow = payload.new as Raw | undefined
+              if (!newRow?.id) return
+              const mapped = mapWishRow(newRow)
+              if (mapped.moderationStatus === 'approved') {
+                setWishes((prev) => {
+                  const filtered = prev.filter((w) => w.id !== mapped.id)
+                  return [mapped, ...filtered].slice(0, 60)
+                })
+              } else {
+                setWishes((prev) => prev.filter((w) => w.id !== mapped.id))
+              }
+            },
+          ),
+      onSubscribed: ({ isReconnect }) => {
+        if (isReconnect && mountedRef.current) void refresh()
+      },
+    })
 
     // Siaran broadcast hanya dipakai sebagai pemicu segarkan data dari Postgres
     // agar ucapan palsu dari kanal publik tidak pernah melewati moderasi.
-    const broadcastChannel = supabase
-      .channel(`wishes-live:${eventId}`)
-      .on('broadcast', { event: 'wish_moderated' }, () => {
-        if (!mountedRef.current) return
-        void refresh()
-      })
-      .subscribe()
+    const managedBroadcast = startManagedRealtimeChannel({
+      supabase,
+      createChannel: () =>
+        supabase
+          .channel(`wishes-live:${eventId}`)
+          .on('broadcast', { event: 'wish_moderated' }, () => {
+            if (!mountedRef.current) return
+            void refresh()
+          }),
+      onSubscribed: ({ isReconnect }) => {
+        if (isReconnect && mountedRef.current) void refresh()
+      },
+    })
+
+    // Heartbeat ringan 30 detik sebagai jaring pengaman bila WebSocket TV sempat terputus.
+    const fallbackPollTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+      if (mountedRef.current) void refresh()
+    }, 30_000)
 
     return () => {
-      void supabase.removeChannel(dbChannel)
-      void supabase.removeChannel(broadcastChannel)
+      window.clearInterval(fallbackPollTimer)
+      managedDb.dispose()
+      managedBroadcast.dispose()
     }
   }, [enabled, eventId, refresh])
 

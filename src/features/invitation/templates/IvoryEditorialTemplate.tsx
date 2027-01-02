@@ -1035,7 +1035,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
             ? 'h-full'
             : containedInStage
               ? 'min-h-full'
-              : 'min-h-[100dvh]'
+              : 'inv-min-full-viewport'
         }`}
         style={{
           backgroundColor: containedInStage ? tokens.canvasBg : '#EAE4DA',
@@ -1048,7 +1048,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
               ? 'h-full max-w-none'
               : containedInStage
                 ? 'min-h-full max-w-none'
-                : 'min-h-[100dvh] max-w-[460px] sm:border-x sm:shadow-soft'
+                : 'inv-min-full-viewport max-w-[460px] sm:border-x sm:shadow-soft'
           }`}
           style={{ backgroundColor: tokens.canvasBg, borderColor: tokens.borderColor }}
         >
@@ -1061,7 +1061,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
               className={`inv-curtain-layer ${
                 containedInStage
                   ? 'absolute inset-x-0 top-0 h-full w-full'
-                  : 'fixed inset-0 mx-auto h-[100dvh] min-h-[100svh] w-full max-w-[460px]'
+                  : 'fixed inset-0 mx-auto inv-full-viewport w-full max-w-[460px]'
               } z-50 flex flex-col justify-between overflow-hidden bg-[#161513] text-[#F8F5F0]`}
             >
               {/* Beat 1 (0ms, 1500ms): Edge-to-edge editorial photograph fades in after GPU pre-decode */}
@@ -1244,7 +1244,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                       : 'h-[650px]'
                     : isDesktopStage
                       ? 'h-[calc(100dvh-36px)] min-h-[540px]'
-                      : 'h-[100dvh] min-h-[100svh]'
+                      : 'inv-full-viewport'
                 } ${editMode ? 'inv-edit-section cursor-pointer' : ''}`}
               >
                 <div className="pointer-events-none absolute inset-0 overflow-hidden">

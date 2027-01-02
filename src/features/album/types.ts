@@ -19,6 +19,7 @@ export type AlbumErrorCode =
   | 'DUPLICATE_PHOTO'
   | 'SLUG_TAKEN'
   | 'FORBIDDEN'
+  | 'RATE_LIMITED'
   | 'STORAGE_ERROR'
   | 'NETWORK_ERROR'
   | 'UNKNOWN'

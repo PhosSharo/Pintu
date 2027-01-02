@@ -1510,7 +1510,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
             ? 'h-full'
             : containedInStage
               ? 'min-h-full'
-              : 'min-h-[100dvh]'
+              : 'inv-min-full-viewport'
         }`}
         style={{
           backgroundColor: containedInStage ? '#090B0A' : '#050606',
@@ -1523,7 +1523,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
               ? 'h-full max-w-none'
               : containedInStage
                 ? 'min-h-full max-w-none'
-                : 'min-h-[100dvh] max-w-[460px] border-x shadow-soft'
+                : 'inv-min-full-viewport max-w-[460px] border-x shadow-soft'
           }`}
           style={{ backgroundColor: '#090B0A', borderColor: tokens.borderColor }}
         >
@@ -1597,7 +1597,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
               className={`pointer-events-none ${
                 containedInStage
                   ? 'absolute inset-0 h-full w-full'
-                  : 'fixed inset-0 mx-auto h-dvh w-full max-w-[460px]'
+                  : 'fixed inset-0 mx-auto inv-full-viewport w-full max-w-[460px]'
               } z-30 object-cover ${loadedAssets.motionOverlay ? 'opacity-60' : 'opacity-0'}`}
             />
           )}
@@ -1618,7 +1618,7 @@ export default function KeratonNoir25dTemplate(props: InvitationTemplateProps) {
               className={`inv-curtain-layer ${
                 containedInStage
                   ? 'absolute inset-x-0 top-0 h-full w-full'
-                  : 'fixed inset-0 mx-auto h-[100svh] w-full max-w-[460px]'
+                  : 'fixed inset-0 mx-auto inv-full-viewport w-full max-w-[460px]'
               } z-50 flex flex-col justify-between overflow-hidden bg-[#090B0A]`}
             >
               {/* Beat 1 (0ms, 1500ms): Full-bleed photography fades in gently after GPU pre-decode */}

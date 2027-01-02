@@ -50,6 +50,8 @@ const REPLACED_OG_KEYS = new Set([
   'og:image:secure_url',
   'og:image:type',
   'og:image:alt',
+  'og:image:width',
+  'og:image:height',
   'og:type',
   'og:url',
   'og:site_name',
@@ -60,7 +62,7 @@ const REPLACED_OG_KEYS = new Set([
 ])
 
 const NERO_CSP =
-  "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.supabase.co https://*.neromoments.com https://*.r2.dev https://i.ytimg.com https:; media-src 'self' blob: https://*.supabase.co https://*.neromoments.com https://*.r2.dev https:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.r2.cloudflarestorage.com https://*.r2.dev https://*.neromoments.com https://fastly.jsdelivr.net; frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com https://maps.google.com https://www.google.com; worker-src 'self'; manifest-src 'self'; upgrade-insecure-requests"
+  "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.supabase.co https://*.neromoments.com https://*.r2.dev https://i.ytimg.com https:; media-src 'self' blob: https://*.supabase.co https://*.neromoments.com https://*.r2.dev https:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.r2.cloudflarestorage.com https://*.r2.dev https://*.neromoments.com https://fastly.jsdelivr.net https://*.ingest.de.sentry.io https://*.ingest.sentry.io; frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com https://maps.google.com https://www.google.com; worker-src 'self'; manifest-src 'self'; upgrade-insecure-requests"
 
 const SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
   ['Strict-Transport-Security', 'max-age=31536000; includeSubDomains'],

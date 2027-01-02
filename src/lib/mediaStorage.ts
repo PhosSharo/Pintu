@@ -18,6 +18,7 @@ import { computeScaledDimensions } from '../features/album/imagePipeline'
 
 export type MediaPurpose =
   | 'invitation_cover'
+  | 'invitation_og_thumbnail'
   | 'invitation_preloader'
   | 'invitation_couple'
   | 'invitation_gallery'
@@ -202,15 +203,42 @@ function canvasToBlobAsync(
   })
 }
 
-export const WA_THUMBNAIL_MAX_EDGE = 1080
-export const WA_THUMBNAIL_MAX_BYTES = 220 * 1024
+export const WA_THUMBNAIL_MAX_WIDTH = 1200
+export const WA_THUMBNAIL_MAX_HEIGHT = 630
+export const WA_THUMBNAIL_MAX_EDGE = WA_THUMBNAIL_MAX_WIDTH
+export const WA_THUMBNAIL_MAX_BYTES = 250 * 1024
+export const WA_THUMBNAIL_TARGET_BYTES = 220 * 1024
 export const WA_THUMBNAIL_FILL = '#FAF8F5'
-const WA_THUMBNAIL_QUALITIES = [0.84, 0.74, 0.65] as const
-const WA_THUMBNAIL_FALLBACK_STEPS: readonly { maxEdge: number; quality: number }[] = [
-  { maxEdge: 860, quality: 0.65 },
-  { maxEdge: 720, quality: 0.62 },
-  { maxEdge: 600, quality: 0.6 },
+const WA_THUMBNAIL_QUALITIES = [0.86, 0.78, 0.7, 0.62, 0.54] as const
+const WA_THUMBNAIL_FALLBACK_STEPS: readonly {
+  maxWidth: number
+  maxHeight: number
+  quality: number
+}[] = [
+  { maxWidth: 960, maxHeight: 504, quality: 0.65 },
+  { maxWidth: 800, maxHeight: 420, quality: 0.62 },
+  { maxWidth: 640, maxHeight: 336, quality: 0.58 },
+  { maxWidth: 480, maxHeight: 252, quality: 0.52 },
 ]
+
+/**
+ * Menghitung dimensi aman thumbnail OG WhatsApp: menjaga rasio aspek tanpa upscaling,
+ * dengan batas ketat lebar <= 1200px dan tinggi <= 630px.
+ */
+export function computeOgThumbnailDimensions(
+  width: number,
+  height: number,
+  maxWidth = WA_THUMBNAIL_MAX_WIDTH,
+  maxHeight = WA_THUMBNAIL_MAX_HEIGHT,
+): { width: number; height: number } {
+  const safeW = Math.max(1, Math.round(Number.isFinite(width) ? width : 1))
+  const safeH = Math.max(1, Math.round(Number.isFinite(height) ? height : 1))
+  const scale = Math.min(1, maxWidth / safeW, maxHeight / safeH)
+  return {
+    width: Math.max(1, Math.round(safeW * scale)),
+    height: Math.max(1, Math.round(safeH * scale)),
+  }
+}
 
 function renderWaThumbnailToCanvas(
   canvas: HTMLCanvasElement,
@@ -232,15 +260,20 @@ function renderWaThumbnailToCanvas(
 }
 
 /**
- * Kompresi ringan khusus thumbnail pratinjau WhatsApp:
- * JPEG, sisi terpanjang maks 1080px, latar transparan diisi #FAF8F5,
- * iterasi kualitas 0.84 -> 0.74 -> 0.65 hingga <= 220 KB.
+ * Kompresi khusus thumbnail OG pratinjau WhatsApp:
+ * selalu `image/jpeg` (tidak pernah `.webp`), maks 1200×630, latar transparan diisi #FAF8F5,
+ * dan dikompresi bertahap hingga ukuran akhir <= 250 KB.
  */
 export async function compressWaThumbnail(file: File): Promise<Blob> {
   const decoded = await decodeImageForCompression(file)
   let canvas: HTMLCanvasElement | null = null
   try {
-    const scaled = computeScaledDimensions(decoded.width, decoded.height, WA_THUMBNAIL_MAX_EDGE)
+    const scaled = computeOgThumbnailDimensions(
+      decoded.width,
+      decoded.height,
+      WA_THUMBNAIL_MAX_WIDTH,
+      WA_THUMBNAIL_MAX_HEIGHT,
+    )
     canvas = document.createElement('canvas')
     renderWaThumbnailToCanvas(canvas, decoded.source, scaled.width, scaled.height)
 
@@ -248,23 +281,31 @@ export async function compressWaThumbnail(file: File): Promise<Blob> {
     for (const quality of WA_THUMBNAIL_QUALITIES) {
       const blob = await canvasToBlobAsync(canvas, 'image/jpeg', quality)
       if (!blob) continue
-      chosen = blob
-      if (blob.size <= WA_THUMBNAIL_MAX_BYTES) break
+      chosen = blob.type === 'image/jpeg' ? blob : new Blob([blob], { type: 'image/jpeg' })
+      if (chosen.size <= WA_THUMBNAIL_TARGET_BYTES) break
     }
 
-    if (chosen && chosen.size > WA_THUMBNAIL_MAX_BYTES) {
+    if (!chosen || chosen.size > WA_THUMBNAIL_MAX_BYTES) {
       for (const step of WA_THUMBNAIL_FALLBACK_STEPS) {
-        const nextScaled = computeScaledDimensions(decoded.width, decoded.height, step.maxEdge)
+        const nextScaled = computeOgThumbnailDimensions(
+          decoded.width,
+          decoded.height,
+          step.maxWidth,
+          step.maxHeight,
+        )
         renderWaThumbnailToCanvas(canvas, decoded.source, nextScaled.width, nextScaled.height)
         const blob = await canvasToBlobAsync(canvas, 'image/jpeg', step.quality)
         if (!blob) continue
-        chosen = blob
-        if (blob.size <= WA_THUMBNAIL_MAX_BYTES) break
+        chosen = blob.type === 'image/jpeg' ? blob : new Blob([blob], { type: 'image/jpeg' })
+        if (chosen.size <= WA_THUMBNAIL_MAX_BYTES) break
       }
     }
 
     if (!chosen) {
       throw new Error('Gagal mengompresi thumbnail WhatsApp di peramban ini.')
+    }
+    if (chosen.size > WA_THUMBNAIL_MAX_BYTES) {
+      throw new Error('Thumbnail pratinjau WhatsApp masih melebihi batas 250 KB. Pilih foto lain.')
     }
     return chosen
   } finally {
@@ -274,6 +315,27 @@ export async function compressWaThumbnail(file: File): Promise<Blob> {
       canvas.height = 0
     }
   }
+}
+
+/**
+ * Mengompresi dan mengunggah thumbnail OG pratinjau WhatsApp (`image/jpeg`, maks 1200×630, <= 250 KB)
+ * langsung ke Cloudflare R2 di bawah `events/{eventId}/invitation/og/...`.
+ */
+export async function uploadWaOgThumbnail(input: {
+  eventId: string
+  file: File
+  onProgress?: (percent: number) => void
+}): Promise<UploadedMediaResult> {
+  input.onProgress?.(10)
+  const blob = await compressWaThumbnail(input.file)
+  input.onProgress?.(30)
+  return signAndUploadToR2({
+    eventId: input.eventId,
+    purpose: 'invitation_og_thumbnail',
+    blob,
+    mimeType: 'image/jpeg',
+    onProgress: input.onProgress,
+  })
 }
 
 /**
@@ -442,6 +504,16 @@ function validateBeforeUpload(
   if (purpose === 'invitation_asset' && ALLOWED_VIDEO_MIMES.has(mime)) {
     if (sizeBytes > MEDIA_MAX_VIDEO_BYTES) {
       throw new Error('Ukuran video overlay melebihi batas maksimal 50 MB.')
+    }
+    return
+  }
+
+  if (purpose === 'invitation_og_thumbnail') {
+    if (mime !== 'image/jpeg') {
+      throw new Error('Thumbnail pratinjau WhatsApp (OG image) wajib berformat JPEG (.jpg).')
+    }
+    if (sizeBytes > WA_THUMBNAIL_MAX_BYTES) {
+      throw new Error('Ukuran thumbnail pratinjau WhatsApp melebihi batas maksimal 250 KB.')
     }
     return
   }

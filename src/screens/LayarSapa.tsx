@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Crown, Maximize2, MessageSquareHeart, Minimize2, RefreshCw } from 'lucide-react'
 import { isSupabaseConfigured, getSupabase } from '../lib/supabase'
+import { startManagedRealtimeChannel } from '../lib/realtimeReconnect'
 import {
   mapInvitationConfig,
   mapWelcomeBackdropUrls,
@@ -372,17 +373,25 @@ export default function LayarSapa({
       if (!cancelled) void syncRecentArrivals(true)
     })
 
-    // 1. Siaran bangun sub-detik dari meja registrasi: hanya dipakai sebagai pemicu
-    //    pengambilan data terverifikasi dari RPC Postgres (mencegah spoof nama/VIP).
-    const broadcastChannel = supabase
-      .channel(`sapa-live:${eventId}`)
-      .on('broadcast', { event: 'guest_checkin' }, () => {
+    // 1. Siaran bangun sub-detik dari meja registrasi dengan backoff reconnect + full resync
+    //    saat SUBSCRIBED (hanya dipakai sebagai pemicu pengambilan data terverifikasi Postgres).
+    const managedBroadcast = startManagedRealtimeChannel({
+      supabase,
+      createChannel: () =>
+        supabase.channel(`sapa-live:${eventId}`).on('broadcast', { event: 'guest_checkin' }, () => {
+          if (cancelled) return
+          void syncRecentArrivals(false)
+        }),
+      onSubscribed: ({ isReconnect }) => {
         if (cancelled) return
-        void syncRecentArrivals(false)
-      })
-      .subscribe()
+        if (isReconnect) {
+          void syncRecentArrivals(false)
+          void loadConfig(false)
+        }
+      },
+    })
 
-    // 2. Cadangan polling ringan agar check-in tetap tampil walau WebSocket terputus.
+    // 2. Cadangan heartbeat polling ringan agar check-in tetap tampil walau WebSocket terputus.
     const arrivalPollTimer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
       void syncRecentArrivals(false)
@@ -397,7 +406,7 @@ export default function LayarSapa({
       cancelled = true
       window.clearInterval(arrivalPollTimer)
       window.clearInterval(configRefreshTimer)
-      void supabase.removeChannel(broadcastChannel)
+      managedBroadcast.dispose()
       seenArrivalIds.clear()
       recentGuestsRef.current.clear()
     }

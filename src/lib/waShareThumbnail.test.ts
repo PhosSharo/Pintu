@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isWhatsappSafeOgImageUrl,
   resolveWaShareThumbnail,
   TEMPLATE_DEFAULT_PORTRAIT,
   toAbsoluteHttpsUrl,
 } from './waShareThumbnail'
+import { computeOgThumbnailDimensions, WA_THUMBNAIL_MAX_BYTES } from './mediaStorage'
 import {
   formatInvitationOgTitle,
   inferOgImageType,
@@ -95,6 +97,33 @@ describe('resolveWaShareThumbnail', () => {
     )
     expect(toAbsoluteHttpsUrl('http://localhost:5173/x.jpg')).toBe('http://localhost:5173/x.jpg')
     expect(toAbsoluteHttpsUrl('data:image/png;base64,AAA', origin)).toBe('')
+  })
+
+  it('menolak URL .webp/.avif untuk og:image WhatsApp dan membatasi dimensi OG maks 1200x630 <= 250 KB', () => {
+    expect(isWhatsappSafeOgImageUrl('https://media.neromoments.com/events/e1/invitation/og/a.jpg')).toBe(
+      true,
+    )
+    expect(
+      isWhatsappSafeOgImageUrl('https://media.neromoments.com/events/e1/invitation/cover/a.webp'),
+    ).toBe(false)
+    expect(
+      isWhatsappSafeOgImageUrl('https://media.neromoments.com/events/e1/invitation/cover/a.avif?v=1'),
+    ).toBe(false)
+
+    const fallbackFromWebp = resolveWaShareThumbnail(
+      {
+        waShareThumbnailUrl: 'https://media.neromoments.com/events/e1/invitation/cover/hero.webp',
+        cover: { heroPhotoUrl: 'https://media.neromoments.com/events/e1/invitation/cover/hero.webp' },
+      },
+      { origin, templateId: 'ivory-editorial' },
+    )
+    expect(fallbackFromWebp.url).toBe(TEMPLATE_DEFAULT_PORTRAIT['ivory-editorial'])
+    expect(fallbackFromWebp.absoluteUrl.endsWith('.jpg')).toBe(true)
+
+    expect(WA_THUMBNAIL_MAX_BYTES).toBe(250 * 1024)
+    expect(computeOgThumbnailDimensions(2400, 1260)).toEqual({ width: 1200, height: 630 })
+    expect(computeOgThumbnailDimensions(1600, 2400)).toEqual({ width: 420, height: 630 })
+    expect(computeOgThumbnailDimensions(800, 500)).toEqual({ width: 800, height: 500 })
   })
 })
 

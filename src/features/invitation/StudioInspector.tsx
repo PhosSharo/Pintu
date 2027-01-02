@@ -36,7 +36,7 @@ import {
   X,
 } from 'lucide-react'
 import { formatDate } from '../../lib/format'
-import { uploadStudioMedia, type MediaPurpose } from '../../lib/mediaStorage'
+import { uploadStudioMedia, uploadWaOgThumbnail, type MediaPurpose } from '../../lib/mediaStorage'
 import {
   applyEventDateToTargetIso,
   DEFAULT_PRELOADER_LABEL,
@@ -72,7 +72,7 @@ interface MediaUploadButtonProps {
   currentGalleryCount?: number
   /** Batas ukuran khusus (mis. 12 MB untuk Video Latar sampul). */
   maxBytesOverride?: number
-  onUploaded: (url: string) => void
+  onUploaded: (url: string, file?: File) => void
   onError: (msg: string) => void
 }
 
@@ -104,7 +104,7 @@ function MediaUploadButton({
         currentGalleryCount,
         onProgress: setProgress,
       })
-      onUploaded(res.publicUrl)
+      onUploaded(res.publicUrl, file)
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Gagal mengunggah media.')
     } finally {
@@ -137,6 +137,107 @@ function MediaUploadButton({
         )}
         <span>{busy ? `Mengunggah ${progress}%` : label}</span>
       </button>
+    </div>
+  )
+}
+
+function StudioOgThumbnailRow({
+  eventId,
+  url,
+  sizeBytes,
+  disabled,
+  onUploaded,
+  onClear,
+  onError,
+}: {
+  eventId: string
+  url: string
+  sizeBytes?: number
+  disabled?: boolean
+  onUploaded: (publicUrl: string, bytes: number) => void
+  onClear: () => void
+  onError: (msg: string) => void
+}) {
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState(0)
+
+  const handleFile = async (file?: File) => {
+    if (!file || busy) return
+    setBusy(true)
+    setProgress(5)
+    try {
+      const res = await uploadWaOgThumbnail({
+        eventId,
+        file,
+        onProgress: setProgress,
+      })
+      onUploaded(res.publicUrl, res.sizeBytes)
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Gagal mengunggah thumbnail OG WhatsApp.')
+    } finally {
+      setBusy(false)
+      setProgress(0)
+      if (inputRef.current) inputRef.current.value = ''
+    }
+  }
+
+  const hasCustom = Boolean(url.trim())
+  const kbLabel =
+    hasCustom && typeof sizeBytes === 'number' && sizeBytes > 0
+      ? ` · ${Math.max(1, Math.round(sizeBytes / 1024))} KB`
+      : ''
+
+  return (
+    <div className="space-y-2 border-t border-line pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-xs font-bold text-ink">Thumbnail Link WhatsApp (OG)</p>
+          <p className="text-[10.5px] text-mute">
+            Otomatis JPEG maks 1200×630 (&le; 250 KB){kbLabel}
+          </p>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {hasCustom && (
+            <button
+              type="button"
+              disabled={disabled || busy}
+              onClick={onClear}
+              className="btn-soft !min-h-[34px] !px-2.5 text-xs text-absent-text"
+            >
+              <Trash2 size={13} aria-hidden /> Reset
+            </button>
+          )}
+          <input
+            ref={inputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="sr-only"
+            disabled={disabled || busy}
+            onChange={(e) => void handleFile(e.target.files?.[0])}
+          />
+          <button
+            type="button"
+            disabled={disabled || busy}
+            onClick={() => inputRef.current?.click()}
+            className="btn-soft !min-h-[34px] !px-3 text-xs font-bold"
+          >
+            {busy ? (
+              <Loader2 size={13} className="animate-spin" aria-hidden />
+            ) : (
+              <Upload size={13} aria-hidden />
+            )}
+            <span>{busy ? `${progress}%` : hasCustom ? 'Ganti OG' : 'Unggah OG'}</span>
+          </button>
+        </div>
+      </div>
+      {hasCustom && (
+        <img
+          src={url}
+          alt="Pratinjau thumbnail OG WhatsApp"
+          className="max-h-28 w-full rounded-xl border border-line object-cover"
+        />
+      )}
     </div>
   )
 }
@@ -1223,9 +1324,26 @@ export default function StudioInspector({
                         : 'Unggah Foto'
                   }
                   disabled={disabled || (assetLimitReached && !config.cover.heroPhotoUrl)}
-                  onUploaded={(url) => {
+                  onUploaded={(url, file) => {
                     onChange((p) => ({ ...p, cover: { ...p.cover, heroPhotoUrl: url } }))
                     onNotify('Foto sampul diperbarui')
+                    // Otomatis siapkan thumbnail OG WhatsApp JPEG (maks 1200×630, <= 250 KB)
+                    // bila belum ada thumbnail kustom agar crawler WA tidak pernah menerima .webp.
+                    if (file && !config.waShareThumbnailUrl.trim()) {
+                      void uploadWaOgThumbnail({ eventId, file })
+                        .then((og) => {
+                          onChange((p) =>
+                            p.waShareThumbnailUrl.trim()
+                              ? p
+                              : {
+                                  ...p,
+                                  waShareThumbnailUrl: og.publicUrl,
+                                  waShareThumbnailBytes: og.sizeBytes,
+                                },
+                          )
+                        })
+                        .catch(() => undefined)
+                    }
                   }}
                   onError={handleUploadError}
                 />
@@ -1238,6 +1356,31 @@ export default function StudioInspector({
                 className="max-h-40 w-full rounded-xl object-cover"
               />
             )}
+
+            {/* Thumbnail Pratinjau Link WhatsApp (OG Image — wajib JPEG maks 1200×630 <= 250 KB) */}
+            <StudioOgThumbnailRow
+              eventId={eventId}
+              url={config.waShareThumbnailUrl}
+              sizeBytes={config.waShareThumbnailBytes}
+              disabled={disabled}
+              onUploaded={(ogUrl, bytes) => {
+                onChange((p) => ({
+                  ...p,
+                  waShareThumbnailUrl: ogUrl,
+                  waShareThumbnailBytes: bytes,
+                }))
+                onNotify(`Thumbnail OG WhatsApp diperbarui (${Math.max(1, Math.round(bytes / 1024))} KB JPEG)`)
+              }}
+              onClear={() => {
+                onChange((p) => ({
+                  ...p,
+                  waShareThumbnailUrl: '',
+                  waShareThumbnailBytes: undefined,
+                }))
+                onNotify('Thumbnail OG dikembalikan ke bawaan tema')
+              }}
+              onError={handleUploadError}
+            />
           </div>
 
           {/* Layar Loading (Preloader) — terbuka di seluruh paket undangan */}

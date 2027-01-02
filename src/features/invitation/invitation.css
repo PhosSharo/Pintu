@@ -17,6 +17,20 @@
   --inv-dur-reduced: 240ms;
 }
 
+/* WhatsApp In-App Browser & mobile WebView viewport-height cascade:
+   100vh -> 100svh -> 100dvh agar sampul/preloader & CTA "Buka Undangan"
+   selalu pas di layar terlihat dan tidak pernah terpotong bilah bawah WA. */
+.inv-full-viewport {
+  height: 100vh;
+  height: 100svh;
+  height: 100dvh;
+}
+.inv-min-full-viewport {
+  min-height: 100vh;
+  min-height: 100svh;
+  min-height: 100dvh;
+}
+
 /* Progressive below-the-fold rendering so cover curtain never competes with layout/paint */
 .inv-section-cv {
   content-visibility: auto;

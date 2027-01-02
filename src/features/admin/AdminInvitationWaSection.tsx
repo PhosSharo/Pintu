@@ -44,7 +44,7 @@ import {
   resolveEventVanitySlug,
 } from '../../lib/invitationUrl'
 import { resolveLiveEventDisplay, resolveWaShareThumbnail } from '../invitation/schema'
-import { compressWaThumbnail, uploadStudioMedia } from '../../lib/mediaStorage'
+import { uploadWaOgThumbnail } from '../../lib/mediaStorage'
 import { formatInvitationOgTitle } from '../../lib/waOgCrawler'
 import {
   DEFAULT_WA_INVITE_TEMPLATE,
@@ -139,27 +139,20 @@ function WaShareThumbnailCard({
     }
     setBusy(true)
     try {
-      const blob = await compressWaThumbnail(file)
-      const jpeg = new File([blob], `wa-thumbnail-${Date.now()}.jpg`, { type: 'image/jpeg' })
-      const uploaded = await uploadStudioMedia({
-        eventId,
-        purpose: 'invitation_cover',
-        file: jpeg,
-        skipClientCompression: true,
-      })
+      const uploaded = await uploadWaOgThumbnail({ eventId, file })
       const res = await updateEvent(eventId, {
         invitationConfig: {
           ...invitationConfig,
           waShareThumbnailUrl: uploaded.publicUrl,
-          waShareThumbnailBytes: blob.size,
+          waShareThumbnailBytes: uploaded.sizeBytes,
         },
       })
       if (!res.ok) {
         toast(res.message)
         return
       }
-      setUploadedBytes(blob.size)
-      toast(`Thumbnail pratinjau WhatsApp disimpan (${formatApproxKb(blob.size)})`)
+      setUploadedBytes(uploaded.sizeBytes)
+      toast(`Thumbnail pratinjau WhatsApp disimpan (${formatApproxKb(uploaded.sizeBytes)})`)
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Gagal mengunggah thumbnail WhatsApp.')
     } finally {
@@ -224,7 +217,7 @@ function WaShareThumbnailCard({
               </span>
             </div>
             <p className="mt-1.5 text-[11.5px] leading-relaxed text-mute">
-              Otomatis dikompres ringan (&lt; 220 KB) agar preview WhatsApp cepat muncul.
+              Otomatis dikompres ke JPEG (maks 1200×630, &le; 250 KB) agar preview WhatsApp selalu muncul tajam.
             </p>
             {canManageEvent ? (
               <div className="mt-2.5 flex flex-wrap items-center gap-2">

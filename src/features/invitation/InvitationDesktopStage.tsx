@@ -97,7 +97,7 @@ export default function InvitationDesktopStage({
   return (
     <div
       className={`inv-ceremonial-root ${fontClass} ${isPalembang ? 'inv-palembang' : ''} inv-body flex w-full flex-col overflow-hidden ${
-        fillContainer ? 'h-full' : previewInStudio ? 'h-[640px]' : 'h-[100dvh]'
+        fillContainer ? 'h-full' : previewInStudio ? 'h-[640px]' : 'inv-full-viewport'
       }`}
       style={{ backgroundColor: isPalembang ? '#2B1012' : isRoyal ? '#070908' : '#151412' }}
     >

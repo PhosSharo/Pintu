@@ -9,6 +9,7 @@
  *   (`PK\x01\x02`), dan End of Central Directory (`PK\x05\x06`) sesuai spesifikasi PKZIP.
  */
 import type { AlbumPhoto } from './types'
+import { saveBlobOrShare } from '../../lib/mobileDownload'
 
 const LOCAL_FILE_HEADER_SIG = 0x04034b50
 const CENTRAL_DIR_HEADER_SIG = 0x02014b50
@@ -286,16 +287,11 @@ function createAbortError(): DOMException {
   return new DOMException('Pengunduhan dibatalkan.', 'AbortError')
 }
 
-function triggerZipBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  link.rel = 'noopener'
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+async function triggerZipBlobDownload(blob: Blob, filename: string): Promise<void> {
+  await saveBlobOrShare(blob, filename, {
+    title: filename,
+    revokeAfterMs: 10_000,
+  })
 }
 
 /**
@@ -396,7 +392,7 @@ export async function exportAlbumPhotosAsZip({
   const cleanZipBase = sanitizeZipSegment(zipFilename.replace(/\.zip$/i, ''), 'album-acara', 64)
   const finalFilename = `${cleanZipBase}.zip`
   const blob = createStoreZipBlob(validEntries)
-  triggerZipBlobDownload(blob, finalFilename)
+  await triggerZipBlobDownload(blob, finalFilename)
 
   return {
     exportedCount: validEntries.length,

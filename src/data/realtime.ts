@@ -13,6 +13,7 @@ import { useEffect, useRef } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import { getSupabase } from '../lib/supabase'
 import { reportChannelStatus, setRealtimeActive } from '../lib/connection'
+import { startManagedRealtimeChannel } from '../lib/realtimeReconnect'
 import { applyRealtimeChange, type RealtimeChange } from './realtime-patch'
 
 export const eventQueryKey = (eventId: string) => ['event', eventId, 'snapshot'] as const
@@ -118,10 +119,6 @@ export function useEventRealtime(
     if (!enabled || !eventId) return
     const supabase = getSupabase()
 
-    const channel = supabase.channel(`event:${eventId}`, {
-      config: { presence: { key: eventId } },
-    })
-
     const onRow = (table: string) => (payload: Payload) => {
       const eventType = payload.eventType
       if (eventType !== 'INSERT' && eventType !== 'UPDATE' && eventType !== 'DELETE') return
@@ -139,28 +136,47 @@ export function useEventRealtime(
       patchAllSnapshots(clientRef.current, change)
     }
 
-    for (const table of EVENT_TABLES) {
+    const createEventChannel = () => {
+      const channel = supabase.channel(`event:${eventId}`, {
+        config: { presence: { key: eventId } },
+      })
+
+      for (const table of EVENT_TABLES) {
+        channel.on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table, filter: `event_id=eq.${eventId}` },
+          onRow(table),
+        )
+      }
+
+      // Baris `events` memakai `id` sebagai kunci, bukan `event_id`.
       channel.on(
         'postgres_changes',
-        { event: '*', schema: 'public', table, filter: `event_id=eq.${eventId}` },
-        onRow(table),
+        { event: '*', schema: 'public', table: 'events', filter: `id=eq.${eventId}` },
+        onRow('events'),
       )
+
+      return channel
     }
 
-    // Baris `events` memakai `id` sebagai kunci, bukan `event_id`.
-    channel.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'events', filter: `id=eq.${eventId}` },
-      onRow('events'),
-    )
-
     setRealtimeActive(true)
-    channel.subscribe((status: string) => reportChannelStatus(status))
+    const managed = startManagedRealtimeChannel({
+      supabase,
+      createChannel: createEventChannel,
+      onStatus: (status) => reportChannelStatus(status),
+      onSubscribed: ({ isReconnect }) => {
+        if (isReconnect) {
+          // Resync penuh setelah CHANNEL_ERROR / TIMED_OUT / CLOSED agar Meja Regis & Denah
+          // tidak pernah kehilangan perubahan selama koneksi WebSocket terputus.
+          void clientRef.current.invalidateQueries({ queryKey: eventQueryKey(eventId) })
+        }
+      },
+    })
 
     return () => {
       setRealtimeActive(false)
       reportChannelStatus('CLOSED')
-      void supabase.removeChannel(channel)
+      managed.dispose()
     }
   }, [eventId, enabled])
 }

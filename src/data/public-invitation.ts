@@ -358,6 +358,14 @@ export async function submitPublicRsvp(
   })
 
   if (!rpc.ok) {
+    if (rpc.status === 429) {
+      return {
+        ok: false,
+        message:
+          rpc.message ||
+          'Terlalu cepat memperbarui konfirmasi kehadiran. Tunggu beberapa detik lalu coba lagi.',
+      }
+    }
     return {
       ok: false,
       message: 'Gagal mengirim konfirmasi. Periksa koneksi internet lalu coba lagi.',
@@ -436,6 +444,14 @@ export async function fetchPublicWishesLite(params: {
     p_limit: params.limit ?? 60,
   })
   if (!rpc.ok) {
+    if (rpc.status === 429) {
+      return {
+        ok: false,
+        message:
+          rpc.message ||
+          'Terlalu cepat mengirim ucapan. Tunggu beberapa saat sebelum mengirim ucapan lagi.',
+      }
+    }
     return {
       ok: false,
       message: 'Koneksi terganggu. Periksa jaringan internet Anda lalu coba lagi.',
@@ -461,6 +477,14 @@ export async function submitPublicWishLite(params: {
     p_event_slug: normalizeDomainSlug(params.eventSlug) || null,
   })
   if (!rpc.ok) {
+    if (rpc.status === 429) {
+      return {
+        ok: false,
+        message:
+          rpc.message ||
+          'Terlalu cepat mengirim ucapan. Tunggu beberapa saat sebelum mengirim ucapan lagi.',
+      }
+    }
     return {
       ok: false,
       message: 'Koneksi terganggu. Periksa jaringan internet Anda lalu coba lagi.',

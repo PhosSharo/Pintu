@@ -245,8 +245,8 @@ export default function InvitationPreloader({
             ease: reducedMotion ? 'easeOut' : CEREMONIAL_EASE,
           }}
           className={`inv-ceremonial-root ${fontClass} ${surface.extraClass} inv-body ${
-            contained ? 'absolute inset-0 z-[70]' : 'fixed inset-0 z-[96]'
-          } flex select-none flex-col items-center justify-center overflow-hidden px-7 text-center`}
+            contained ? 'absolute inset-0 z-[70]' : 'fixed inset-0 z-[96] inv-full-viewport'
+          } flex select-none flex-col items-center justify-center overflow-hidden px-7 pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] text-center`}
           style={{
             backgroundColor: surface.bg,
             color: surface.ink,

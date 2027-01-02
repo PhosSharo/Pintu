@@ -3457,7 +3457,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
             ? 'h-full'
             : containedInStage
               ? 'min-h-full'
-              : 'min-h-[100dvh]'
+              : 'inv-min-full-viewport'
         }`}
         style={{
           backgroundColor: containedInStage ? palette.parchmentBg : '#2B1012',
@@ -3470,7 +3470,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               ? 'h-full max-w-none'
               : containedInStage
                 ? 'min-h-full max-w-none'
-                : 'min-h-[100dvh] max-w-[460px] border-x shadow-soft'
+                : 'inv-min-full-viewport max-w-[460px] border-x shadow-soft'
           }`}
           style={{
             backgroundColor: palette.parchmentBg,
@@ -3500,7 +3500,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
               className={`${
                 containedInStage
                   ? 'absolute inset-x-0 top-0 h-full w-full'
-                  : 'fixed inset-0 mx-auto h-[100svh] w-full max-w-[460px]'
+                  : 'fixed inset-0 mx-auto inv-full-viewport w-full max-w-[460px]'
               } z-50 overflow-hidden`}
             >
               {/* Dasar Adaptif */}

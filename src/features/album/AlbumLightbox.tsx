@@ -36,6 +36,7 @@ import {
 } from 'lucide-react'
 import { albumStorage } from '../../data/albumStorage'
 import { formatDateShort, formatTime, initials, relativeTime } from '../../lib/format'
+import { downloadUrlViaBlobOrShare } from '../../lib/mobileDownload'
 import { buildSinglePhotoDownloadName } from './helpers'
 import type { AlbumPhoto } from './types'
 
@@ -453,46 +454,27 @@ export default function AlbumLightbox({
     const targetId = activePhoto.id
 
     try {
-      const response = await fetch(fullUrl, { mode: 'cors', credentials: 'omit' })
-      if (!response.ok) throw new Error('fetch-failed')
-      const blob = await response.blob()
-      const filename = buildSinglePhotoDownloadName({
-        slug,
-        contributorName: activePhoto.participantName,
-        index: safeIndex + 1,
-        storagePath: activePhoto.storagePath,
-        contentType: response.headers.get('content-type') || blob.type,
+      const outcome = await downloadUrlViaBlobOrShare({
+        url: fullUrl,
+        title: `Foto Album oleh ${activePhoto.participantName}`,
+        filename: (contentType, blobType) =>
+          buildSinglePhotoDownloadName({
+            slug,
+            contributorName: activePhoto.participantName,
+            index: safeIndex + 1,
+            storagePath: activePhoto.storagePath,
+            contentType: contentType || blobType,
+          }),
       })
 
-      const objectUrl = URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
-      anchor.href = objectUrl
-      anchor.download = filename
-      anchor.rel = 'noopener'
-      document.body.appendChild(anchor)
-      anchor.click()
-      anchor.remove()
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 4000)
-
-      setDownloadedId(targetId)
-      if (downloadTimerRef.current !== null) window.clearTimeout(downloadTimerRef.current)
-      downloadTimerRef.current = window.setTimeout(() => setDownloadedId(null), 2400)
+      if (outcome.ok && outcome.method !== 'cancelled') {
+        setDownloadedId(targetId)
+        if (downloadTimerRef.current !== null) window.clearTimeout(downloadTimerRef.current)
+        downloadTimerRef.current = window.setTimeout(() => setDownloadedId(null), 2400)
+      }
     } catch {
-      const fallbackFilename = buildSinglePhotoDownloadName({
-        slug,
-        contributorName: activePhoto.participantName,
-        index: safeIndex + 1,
-        storagePath: activePhoto.storagePath,
-      })
-      const anchor = document.createElement('a')
-      anchor.href = fullUrl
-      anchor.download = fallbackFilename
-      anchor.target = '_blank'
-      anchor.rel = 'noopener noreferrer'
-      document.body.appendChild(anchor)
-      anchor.click()
-      anchor.remove()
-      setDownloadError('Foto dibuka di tab baru — simpan langsung dari sana.')
+      window.open(fullUrl, '_blank', 'noopener,noreferrer')
+      setDownloadError('Foto dibuka di tab baru — tekan tahan gambar untuk menyimpan ke galeri.')
     } finally {
       setDownloading(false)
     }

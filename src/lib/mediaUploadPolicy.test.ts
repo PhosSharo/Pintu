@@ -4,6 +4,7 @@ import {
   MAX_AUDIO_BYTES,
   MAX_HERO_VIDEO_BYTES,
   MAX_IMAGE_BYTES,
+  MAX_OG_THUMBNAIL_BYTES,
   MAX_VIDEO_BYTES,
   buildR2ObjectKey,
   createPresignedR2PutUrl,
@@ -126,6 +127,10 @@ describe('sign-media-upload MIME, size limits, R2 keys & AWS SigV4 binding', () 
     ).toBe(`events/${EVENT_ID}/invitation/cover/${PHOTO_ID}.webp`)
 
     expect(
+      buildR2ObjectKey({ eventId: EVENT_ID, purpose: 'invitation_og_thumbnail', fileId: PHOTO_ID, ext: 'jpg' }),
+    ).toBe(`events/${EVENT_ID}/invitation/og/${PHOTO_ID}.jpg`)
+
+    expect(
       buildR2ObjectKey({ eventId: EVENT_ID, purpose: 'invitation_preloader', fileId: PHOTO_ID, ext: 'webp' }),
     ).toBe(`events/${EVENT_ID}/invitation/preloader/${PHOTO_ID}.webp`)
 
@@ -205,6 +210,34 @@ describe('sign-media-upload MIME, size limits, R2 keys & AWS SigV4 binding', () 
     expect(new URL(signedDifferentLen.uploadUrl).searchParams.get('X-Amz-Signature')).not.toBe(
       parsed.searchParams.get('X-Amz-Signature'),
     )
+  })
+
+  it('memaksa invitation_og_thumbnail selalu image/jpeg dan ukuran <= 250 KB', () => {
+    expect(MAX_OG_THUMBNAIL_BYTES).toBe(250 * 1024)
+
+    const validJpeg = validateMediaUploadRequest({
+      purpose: 'invitation_og_thumbnail',
+      mimeType: 'image/jpeg',
+      sizeBytes: MAX_OG_THUMBNAIL_BYTES,
+    })
+    expect(validJpeg).toMatchObject({ ok: true, ext: 'jpg', maxBytes: 250 * 1024 })
+
+    const rejectedWebp = validateMediaUploadRequest({
+      purpose: 'invitation_og_thumbnail',
+      mimeType: 'image/webp',
+      sizeBytes: 120_000,
+    })
+    expect(rejectedWebp).toMatchObject({ ok: false, status: 400, code: 'mime_mismatch' })
+
+    const rejectedOversize = validateMediaUploadRequest({
+      purpose: 'invitation_og_thumbnail',
+      mimeType: 'image/jpeg',
+      sizeBytes: MAX_OG_THUMBNAIL_BYTES + 1,
+    })
+    expect(rejectedOversize).toMatchObject({ ok: false, status: 400, code: 'file_too_large' })
+    if (!rejectedOversize.ok) {
+      expect(rejectedOversize.message).toContain('250 KB')
+    }
   })
 
   it('menyusun & mengekstrak URL publik Album Acara melalui domain Cloudflare R2 media.neromoments.com', () => {

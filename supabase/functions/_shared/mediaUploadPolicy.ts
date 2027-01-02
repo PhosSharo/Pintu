@@ -24,6 +24,7 @@ export const ALLOWED_VIDEO_MIMES = new Set([
 ])
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024 // 5 MB
+export const MAX_OG_THUMBNAIL_BYTES = 250 * 1024 // 250 KB (batas aman crawler WhatsApp og:image)
 export const MAX_AUDIO_BYTES = 15 * 1024 * 1024 // 15 MB
 export const MAX_VIDEO_BYTES = 50 * 1024 * 1024 // 50 MB
 /** Video latar sampul ambient dijaga ringan agar cepat termuat di ponsel tamu. */
@@ -33,6 +34,7 @@ export type MediaCategory = 'image' | 'audio' | 'video'
 
 export type MediaPurpose =
   | 'invitation_cover'
+  | 'invitation_og_thumbnail'
   | 'invitation_preloader'
   | 'invitation_couple'
   | 'invitation_gallery'
@@ -49,6 +51,7 @@ export type MediaPurpose =
 
 export const VALID_MEDIA_PURPOSES = new Set<MediaPurpose>([
   'invitation_cover',
+  'invitation_og_thumbnail',
   'invitation_preloader',
   'invitation_couple',
   'invitation_gallery',
@@ -110,6 +113,9 @@ export function maxBytesForPurposeAndCategory(
   purpose: MediaPurpose,
   category: MediaCategory,
 ): number {
+  if (purpose === 'invitation_og_thumbnail') {
+    return MAX_OG_THUMBNAIL_BYTES
+  }
   if (purpose === 'invitation_hero_video') {
     return Math.min(MAX_VIDEO_BYTES, MAX_HERO_VIDEO_BYTES)
   }
@@ -162,6 +168,14 @@ export function validateMediaUploadRequest(input: {
     }
   }
 
+  if (rawPurpose === 'invitation_og_thumbnail' && mimeType !== 'image/jpeg') {
+    return {
+      ok: false,
+      status: 400,
+      code: 'mime_mismatch',
+      message: 'Thumbnail pratinjau WhatsApp (OG image) wajib berformat JPEG (.jpg).',
+    }
+  }
   if (rawPurpose === 'invitation_video' && category !== 'video') {
     return {
       ok: false,
@@ -220,12 +234,15 @@ export function validateMediaUploadRequest(input: {
     }
   }
   if (rawSize > maxBytes) {
-    const limitMb = Math.round(maxBytes / (1024 * 1024))
+    const limitLabel =
+      maxBytes < 1024 * 1024
+        ? `${Math.round(maxBytes / 1024)} KB`
+        : `${Math.round(maxBytes / (1024 * 1024))} MB`
     return {
       ok: false,
       status: 400,
       code: 'file_too_large',
-      message: `Ukuran berkas melebihi batas maksimal ${limitMb} MB.`,
+      message: `Ukuran berkas melebihi batas maksimal ${limitLabel}.`,
     }
   }
 
@@ -244,6 +261,8 @@ export function purposeFolder(purpose: MediaPurpose): string {
   switch (purpose) {
     case 'invitation_cover':
       return 'invitation/cover'
+    case 'invitation_og_thumbnail':
+      return 'invitation/og'
     case 'invitation_preloader':
       return 'invitation/preloader'
     case 'invitation_couple':

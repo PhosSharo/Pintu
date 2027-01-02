@@ -79,17 +79,33 @@ export interface ResolveWaShareThumbnailContext {
 }
 
 /**
- * 1. `waShareThumbnailUrl` kustom bila terisi & valid
- * 2. Foto sampul/hero potret pasangan (`cover.heroPhotoUrl`)
- * 3. Latar sambutan acara (`welcomeBackdropUrls`) bila tersedia
- * 4. Foto potret JPEG bawaan tema aktif
+ * Crawler WhatsApp/Meta paling andal menerima JPEG/PNG dan sering gagal memuat
+ * pratinjau WebP/AVIF. Tolak URL `.webp`/`.avif` untuk `og:image`.
+ */
+export function isWhatsappSafeOgImageUrl(url: string): boolean {
+  const clean = url.split(/[?#]/)[0]?.toLowerCase() ?? ''
+  if (!clean) return false
+  return !clean.endsWith('.webp') && !clean.endsWith('.avif')
+}
+
+function sanitizeWaOgThumbUrl(value: unknown): string {
+  const clean = sanitizeThumbUrl(value)
+  if (!clean || !isWhatsappSafeOgImageUrl(clean)) return ''
+  return clean
+}
+
+/**
+ * 1. `waShareThumbnailUrl` kustom (JPEG/non-WebP) bila terisi & valid
+ * 2. Foto sampul/hero potret pasangan (`cover.heroPhotoUrl`, non-WebP)
+ * 3. Latar sambutan acara (`welcomeBackdropUrls`, non-WebP) bila tersedia
+ * 4. Foto potret JPEG bawaan tema aktif (`<= 170 KB`)
  */
 export function resolveWaShareThumbnail(
   config: { waShareThumbnailUrl?: unknown; cover?: unknown } | null | undefined,
   ctx: ResolveWaShareThumbnailContext = {},
 ): WaShareThumbnailResult {
   const origin = ctx.origin
-  const custom = sanitizeThumbUrl(config?.waShareThumbnailUrl)
+  const custom = sanitizeWaOgThumbUrl(config?.waShareThumbnailUrl)
   if (custom) {
     return {
       url: custom,
@@ -102,7 +118,7 @@ export function resolveWaShareThumbnail(
     config?.cover && typeof config.cover === 'object'
       ? (config.cover as Record<string, unknown>)
       : null
-  const hero = sanitizeThumbUrl(cover?.heroPhotoUrl)
+  const hero = sanitizeWaOgThumbUrl(cover?.heroPhotoUrl)
   if (hero) {
     return {
       url: hero,
@@ -111,7 +127,7 @@ export function resolveWaShareThumbnail(
     }
   }
 
-  const welcome = (ctx.welcomeBackdropUrls ?? []).map(sanitizeThumbUrl).find(Boolean)
+  const welcome = (ctx.welcomeBackdropUrls ?? []).map(sanitizeWaOgThumbUrl).find(Boolean)
   if (welcome) {
     return {
       url: welcome,

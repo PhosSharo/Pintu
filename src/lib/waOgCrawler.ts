@@ -133,7 +133,7 @@ export function buildOgMetaSnippet(tags: InvitationOgTags): string {
 }
 
 const OG_META_RE =
-  /<meta\b[^>]*(?:property=["']og:(?:title|description|image|image:secure_url|image:type|image:alt|type|url|site_name)["']|name=["'](?:twitter:(?:card|title|description|image)|robots)["'])[^>]*>\s*/gi
+  /<meta\b[^>]*(?:property=["']og:(?:title|description|image|image:secure_url|image:type|image:alt|image:width|image:height|type|url|site_name)["']|name=["'](?:twitter:(?:card|title|description|image)|robots)["'])[^>]*>\s*/gi
 
 export function injectOgTags(html: string, tags: InvitationOgTags): string {
   const safeTitle = escapeHtmlText(tags.title)

@@ -2,6 +2,7 @@ import { correction, generate } from 'lean-qr'
 import { buildGuestQrPayload } from './qrPipeline'
 import { fullName } from './guests'
 import { formatTableBadgeLabel } from './format'
+import { saveBlobOrShare } from './mobileDownload'
 
 export const DUMMY_QRIS_PAYLOAD = 'https://nero.id/404-qris-contoh'
 
@@ -278,17 +279,26 @@ export function drawStylizedQrToCanvas(
   ctx.fill()
 }
 
-function triggerDownload(href: string, filename: string, revokeAfterMs?: number): void {
-  const a = document.createElement('a')
-  a.href = href
-  a.download = filename
-  a.rel = 'noopener'
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  if (revokeAfterMs) {
-    window.setTimeout(() => URL.revokeObjectURL(href), revokeAfterMs)
+function deliverCanvasPng(canvas: HTMLCanvasElement, filename: string, title: string): void {
+  if (typeof canvas.toBlob === 'function') {
+    canvas.toBlob((blob) => {
+      if (blob) {
+        void saveBlobOrShare(blob, filename, { title })
+        return
+      }
+      const dataUrl = canvas.toDataURL('image/png')
+      void fetch(dataUrl)
+        .then((res) => res.blob())
+        .then((fallbackBlob) => saveBlobOrShare(fallbackBlob, filename, { title }))
+        .catch(() => undefined)
+    }, 'image/png')
+    return
   }
+  const dataUrl = canvas.toDataURL('image/png')
+  void fetch(dataUrl)
+    .then((res) => res.blob())
+    .then((fallbackBlob) => saveBlobOrShare(fallbackBlob, filename, { title }))
+    .catch(() => undefined)
 }
 
 function drawRoundedRect(
@@ -615,16 +625,5 @@ export function downloadQrPassCard(input: {
   const filename = slug
     ? `kartu-qr-${slug}-${input.inviteToken}.png`
     : `kartu-qr-${input.inviteToken}.png`
-  if (typeof canvas.toBlob === 'function') {
-    canvas.toBlob((blob) => {
-      if (blob) {
-        const url = URL.createObjectURL(blob)
-        triggerDownload(url, filename, 2000)
-      } else {
-        triggerDownload(canvas.toDataURL('image/png'), filename)
-      }
-    }, 'image/png')
-    return
-  }
-  triggerDownload(canvas.toDataURL('image/png'), filename)
+  deliverCanvasPng(canvas, filename, `Kartu QR ${guestFullName}`)
 }

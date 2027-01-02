@@ -32,6 +32,8 @@ const REPLACED_OG_KEYS = new Set([
   'og:image:secure_url',
   'og:image:type',
   'og:image:alt',
+  'og:image:width',
+  'og:image:height',
   'og:type',
   'og:url',
   'og:site_name',

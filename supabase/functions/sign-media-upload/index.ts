@@ -23,9 +23,33 @@ const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Expose-Headers': 'Retry-After',
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const GUEST_ALBUM_DEVICE_MAX_PER_HOUR = 30
+const GUEST_ALBUM_IP_MAX_PER_HOUR = 120
+const GUEST_ALBUM_WINDOW_MS = 60 * 60 * 1000
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+}
+
+function clientIp(req: Request): string {
+  const cfIp = req.headers.get('cf-connecting-ip')?.trim()
+  if (cfIp) return cfIp.toLowerCase()
+  const realIp = req.headers.get('x-real-ip')?.trim()
+  if (realIp) return realIp.toLowerCase()
+  const forwarded = req.headers.get('x-forwarded-for')
+  if (forwarded) {
+    const parts = forwarded.split(',').map((s) => s.trim()).filter(Boolean)
+    if (parts.length > 0) return parts[parts.length - 1].toLowerCase()
+  }
+  return ''
+}
 
 interface SignRequestPayload {
   event_id?: string
@@ -40,11 +64,54 @@ interface SignRequestPayload {
   device_token?: string
 }
 
-function json(body: unknown, status = 200): Response {
+function json(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    headers: { ...corsHeaders, 'Content-Type': 'application/json', ...extraHeaders },
   })
+}
+
+async function checkAndRecordRateLimit(
+  admin: ReturnType<typeof createClient>,
+  params: { bucketKey: string; scope: string; limit: number; windowMs: number },
+): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
+  const since = new Date(Date.now() - params.windowMs).toISOString()
+  const { count, error } = await admin
+    .from('public_rate_limit_hits')
+    .select('id', { count: 'exact', head: true })
+    .eq('bucket_key', params.bucketKey)
+    .gte('created_at', since)
+
+  if (error) {
+    // Jika tabel rate-limit belum dimigrasi, jangan matikan jalur unggah.
+    return { allowed: true, retryAfterSeconds: 0 }
+  }
+
+  if ((count ?? 0) >= params.limit) {
+    const { data: oldestRow } = await admin
+      .from('public_rate_limit_hits')
+      .select('created_at')
+      .eq('bucket_key', params.bucketKey)
+      .gte('created_at', since)
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle()
+
+    const oldestMs =
+      oldestRow && typeof oldestRow.created_at === 'string'
+        ? Date.parse(oldestRow.created_at)
+        : Number.NaN
+    const retryAfterSeconds = Number.isFinite(oldestMs)
+      ? Math.max(1, Math.min(Math.ceil(params.windowMs / 1000), Math.ceil((oldestMs + params.windowMs - Date.now()) / 1000)))
+      : 60
+    return { allowed: false, retryAfterSeconds }
+  }
+
+  await admin.from('public_rate_limit_hits').insert({
+    bucket_key: params.bucketKey,
+    scope: params.scope,
+  })
+  return { allowed: true, retryAfterSeconds: 0 }
 }
 
 Deno.serve(async (req: Request) => {
@@ -99,6 +166,52 @@ Deno.serve(async (req: Request) => {
     const deviceToken = (body.device_token ?? '').trim()
     if (!albumSlug || !deviceToken) {
       return json({ ok: false, code: 'unauthorized', message: 'Sesi tamu album tidak valid.' }, 401)
+    }
+
+    // Batas laju server-side unggahan publik Album Acara: maks 30/jam per deviceToken
+    // (terpisah untuk pasangan album_photo & album_thumb agar 30 foto penuh/jam lolos mulus)
+    // serta batas aman NAT 120/jam per IP -> HTTP 429.
+    const devBucket = `sign_${purpose}:dev:${await sha256Hex(`${albumSlug}:${deviceToken}`)}`
+    const devRate = await checkAndRecordRateLimit(admin, {
+      bucketKey: devBucket,
+      scope: `sign_${purpose}_device`,
+      limit: GUEST_ALBUM_DEVICE_MAX_PER_HOUR,
+      windowMs: GUEST_ALBUM_WINDOW_MS,
+    })
+    if (!devRate.allowed) {
+      return json(
+        {
+          ok: false,
+          code: 'rate_limited',
+          message:
+            'Terlalu banyak permintaan unggah foto dari perangkat ini (maksimal 30 foto per jam). Tunggu beberapa menit lalu coba lagi.',
+        },
+        429,
+        { 'Retry-After': String(devRate.retryAfterSeconds) },
+      )
+    }
+
+    const reqIp = clientIp(req)
+    if (reqIp) {
+      const ipBucket = `sign_${purpose}:ip:${await sha256Hex(`${albumSlug}:${reqIp}`)}`
+      const ipRate = await checkAndRecordRateLimit(admin, {
+        bucketKey: ipBucket,
+        scope: `sign_${purpose}_ip`,
+        limit: GUEST_ALBUM_IP_MAX_PER_HOUR,
+        windowMs: GUEST_ALBUM_WINDOW_MS,
+      })
+      if (!ipRate.allowed) {
+        return json(
+          {
+            ok: false,
+            code: 'rate_limited',
+            message:
+              'Terlalu banyak permintaan unggah foto dari jaringan ini. Silakan tunggu beberapa menit lalu coba lagi.',
+          },
+          429,
+          { 'Retry-After': String(ipRate.retryAfterSeconds) },
+        )
+      }
     }
 
     const { data: albumCfg } = await admin
@@ -317,8 +430,9 @@ Deno.serve(async (req: Request) => {
 
   const maxAlbumPhotos = Number(eventRow.max_album_photos ?? tenantRow?.max_album_photos ?? 150)
 
-  // 3. Tegakkan kuota efektif di server
-  if (isInvitationUpload && entitlements.max_assets !== null) {
+  // 3. Tegakkan kuota efektif di server (thumbnail OG WhatsApp <= 250 KB JPEG dikecualikan
+  //    dari pemblokiran batas aset agar sampul baru selalu bisa menyiapkan OG image aman WA).
+  if (isInvitationUpload && purpose !== 'invitation_og_thumbnail' && entitlements.max_assets !== null) {
     const storedAssets = countInvitationAssets(eventRow.invitation_config)
     const draftGallery = Math.max(
       0,

@@ -1,6 +1,7 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { sentryVitePlugin } from '@sentry/bundler-plugins/vite'
 
 function supabasePreconnectPlugin(rawSupabaseUrl: string | undefined): Plugin {
   let origin: string | null = null
@@ -35,11 +36,39 @@ function supabasePreconnectPlugin(rawSupabaseUrl: string | undefined): Plugin {
   }
 }
 
-export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), 'VITE_')
+function sentryReleaseMetaPlugin(release: string | undefined): Plugin {
+  return {
+    name: 'nero-sentry-release-meta',
+    transformIndexHtml() {
+      if (!release) return []
+      return [
+        {
+          tag: 'meta',
+          attrs: { name: 'sentry-release', content: release },
+          injectTo: 'head',
+        },
+      ]
+    },
+  }
+}
+
+export default defineConfig(({ command, mode }) => {
+  const env = loadEnv(mode, process.cwd(), '')
+  const sentryRelease =
+    (
+      env.VITE_SENTRY_RELEASE ||
+      env.SENTRY_RELEASE ||
+      process.env.CF_PAGES_COMMIT_SHA ||
+      process.env.VERCEL_GIT_COMMIT_SHA ||
+      process.env.GITHUB_SHA ||
+      ''
+    ).trim() || undefined
+  const sentryAuthToken = (env.SENTRY_AUTH_TOKEN || process.env.SENTRY_AUTH_TOKEN || '').trim() || undefined
+
   return {
     plugins: [
       supabasePreconnectPlugin(env.VITE_SUPABASE_URL),
+      sentryReleaseMetaPlugin(sentryRelease),
       react(),
       VitePWA({
       injectRegister: false,
@@ -88,11 +117,12 @@ export default defineConfig(({ mode }) => {
           /^\/(?:[^/]+\/)?(?:[^/]+\/)?i\/[^/]+/i,
         ],
         runtimeCaching: [
-          // Seluruh endpoint Supabase (*.supabase.co & jalur REST/RPC/Auth/Functions/Realtime)
-          // wajib NetworkOnly agar respons API/RPC langsung tidak pernah di-cache Service Worker.
+          // Seluruh endpoint Supabase & Sentry wajib NetworkOnly agar respons API/RPC/telemetri
+          // tidak pernah di-cache Service Worker.
           ...(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'] as const).map((method) => ({
             urlPattern: ({ url }: { url: URL }) =>
               url.hostname.endsWith('.supabase.co') ||
+              url.hostname.endsWith('.sentry.io') ||
               /^\/(?:rest|auth|functions|realtime)\/v1\//i.test(url.pathname),
             method,
             handler: 'NetworkOnly' as const,
@@ -142,6 +172,18 @@ export default defineConfig(({ mode }) => {
         ],
       },
     }),
+    // Tempatkan plugin Sentry paling akhir saat build produksi dengan SENTRY_AUTH_TOKEN
+    // agar source map tersembunyi & Debug ID mencakup seluruh transformasi lalu dihapus dari dist/.
+    ...(command === 'build' && sentryAuthToken
+      ? [
+          sentryVitePlugin({
+            org: (env.SENTRY_ORG || 'nero-1p').trim(),
+            project: (env.SENTRY_PROJECT || 'nero-frontend').trim(),
+            authToken: sentryAuthToken,
+            release: sentryRelease ? { name: sentryRelease, inject: false } : { inject: false },
+          }),
+        ]
+      : []),
   ],
   }
 })
