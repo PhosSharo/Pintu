@@ -32,6 +32,7 @@ import {
   Search,
   ShieldCheck,
   ShieldX,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   UserCog,
@@ -80,12 +81,24 @@ import {
 } from '../features/invitation/schema'
 import ConsoleTemplateCatalogAndRequests from '../features/console/ConsoleTemplateCatalogAndRequests'
 import ConsoleRetentionSection from '../features/console/ConsoleRetentionSection'
+import ConsolePackageControlCenter, {
+  ActiveModuleChips,
+  CreateEventWithPackageModal,
+  EventPackageDrawer,
+  PackagePresetPill,
+} from '../features/console/ConsolePackageControlCenter'
+import {
+  PACKAGE_PRESET_META,
+  resolveEventEntitlements,
+  resolveEventPackagePreset,
+  type PackagePreset,
+} from '../lib/entitlements'
 import { isSupabaseConfigured } from '../lib/supabase'
 import { ThemeToggleButton } from '../components/ThemeToggle'
 import { SelectDropdown, useToast } from '../components/ui'
 import { RingsIcon } from '../icons'
 
-type ConsoleTab = 'instansi' | 'katalog' | 'retensi' | 'akun' | 'dukungan'
+type ConsoleTab = 'instansi' | 'paket' | 'katalog' | 'retensi' | 'akun' | 'dukungan'
 
 async function copyToClipboard(text: string): Promise<boolean> {
   try {
@@ -576,6 +589,7 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
             {(
               [
                 { id: 'instansi', label: 'Instansi', badge: 0 },
+                { id: 'paket', label: 'Paket & Modul', badge: 0 },
                 { id: 'katalog', label: 'Katalog & Permintaan', badge: pendingTemplateRequests },
                 { id: 'retensi', label: 'Retensi & Penyimpanan', badge: expiredRetentionCount },
                 { id: 'akun', label: 'Akun Admin EO', badge: 0 },
@@ -963,6 +977,8 @@ function ConsoleWorkspace({ identity }: { identity: { id: string; email: string;
             )}
           </section>
         </div>
+      ) : tab === 'paket' ? (
+        <ConsolePackageControlCenter tenants={tenants} onTenantsChanged={() => void loadTenants()} />
       ) : tab === 'katalog' ? (
         <ConsoleTemplateCatalogAndRequests onRequestsChanged={handleTemplateRequestsChanged} />
       ) : tab === 'retensi' ? (
@@ -1275,14 +1291,16 @@ function EventCodeInlineChip({
   const code = normalizeEventCode(event.event_code ?? '')
   if (!code) return null
   const crewLink = buildCrewAccessUrl(code, origin)
+  const preset = resolveEventPackagePreset({
+    package_preset: event.package_preset,
+    entitlements: event.entitlements,
+  })
 
   return (
     <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-primary-solid/25 bg-surface px-2.5 py-1.5">
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <span className="inline-flex shrink-0 items-center rounded-md bg-primary-bg px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-primary-text">
-            Acara
-          </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <PackagePresetPill preset={preset} size="xs" />
           <code
             className="select-all font-mono text-xs font-bold tracking-[0.12em] text-ink tabular-nums"
             translate="no"
@@ -1610,6 +1628,9 @@ function TenantDetailModal({
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [issued, setIssued] = useState<{ code: string; expiresAt: string } | null>(null)
+  const [packageDrawerEvent, setPackageDrawerEvent] = useState<ConsoleEvent | null>(null)
+  const [createEventOpen, setCreateEventOpen] = useState(false)
+  const [eventPackageFilter, setEventPackageFilter] = useState<'semua' | PackagePreset>('semua')
 
   const loadEvents = useCallback(async () => {
     const res = await consoleApi.listEvents(tenant.id)
@@ -1839,9 +1860,50 @@ function TenantDetailModal({
         />
 
         <section className="rounded-2xl border border-line p-4">
-          <h3 className="flex items-center gap-2 font-display text-lg font-semibold text-ink">
-            <ClipboardList size={18} className="text-primary-text" aria-hidden /> Daftar Acara &amp; Kode Acara
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 font-display text-lg font-semibold text-ink">
+              <ClipboardList size={18} className="text-primary-text" aria-hidden /> Daftar Acara &amp; Paket Modul
+            </h3>
+            <button
+              type="button"
+              onClick={() => setCreateEventOpen(true)}
+              className="btn-tint !min-h-[34px] !px-3 text-xs font-bold"
+            >
+              <Plus size={14} aria-hidden /> Buat Acara
+            </button>
+          </div>
+          {events.length > 1 && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-1" role="group" aria-label="Saring paket acara">
+              {(
+                [
+                  { id: 'semua', label: 'Semua' },
+                  { id: 'invitation_lite', label: 'Lite' },
+                  { id: 'invitation_signature', label: 'Signature' },
+                  { id: 'invitation_exclusive', label: 'Exclusive' },
+                  { id: 'guestbook_only', label: 'Guestbook' },
+                  { id: 'full_suite', label: 'Full Suite' },
+                  { id: 'custom', label: 'Custom' },
+                ] as const
+              ).map((pill) => {
+                const active = eventPackageFilter === pill.id
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setEventPackageFilter(pill.id)}
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors ${
+                      active
+                        ? 'border-primary-solid bg-primary-solid text-white'
+                        : 'border-line bg-canvas text-mute hover:text-ink'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                )
+              })}
+            </div>
+          )}
           {loadingEvents ? (
             <p className="mt-3 flex items-center gap-2 text-sm text-mute">
               <Loader2 size={15} className="animate-spin" aria-hidden /> Memuat acara…
@@ -1850,15 +1912,33 @@ function TenantDetailModal({
             <p className="mt-3 text-sm text-mute">Instansi ini belum memiliki acara.</p>
           ) : (
             <ul className="mt-3 space-y-2.5">
-              {events.map((ev) => {
+              {events
+                .filter((ev) => {
+                  if (eventPackageFilter === 'semua') return true
+                  const p = resolveEventPackagePreset({
+                    package_preset: ev.package_preset,
+                    entitlements: ev.entitlements,
+                  })
+                  return p === eventPackageFilter
+                })
+                .map((ev) => {
                 const eventCode = normalizeEventCode(ev.event_code ?? '')
                 const crewUrl = eventCode ? buildCrewAccessUrl(eventCode, origin) : ''
+                const evEntitlements = resolveEventEntitlements({
+                  package_preset: ev.package_preset,
+                  entitlements: ev.entitlements,
+                })
+                const evPreset = resolveEventPackagePreset({
+                  package_preset: ev.package_preset,
+                  entitlements: evEntitlements,
+                })
                 return (
                   <li key={ev.id} className="rounded-xl border border-line bg-canvas px-3.5 py-3">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="truncate text-sm font-bold text-ink">{ev.name}</p>
+                          <PackagePresetPill preset={evPreset} size="xs" />
                           <span
                             className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ${
                               ev.status === 'aktif'
@@ -1869,11 +1949,22 @@ function TenantDetailModal({
                             {ev.status === 'aktif' ? 'Aktif' : 'Selesai'}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-xs tabular-nums text-mute">
-                          {ev.date ? formatConsoleDate(ev.date) : 'Tanggal belum diisi'} · {ev.guest_count} tamu ·{' '}
-                          {ev.arrived_count} hadir
-                        </p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                          <ActiveModuleChips entitlements={evEntitlements} compact />
+                          <span className="text-xs tabular-nums text-mute">
+                            {ev.date ? formatConsoleDate(ev.date) : 'Tanggal belum diisi'} · {ev.guest_count} tamu ·{' '}
+                            {ev.arrived_count} hadir
+                          </span>
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => setPackageDrawerEvent({ ...ev, tenant_name: tenant.name })}
+                        className="btn-tint !min-h-[34px] shrink-0 !px-3 text-xs font-bold"
+                      >
+                        <SlidersHorizontal size={13} aria-hidden />
+                        <span>Atur Paket</span>
+                      </button>
                     </div>
                     {eventCode ? (
                       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary-solid/25 bg-surface px-3 py-2">
@@ -1956,6 +2047,48 @@ function TenantDetailModal({
           </button>
         </div>
       </div>
+
+      {packageDrawerEvent && (
+        <EventPackageDrawer
+          event={packageDrawerEvent}
+          onClose={() => setPackageDrawerEvent(null)}
+          onSaved={(updated) => {
+            setEvents((prev) =>
+              prev.map((item) =>
+                item.id === updated.event_id
+                  ? {
+                      ...item,
+                      package_preset: updated.package_preset,
+                      entitlements: updated.entitlements,
+                      module_flags: updated.module_flags,
+                      retention_days: updated.retention_days,
+                      expires_at: updated.expires_at,
+                      expires_at_manual: updated.expires_at_manual,
+                      updated_at: updated.updated_at,
+                    }
+                  : item,
+              ),
+            )
+            setPackageDrawerEvent(null)
+            onToast(`Paket "${PACKAGE_PRESET_META[updated.package_preset].label}" disimpan`)
+            void onChanged()
+          }}
+        />
+      )}
+
+      {createEventOpen && (
+        <CreateEventWithPackageModal
+          tenants={[tenant]}
+          defaultTenantId={tenant.id}
+          onClose={() => setCreateEventOpen(false)}
+          onCreated={(created) => {
+            setEvents((prev) => [created, ...prev])
+            setCreateEventOpen(false)
+            onToast(`Acara "${created.name}" berhasil dibuat`)
+            void onChanged()
+          }}
+        />
+      )}
     </ConsoleModal>
   )
 }

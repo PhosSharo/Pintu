@@ -29,7 +29,13 @@ import { updateEvent, useEvent, useEventId } from '../../data/repository'
 import { getHostAlbumConfig } from '../album/albumApi'
 import { processAlbumCover } from '../album/imagePipeline'
 import { useCan } from '../../lib/permissions'
+import {
+  canUseWelcomeScreen,
+  resolveEventEntitlements,
+  resolveEventPackagePreset,
+} from '../../lib/entitlements'
 import { useToast } from '../../components/ui'
+import AdminModuleUpgradeCard from './AdminModuleUpgradeCard'
 
 const AlbumHostSettings = lazy(() => import('../album/AlbumHostSettings'))
 
@@ -138,7 +144,11 @@ export default function AdminDisplayAlbumSection() {
     )
   }
 
-  const albumActive = Boolean(event.moduleFlags?.album)
+  const entitlements = resolveEventEntitlements(event)
+  const packagePreset = resolveEventPackagePreset(event)
+  const welcomeEnabled = canUseWelcomeScreen(entitlements)
+  const albumEntitled = entitlements.album
+  const albumActive = albumEntitled && Boolean(event.moduleFlags?.album)
 
   const handleCopy = async (kind: 'tv' | 'projector', url: string) => {
     if (!url) return
@@ -310,96 +320,117 @@ export default function AdminDisplayAlbumSection() {
 
         <div className="mt-4 grid grid-cols-1 gap-3.5 md:grid-cols-2">
           {/* Kartu Layar Sapa TV */}
-          <div className="flex flex-col justify-between gap-3.5 rounded-2xl border border-line bg-canvas p-4">
-            <div className="flex items-start gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-bg text-primary-text">
-                <Tv size={19} aria-hidden />
-              </span>
-              <div className="min-w-0">
-                <p className="text-base font-bold text-ink">Layar Sapa TV</p>
-                <p className="mt-0.5 text-xs leading-relaxed text-mute">
-                  Menyambut setiap tamu yang check-in selama 15 detik di atas foto mempelai 16:9.
-                </p>
+          {welcomeEnabled ? (
+            <div className="flex flex-col justify-between gap-3.5 rounded-2xl border border-line bg-canvas p-4">
+              <div className="flex items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-bg text-primary-text">
+                  <Tv size={19} aria-hidden />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-base font-bold text-ink">Layar Sapa TV</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-mute">
+                    Menyambut setiap tamu yang check-in selama 15 detik di atas foto mempelai 16:9.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={sapaPath}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-primary !min-h-[44px] flex-1 !px-3.5 text-xs font-bold"
+                >
+                  <Tv size={15} aria-hidden />
+                  <span>Buka Layar Sapa TV</span>
+                  <ExternalLink size={13} aria-hidden />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy('tv', sapaFullUrl)}
+                  className={`!min-h-[44px] shrink-0 !px-3.5 text-xs font-bold ${
+                    copiedTarget === 'tv' ? 'btn-tint' : 'btn-soft'
+                  }`}
+                >
+                  {copiedTarget === 'tv' ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+                  <span>{copiedTarget === 'tv' ? 'Tersalin' : 'Salin Link TV'}</span>
+                </button>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <a
-                href={sapaPath}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn-primary !min-h-[44px] flex-1 !px-3.5 text-xs font-bold"
-              >
-                <Tv size={15} aria-hidden />
-                <span>Buka Layar Sapa TV</span>
-                <ExternalLink size={13} aria-hidden />
-              </a>
-              <button
-                type="button"
-                onClick={() => void handleCopy('tv', sapaFullUrl)}
-                className={`!min-h-[44px] shrink-0 !px-3.5 text-xs font-bold ${
-                  copiedTarget === 'tv' ? 'btn-tint' : 'btn-soft'
-                }`}
-              >
-                {copiedTarget === 'tv' ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
-                <span>{copiedTarget === 'tv' ? 'Tersalin' : 'Salin Link TV'}</span>
-              </button>
-            </div>
-          </div>
+          ) : (
+            <AdminModuleUpgradeCard
+              compact
+              moduleName="Layar Sapa / Welcome Screen"
+              description="Menyambut tamu VIP & reguler secara otomatis di layar Smart TV saat check-in dengan slideshow foto mempelai."
+              unlockRequirement="Tersedia di paket Guestbook Only, Full Suite, atau add-on Layar Sapa."
+              currentPreset={packagePreset}
+            />
+          )}
 
           {/* Kartu Layar Proyektor */}
-          <div className="flex flex-col justify-between gap-3.5 rounded-2xl border border-line bg-canvas p-4">
-            <div className="flex items-start gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-subtle text-ink">
-                <Projector size={19} aria-hidden />
-              </span>
-              <div className="min-w-0">
-                <p className="text-base font-bold text-ink">Layar Proyektor (Album &amp; Wish)</p>
-                <p className="mt-0.5 text-xs leading-relaxed text-mute">
-                  Dinding Polaroid foto tamu + Bubble Wish ucapan langsung untuk LED / proyektor ballroom.
-                </p>
+          {albumEntitled ? (
+            <div className="flex flex-col justify-between gap-3.5 rounded-2xl border border-line bg-canvas p-4">
+              <div className="flex items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-subtle text-ink">
+                  <Projector size={19} aria-hidden />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-base font-bold text-ink">Layar Proyektor (Album &amp; Wish)</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-mute">
+                    Dinding Polaroid foto tamu + Bubble Wish ucapan langsung untuk LED / proyektor ballroom.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {albumActive && projectorPath ? (
+                  <>
+                    <a
+                      href={projectorPath}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-tint !min-h-[44px] flex-1 !px-3.5 text-xs font-bold"
+                    >
+                      <Projector size={15} aria-hidden />
+                      <span>Buka Layar Proyektor</span>
+                      <ExternalLink size={13} aria-hidden />
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy('projector', projectorFullUrl)}
+                      className={`!min-h-[44px] shrink-0 !px-3.5 text-xs font-bold ${
+                        copiedTarget === 'projector' ? 'btn-tint' : 'btn-soft'
+                      }`}
+                    >
+                      {copiedTarget === 'projector' ? (
+                        <Check size={14} aria-hidden />
+                      ) : (
+                        <Copy size={14} aria-hidden />
+                      )}
+                      <span>{copiedTarget === 'projector' ? 'Tersalin' : 'Salin Link'}</span>
+                    </button>
+                  </>
+                ) : (
+                  <span className="text-xs font-medium text-mute">
+                    {albumActive
+                      ? 'Menyiapkan tautan proyektor…'
+                      : 'Aktifkan Album Acara di bawah untuk membuka Layar Proyektor.'}
+                  </span>
+                )}
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {albumActive && projectorPath ? (
-                <>
-                  <a
-                    href={projectorPath}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-tint !min-h-[44px] flex-1 !px-3.5 text-xs font-bold"
-                  >
-                    <Projector size={15} aria-hidden />
-                    <span>Buka Layar Proyektor</span>
-                    <ExternalLink size={13} aria-hidden />
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy('projector', projectorFullUrl)}
-                    className={`!min-h-[44px] shrink-0 !px-3.5 text-xs font-bold ${
-                      copiedTarget === 'projector' ? 'btn-tint' : 'btn-soft'
-                    }`}
-                  >
-                    {copiedTarget === 'projector' ? (
-                      <Check size={14} aria-hidden />
-                    ) : (
-                      <Copy size={14} aria-hidden />
-                    )}
-                    <span>{copiedTarget === 'projector' ? 'Tersalin' : 'Salin Link'}</span>
-                  </button>
-                </>
-              ) : (
-                <span className="text-xs font-medium text-mute">
-                  {albumActive
-                    ? 'Menyiapkan tautan proyektor…'
-                    : 'Aktifkan Album Acara di bawah untuk membuka Layar Proyektor.'}
-                </span>
-              )}
-            </div>
-          </div>
+          ) : (
+            <AdminModuleUpgradeCard
+              compact
+              moduleName="Live Wedding Album & Proyektor"
+              description="Ruang foto tamu live, moderasi galeri, serta tampilan dinding Polaroid & ucapan untuk layar proyektor ballroom."
+              unlockRequirement="Tersedia di paket Invitation Exclusive, Full Suite, atau add-on Live Album."
+              currentPreset={packagePreset}
+            />
+          )}
         </div>
       </section>
 
       {/* 2. Latar Layar Sapa TV (Foto / Slideshow Mempelai) */}
+      {welcomeEnabled && (
       <section className="card min-w-0 space-y-4 p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -577,8 +608,10 @@ export default function AdminDisplayAlbumSection() {
           </p>
         )}
       </section>
+      )}
 
       {/* 3. Pengaturan Album Acara */}
+      {albumEntitled ? (
       <section className="card min-w-0 p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -640,6 +673,15 @@ export default function AdminDisplayAlbumSection() {
           </div>
         )}
       </section>
+      ) : (
+        <AdminModuleUpgradeCard
+          compact
+          moduleName="Live Wedding Album"
+          description="Pengaturan galeri foto tamu, kode QR meja, tautan publik, dan unduh arsip foto."
+          unlockRequirement="Tersedia di paket Invitation Exclusive, Full Suite, atau add-on Live Album."
+          currentPreset={packagePreset}
+        />
+      )}
     </div>
   )
 }

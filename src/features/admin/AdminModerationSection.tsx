@@ -14,13 +14,14 @@ import {
   CheckCheck,
   Clock,
   Loader2,
+  Lock,
   MessageSquareHeart,
   RefreshCw,
   Trash2,
   X,
 } from 'lucide-react'
 import { albumStorage } from '../../data/albumStorage'
-import { useEventId } from '../../data/repository'
+import { useEvent, useEventId } from '../../data/repository'
 import type { EventWish, ModerationStatus } from '../../data/types'
 import {
   deleteEventWish,
@@ -41,7 +42,9 @@ import {
   type PendingModerationSummary,
 } from '../../lib/moderation'
 import { formatDateShort, formatTime, relativeTime } from '../../lib/format'
+import { resolveEventEntitlements, resolveEventPackagePreset } from '../../lib/entitlements'
 import { ConfirmDialog, Modal, useToast } from '../../components/ui'
+import AdminModuleUpgradeCard from './AdminModuleUpgradeCard'
 
 type ModerationTab = 'photos' | 'wishes'
 
@@ -79,10 +82,15 @@ export interface AdminModerationSectionProps {
 export default function AdminModerationSection({
   onPendingCountsChange,
 }: AdminModerationSectionProps) {
+  const event = useEvent()
   const eventId = useEventId()
   const toast = useToast()
+  const entitlements = resolveEventEntitlements(event)
+  const packagePreset = resolveEventPackagePreset(event)
 
-  const [subTab, setSubTab] = useState<ModerationTab>('photos')
+  const [subTab, setSubTab] = useState<ModerationTab>(() =>
+    !entitlements.album && entitlements.invitation ? 'wishes' : 'photos',
+  )
   const [statusFilter, setStatusFilter] = useState<ModerationStatus>('pending')
 
   const [photos, setPhotos] = useState<AlbumPhoto[]>([])
@@ -383,15 +391,19 @@ export default function AdminModerationSection({
             >
               <Camera size={16} className={subTab === 'photos' ? 'text-primary-text' : ''} aria-hidden />
               <span>Foto Album</span>
-              <span
-                className={`inline-flex min-w-[22px] items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums leading-none ${
-                  pendingSummary.pendingPhotos > 0
-                    ? 'bg-warn-bg text-warn-text'
-                    : 'bg-subtle text-mute'
-                }`}
-              >
-                {pendingSummary.pendingPhotos}
-              </span>
+              {!entitlements.album ? (
+                <Lock size={12} className="text-mute" aria-hidden />
+              ) : (
+                <span
+                  className={`inline-flex min-w-[22px] items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums leading-none ${
+                    pendingSummary.pendingPhotos > 0
+                      ? 'bg-warn-bg text-warn-text'
+                      : 'bg-subtle text-mute'
+                  }`}
+                >
+                  {pendingSummary.pendingPhotos}
+                </span>
+              )}
             </button>
 
             <button
@@ -411,15 +423,19 @@ export default function AdminModerationSection({
                 aria-hidden
               />
               <span>Ucapan / Wish</span>
-              <span
-                className={`inline-flex min-w-[22px] items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums leading-none ${
-                  pendingSummary.pendingWishes > 0
-                    ? 'bg-warn-bg text-warn-text'
-                    : 'bg-subtle text-mute'
-                }`}
-              >
-                {pendingSummary.pendingWishes}
-              </span>
+              {!entitlements.invitation ? (
+                <Lock size={12} className="text-mute" aria-hidden />
+              ) : (
+                <span
+                  className={`inline-flex min-w-[22px] items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums leading-none ${
+                    pendingSummary.pendingWishes > 0
+                      ? 'bg-warn-bg text-warn-text'
+                      : 'bg-subtle text-mute'
+                  }`}
+                >
+                  {pendingSummary.pendingWishes}
+                </span>
+              )}
             </button>
           </div>
 
@@ -483,7 +499,21 @@ export default function AdminModerationSection({
       </section>
 
       {/* Isi Antrean */}
-      {loading ? (
+      {subTab === 'photos' && !entitlements.album ? (
+        <AdminModuleUpgradeCard
+          moduleName="Moderasi Foto Live Album"
+          description="Setujui atau tolak foto yang diunggah tamu dari QR meja sebelum tampil di galeri publik dan proyektor."
+          unlockRequirement="Tersedia di paket Invitation Exclusive, Full Suite, atau add-on Live Album."
+          currentPreset={packagePreset}
+        />
+      ) : subTab === 'wishes' && !entitlements.invitation ? (
+        <AdminModuleUpgradeCard
+          moduleName="Moderasi Ucapan & Doa"
+          description="Tinjau dan setujui ucapan dari tamu undangan digital sebelum tampil di halaman undangan dan proyektor."
+          unlockRequirement="Tersedia di paket Invitation Lite, Signature, Exclusive, Full Suite, atau add-on Digital Invitation."
+          currentPreset={packagePreset}
+        />
+      ) : loading ? (
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
           {[0, 1, 2].map((i) => (
             <div key={i} className="card space-y-3 p-4">

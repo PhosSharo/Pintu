@@ -14,6 +14,7 @@ import { useSyncExternalStore } from 'react'
 import { getSupabase, SUPABASE_ANON_KEY, SUPABASE_URL } from './supabase'
 import { parseEdgeFunctionError } from './edgeError'
 import { storage } from '../services/storage'
+import type { EventEntitlements, PackagePreset } from './entitlements'
 
 /* -------------------------------- Tipe data -------------------------------- */
 
@@ -37,6 +38,8 @@ export interface ConsoleTenantEventCode {
   date: string | null
   status: 'aktif' | 'arsip'
   event_code: string | null
+  package_preset?: PackagePreset
+  entitlements?: EventEntitlements
 }
 
 export interface ConsoleTenant {
@@ -69,10 +72,15 @@ export interface ModuleFlags {
 export interface ConsoleEvent {
   id: string
   tenant_id: string
+  tenant_name?: string
   name: string
   date: string | null
+  slug?: string | null
+  portal_slug?: string | null
   type: 'pernikahan' | 'acara_umum'
   status: 'aktif' | 'arsip'
+  package_preset?: PackagePreset
+  entitlements?: EventEntitlements
   module_flags: ModuleFlags
   wa_blast_quota?: number
   wa_blast_used?: number
@@ -85,10 +93,28 @@ export interface ConsoleEvent {
   effective_max_invitation_photos?: number
   effective_max_album_photos?: number
   effective_invitation_video_mode?: 'none' | 'embed' | 'embed_and_upload'
+  retention_days?: number | null
+  expires_at?: string | null
+  expires_at_manual?: boolean
+  is_demo?: boolean
   updated_at: string
   guest_count: number
   arrived_count: number
   event_code?: string | null
+}
+
+export interface ConsoleUpdatedEventEntitlements {
+  ok: true
+  event_id: string
+  package_preset: PackagePreset
+  entitlements: EventEntitlements
+  module_flags: ModuleFlags
+  allowed_invitation_templates?: string[]
+  invitation_video_mode?: 'none' | 'embed' | 'embed_and_upload'
+  retention_days: number | null
+  expires_at: string | null
+  expires_at_manual: boolean
+  updated_at: string
 }
 
 export interface ConsoleSupportRow {
@@ -432,6 +458,52 @@ export const consoleApi = {
 
   async listEvents(tenantId: string): Promise<ActionResult<ConsoleEvent[]>> {
     return rpc<ConsoleEvent[]>('console_list_events', { p_tenant_id: tenantId }, 'Daftar acara tidak dapat dimuat.')
+  },
+
+  async listAllEvents(): Promise<ActionResult<ConsoleEvent[]>> {
+    return rpc<ConsoleEvent[]>('console_list_all_events', {}, 'Daftar seluruh acara tidak dapat dimuat.')
+  },
+
+  async updateEventEntitlements(input: {
+    eventId: string
+    packagePreset: PackagePreset
+    entitlements: EventEntitlements
+    syncRetention?: boolean
+  }): Promise<ActionResult<ConsoleUpdatedEventEntitlements>> {
+    return rpc<ConsoleUpdatedEventEntitlements>(
+      'console_update_event_entitlements',
+      {
+        p_event_id: input.eventId,
+        p_package_preset: input.packagePreset,
+        p_entitlements: input.entitlements,
+        p_sync_retention: Boolean(input.syncRetention),
+      },
+      'Paket & modul acara tidak dapat diperbarui.',
+    )
+  },
+
+  async createEvent(input: {
+    tenantId: string
+    name: string
+    date?: string | null
+    type?: 'pernikahan' | 'acara_umum'
+    packagePreset: PackagePreset
+    entitlements: EventEntitlements
+    syncRetention?: boolean
+  }): Promise<ActionResult<ConsoleEvent>> {
+    return rpc<ConsoleEvent>(
+      'console_create_event',
+      {
+        p_tenant_id: input.tenantId,
+        p_name: input.name.trim(),
+        p_date: input.date?.trim() || null,
+        p_type: input.type ?? 'pernikahan',
+        p_package_preset: input.packagePreset,
+        p_entitlements: input.entitlements,
+        p_sync_retention: input.syncRetention !== false,
+      },
+      'Acara baru tidak dapat dibuat.',
+    )
   },
 
   async setModuleFlags(eventId: string, flags: ModuleFlags): Promise<ActionResult<unknown>> {

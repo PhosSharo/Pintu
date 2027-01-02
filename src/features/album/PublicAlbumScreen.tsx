@@ -1317,7 +1317,7 @@ export default function PublicAlbumScreen({
     const description = isNetwork
       ? 'Sinyal internet sedang tidak stabil. Periksa sambunganmu lalu muat ulang halaman ini.'
       : isInactive
-        ? 'Penyelenggara acara belum membuka album ini atau sesi berbagi foto sudah ditutup.'
+        ? loadError?.message || 'Penyelenggara acara belum membuka album ini atau sesi berbagi foto sudah ditutup.'
         : 'Tautan album tidak dikenali. Pastikan alamat yang kamu buka atau kode QR yang dipindai sudah benar.'
 
     return (

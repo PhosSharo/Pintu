@@ -63,7 +63,7 @@ function upsertMetaTag(attr: 'property' | 'name', key: string, content: string):
 }
 
 
-type LoadError = 'unavailable' | 'network' | 'event_mismatch' | null
+type LoadError = 'unavailable' | 'network' | 'event_mismatch' | 'module_disabled' | null
 
 function readQuickQrQuery(): boolean {
   if (typeof window === 'undefined') return false
@@ -158,6 +158,11 @@ export default function PublicInvitation({
   }, [])
 
   const guest = data?.guest
+  const guestbookEnabled = data?.event.entitlements.guestbook ?? true
+  const seatingEnabled = Boolean(
+    data?.event.entitlements.guestbook && data?.event.entitlements.seating,
+  )
+  const effectiveQuickQrMode = quickQrMode && guestbookEnabled
   const isFailed = Boolean(!loading && (errorReason || !data || !guest))
   const resolvedEventSlug = useMemo(
     () =>
@@ -180,7 +185,7 @@ export default function PublicInvitation({
   // Tunda pemuatan ucapan sampai tirai "Buka Undangan" selesai terbuka agar jalur kritis
   // sampul & animasi tirai 60fps tidak pernah bersaing dengan RPC maupun re-render React.
   useEffect(() => {
-    if (quickQrMode || !invitationOpened || !data?.event.id) return
+    if (effectiveQuickQrMode || !invitationOpened || !data?.event.id) return
     let cancelled = false
     const timer = window.setTimeout(() => {
       if (cancelled) return
@@ -199,7 +204,7 @@ export default function PublicInvitation({
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [data?.event.id, guest?.inviteToken, invitationOpened, quickQrMode, token])
+  }, [data?.event.id, effectiveQuickQrMode, guest?.inviteToken, invitationOpened, token])
 
   const displayPax = useMemo(() => {
     if (!guest) return 1
@@ -208,7 +213,7 @@ export default function PublicInvitation({
   }, [guest])
 
   useEffect(() => {
-    if (!quickQrMode || !guest) return
+    if (!effectiveQuickQrMode || !guest) return
     let cancelled = false
     void import('../lib/qrPassCard')
       .then(({ drawQrToCanvas }) => {
@@ -230,7 +235,7 @@ export default function PublicInvitation({
     return () => {
       cancelled = true
     }
-  }, [guest, quickQrMode, resolvedEventSlug])
+  }, [effectiveQuickQrMode, guest, resolvedEventSlug])
 
   const activeTemplateId: InvitationTemplateId = useMemo(
     () => resolveTemplateId(data?.event.invitationTemplate),
@@ -246,7 +251,7 @@ export default function PublicInvitation({
     setThemeApplied(true)
     setAssetsReady(false)
     void waitForInvitationAssetsReady(data, {
-      quickQr: quickQrMode,
+      quickQr: effectiveQuickQrMode,
       timeoutMs: INVITATION_HERO_DECODE_TIMEOUT_MS,
     }).then(() => {
       if (!cancelled) setAssetsReady(true)
@@ -254,7 +259,7 @@ export default function PublicInvitation({
     return () => {
       cancelled = true
     }
-  }, [activeTemplateId, data, loading, quickQrMode])
+  }, [activeTemplateId, data, effectiveQuickQrMode, loading])
 
   const liveDisplay = useMemo(
     () =>
@@ -368,6 +373,7 @@ export default function PublicInvitation({
   if (isFailed) {
     const isNetwork = errorReason === 'network'
     const isMismatch = errorReason === 'event_mismatch'
+    const isModuleDisabled = errorReason === 'module_disabled'
     return (
       <>
         <NeroLoadingOverlay visible={false} tone="invitation-ivory" label="Menyiapkan undangan" />
@@ -380,16 +386,20 @@ export default function PublicInvitation({
               <h1 className="font-display text-2xl font-semibold text-ink">
                 {isNetwork
                   ? 'Gagal Memuat Undangan'
-                  : isMismatch
-                    ? 'Tautan Tidak Sesuai Acara'
-                    : 'Undangan Tidak Tersedia'}
+                  : isModuleDisabled
+                    ? 'Undangan Digital Tidak Aktif'
+                    : isMismatch
+                      ? 'Tautan Tidak Sesuai Acara'
+                      : 'Undangan Tidak Tersedia'}
               </h1>
               <p className="text-sm leading-relaxed text-mute">
                 {isNetwork
                   ? 'Koneksi internet sedang bermasalah. Silakan periksa jaringan Anda lalu coba lagi.'
-                  : isMismatch
-                    ? 'Token undangan ini tidak terdaftar pada alamat acara yang Anda buka. Periksa kembali tautan resmi dari penyelenggara.'
-                    : 'Tautan tidak ditemukan atau belum diaktifkan oleh penyelenggara acara.'}
+                  : isModuleDisabled
+                    ? 'Acara ini tidak mengaktifkan layanan Undangan Digital. Silakan hubungi penyelenggara acara untuk informasi lebih lanjut.'
+                    : isMismatch
+                      ? 'Token undangan ini tidak terdaftar pada alamat acara yang Anda buka. Periksa kembali tautan resmi dari penyelenggara.'
+                      : 'Tautan tidak ditemukan atau belum diaktifkan oleh penyelenggara acara.'}
               </p>
               {isNetwork && (
                 <button type="button" className="btn-primary mx-auto" onClick={() => void load(true)}>
@@ -407,9 +417,11 @@ export default function PublicInvitation({
   const displayDate = liveDisplay.eventDateLabel
   const venueName = liveDisplay.venueName
   const guestLine = guest ? fullName(guest) : ''
-  const tableBadge = formatTableBadgeLabel(guest?.tableName)
+  const tableBadge = seatingEnabled ? formatTableBadgeLabel(guest?.tableName) : null
   const albumHref =
-    data && guest ? buildInvitationAlbumUrl(data.event.albumSlug, guest.inviteToken || token) : null
+    data && guest && data.event.entitlements.album
+      ? buildInvitationAlbumUrl(data.event.albumSlug, guest.inviteToken || token)
+      : null
   const fullInvitationHref = (() => {
     const cleanToken = guest?.inviteToken || token
     if (typeof window !== 'undefined' && window.location?.pathname) {
@@ -458,7 +470,7 @@ export default function PublicInvitation({
   }
 
   /* ======================== MODE INSTAN: /i/:token?qr=1 ======================== */
-  if (quickQrMode) {
+  if (effectiveQuickQrMode) {
     const isKeratonQr = activeTemplateId === 'keraton-noir-25d'
     const isPalembangQr = activeTemplateId === 'palembang-papercut'
     const qrAccent = hydratedConfig?.style.accentColor || (isKeratonQr ? '#D8B779' : isPalembangQr ? '#DFC079' : '#9E8356')
@@ -669,7 +681,12 @@ export default function PublicInvitation({
             eventName={data.event.name}
             eventSlug={resolvedEventSlug}
             albumHref={albumHref}
-            videoMode={data.event.invitationVideoMode}
+            videoMode={
+              data.event.entitlements.invitation
+                ? 'embed_and_upload'
+                : data.event.invitationVideoMode
+            }
+            eventEntitlements={data.event.entitlements}
             wishes={wishes}
             wishesLoading={wishesLoading}
             onOpenedChange={setInvitationOpened}

@@ -13,11 +13,21 @@
 import { formatDate, formatTableBadgeLabel } from '../../lib/format'
 import type { InvitationConfig, InvitationVideoMode } from '../../data/types'
 import {
+  canAccessThemeTier,
+  countInvitationAssets,
+  THEME_TIER_LABELS,
+  type EventEntitlements,
+  type ThemeTier,
+} from '../../lib/entitlements'
+import {
   resolveWaShareThumbnail,
   toAbsoluteHttpsUrl,
   type WaShareThumbnailResult,
   type WaShareThumbnailSource,
 } from '../../lib/waShareThumbnail'
+
+export { canAccessThemeTier, countInvitationAssets, THEME_TIER_LABELS }
+export type { ThemeTier }
 
 export { resolveWaShareThumbnail, toAbsoluteHttpsUrl }
 export type { WaShareThumbnailResult, WaShareThumbnailSource }
@@ -60,6 +70,8 @@ export interface AccentPreset {
 export interface InvitationTemplateMeta {
   id: InvitationTemplateId
   name: string
+  /** Tier paket minimum yang membuka tema ini (`standard < signature < exclusive`). */
+  tier: ThemeTier
   craftTag: string
   craftTags: readonly string[]
   tagline: string
@@ -75,6 +87,32 @@ export interface InvitationTemplateMeta {
   }
   accentPresets: readonly AccentPreset[]
   supports25dAssets?: boolean
+}
+
+/**
+ * Konfigurasi tier tema terpusat — ubah penugasan tier cukup di satu tempat ini.
+ * Hierarki akses: `exclusive >= signature >= standard`.
+ */
+export const TEMPLATE_TIERS: Readonly<Record<InvitationTemplateId, ThemeTier>> = {
+  'ivory-editorial': 'standard',
+  'keraton-noir-25d': 'signature',
+  'palembang-papercut': 'exclusive',
+}
+
+export function getTemplateTier(id: InvitationTemplateId | string): ThemeTier {
+  const resolved = resolveTemplateId(id)
+  return TEMPLATE_TIERS[resolved]
+}
+
+export function canAccessTemplateByTier(
+  allowedTier: ThemeTier,
+  templateId: InvitationTemplateId | string,
+): boolean {
+  return canAccessThemeTier(allowedTier, getTemplateTier(templateId))
+}
+
+export function getAllowedTemplatesForTier(allowedTier: ThemeTier): InvitationTemplateId[] {
+  return ALL_TEMPLATE_IDS.filter((id) => canAccessThemeTier(allowedTier, TEMPLATE_TIERS[id]))
 }
 
 export const DEFAULT_INCLUDED_TEMPLATE_IDS: readonly InvitationTemplateId[] = [
@@ -374,6 +412,7 @@ export const INVITATION_TEMPLATES: readonly InvitationTemplateMeta[] = [
   {
     id: 'ivory-editorial',
     name: 'Ivory Editorial',
+    tier: TEMPLATE_TIERS['ivory-editorial'],
     craftTag: 'Editorial',
     craftTags: ['Editorial', 'Tipografi Tajam'],
     tagline: 'Editorial majalah Vogue & Kinfolk yang abadi',
@@ -398,6 +437,7 @@ export const INVITATION_TEMPLATES: readonly InvitationTemplateMeta[] = [
   {
     id: 'keraton-noir-25d',
     name: 'Keraton Royal',
+    tier: TEMPLATE_TIERS['keraton-noir-25d'],
     craftTag: 'Obsidian Sinematik',
     craftTags: ['Obsidian Sinematik', 'Tirai 2.5D'],
     tagline: 'Panggung obsidian mewah, tirai teater & kilau emas',
@@ -423,6 +463,7 @@ export const INVITATION_TEMPLATES: readonly InvitationTemplateMeta[] = [
   {
     id: 'palembang-papercut',
     name: 'Palembang Royal Papercut',
+    tier: TEMPLATE_TIERS['palembang-papercut'],
     craftTag: 'Adat Palembang 2.5D',
     craftTags: ['Adat Palembang 2.5D', 'Rumah Limas & Songket'],
     tagline: 'Fotografi mempelai berbingkai papercut 2.5D — Rumah Limas, Aesan Gede & songket emas',
@@ -2120,14 +2161,59 @@ export function resolveLiveEventDisplay(params: {
 
 export type InvitationValidationResult =
   | { ok: true }
-  | { ok: false; code: 'TEMPLATE_LOCKED' | 'PHOTO_QUOTA_EXCEEDED' | 'VIDEO_LOCKED'; message: string }
+  | {
+      ok: false
+      code:
+        | 'MODULE_DISABLED'
+        | 'TEMPLATE_LOCKED'
+        | 'PHOTO_QUOTA_EXCEEDED'
+        | 'ASSET_QUOTA_EXCEEDED'
+        | 'VIDEO_LOCKED'
+      message: string
+    }
 
 export function validateInvitationAgainstEntitlements(params: {
   templateId: InvitationTemplateId
   config: InvitationStudioConfig
   entitlements: InvitationEntitlements
+  eventEntitlements?: EventEntitlements | null
 }): InvitationValidationResult {
-  const { templateId, config, entitlements } = params
+  const { templateId, config, entitlements, eventEntitlements } = params
+
+  if (eventEntitlements) {
+    if (!eventEntitlements.invitation) {
+      return {
+        ok: false,
+        code: 'MODULE_DISABLED',
+        message: 'Modul Undangan Digital belum aktif pada paket acara ini.',
+      }
+    }
+
+    const meta = getTemplateMeta(templateId)
+    if (!canAccessThemeTier(eventEntitlements.theme_tier, meta.tier)) {
+      const requiredTierLabel = THEME_TIER_LABELS[meta.tier]
+      return {
+        ok: false,
+        code: 'TEMPLATE_LOCKED',
+        message: `Tema ini tersedia di paket ${requiredTierLabel} — hubungi admin NERO untuk upgrade.`,
+      }
+    }
+
+    if (eventEntitlements.max_assets !== null) {
+      const assetCount = countInvitationAssets(config)
+      if (assetCount > eventEntitlements.max_assets) {
+        return {
+          ok: false,
+          code: 'ASSET_QUOTA_EXCEEDED',
+          message: `Jumlah aset undangan (${assetCount} aset) melebihi batas paket (${eventEntitlements.max_assets} aset). Hapus sebagian media atau upgrade paket.`,
+        }
+      }
+    }
+
+    // Fitur inti (Video, Musik Kustom, Split Invitation, RSVP, Ucapan, Peta, Hitung Mundur)
+    // selalu terbuka selama `invitation: true`.
+    return { ok: true }
+  }
 
   if (!isTemplateAllowed(templateId, entitlements.allowedTemplates)) {
     const meta = getTemplateMeta(templateId)

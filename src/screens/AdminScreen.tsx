@@ -19,6 +19,7 @@ import {
   Building2,
   Check,
   ChevronDown,
+  Lock,
   LogOut,
   Menu,
   MessageSquareText,
@@ -41,6 +42,12 @@ import { formatDate } from '../lib/guests'
 import NeroLoadingScreen from '../components/NeroLoadingScreen'
 import RetentionWarningBanner from '../components/RetentionWarningBanner'
 import { useModerationPendingCounts } from '../features/admin/useModerationBadge'
+import { PackagePresetPill } from '../features/console/ConsolePackageControlCenter'
+import {
+  canUseWelcomeScreen,
+  resolveEventEntitlements,
+  resolveEventPackagePreset,
+} from '../lib/entitlements'
 
 const AdminEventCrewSection = lazy(() => import('../features/admin/AdminEventCrewSection'))
 const AdminCrewSection = lazy(() => import('../features/admin/AdminCrewSection'))
@@ -168,6 +175,18 @@ export default function AdminScreen() {
     'Belum ada acara'
 
   const activeMeta = ADMIN_SECTIONS.find((s) => s.id === section) ?? ADMIN_SECTIONS[0]
+  const entitlements = resolveEventEntitlements(event)
+  const packagePreset = resolveEventPackagePreset(event)
+  const welcomeEnabled = canUseWelcomeScreen(entitlements)
+
+  const isSectionLocked = (id: AdminSectionId): boolean => {
+    if (!event) return false
+    if (id === 'kru') return !entitlements.guestbook
+    if (id === 'undangan') return !entitlements.invitation
+    if (id === 'layar') return !entitlements.album && !welcomeEnabled
+    if (id === 'moderasi') return !entitlements.album && !entitlements.invitation
+    return false
+  }
 
   const badgeCountFor = (id: AdminSectionId): number => {
     if (id === 'tamu') return moderationBadge.pendingMerges
@@ -182,7 +201,8 @@ export default function AdminScreen() {
     >
       {ADMIN_SECTIONS.map((item) => {
         const isCurrent = section === item.id
-        const badgeCount = badgeCountFor(item.id)
+        const locked = isSectionLocked(item.id)
+        const badgeCount = locked ? 0 : badgeCountFor(item.id)
         const showBadge = badgeCount > 0
         return (
           <button
@@ -193,7 +213,9 @@ export default function AdminScreen() {
             className={`relative flex min-h-[52px] w-full items-center gap-3 rounded-xl px-2.5 text-left transition-[transform,background-color,color] duration-150 active:scale-[0.985] ${
               isCurrent
                 ? 'bg-surface text-primary-text shadow-soft'
-                : 'text-mute hover:bg-subtle hover:text-ink'
+                : locked
+                  ? 'text-mute/75 hover:bg-subtle hover:text-ink'
+                  : 'text-mute hover:bg-subtle hover:text-ink'
             }`}
           >
             {isCurrent && (
@@ -205,14 +227,16 @@ export default function AdminScreen() {
             <span className="min-w-0 flex-1">
               <span className="flex items-center justify-between gap-2">
                 <span className="truncate text-sm font-semibold">{item.label}</span>
-                {showBadge && (
+                {locked ? (
+                  <Lock size={13} className="shrink-0 text-mute" aria-label="Modul terkunci" />
+                ) : showBadge ? (
                   <span
                     className="inline-flex min-w-[22px] shrink-0 items-center justify-center rounded-full bg-warn-bg px-1.5 py-0.5 text-[11px] font-bold tabular-nums leading-none text-warn-text"
                     aria-label={`${badgeCount} menunggu konfirmasi`}
                   >
                     {badgeCount > 99 ? '99+' : badgeCount}
                   </span>
-                )}
+                ) : null}
               </span>
               <span className="block truncate text-[11px] font-medium text-mute">{item.hint}</span>
             </span>
@@ -233,6 +257,9 @@ export default function AdminScreen() {
           <Palette size={15} aria-hidden />
         </span>
         <span className="flex-1 text-left">Studio Undangan</span>
+        {event && !entitlements.invitation && (
+          <Lock size={13} className="shrink-0 text-mute" aria-label="Studio Undangan terkunci" />
+        )}
       </button>
       <button
         type="button"
@@ -241,6 +268,9 @@ export default function AdminScreen() {
       >
         <ArrowLeft size={18} aria-hidden />
         <span className="flex-1 text-left">Ke Layar Petugas</span>
+        {event && !entitlements.guestbook && (
+          <Lock size={13} className="shrink-0 opacity-75" aria-label="Guestbook terkunci" />
+        )}
       </button>
       <button
         type="button"
@@ -272,7 +302,10 @@ export default function AdminScreen() {
               </h1>
             </div>
           </div>
-          <p className="mt-2 truncate text-[11px] font-semibold text-mute">{accountLabel(session)}</p>
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <p className="min-w-0 truncate text-[11px] font-semibold text-mute">{accountLabel(session)}</p>
+            {event && <PackagePresetPill preset={packagePreset} size="xs" />}
+          </div>
         </div>
 
         <div className="mx-3 h-px shrink-0 bg-line" />
@@ -315,7 +348,10 @@ export default function AdminScreen() {
                 <X size={18} aria-hidden />
               </button>
             </div>
-            <p className="px-3 pb-2.5 truncate text-[11px] font-semibold text-mute">{accountLabel(session)}</p>
+            <div className="flex items-center justify-between gap-2 px-3 pb-2.5">
+              <p className="min-w-0 truncate text-[11px] font-semibold text-mute">{accountLabel(session)}</p>
+              {event && <PackagePresetPill preset={packagePreset} size="xs" />}
+            </div>
             <div className="mx-3 h-px shrink-0 bg-line" />
             {renderSidebarNav()}
             {renderSidebarFooter()}
@@ -378,7 +414,8 @@ export default function AdminScreen() {
           >
             {ADMIN_SECTIONS.map((item) => {
               const isCurrent = section === item.id
-              const badgeCount = badgeCountFor(item.id)
+              const locked = isSectionLocked(item.id)
+              const badgeCount = locked ? 0 : badgeCountFor(item.id)
               const showBadge = badgeCount > 0
               return (
                 <button
@@ -392,11 +429,13 @@ export default function AdminScreen() {
                 >
                   <item.Icon size={15} />
                   <span>{item.label}</span>
-                  {showBadge && (
+                  {locked ? (
+                    <Lock size={12} className="text-mute" aria-hidden />
+                  ) : showBadge ? (
                     <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-warn-bg px-1.5 py-0.5 text-[10px] font-bold tabular-nums leading-none text-warn-text">
                       {badgeCount > 99 ? '99+' : badgeCount}
                     </span>
-                  )}
+                  ) : null}
                 </button>
               )
             })}
@@ -408,7 +447,7 @@ export default function AdminScreen() {
             event={event}
             policy={retentionPolicy}
             audience="admin"
-            onOpenAlbum={() => handleSelectSection('layar')}
+            onOpenAlbum={entitlements.album ? () => handleSelectSection('layar') : undefined}
             onOpenGuests={() => handleSelectSection('tamu')}
             className="mx-auto mb-4 max-w-6xl"
           />

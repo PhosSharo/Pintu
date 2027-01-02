@@ -66,6 +66,7 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
     eventSlug = null,
     albumHref,
     videoMode,
+    eventEntitlements,
     wishes,
     wishesLoading,
     onSubmitWish,
@@ -142,13 +143,26 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
     config.countdown.targetIso.slice(0, 4) ??
     '2026'
 
+  const canDigitalGift = eventEntitlements ? eventEntitlements.digital_gift : true
+  const canAlbum = eventEntitlements ? eventEntitlements.album : true
+  const canGuestbook = eventEntitlements ? eventEntitlements.guestbook : true
+  const canSeating = eventEntitlements
+    ? eventEntitlements.guestbook && eventEntitlements.seating
+    : true
+
   const visibleSections = useMemo(
-    () => config.sections.filter((s) => s.visible),
-    [config.sections],
+    () =>
+      config.sections.filter((s) => {
+        if (!s.visible) return false
+        if (s.id === 'gift' && !canDigitalGift) return false
+        if (s.id === 'album' && !canAlbum) return false
+        return true
+      }),
+    [config.sections, canDigitalGift, canAlbum],
   )
   const visibleIds = useMemo(() => visibleSections.map((s) => s.id), [visibleSections])
   const qrSectionVisible = visibleIds.includes('qr')
-  const albumSectionVisible = visibleIds.includes('album')
+  const albumSectionVisible = canAlbum && visibleIds.includes('album')
   const mergeAlbumIntoQr = qrSectionVisible && albumSectionVisible
 
   const galleryPhotos: GalleryDisplayPhoto[] = useMemo(() => {
@@ -907,8 +921,10 @@ export default function IvoryEditorialTemplate(props: InvitationTemplateProps) {
                 eventSlug={eventSlug}
                 tokens={tokens}
                 editMode={editMode}
-                albumHref={albumHref}
-                showAlbumStub={mergeAlbumIntoQr && (Boolean(albumHref) || editMode)}
+                albumHref={canAlbum ? albumHref : null}
+                showAlbumStub={canAlbum && mergeAlbumIntoQr && (Boolean(albumHref) || editMode)}
+                showQrPass={canGuestbook}
+                showTableBadge={canSeating}
                 onSelectAlbumInStudio={() => onSelectTarget?.('album')}
                 onSubmitRsvp={onSubmitRsvp}
               />

@@ -10,7 +10,9 @@ import { optimisticPatch } from '../../data/optimistic'
 import { requestResync } from '../../data/refresh'
 import { getHostAlbumConfig } from '../album/albumApi'
 import { useCan } from '../../lib/permissions'
+import { resolveEventEntitlements, resolveEventPackagePreset } from '../../lib/entitlements'
 import InvitationStudioEditor from '../invitation/InvitationStudioEditor'
+import AdminModuleUpgradeCard from './AdminModuleUpgradeCard'
 
 export interface AdminStudioSectionProps {
   onExit: () => void
@@ -68,6 +70,41 @@ export default function AdminStudioSection({ onExit }: AdminStudioSectionProps) 
             <button type="button" onClick={onExit} className="btn-primary w-full">
               Kembali ke Panel Admin
             </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  const entitlements = resolveEventEntitlements(event)
+  const packagePreset = resolveEventPackagePreset(event)
+
+  if (!entitlements.invitation) {
+    return (
+      <div className="flex h-dvh w-full flex-col overflow-hidden bg-canvas">
+        <header className="flex h-14 shrink-0 items-center border-b border-line bg-surface px-4">
+          <button
+            type="button"
+            onClick={onExit}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl px-2 text-ink transition-colors hover:bg-subtle active:scale-[0.98]"
+          >
+            <ArrowLeft size={16} aria-hidden />
+            <span className="font-display text-base font-semibold">Atur Tampilan</span>
+          </button>
+        </header>
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+          <div className="w-full max-w-xl space-y-4">
+            <AdminModuleUpgradeCard
+              moduleName="Studio Undangan Digital"
+              description="Editor visual undangan digital untuk memilih tema, mengatur konten acara, musik latar, video, serta pratinjau langsung."
+              unlockRequirement="Tersedia di paket Invitation Lite, Signature, Exclusive, Full Suite, atau add-on Digital Invitation."
+              currentPreset={packagePreset}
+            />
+            <div className="flex justify-center">
+              <button type="button" onClick={onExit} className="btn-soft">
+                <ArrowLeft size={15} aria-hidden /> Kembali ke Panel Admin
+              </button>
+            </div>
           </div>
         </div>
       </div>

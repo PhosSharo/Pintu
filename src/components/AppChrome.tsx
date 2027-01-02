@@ -20,6 +20,7 @@ import {
   Delete,
   KeyRound,
   LayoutGrid,
+  Lock,
   LogOut,
   Map as MapIcon,
   Maximize2,
@@ -163,6 +164,7 @@ export function EventRail({
   eventDate,
   tabs,
   activeTab,
+  lockedTabs,
   hasLiveRundown,
   isFullScreen,
   onToggleFullScreen,
@@ -177,6 +179,7 @@ export function EventRail({
   eventDate?: string | null
   tabs: NavSpec[]
   activeTab: Tab
+  lockedTabs?: ReadonlySet<Tab>
   hasLiveRundown?: boolean
   isFullScreen: boolean
   onToggleFullScreen: () => void
@@ -241,17 +244,20 @@ export function EventRail({
         <div className="space-y-1">
           {tabs.map(({ id, label, Icon }) => {
             const isCurrent = activeTab === id
+            const isLocked = lockedTabs?.has(id) ?? false
             return (
               <button
                 key={id}
                 type="button"
                 onClick={() => onNavigate(id)}
                 aria-current={isCurrent ? 'page' : undefined}
-                title={collapsed ? label : undefined}
+                title={collapsed ? (isLocked ? `${label} (Terkunci)` : label) : undefined}
                 className={`relative flex min-h-[48px] w-full select-none items-center gap-3 rounded-xl px-2.5 text-left text-sm font-semibold transition-[background-color,color,transform] active:scale-[0.985] ${
                   isCurrent
                     ? 'bg-surface text-primary-text shadow-soft'
-                    : 'text-mute hover:bg-subtle hover:text-ink'
+                    : isLocked
+                      ? 'text-mute/70 hover:bg-subtle hover:text-ink'
+                      : 'text-mute hover:bg-subtle hover:text-ink'
                 } ${collapsed ? 'justify-center px-0' : ''}`}
               >
                 {isCurrent && !collapsed && (
@@ -259,13 +265,19 @@ export function EventRail({
                 )}
                 <Icon size={19} />
                 {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
-                {id === 'rundown' && hasLiveRundown && (
+                {isLocked ? (
+                  <Lock
+                    size={12}
+                    className={collapsed ? 'absolute right-2 top-2 text-mute' : 'shrink-0 text-mute'}
+                    aria-label="Modul terkunci"
+                  />
+                ) : id === 'rundown' && hasLiveRundown ? (
                   <span
                     className="h-2 w-2 shrink-0 rounded-full bg-primary-solid"
                     title="Ada sesi acara sedang berlangsung"
                     aria-label="Ada sesi acara sedang berlangsung"
                   />
-                )}
+                ) : null}
               </button>
             )
           })}
@@ -355,11 +367,13 @@ export function EventRail({
 export function BottomNav({
   tabs,
   activeTab,
+  lockedTabs,
   hasLiveRundown,
   onNavigate,
 }: {
   tabs: NavSpec[]
   activeTab: Tab
+  lockedTabs?: ReadonlySet<Tab>
   hasLiveRundown?: boolean
   onNavigate: (tab: Tab) => void
 }) {
@@ -370,6 +384,7 @@ export function BottomNav({
     >
       {tabs.map(({ id, label, Icon }) => {
         const isCurrent = activeTab === id
+        const isLocked = lockedTabs?.has(id) ?? false
         return (
           <button
             key={id}
@@ -377,17 +392,23 @@ export function BottomNav({
             onClick={() => onNavigate(id)}
             aria-current={isCurrent ? 'page' : undefined}
             className={`relative flex min-h-[52px] min-w-[4.25rem] flex-1 select-none flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-semibold transition-[background-color,color] active:scale-[0.97] ${
-              isCurrent ? 'bg-primary-bg text-primary-text' : 'text-mute hover:bg-subtle hover:text-ink'
+              isCurrent
+                ? 'bg-primary-bg text-primary-text'
+                : isLocked
+                  ? 'text-mute/70 hover:bg-subtle hover:text-ink'
+                  : 'text-mute hover:bg-subtle hover:text-ink'
             }`}
           >
             <Icon size={21} />
             <span className="max-w-full truncate">{label}</span>
-            {id === 'rundown' && hasLiveRundown && (
+            {isLocked ? (
+              <Lock size={11} className="absolute right-2.5 top-1.5 text-mute" aria-hidden />
+            ) : id === 'rundown' && hasLiveRundown ? (
               <span
                 className="absolute right-3 top-2 h-1.5 w-1.5 rounded-full bg-primary-solid"
                 aria-label="Ada sesi acara sedang berlangsung"
               />
-            )}
+            ) : null}
           </button>
         )
       })}

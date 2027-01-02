@@ -9,6 +9,12 @@
  */
 import { callPublicRpc } from '../lib/publicRpc'
 import { matchesExpectedEventSlug, normalizeDomainSlug } from '../lib/domainRouter'
+import {
+  resolveEventEntitlements,
+  resolveEventPackagePreset,
+  type EventEntitlements,
+  type PackagePreset,
+} from '../lib/entitlements'
 import type { EventWish, InvitationConfig, InvitationVideoMode, ModerationStatus, RsvpStatus } from './types'
 import {
   mapInvitationConfig,
@@ -40,6 +46,8 @@ export interface PublicInvitationData {
     date: string | null
     slug: string | null
     portalSlug: string | null
+    packagePreset: PackagePreset
+    entitlements: EventEntitlements
     invitationTemplate: string
     invitationConfig: InvitationConfig
     invitationVideoMode: InvitationVideoMode
@@ -51,7 +59,7 @@ export interface PublicInvitationData {
 
 export type PublicInvitationResult =
   | { ok: true; data: PublicInvitationData }
-  | { ok: false; reason: 'unavailable' | 'network' | 'event_mismatch' }
+  | { ok: false; reason: 'unavailable' | 'network' | 'event_mismatch' | 'module_disabled' }
 
 type RpcGuest = {
   id: string
@@ -94,6 +102,7 @@ async function fetchPublicInvitationUncached(
 ): Promise<PublicInvitationResult> {
   const normalizedExpectedSlug = normalizeDomainSlug(expectedEventSlug) || null
   const rpc = await callPublicRpc<{
+    error?: string
     guest?: RpcGuest
     event?: Record<string, unknown>
     album_slug?: unknown
@@ -108,7 +117,23 @@ async function fetchPublicInvitationUncached(
     return { ok: false, reason: 'unavailable' }
   }
 
+  if (data.error === 'module_disabled') {
+    return { ok: false, reason: 'module_disabled' }
+  }
+
   if (!data.guest || !data.event) return { ok: false, reason: 'unavailable' }
+
+  const entitlements = resolveEventEntitlements({
+    package_preset: data.event.package_preset,
+    entitlements: data.event.entitlements,
+  })
+  const packagePreset = resolveEventPackagePreset({
+    package_preset: data.event.package_preset,
+    entitlements,
+  })
+  if (!entitlements.invitation) {
+    return { ok: false, reason: 'module_disabled' }
+  }
 
   const g = data.guest
   const rawAlbumSlug = data.event.album_slug ?? data.album_slug
@@ -165,21 +190,23 @@ async function fetchPublicInvitationUncached(
         date: (data.event.date as string | null) ?? null,
         slug: eventSlug,
         portalSlug: eventPortalSlug,
+        packagePreset,
+        entitlements,
         invitationTemplate:
           typeof data.event.invitation_template === 'string' &&
           data.event.invitation_template.trim()
             ? data.event.invitation_template.trim()
             : 'ivory-editorial',
         invitationConfig: mappedConfig,
-        invitationVideoMode: mapInvitationVideoMode(data.event.invitation_video_mode) ?? 'embed',
+        invitationVideoMode: mapInvitationVideoMode(data.event.invitation_video_mode) ?? 'embed_and_upload',
         maxInvitationPhotos: Math.max(
           0,
           Number.isFinite(Number(data.event.max_invitation_photos))
             ? Math.round(Number(data.event.max_invitation_photos))
-            : 8,
+            : 75,
         ),
         welcomeBackdropUrls: mapWelcomeBackdropUrls(data.event.welcome_backdrop_urls),
-        albumSlug,
+        albumSlug: entitlements.album ? albumSlug : null,
       },
     },
   }

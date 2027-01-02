@@ -50,6 +50,7 @@ import {
 } from 'lucide-react'
 import type { EventWish, InvitationVideoMode } from '../../data/types'
 import type { PublicInvitationGuest, PublicRsvpDecision } from '../../data/public-invitation'
+import type { EventEntitlements } from '../../lib/entitlements'
 import { fullName } from '../../lib/guests'
 import { formatDate, formatTableBadgeLabel, relativeTime } from '../../lib/format'
 import { buildGuestQrPayload } from '../../lib/qrPipeline'
@@ -141,6 +142,8 @@ export interface InvitationTemplateProps {
   eventSlug?: string | null
   albumHref: string | null
   videoMode: InvitationVideoMode
+  /** Hak akses modul & fitur acara (bila null/undefined, default penuh untuk kompatibilitas lama). */
+  eventEntitlements?: EventEntitlements | null
   wishes: EventWish[]
   wishesLoading?: boolean
   onSubmitWish?: (input: {
@@ -1163,6 +1166,8 @@ export function QrAccessCardBlock({
   editMode,
   albumHref = null,
   showAlbumStub = false,
+  showQrPass = true,
+  showTableBadge = true,
   onSelectAlbumInStudio,
   onSubmitRsvp,
 }: {
@@ -1174,6 +1179,10 @@ export function QrAccessCardBlock({
   editMode?: boolean
   albumHref?: string | null
   showAlbumStub?: boolean
+  /** Tampilkan kartu QR Check-in (false pada paket undangan tanpa Digital Guestbook). */
+  showQrPass?: boolean
+  /** Tampilkan lencana nomor meja (false bila Interactive Seating nonaktif). */
+  showTableBadge?: boolean
   onSelectAlbumInStudio?: () => void
   onSubmitRsvp?: InvitationRsvpSubmitHandler
 }) {
@@ -1193,7 +1202,7 @@ export function QrAccessCardBlock({
   }, [guest])
 
   const isDeclined = guest.rsvpStatus === 'declined' && !editMode
-  const showQrBody = !isDeclined || expandDeclinedQr
+  const showQrBody = showQrPass && (!isDeclined || expandDeclinedQr)
 
   useEffect(() => {
     if (!showQrBody || !nearViewport) return
@@ -1286,16 +1295,20 @@ export function QrAccessCardBlock({
         }}
       >
         <span className="inline-flex items-center gap-1.5">
-          <QrCode size={13} aria-hidden />
+          {showQrPass ? <QrCode size={13} aria-hidden /> : <Check size={13} aria-hidden />}
           <span>
-            {isVipCard
-              ? 'VIP Boarding Pass'
-              : isEditorial
-                ? 'Admit One · Exhibition Pass'
-                : config.qr.heading}
+            {!showQrPass
+              ? 'Konfirmasi Kehadiran · RSVP'
+              : isVipCard
+                ? 'VIP Boarding Pass'
+                : isEditorial
+                  ? 'Admit One · Exhibition Pass'
+                  : config.qr.heading}
           </span>
         </span>
-        <span className="font-mono tracking-[0.14em] opacity-80">{guest.inviteToken}</span>
+        {showQrPass && (
+          <span className="font-mono tracking-[0.14em] opacity-80">{guest.inviteToken}</span>
+        )}
       </div>
 
       {/* Gold corner flourishes for VIP Royal */}
@@ -1350,7 +1363,7 @@ export function QrAccessCardBlock({
             <Users size={12} aria-hidden />
             {displayPax} orang
           </span>
-          {tableBadge && (
+          {showTableBadge && tableBadge && (
             <span
               className="inline-flex items-center rounded-full px-3 py-0.5 text-xs font-bold"
               style={{
@@ -1372,80 +1385,84 @@ export function QrAccessCardBlock({
           onSubmitRsvp={onSubmitRsvp}
         />
 
-        {/* Perforated ticket divider with edge notches */}
-        <div className="my-5 flex items-center" aria-hidden>
-          <span
-            className="-ml-8 h-5 w-5 shrink-0 rounded-full border"
-            style={{
-              backgroundColor: tokens.canvasBg,
-              borderColor: isVipCard ? tokens.accentColor : tokens.borderColor,
-            }}
-          />
-          <div
-            className="mx-2 flex-1 border-t border-dashed"
-            style={{
-              borderColor: isVipCard ? 'rgb(216 183 121 / 0.42)' : tokens.borderColor,
-            }}
-          />
-          <span
-            className="-mr-8 h-5 w-5 shrink-0 rounded-full border"
-            style={{
-              backgroundColor: tokens.canvasBg,
-              borderColor: isVipCard ? tokens.accentColor : tokens.borderColor,
-            }}
-          />
-        </div>
-
-        {isDeclined && !expandDeclinedQr ? (
-          <button
-            type="button"
-            onClick={() => setExpandDeclinedQr(true)}
-            className="inv-press inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border px-4 text-[11px] font-bold uppercase tracking-[0.14em]"
-            style={{
-              borderColor: isVipCard ? 'rgb(216 183 121 / 0.36)' : tokens.borderColor,
-              color: isVipCard ? tokens.accentColor : tokens.mutedColor,
-            }}
-          >
-            <span>Tampilkan Kode QR</span>
-            <ChevronDown size={13} aria-hidden />
-          </button>
-        ) : (
+        {showQrPass && (
           <>
-            {/* Pure White High-Contrast QR Inset (100% scanner reliable in dark ballrooms) */}
-            <div className="mx-auto inline-block rounded-2xl border-2 border-white bg-white p-3.5 shadow-soft">
-              <canvas
-                ref={qrCanvasRef}
-                className="mx-auto block max-w-full rounded-sm"
-                style={{ imageRendering: 'pixelated' }}
-                aria-label="Kode QR kehadiran tamu"
+            {/* Perforated ticket divider with edge notches */}
+            <div className="my-5 flex items-center" aria-hidden>
+              <span
+                className="-ml-8 h-5 w-5 shrink-0 rounded-full border"
+                style={{
+                  backgroundColor: tokens.canvasBg,
+                  borderColor: isVipCard ? tokens.accentColor : tokens.borderColor,
+                }}
+              />
+              <div
+                className="mx-2 flex-1 border-t border-dashed"
+                style={{
+                  borderColor: isVipCard ? 'rgb(216 183 121 / 0.42)' : tokens.borderColor,
+                }}
+              />
+              <span
+                className="-mr-8 h-5 w-5 shrink-0 rounded-full border"
+                style={{
+                  backgroundColor: tokens.canvasBg,
+                  borderColor: isVipCard ? tokens.accentColor : tokens.borderColor,
+                }}
               />
             </div>
 
-            <p
-              className="mt-3 font-mono text-xs font-bold tracking-[0.18em]"
-              style={{ color: isVipCard ? tokens.accentColor : tokens.inkColor }}
-            >
-              {guest.inviteToken}
-            </p>
-            <p
-              className="mx-auto mt-1 max-w-[270px] text-xs leading-relaxed"
-              style={{ color: tokens.mutedColor }}
-            >
-              {config.qr.note}
-            </p>
+            {isDeclined && !expandDeclinedQr ? (
+              <button
+                type="button"
+                onClick={() => setExpandDeclinedQr(true)}
+                className="inv-press inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border px-4 text-[11px] font-bold uppercase tracking-[0.14em]"
+                style={{
+                  borderColor: isVipCard ? 'rgb(216 183 121 / 0.36)' : tokens.borderColor,
+                  color: isVipCard ? tokens.accentColor : tokens.mutedColor,
+                }}
+              >
+                <span>Tampilkan Kode QR</span>
+                <ChevronDown size={13} aria-hidden />
+              </button>
+            ) : (
+              <>
+                {/* Pure White High-Contrast QR Inset (100% scanner reliable in dark ballrooms) */}
+                <div className="mx-auto inline-block rounded-2xl border-2 border-white bg-white p-3.5 shadow-soft">
+                  <canvas
+                    ref={qrCanvasRef}
+                    className="mx-auto block max-w-full rounded-sm"
+                    style={{ imageRendering: 'pixelated' }}
+                    aria-label="Kode QR kehadiran tamu"
+                  />
+                </div>
 
-            <button
-              type="button"
-              onClick={handleDownload}
-              className="inv-press mt-5 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full px-4 text-[11px] font-bold uppercase tracking-[0.14em]"
-              style={{
-                backgroundColor: isEditorial ? '#161513' : tokens.accentColor,
-                color: isEditorial ? '#F8F5F0' : tokens.accentTextOnSolid,
-              }}
-            >
-              {downloaded ? <Check size={15} aria-hidden /> : <Download size={15} aria-hidden />}
-              <span>{downloaded ? 'Kartu QR Tersimpan (PNG)' : 'Unduh / Simpan QR'}</span>
-            </button>
+                <p
+                  className="mt-3 font-mono text-xs font-bold tracking-[0.18em]"
+                  style={{ color: isVipCard ? tokens.accentColor : tokens.inkColor }}
+                >
+                  {guest.inviteToken}
+                </p>
+                <p
+                  className="mx-auto mt-1 max-w-[270px] text-xs leading-relaxed"
+                  style={{ color: tokens.mutedColor }}
+                >
+                  {config.qr.note}
+                </p>
+
+                <button
+                  type="button"
+                  onClick={handleDownload}
+                  className="inv-press mt-5 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full px-4 text-[11px] font-bold uppercase tracking-[0.14em]"
+                  style={{
+                    backgroundColor: isEditorial ? '#161513' : tokens.accentColor,
+                    color: isEditorial ? '#F8F5F0' : tokens.accentTextOnSolid,
+                  }}
+                >
+                  {downloaded ? <Check size={15} aria-hidden /> : <Download size={15} aria-hidden />}
+                  <span>{downloaded ? 'Kartu QR Tersimpan (PNG)' : 'Unduh / Simpan QR'}</span>
+                </button>
+              </>
+            )}
           </>
         )}
 

@@ -128,6 +128,10 @@ const RPC_ERROR_MAP: Record<string, { code: AlbumErrorCode; message: string }> =
     code: 'ALBUM_INACTIVE',
     message: 'Album acara ini belum aktif atau sedang ditutup.',
   },
+  module_disabled: {
+    code: 'ALBUM_INACTIVE',
+    message: 'Layanan Live Wedding Album tidak aktif pada paket acara ini.',
+  },
   kuota_penuh: {
     code: 'QUOTA_FULL',
     message: 'Kuota unggah foto Anda untuk acara ini sudah penuh.',
@@ -278,8 +282,13 @@ export async function fetchPublicAlbum(params: {
     if (!rawConfig || !rawEvent) return fail('album_tidak_ditemukan')
 
     const mappedConfig = mapConfigRow(rawConfig)
-    // Penjaga isolasi slug: tolak respons bila slug dari server tidak cocok persis dengan slug yang diminta.
-    if (normalizeAlbumSlug(mappedConfig.slug) !== cleanSlug) {
+    // Penjaga isolasi slug: cocokkan terhadap slug album atau slug acara (untuk rute `{slug}.neromoments.com/album`).
+    const validSlugs = [
+      normalizeAlbumSlug(mappedConfig.slug),
+      normalizeAlbumSlug(str(rawEvent.slug)),
+      normalizeAlbumSlug(str(rawEvent.portal_slug)),
+    ].filter(Boolean)
+    if (!validSlugs.includes(cleanSlug)) {
       return fail('album_tidak_ditemukan')
     }
 

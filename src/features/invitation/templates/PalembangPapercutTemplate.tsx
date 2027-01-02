@@ -1511,6 +1511,8 @@ function PalembangUnifiedQrAlbumPass({
   eventSlug = null,
   albumHref,
   showAlbumStub,
+  showQrPass = true,
+  showTableBadge = true,
   palette,
   editMode,
   reducedMotion,
@@ -1524,6 +1526,8 @@ function PalembangUnifiedQrAlbumPass({
   eventSlug?: string | null
   albumHref: string | null
   showAlbumStub: boolean
+  showQrPass?: boolean
+  showTableBadge?: boolean
   palette: PalembangPalette
   editMode: boolean
   reducedMotion: boolean
@@ -1548,7 +1552,7 @@ function PalembangUnifiedQrAlbumPass({
   }, [guest])
 
   const isDeclined = guest.rsvpStatus === 'declined' && !editMode
-  const showQrBody = !isDeclined || expandDeclinedQr
+  const showQrBody = showQrPass && (!isDeclined || expandDeclinedQr)
 
   useEffect(() => {
     if (!showQrBody || !nearViewport) return
@@ -1678,10 +1682,12 @@ function PalembangUnifiedQrAlbumPass({
         }}
       >
         <span className="inline-flex items-center gap-1.5">
-          <QrCode size={13} aria-hidden />
-          <span>VIP Palembang QR Pass</span>
+          {showQrPass ? <QrCode size={13} aria-hidden /> : <Check size={13} aria-hidden />}
+          <span>{showQrPass ? 'VIP Palembang QR Pass' : 'Konfirmasi Kehadiran · RSVP'}</span>
         </span>
-        <span className="font-mono tracking-[0.14em] opacity-90">{guest.inviteToken}</span>
+        {showQrPass && (
+          <span className="font-mono tracking-[0.14em] opacity-90">{guest.inviteToken}</span>
+        )}
       </div>
 
       {/* Bagian Utama QR Pass */}
@@ -1719,7 +1725,7 @@ function PalembangUnifiedQrAlbumPass({
             <Users size={12} aria-hidden />
             {displayPax} orang
           </span>
-          {tableBadge && (
+          {showTableBadge && tableBadge && (
             <span
               className="inline-flex items-center rounded-full border px-3 py-0.5 text-xs font-bold"
               style={{
@@ -1742,78 +1748,82 @@ function PalembangUnifiedQrAlbumPass({
           onSubmitRsvp={onSubmitRsvp}
         />
 
-        {/* Garis Perforasi Tiket Emas */}
-        <div className="my-5 flex items-center" aria-hidden>
-          <span
-            className="-ml-9 h-5 w-5 shrink-0 rounded-full border"
-            style={{
-              backgroundColor: palette.parchmentBg,
-              borderColor: palette.borderGold,
-            }}
-          />
-          <div
-            className="mx-2 flex-1 border-t border-dashed"
-            style={{ borderColor: 'rgb(229 198 130 / 0.48)' }}
-          />
-          <span
-            className="-mr-9 h-5 w-5 shrink-0 rounded-full border"
-            style={{
-              backgroundColor: palette.parchmentBg,
-              borderColor: palette.borderGold,
-            }}
-          />
-        </div>
-
-        {isDeclined && !expandDeclinedQr ? (
-          <button
-            type="button"
-            onClick={() => setExpandDeclinedQr(true)}
-            className="inv-press inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border px-4 text-[11px] font-bold uppercase tracking-[0.14em]"
-            style={{
-              borderColor: 'rgb(229 198 130 / 0.44)',
-              backgroundColor: 'rgb(44 12 15 / 0.56)',
-              color: palette.darkGold,
-            }}
-          >
-            <span>Tampilkan Kode QR</span>
-            <ChevronDown size={13} aria-hidden />
-          </button>
-        ) : (
+        {showQrPass && (
           <>
-            {/* Inset QR Putih Murni Berkontras Maksimal */}
-            <div
-              className="mx-auto inline-block rounded-2xl border-2 bg-white p-3.5 shadow-soft"
-              style={{ borderColor: palette.darkGold }}
-            >
-              <canvas
-                ref={qrCanvasRef}
-                className="mx-auto block max-w-full rounded-sm"
-                style={{ imageRendering: 'pixelated' }}
-                aria-label="Kode QR kehadiran tamu"
+            {/* Garis Perforasi Tiket Emas */}
+            <div className="my-5 flex items-center" aria-hidden>
+              <span
+                className="-ml-9 h-5 w-5 shrink-0 rounded-full border"
+                style={{
+                  backgroundColor: palette.parchmentBg,
+                  borderColor: palette.borderGold,
+                }}
+              />
+              <div
+                className="mx-2 flex-1 border-t border-dashed"
+                style={{ borderColor: 'rgb(229 198 130 / 0.48)' }}
+              />
+              <span
+                className="-mr-9 h-5 w-5 shrink-0 rounded-full border"
+                style={{
+                  backgroundColor: palette.parchmentBg,
+                  borderColor: palette.borderGold,
+                }}
               />
             </div>
 
-            <p
-              className="mt-3 font-mono text-xs font-bold tracking-[0.2em]"
-              style={{ color: palette.darkGold }}
-            >
-              {guest.inviteToken}
-            </p>
-            <p
-              className="mx-auto mt-1.5 max-w-[268px] text-xs leading-relaxed"
-              style={{ color: palette.champagneMuted }}
-            >
-              {config.qr.note}
-            </p>
+            {isDeclined && !expandDeclinedQr ? (
+              <button
+                type="button"
+                onClick={() => setExpandDeclinedQr(true)}
+                className="inv-press inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border px-4 text-[11px] font-bold uppercase tracking-[0.14em]"
+                style={{
+                  borderColor: 'rgb(229 198 130 / 0.44)',
+                  backgroundColor: 'rgb(44 12 15 / 0.56)',
+                  color: palette.darkGold,
+                }}
+              >
+                <span>Tampilkan Kode QR</span>
+                <ChevronDown size={13} aria-hidden />
+              </button>
+            ) : (
+              <>
+                {/* Inset QR Putih Murni Berkontras Maksimal */}
+                <div
+                  className="mx-auto inline-block rounded-2xl border-2 bg-white p-3.5 shadow-soft"
+                  style={{ borderColor: palette.darkGold }}
+                >
+                  <canvas
+                    ref={qrCanvasRef}
+                    className="mx-auto block max-w-full rounded-sm"
+                    style={{ imageRendering: 'pixelated' }}
+                    aria-label="Kode QR kehadiran tamu"
+                  />
+                </div>
 
-            <button
-              type="button"
-              onClick={handleDownload}
-              className="inv-palembang-btn-primary mt-5 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full px-5 text-[11px] font-semibold uppercase tracking-[0.16em] shadow-soft"
-            >
-              {downloaded ? <Check size={15} aria-hidden /> : <Download size={15} aria-hidden />}
-              <span>{downloaded ? 'Kartu QR Tersimpan (PNG)' : 'Unduh / Simpan QR'}</span>
-            </button>
+                <p
+                  className="mt-3 font-mono text-xs font-bold tracking-[0.2em]"
+                  style={{ color: palette.darkGold }}
+                >
+                  {guest.inviteToken}
+                </p>
+                <p
+                  className="mx-auto mt-1.5 max-w-[268px] text-xs leading-relaxed"
+                  style={{ color: palette.champagneMuted }}
+                >
+                  {config.qr.note}
+                </p>
+
+                <button
+                  type="button"
+                  onClick={handleDownload}
+                  className="inv-palembang-btn-primary mt-5 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full px-5 text-[11px] font-semibold uppercase tracking-[0.16em] shadow-soft"
+                >
+                  {downloaded ? <Check size={15} aria-hidden /> : <Download size={15} aria-hidden />}
+                  <span>{downloaded ? 'Kartu QR Tersimpan (PNG)' : 'Unduh / Simpan QR'}</span>
+                </button>
+              </>
+            )}
           </>
         )}
 
@@ -2008,6 +2018,7 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
     eventSlug = null,
     albumHref,
     videoMode,
+    eventEntitlements,
     wishes,
     wishesLoading,
     onSubmitWish,
@@ -2118,13 +2129,26 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
   )
   const isLongCoverTitle = config.cover.title.trim().length > 15
 
+  const canDigitalGift = eventEntitlements ? eventEntitlements.digital_gift : true
+  const canAlbum = eventEntitlements ? eventEntitlements.album : true
+  const canGuestbook = eventEntitlements ? eventEntitlements.guestbook : true
+  const canSeating = eventEntitlements
+    ? eventEntitlements.guestbook && eventEntitlements.seating
+    : true
+
   const visibleSections = useMemo(
-    () => config.sections.filter((s) => s.visible),
-    [config.sections],
+    () =>
+      config.sections.filter((s) => {
+        if (!s.visible) return false
+        if (s.id === 'gift' && !canDigitalGift) return false
+        if (s.id === 'album' && !canAlbum) return false
+        return true
+      }),
+    [config.sections, canDigitalGift, canAlbum],
   )
   const visibleIds = useMemo(() => visibleSections.map((s) => s.id), [visibleSections])
   const qrSectionVisible = visibleIds.includes('qr')
-  const albumSectionVisible = visibleIds.includes('album')
+  const albumSectionVisible = canAlbum && visibleIds.includes('album')
   const mergeAlbumIntoQr = qrSectionVisible && albumSectionVisible
 
   const storyDeckItems: StoryDeckItem[] = useMemo(
@@ -3236,8 +3260,10 @@ export default function PalembangPapercutTemplate(props: InvitationTemplateProps
                 guest={guest}
                 eventName={eventName}
                 eventSlug={eventSlug}
-                albumHref={albumHref}
-                showAlbumStub={mergeAlbumIntoQr && (Boolean(albumHref) || editMode)}
+                albumHref={canAlbum ? albumHref : null}
+                showAlbumStub={canAlbum && mergeAlbumIntoQr && (Boolean(albumHref) || editMode)}
+                showQrPass={canGuestbook}
+                showTableBadge={canSeating}
                 palette={palette}
                 editMode={editMode}
                 reducedMotion={reducedMotion}

@@ -125,7 +125,11 @@ function renderShellRoute(route: ShellRoute) {
   }
   return (
     <Suspense fallback={<NeroLoadingScreen tone="dark-stage" label="Menyiapkan Layar Sapa" />}>
-      <LayarSapa key={route.eventId ?? 'sapa-default'} eventId={route.eventId} />
+      <LayarSapa
+        key={`${route.eventId ?? 'sapa-default'}:${route.eventSlug ?? ''}`}
+        eventId={route.eventId}
+        eventSlug={route.eventSlug}
+      />
     </Suspense>
   )
 }

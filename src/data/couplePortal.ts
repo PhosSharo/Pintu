@@ -42,6 +42,12 @@ import {
   type InvitationTemplateRequest,
   type InvitationTemplateRequestStatus,
 } from '../features/invitation/schema'
+import {
+  resolveEventEntitlements,
+  resolveEventPackagePreset,
+  type EventEntitlements,
+  type PackagePreset,
+} from '../lib/entitlements'
 import type { AlbumConfig, AlbumPhoto } from '../features/album/types'
 
 type Raw = Record<string, unknown>
@@ -80,6 +86,8 @@ export interface CouplePortalPublicInfo {
   isPurged: boolean
   hasCoupleAccount: boolean
   coupleActive: boolean
+  packagePreset: PackagePreset
+  entitlements: EventEntitlements
 }
 
 export async function fetchCouplePortalPublicInfo(
@@ -100,6 +108,15 @@ export async function fetchCouplePortalPublicInfo(
     if (!root.ok) {
       return { ok: false, message: 'Portal pengantin tidak ditemukan.' }
     }
+    const entitlements = resolveEventEntitlements({
+      package_preset: root.package_preset,
+      entitlements: root.entitlements,
+    })
+    const packagePreset = resolveEventPackagePreset({
+      package_preset: root.package_preset,
+      entitlements,
+    })
+
     return {
       ok: true,
       data: {
@@ -118,6 +135,8 @@ export async function fetchCouplePortalPublicInfo(
         isPurged: Boolean(root.is_purged),
         hasCoupleAccount: Boolean(root.has_couple_account),
         coupleActive: Boolean(root.couple_active),
+        packagePreset,
+        entitlements,
       },
     }
   } catch {

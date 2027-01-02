@@ -46,7 +46,9 @@ import CrewAccessCard from '../../components/CrewAccessCard'
 import PinPad from '../../components/PinPad'
 import { AdminPinModal } from '../../components/AdminPinModal'
 import { ConfirmDialog, Modal, useToast } from '../../components/ui'
+import { resolveEventEntitlements, resolveEventPackagePreset } from '../../lib/entitlements'
 import { AuditLogCard, CategoryManager, ReportTiles, TierManager } from './AdminAdvancedExtras'
+import AdminModuleUpgradeCard from './AdminModuleUpgradeCard'
 
 async function copyPinText(value: string): Promise<boolean> {
   try {
@@ -728,17 +730,31 @@ export default function AdminCrewSection() {
   const categories = useCategories()
   const tiers = useTiers()
   const [extrasOpen, setExtrasOpen] = useState(false)
+  const entitlements = resolveEventEntitlements(event)
+  const packagePreset = resolveEventPackagePreset(event)
+  const guestbookEnabled = !event || entitlements.guestbook
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 pb-6">
-      {/* 1. Akses Kru Hari-H */}
-      {event && <CrewAccessCard eventName={event.name} eventCode={event.eventCode} />}
+      {guestbookEnabled ? (
+        <>
+          {/* 1. Akses Kru Hari-H */}
+          {event && <CrewAccessCard eventName={event.name} eventCode={event.eventCode} />}
 
-      {/* 2. PIN Admin */}
-      <AdminPinCard />
+          {/* 2. PIN Admin */}
+          <AdminPinCard />
 
-      {/* 3. Tambah Staf, Daftar Staf & Tangga Peran */}
-      <StaffManagementPanel />
+          {/* 3. Tambah Staf, Daftar Staf & Tangga Peran */}
+          <StaffManagementPanel />
+        </>
+      ) : (
+        <AdminModuleUpgradeCard
+          moduleName="Meja Regis / Check-in & Kru Hari-H"
+          description="Kelola Kode Acara tablet registrasi, PIN staf Meja Regis & Usher, QR Check-in cepat, tamu walk-in, dan absensi kehadiran di lokasi."
+          unlockRequirement="Tersedia di paket Guestbook Only, Full Suite, atau add-on Digital Guestbook."
+          currentPreset={packagePreset}
+        />
+      )}
 
       {/* 4. Pengaturan Tambahan & Laporan */}
       {event && (

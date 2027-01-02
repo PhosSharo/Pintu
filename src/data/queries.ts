@@ -32,6 +32,10 @@ import {
   clampWarningDays,
   DEFAULT_MEDIA_RETENTION_POLICY,
 } from '../lib/mediaRetention'
+import {
+  resolveEventEntitlements,
+  resolveEventPackagePreset,
+} from '../lib/entitlements'
 
 export { mapInvitationConfig, mapInvitationVideoMode, mapWelcomeBackdropUrls }
 
@@ -78,7 +82,17 @@ export const mapWelcomeSlideshowSeconds = (raw: unknown): number => {
   return Math.max(3, Math.min(60, Math.round(parsed)))
 }
 
-export const mapEvent = (r: Raw): EventRecord => ({
+export const mapEvent = (r: Raw): EventRecord => {
+  const entitlements = resolveEventEntitlements({
+    package_preset: r.package_preset,
+    entitlements: r.entitlements,
+  })
+  const packagePreset = resolveEventPackagePreset({
+    package_preset: r.package_preset,
+    entitlements,
+  })
+
+  return {
   id: String(r.id),
   tenantId: String(r.tenant_id),
   name: str(r.name),
@@ -88,6 +102,8 @@ export const mapEvent = (r: Raw): EventRecord => ({
   eventCode: typeof r.event_code === 'string' && r.event_code.trim() ? r.event_code.trim().toUpperCase() : null,
   type: r.type === 'acara_umum' ? 'acara_umum' : 'pernikahan',
   status: r.status === 'arsip' ? 'arsip' : 'aktif',
+  packagePreset,
+  entitlements,
   moduleFlags: {
     invitation: Boolean((r.module_flags as Raw | null)?.invitation),
     album: Boolean((r.module_flags as Raw | null)?.album),
@@ -129,7 +145,8 @@ export const mapEvent = (r: Raw): EventRecord => ({
       : null,
   createdAt: String(r.created_at),
   updatedAt: String(r.updated_at),
-})
+  }
+}
 
 export const mapCategory = (r: Raw): GuestCategory => ({
   id: String(r.id),

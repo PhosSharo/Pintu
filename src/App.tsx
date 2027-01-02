@@ -44,6 +44,12 @@ import { usePairedDevice } from './data/device'
 import { ThemeToggleButton } from './components/ThemeToggle'
 import { THEME_LABEL, toggleTheme } from './lib/theme'
 import {
+  canUseSeating,
+  resolveEventEntitlements,
+  resolveEventPackagePreset,
+} from './lib/entitlements'
+import AdminModuleUpgradeCard from './features/admin/AdminModuleUpgradeCard'
+import {
   BottomNav,
   CommandSheet,
   ConnectionChip,
@@ -158,12 +164,44 @@ function AppShell() {
   const [switchEventOpen, setSwitchEventOpen] = useState(false)
   const [switchingEvent, setSwitchingEvent] = useState(false)
 
-  const visibleTabs = useVisibleTabs()
+  const roleTabs = useVisibleTabs()
+  const isAdmin = role === 'customer_admin'
+  const entitlements = useMemo(() => resolveEventEntitlements(event), [event])
+  const packagePreset = useMemo(() => resolveEventPackagePreset(event), [event])
+  const guestbookEnabled = !event || entitlements.guestbook
+  const seatingEnabled = !event || canUseSeating(entitlements)
 
-  // Layar pendaratan: **Pintu** — item pertama di navigasi — mengalahkan Denah.
-  // Usher yang baru membuka aplikasi (hash kosong) atau kembali dari panel admin
-  // selalu mendarat di meja registrasi, bukan di denah.
-  const defaultTab: Tab = 'pintu'
+  const lockedTabs = useMemo<ReadonlySet<Tab>>(() => {
+    const set = new Set<Tab>()
+    if (!event || !isAdmin) return set
+    if (!guestbookEnabled) {
+      set.add('pintu')
+      set.add('meja')
+      set.add('denah')
+      set.add('ringkasan')
+    } else if (!seatingEnabled) {
+      set.add('meja')
+      set.add('denah')
+      set.add('ringkasan')
+    }
+    return set
+  }, [event, isAdmin, guestbookEnabled, seatingEnabled])
+
+  const visibleTabs = useMemo(() => {
+    if (isAdmin) return roleTabs
+    return roleTabs.filter((t) => {
+      if (!guestbookEnabled && (t.id === 'pintu' || t.id === 'meja' || t.id === 'denah' || t.id === 'ringkasan')) {
+        return false
+      }
+      if (!seatingEnabled && (t.id === 'meja' || t.id === 'denah' || t.id === 'ringkasan')) {
+        return false
+      }
+      return true
+    })
+  }, [roleTabs, isAdmin, guestbookEnabled, seatingEnabled])
+
+  // Layar pendaratan: **Pintu** — item pertama di navigasi — atau tab aktif pertama bila Pintu terkunci.
+  const defaultTab: Tab = !guestbookEnabled && isAdmin ? 'tamu' : (visibleTabs[0]?.id ?? 'pintu')
 
   const hasRunningRundown = useMemo(
     () => rundownItems.some((item) => item.status === 'berlangsung'),
@@ -246,7 +284,6 @@ function AppShell() {
   const eventName = event?.name ?? paired?.eventName ?? 'Memuat acara…'
   const eventCode = event?.eventCode ?? paired?.eventCode ?? null
   const staffName = session?.staffName ?? 'Petugas'
-  const isAdmin = role === 'customer_admin'
   const canLockToPin = Boolean(paired?.authMode === 'pin' && session?.staffId)
 
   const handleConfirmSwitchEvent = useCallback(async () => {
@@ -315,6 +352,38 @@ function AppShell() {
         <div className="flex flex-1 items-center justify-center p-6">
           <BlockedRouteNotice role={role} onBack={() => go(defaultTab)} />
         </div>
+      ) : lockedTabs.has(activeTab) ? (
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div className="w-full max-w-2xl space-y-4">
+            {activeTab === 'pintu' ? (
+              <AdminModuleUpgradeCard
+                moduleName="Meja Regis & QR Check-in"
+                description="Sambut tamu di pintu, pindai QR Check-in instan, catat tamu walk-in, dan pantau absensi kehadiran real-time."
+                unlockRequirement="Tersedia di paket Guestbook Only, Full Suite, atau add-on Digital Guestbook."
+                currentPreset={packagePreset}
+              />
+            ) : (
+              <AdminModuleUpgradeCard
+                moduleName="Interactive Seating & Denah Meja"
+                description="Atur penempatan kursi, peta denah ruangan interaktif, papan ringkasan meja, dan navigasi usher di lokasi."
+                unlockRequirement={
+                  guestbookEnabled
+                    ? 'Tersedia di paket Guestbook Only, Full Suite, atau add-on Interactive Seating.'
+                    : 'Tersedia di paket Guestbook Only, Full Suite, atau add-on Digital Guestbook + Interactive Seating.'
+                }
+                currentPreset={packagePreset}
+              />
+            )}
+            <div className="flex justify-center gap-2">
+              <button type="button" onClick={() => go('tamu')} className="btn-soft">
+                Buka Daftar Tamu
+              </button>
+              <button type="button" onClick={openAdmin} className="btn-primary">
+                Kembali ke Panel Admin
+              </button>
+            </div>
+          </div>
+        </div>
       ) : (
         <div
           className={`flex min-h-0 flex-1 flex-col ${
@@ -368,7 +437,7 @@ function AppShell() {
                   <Guests
                     areaFilterRequest={areaFilterRequest}
                     onClearAreaFilter={() => setAreaFilterRequest(null)}
-                    onJumpToSeat={canDo(role, 'manage_seating') ? handleJumpToSeat : undefined}
+                    onJumpToSeat={seatingEnabled && canDo(role, 'manage_seating') ? handleJumpToSeat : undefined}
                   />
                 )}
                 {activeTab === 'meja' && canDo(role, 'view_meja') && (
@@ -404,6 +473,7 @@ function AppShell() {
             eventDate={event?.date}
             tabs={visibleTabs}
             activeTab={activeTab}
+            lockedTabs={lockedTabs}
             hasLiveRundown={hasRunningRundown}
             isFullScreen={isFullScreen}
             onToggleFullScreen={toggleFullScreen}
@@ -473,6 +543,7 @@ function AppShell() {
             <BottomNav
               tabs={visibleTabs}
               activeTab={activeTab}
+              lockedTabs={lockedTabs}
               hasLiveRundown={hasRunningRundown}
               onNavigate={go}
             />

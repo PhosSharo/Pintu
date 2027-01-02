@@ -441,7 +441,7 @@ function matchPathPublicRoutes(
     }
   }
 
-  const album = path.match(/^\/a\/([^/]+)$/i)
+  const album = path.match(/^\/(?:a|album)\/([^/]+)$/i)
   if (album) {
     const params = new URLSearchParams(search)
     return {
@@ -453,8 +453,22 @@ function matchPathPublicRoutes(
     }
   }
 
-  if (/^\/sapa(\/|$)/i.test(path)) {
-    const seg = path.match(/^\/sapa\/([^/]+)$/i)?.[1]
+  if (/^\/album$/i.test(path)) {
+    const params = new URLSearchParams(search)
+    const fallbackSlug = normalizeAlbumSlugSafe(
+      params.get('slug')?.trim() || scopedEventSlug || '',
+    )
+    return {
+      kind: 'album',
+      slug: fallbackSlug,
+      inviteToken: params.get('invite')?.trim() || null,
+      eventSlug: scopedEventSlug,
+      source,
+    }
+  }
+
+  if (/^\/(?:sapa|welcome)(\/|$)/i.test(path)) {
+    const seg = path.match(/^\/(?:sapa|welcome)\/([^/]+)$/i)?.[1]
     const params = new URLSearchParams(search)
     const eventId =
       (seg ? safeDecode(seg) : null) ??

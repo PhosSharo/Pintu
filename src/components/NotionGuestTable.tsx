@@ -139,6 +139,8 @@ export interface NotionGuestTableProps {
   allowExport?: boolean
   /** Tampilkan kolom WA read-only tepat setelah No HP & filter `Semua WA` (khusus Daftar Tamu Admin). */
   showWaColumn?: boolean
+  /** Sembunyikan kolom & filter Tipe/VIP (mis. untuk paket Undangan Digital tanpa Buku Tamu/Seating). */
+  hideTierColumn?: boolean
   /** Aktifkan kolom checkbox seleksi massal baris + checkbox Pilih Semua terfilter (khusus Daftar Tamu Admin). */
   enableBulkSelection?: boolean
   /** ID baris terpilih (terkontrol dari induk). */
@@ -242,6 +244,7 @@ export default function NotionGuestTable({
   allowTemplateDownload = true,
   allowExport = true,
   showWaColumn = false,
+  hideTierColumn = false,
   enableBulkSelection = false,
   selectedRowIds,
   onSelectedRowIdsChange,
@@ -553,14 +556,17 @@ export default function NotionGuestTable({
   const isFiltered =
     Boolean(deferredQuery.trim()) ||
     categoryFilter !== ALL ||
-    tierFilter !== ALL ||
+    (!hideTierColumn && tierFilter !== ALL) ||
     (showWaColumn && waFilter !== 'all')
   const showStatusCol = Boolean(
     renderRowAction || onDeleteRow || onRevertRow || rows.some((r) => r.badgeLabel),
   )
 
   const totalColCount =
-    6 + (enableBulkSelection ? 1 : 0) + (showWaColumn ? 1 : 0) + (showStatusCol ? 1 : 0)
+    (hideTierColumn ? 5 : 6) +
+    (enableBulkSelection ? 1 : 0) +
+    (showWaColumn ? 1 : 0) +
+    (showStatusCol ? 1 : 0)
 
   // Pantau lebar wadah gulir agar kolom Nama (serta No HP & WA) menyerap sisa ruang kanvas lebar
   // sambil menjaga kolom checkbox tetap ramping 38px dan gulir horizontal tetap aktif di layar sempit.
@@ -592,7 +598,9 @@ export default function NotionGuestTable({
   )
 
   const effectiveWidths = effectiveLayout.widths
-  const totalTableWidth = effectiveLayout.tableWidth
+  const totalTableWidth = hideTierColumn
+    ? Math.max(320, effectiveLayout.tableWidth - effectiveWidths.tier)
+    : effectiveLayout.tableWidth
 
   const isResizedFromDefault = useMemo(
     () => hasCustomNotionColumnWidths(colWidths, resolvedVariant, showStatusCol, showWaColumn),
@@ -797,9 +805,12 @@ export default function NotionGuestTable({
 
     // Pada baris draf aktif yang dipaku: Enter maju ke kolom berikutnya; pada kolom terakhir (No HP), commit & urutkan.
     if ((isPinnedTop || isPinnedBottom) && currentRow) {
-      const colIdx = EDITABLE_COL_ORDER.indexOf(col)
-      if (colIdx >= 0 && colIdx < EDITABLE_COL_ORDER.length - 1) {
-        focusCellByRowId(currentRow.id, EDITABLE_COL_ORDER[colIdx + 1])
+      const colOrder = hideTierColumn
+        ? EDITABLE_COL_ORDER.filter((c) => c !== 'tier')
+        : EDITABLE_COL_ORDER
+      const colIdx = colOrder.indexOf(col)
+      if (colIdx >= 0 && colIdx < colOrder.length - 1) {
+        focusCellByRowId(currentRow.id, colOrder[colIdx + 1])
         return
       }
       if (currentRow.name.trim().length === 0) {
@@ -1449,20 +1460,22 @@ export default function NotionGuestTable({
               onChange={setCategoryFilter}
             />
 
-            <SelectDropdown
-              variant="tag"
-              ariaLabel="Filter tipe tamu"
-              value={tierFilter}
-              options={tierFilterOptions}
-              tone={
-                tierFilter !== ALL
-                  ? isVipTierName(tierFilter)
-                    ? 'vip'
-                    : 'primary'
-                  : 'default'
-              }
-              onChange={setTierFilter}
-            />
+            {!hideTierColumn && (
+              <SelectDropdown
+                variant="tag"
+                ariaLabel="Filter tipe tamu"
+                value={tierFilter}
+                options={tierFilterOptions}
+                tone={
+                  tierFilter !== ALL
+                    ? isVipTierName(tierFilter)
+                      ? 'vip'
+                      : 'primary'
+                    : 'default'
+                }
+                onChange={setTierFilter}
+              />
+            )}
 
             {showWaColumn && (
               <SelectDropdown<WaStatusFilter>
@@ -1727,7 +1740,7 @@ export default function NotionGuestTable({
                   </div>
 
                   {/* Kategori & Tipe */}
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className={`grid gap-2 ${hideTierColumn ? 'grid-cols-1' : 'grid-cols-2'}`}>
                     <div className="min-w-0">
                       <label className="mb-1 block text-[11px] font-semibold text-mute">Kategori</label>
                       <SelectDropdown
@@ -1745,23 +1758,25 @@ export default function NotionGuestTable({
                       />
                     </div>
 
-                    <div className="min-w-0">
-                      <label className="mb-1 block text-[11px] font-semibold text-mute">Tipe</label>
-                      <SelectDropdown
-                        variant="tag"
-                        insetFocus
-                        dataCellRow={row.id}
-                        dataCellCol="tier"
-                        ariaLabel={`Tipe ${row.name || `baris ${rowIndex + 1}`}`}
-                        placeholder="Pilih Tipe"
-                        value={row.tier}
-                        disabled={isRowLocked}
-                        options={rowTierOptions}
-                        tone={isPriorityTier ? 'vip' : row.tier ? 'default' : 'muted'}
-                        className="w-full"
-                        onChange={(next) => onUpdateRow?.(row.id, { tier: next })}
-                      />
-                    </div>
+                    {!hideTierColumn && (
+                      <div className="min-w-0">
+                        <label className="mb-1 block text-[11px] font-semibold text-mute">Tipe</label>
+                        <SelectDropdown
+                          variant="tag"
+                          insetFocus
+                          dataCellRow={row.id}
+                          dataCellCol="tier"
+                          ariaLabel={`Tipe ${row.name || `baris ${rowIndex + 1}`}`}
+                          placeholder="Pilih Tipe"
+                          value={row.tier}
+                          disabled={isRowLocked}
+                          options={rowTierOptions}
+                          tone={isPriorityTier ? 'vip' : row.tier ? 'default' : 'muted'}
+                          className="w-full"
+                          onChange={(next) => onUpdateRow?.(row.id, { tier: next })}
+                        />
+                      </div>
+                    )}
                   </div>
 
                   {/* No HP + Status WA (read-only) + Keputusan opsional */}
@@ -1892,12 +1907,14 @@ export default function NotionGuestTable({
                 }}
                 style={{ width: `${effectiveWidths.category}px` }}
               />
-              <col
-                ref={(el) => {
-                  colElRefs.current.tier = el
-                }}
-                style={{ width: `${effectiveWidths.tier}px` }}
-              />
+              {!hideTierColumn && (
+                <col
+                  ref={(el) => {
+                    colElRefs.current.tier = el
+                  }}
+                  style={{ width: `${effectiveWidths.tier}px` }}
+                />
+              )}
               <col
                 ref={(el) => {
                   colElRefs.current.phoneWa = el
@@ -1985,13 +2002,15 @@ export default function NotionGuestTable({
                   <span className="block truncate">Kategori</span>
                   {renderResizeHandle('category', 'Kategori')}
                 </th>
-                <th
-                  scope="col"
-                  className="sticky top-0 z-20 border-b border-r border-line bg-subtle px-2.5 py-2"
-                >
-                  <span className="block truncate">Tipe</span>
-                  {renderResizeHandle('tier', 'Tipe')}
-                </th>
+                {!hideTierColumn && (
+                  <th
+                    scope="col"
+                    className="sticky top-0 z-20 border-b border-r border-line bg-subtle px-2.5 py-2"
+                  >
+                    <span className="block truncate">Tipe</span>
+                    {renderResizeHandle('tier', 'Tipe')}
+                  </th>
+                )}
                 <th
                   scope="col"
                   className={`sticky top-0 z-20 border-b bg-subtle px-2.5 py-2 ${
@@ -2257,23 +2276,25 @@ export default function NotionGuestTable({
                       </td>
 
                       {/* 5. Tipe (tag datar bergaya Notion rounded-[3px]) */}
-                      <td className={`border-r border-line px-1.5 py-1.5 align-middle ${bottomBorder}`}>
-                        <SelectDropdown
-                          variant="tag"
-                          compact
-                          insetFocus
-                          dataCellRow={row.id}
-                          dataCellCol="tier"
-                          ariaLabel={`Tipe ${row.name || `baris ${rowIndex + 1}`}`}
-                          placeholder="Pilih Tipe"
-                          value={row.tier}
-                          disabled={isRowLocked}
-                          options={rowTierOptions}
-                          tone={isPriorityTier ? 'vip' : row.tier ? 'default' : 'muted'}
-                          onChange={(next) => onUpdateRow?.(row.id, { tier: next })}
-                          onTriggerKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'tier')}
-                        />
-                      </td>
+                      {!hideTierColumn && (
+                        <td className={`border-r border-line px-1.5 py-1.5 align-middle ${bottomBorder}`}>
+                          <SelectDropdown
+                            variant="tag"
+                            compact
+                            insetFocus
+                            dataCellRow={row.id}
+                            dataCellCol="tier"
+                            ariaLabel={`Tipe ${row.name || `baris ${rowIndex + 1}`}`}
+                            placeholder="Pilih Tipe"
+                            value={row.tier}
+                            disabled={isRowLocked}
+                            options={rowTierOptions}
+                            tone={isPriorityTier ? 'vip' : row.tier ? 'default' : 'muted'}
+                            onChange={(next) => onUpdateRow?.(row.id, { tier: next })}
+                            onTriggerKeyDown={(e) => handleCellKeyDown(e, rowIndex, 'tier')}
+                          />
+                        </td>
+                      )}
 
                       {/* 6. No HP */}
                       <td

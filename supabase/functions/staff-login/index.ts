@@ -7,6 +7,7 @@
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { findAuthUserIdByEmail } from '../_shared/phone.ts'
+import { resolveEventEntitlements } from '../_shared/entitlements.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -94,13 +95,27 @@ Deno.serve(async (req: Request) => {
 
   const { data: eventRow, error: eventError } = await admin
     .from('events')
-    .select('id, tenant_id, status')
+    .select('id, tenant_id, status, package_preset, entitlements')
     .eq('id', staffRow.event_id)
     .single()
 
   if (eventError || !eventRow) return json({ message: 'Acara tidak ditemukan.' }, 404)
   if (eventRow.status !== 'aktif') {
     return json({ message: 'Acara ini sudah diarsipkan dan tidak lagi menerima akses staf.' }, 403)
+  }
+
+  const entitlements = resolveEventEntitlements({
+    package_preset: eventRow.package_preset,
+    entitlements: eventRow.entitlements,
+  })
+  if (!entitlements.guestbook) {
+    return json(
+      {
+        code: 'module_disabled',
+        message: 'Modul Digital Guestbook belum aktif pada paket acara ini.',
+      },
+      403,
+    )
   }
 
   // Instansi yang ditangguhkan (Milestone 3) tidak boleh membuat sesi staf baru.

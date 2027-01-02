@@ -48,6 +48,10 @@ import {
   type InvitationStudioConfig,
   type StudioEditableTarget,
 } from './schema'
+import {
+  countInvitationAssets,
+  type EventEntitlements,
+} from '../../lib/entitlements'
 import { MusicEqualizerBars } from './widgets'
 
 function makeItemId(prefix: string): string {
@@ -136,6 +140,8 @@ export interface StudioMusicPanelProps {
   eventId: string
   music: InvitationStudioConfig['music']
   disabled?: boolean
+  assetLimitReached?: boolean
+  maxAssets?: number | null
   onChange: (updater: (prev: InvitationStudioConfig) => InvitationStudioConfig) => void
   onNotify: (msg: string) => void
 }
@@ -150,6 +156,8 @@ export function StudioMusicPanel({
   eventId,
   music,
   disabled = false,
+  assetLimitReached = false,
+  maxAssets = null,
   onChange,
   onNotify,
 }: StudioMusicPanelProps) {
@@ -273,8 +281,14 @@ export function StudioMusicPanel({
           eventId={eventId}
           purpose="invitation_audio"
           accept="audio/mpeg,.mp3"
-          label={music.audioUrl ? 'Ganti MP3' : 'Unggah MP3'}
-          disabled={disabled}
+          label={
+            assetLimitReached && !music.audioUrl
+              ? `Batas Aset (${maxAssets})`
+              : music.audioUrl
+                ? 'Ganti MP3'
+                : 'Unggah MP3'
+          }
+          disabled={disabled || (assetLimitReached && !music.audioUrl)}
           onUploaded={(url) => {
             onChange((p) => ({
               ...p,
@@ -625,6 +639,8 @@ export interface StudioInspectorProps {
   target: StudioEditableTarget
   config: InvitationStudioConfig
   entitlements: InvitationEntitlements
+  eventEntitlements?: EventEntitlements | null
+  currentAssetCount?: number
   disabled?: boolean
   /** Sembunyikan dropdown navigasi 13-bagian ketika Inspektor dipakai di dalam alur drill-down Workbench. */
   hideSectionNav?: boolean
@@ -640,6 +656,8 @@ export default function StudioInspector({
   target,
   config,
   entitlements,
+  eventEntitlements,
+  currentAssetCount,
   disabled = false,
   hideSectionNav = false,
   onChange,
@@ -657,17 +675,29 @@ export default function StudioInspector({
   }
 
   const galleryCount = config.gallery.photos.length
-  const maxGallery = entitlements.maxInvitationPhotos
-  const galleryRemaining = Math.max(0, maxGallery - galleryCount)
-  const galleryPct = maxGallery > 0 ? Math.min(100, Math.round((galleryCount / maxGallery) * 100)) : 100
+  const totalAssetCount = currentAssetCount ?? countInvitationAssets(config)
+  const maxAssets = eventEntitlements ? eventEntitlements.max_assets : entitlements.maxInvitationPhotos
+  const isUnlimitedAssets = maxAssets === null
+  const assetRemaining = maxAssets === null ? Number.POSITIVE_INFINITY : Math.max(0, maxAssets - totalAssetCount)
+  const assetLimitReached = maxAssets !== null && totalAssetCount >= maxAssets
+  const assetPct =
+    maxAssets === null
+      ? 0
+      : maxAssets > 0
+        ? Math.min(100, Math.round((totalAssetCount / maxAssets) * 100))
+        : 100
+  const digitalGiftEnabled = eventEntitlements ? eventEntitlements.digital_gift : true
+  const guestbookEnabled = eventEntitlements ? eventEntitlements.guestbook : true
+  const albumEnabled = eventEntitlements ? eventEntitlements.album : true
 
   const handleUploadGalleryFiles = async (files: FileList | null) => {
     if (!files || files.length === 0 || galleryBusy || disabled) return
-    if (galleryRemaining <= 0) {
-      handleUploadError(`Kuota foto galeri undangan penuh (${maxGallery} foto).`)
+    if (assetLimitReached) {
+      handleUploadError(`Batas aset undangan penuh (${maxAssets} aset). Hapus media lain atau upgrade paket.`)
       return
     }
-    const batch = Array.from(files).slice(0, galleryRemaining)
+    const batch =
+      maxAssets === null ? Array.from(files) : Array.from(files).slice(0, assetRemaining)
     setUploadError(null)
     setGalleryBusy(true)
     setGalleryProgress(5)
@@ -705,7 +735,10 @@ export default function StudioInspector({
         ...prev,
         gallery: {
           ...prev.gallery,
-          photos: [...prev.gallery.photos, ...added].slice(0, maxGallery),
+          photos:
+            maxAssets === null
+              ? [...prev.gallery.photos, ...added]
+              : [...prev.gallery.photos, ...added].slice(0, prev.gallery.photos.length + assetRemaining),
         },
       }))
       onNotify(
@@ -1090,8 +1123,12 @@ export default function StudioInspector({
                     eventId={eventId}
                     purpose="invitation_hero_video"
                     accept="video/mp4,video/webm"
-                    label="Unggah Video Latar"
-                    disabled={disabled}
+                    label={
+                      assetLimitReached && !config.cover.heroVideoUrl
+                        ? `Batas Aset (${maxAssets})`
+                        : 'Unggah Video Latar'
+                    }
+                    disabled={disabled || (assetLimitReached && !config.cover.heroVideoUrl)}
                     onUploaded={(url) => {
                       onChange((p) => ({
                         ...p,
@@ -1170,8 +1207,14 @@ export default function StudioInspector({
                   eventId={eventId}
                   purpose="invitation_cover"
                   accept="image/*"
-                  label={config.cover.heroPhotoUrl ? 'Ganti Foto' : 'Unggah Foto'}
-                  disabled={disabled}
+                  label={
+                    assetLimitReached && !config.cover.heroPhotoUrl
+                      ? `Batas Aset (${maxAssets})`
+                      : config.cover.heroPhotoUrl
+                        ? 'Ganti Foto'
+                        : 'Unggah Foto'
+                  }
+                  disabled={disabled || (assetLimitReached && !config.cover.heroPhotoUrl)}
                   onUploaded={(url) => {
                     onChange((p) => ({ ...p, cover: { ...p.cover, heroPhotoUrl: url } }))
                     onNotify('Foto sampul diperbarui')
@@ -1315,7 +1358,7 @@ export default function StudioInspector({
                       photoUrl={person.photoUrl}
                       label={heading}
                       dimmed={!showPhotos}
-                      disabled={disabled}
+                      disabled={disabled || (assetLimitReached && !person.photoUrl)}
                       onUploaded={(url) => {
                         onChange((p) => ({
                           ...p,
@@ -1837,163 +1880,156 @@ export default function StudioInspector({
         </div>
       )}
 
-      {/* ==================== VIDEO PERNIKAHAN ==================== */}
+      {/* ==================== VIDEO PERNIKAHAN (SELALU TERBUKA DI SEMUA TIER UNDANGAN) ==================== */}
       {target === 'video' && (
         <div className="space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-xs">
             <span className="flex items-center gap-1.5 font-bold text-ink">
               <Film size={14} className="text-primary-text" aria-hidden />
-              Mode Video Paket
+              Video Pernikahan
             </span>
             <span className="rounded-full bg-primary-bg px-2.5 py-0.5 text-[11px] font-bold text-primary-text">
-              {entitlements.videoMode === 'none'
-                ? 'Nonaktif'
-                : entitlements.videoMode === 'embed_and_upload'
-                  ? 'Embed + Unggah Langsung'
-                  : 'Embed YouTube / Vimeo'}
+              Embed + Unggah Langsung
             </span>
           </div>
 
-          {entitlements.videoMode === 'none' ? (
-            <p className="rounded-xl bg-warn-bg px-3.5 py-3 text-xs font-semibold text-warn-text">
-              Fitur Video Pernikahan sedang dinonaktifkan pada paket acara ini. Hubungi Superadmin / WO untuk mengaktifkan Embed atau Unggah Langsung.
-            </p>
+          <div>
+            <label className="label text-xs" htmlFor="st-video-heading">
+              Judul Seksi Video
+            </label>
+            <input
+              id="st-video-heading"
+              className="field !min-h-[44px] text-sm"
+              disabled={disabled}
+              value={config.video.heading}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, video: { ...p.video, heading: e.target.value } }))
+              }
+            />
+          </div>
+
+          <div>
+            <label className="label text-xs" htmlFor="st-video-caption">
+              Keterangan Singkat
+            </label>
+            <input
+              id="st-video-caption"
+              className="field !min-h-[44px] text-sm"
+              disabled={disabled}
+              value={config.video.caption}
+              onChange={(e) =>
+                onChange((p) => ({ ...p, video: { ...p.video, caption: e.target.value } }))
+              }
+            />
+          </div>
+
+          {/* Sumber Video */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() =>
+                onChange((p) => ({ ...p, video: { ...p.video, sourceType: 'embed' } }))
+              }
+              className={`min-h-[42px] rounded-xl border px-3 text-xs font-bold ${
+                config.video.sourceType === 'embed'
+                  ? 'border-primary-solid bg-primary-bg text-primary-text'
+                  : 'border-line bg-surface text-ink hover:bg-subtle'
+              }`}
+            >
+              Embed YouTube / Vimeo
+            </button>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() =>
+                onChange((p) => ({ ...p, video: { ...p.video, sourceType: 'upload' } }))
+              }
+              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold disabled:opacity-55 ${
+                config.video.sourceType === 'upload'
+                  ? 'border-primary-solid bg-primary-bg text-primary-text'
+                  : 'border-line bg-surface text-ink hover:bg-subtle'
+              }`}
+            >
+              <span>Unggah MP4 / WebM</span>
+            </button>
+          </div>
+
+          {config.video.sourceType === 'embed' ? (
+            <div className="space-y-2">
+              <label className="label text-xs" htmlFor="st-video-embed">
+                Tautan YouTube atau Vimeo
+              </label>
+              <input
+                id="st-video-embed"
+                type="url"
+                className="field !min-h-[44px] text-sm"
+                disabled={disabled}
+                value={config.video.embedUrl}
+                placeholder="https://youtu.be/... atau https://vimeo.com/..."
+                onChange={(e) =>
+                  onChange((p) => ({ ...p, video: { ...p.video, embedUrl: e.target.value } }))
+                }
+              />
+              {config.video.embedUrl.trim() && (
+                <p
+                  className={`text-xs font-semibold ${
+                    parsedEmbed ? 'text-primary-text' : 'text-warn-text'
+                  }`}
+                >
+                  {parsedEmbed
+                    ? `Tautan ${parsedEmbed.provider === 'youtube' ? 'YouTube (ramah privasi)' : 'Vimeo (DNT)'} valid dan siap diputar.`
+                    : 'Gunakan tautan resmi YouTube atau Vimeo yang valid.'}
+                </p>
+              )}
+            </div>
           ) : (
-            <>
-              <div>
-                <label className="label text-xs" htmlFor="st-video-heading">
-                  Judul Seksi Video
-                </label>
-                <input
-                  id="st-video-heading"
-                  className="field !min-h-[44px] text-sm"
-                  disabled={disabled}
-                  value={config.video.heading}
-                  onChange={(e) =>
-                    onChange((p) => ({ ...p, video: { ...p.video, heading: e.target.value } }))
-                  }
-                />
-              </div>
-
-              <div>
-                <label className="label text-xs" htmlFor="st-video-caption">
-                  Keterangan Singkat
-                </label>
-                <input
-                  id="st-video-caption"
-                  className="field !min-h-[44px] text-sm"
-                  disabled={disabled}
-                  value={config.video.caption}
-                  onChange={(e) =>
-                    onChange((p) => ({ ...p, video: { ...p.video, caption: e.target.value } }))
-                  }
-                />
-              </div>
-
-              {/* Sumber Video */}
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() =>
-                    onChange((p) => ({ ...p, video: { ...p.video, sourceType: 'embed' } }))
-                  }
-                  className={`min-h-[42px] rounded-xl border px-3 text-xs font-bold ${
-                    config.video.sourceType === 'embed'
-                      ? 'border-primary-solid bg-primary-bg text-primary-text'
-                      : 'border-line bg-surface text-ink hover:bg-subtle'
-                  }`}
-                >
-                  Embed YouTube / Vimeo
-                </button>
-                <button
-                  type="button"
-                  disabled={disabled || entitlements.videoMode !== 'embed_and_upload'}
-                  onClick={() =>
-                    onChange((p) => ({ ...p, video: { ...p.video, sourceType: 'upload' } }))
-                  }
-                  className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold disabled:opacity-55 ${
-                    config.video.sourceType === 'upload'
-                      ? 'border-primary-solid bg-primary-bg text-primary-text'
-                      : 'border-line bg-surface text-ink hover:bg-subtle'
-                  }`}
-                >
-                  {entitlements.videoMode !== 'embed_and_upload' && <Lock size={12} aria-hidden />}
-                  <span>Unggah MP4 / WebM</span>
-                </button>
-              </div>
-
-              {config.video.sourceType === 'embed' ? (
-                <div className="space-y-2">
-                  <label className="label text-xs" htmlFor="st-video-embed">
-                    Tautan YouTube atau Vimeo
-                  </label>
-                  <input
-                    id="st-video-embed"
-                    type="url"
-                    className="field !min-h-[44px] text-sm"
-                    disabled={disabled}
-                    value={config.video.embedUrl}
-                    placeholder="https://youtu.be/... atau https://vimeo.com/..."
-                    onChange={(e) =>
-                      onChange((p) => ({ ...p, video: { ...p.video, embedUrl: e.target.value } }))
-                    }
-                  />
-                  {config.video.embedUrl.trim() && (
-                    <p
-                      className={`text-xs font-semibold ${
-                        parsedEmbed ? 'text-primary-text' : 'text-warn-text'
-                      }`}
-                    >
-                      {parsedEmbed
-                        ? `Tautan ${parsedEmbed.provider === 'youtube' ? 'YouTube (ramah privasi)' : 'Vimeo (DNT)'} valid dan siap diputar.`
-                        : 'Gunakan tautan resmi YouTube atau Vimeo yang valid.'}
-                    </p>
-                  )}
+            <div className="space-y-2.5 rounded-2xl border border-line bg-canvas p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-ink">Unggah Video Langsung</p>
+                  <p className="text-[11px] text-mute">Format MP4 atau WebM · Maksimal 30 MB</p>
                 </div>
-              ) : (
-                <div className="space-y-2.5 rounded-2xl border border-line bg-canvas p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-bold text-ink">Unggah Video Langsung</p>
-                      <p className="text-[11px] text-mute">Format MP4 atau WebM · Maksimal 30 MB</p>
-                    </div>
-                    <MediaUploadButton
-                      eventId={eventId}
-                      purpose="invitation_video"
-                      accept="video/mp4,video/webm"
-                      label={config.video.uploadedUrl ? 'Ganti Video' : 'Pilih Video'}
-                      disabled={disabled || entitlements.videoMode !== 'embed_and_upload'}
-                      onUploaded={(url) => {
-                        onChange((p) => ({
-                          ...p,
-                          video: { ...p.video, sourceType: 'upload', uploadedUrl: url },
-                        }))
-                        onNotify('Video pernikahan berhasil diunggah')
-                      }}
-                      onError={handleUploadError}
-                    />
-                  </div>
-                  {config.video.uploadedUrl && (
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-xs">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-primary-text">
-                        <Check size={14} aria-hidden /> Video tersimpan
-                      </span>
-                      <button
-                        type="button"
-                        disabled={disabled}
-                        onClick={() =>
-                          onChange((p) => ({ ...p, video: { ...p.video, uploadedUrl: '' } }))
-                        }
-                        className="text-xs font-semibold text-absent-text"
-                      >
-                        Hapus
-                      </button>
-                    </div>
-                  )}
+                <MediaUploadButton
+                  eventId={eventId}
+                  purpose="invitation_video"
+                  accept="video/mp4,video/webm"
+                  label={
+                    assetLimitReached && !config.video.uploadedUrl
+                      ? `Batas Aset (${maxAssets})`
+                      : config.video.uploadedUrl
+                        ? 'Ganti Video'
+                        : 'Pilih Video'
+                  }
+                  disabled={disabled || (assetLimitReached && !config.video.uploadedUrl)}
+                  onUploaded={(url) => {
+                    onChange((p) => ({
+                      ...p,
+                      video: { ...p.video, sourceType: 'upload', uploadedUrl: url },
+                    }))
+                    onNotify('Video pernikahan berhasil diunggah')
+                  }}
+                  onError={handleUploadError}
+                />
+              </div>
+              {config.video.uploadedUrl && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-primary-text">
+                    <Check size={14} aria-hidden /> Video tersimpan
+                  </span>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() =>
+                      onChange((p) => ({ ...p, video: { ...p.video, uploadedUrl: '' } }))
+                    }
+                    className="text-xs font-semibold text-absent-text"
+                  >
+                    Hapus
+                  </button>
                 </div>
               )}
-            </>
+            </div>
           )}
         </div>
       )}
@@ -2130,30 +2166,34 @@ export default function StudioInspector({
         </div>
       )}
 
-      {/* ==================== GALERI FOTO + KUOTA X / Y ==================== */}
+      {/* ==================== GALERI FOTO + KUOTA ASET X / Y ==================== */}
       {target === 'gallery' && (
         <div className="space-y-3.5">
           <div className="rounded-2xl border border-line bg-canvas p-3.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-ink">Kuota Foto Undangan</span>
+              <span className="text-xs font-bold text-ink">Batas Aset Media Undangan</span>
               <span
                 className={`rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
-                  galleryCount >= maxGallery
+                  assetLimitReached
                     ? 'bg-warn-bg text-warn-text'
                     : 'bg-primary-bg text-primary-text'
                 }`}
               >
-                {galleryCount} / {maxGallery} foto
+                {isUnlimitedAssets
+                  ? `${totalAssetCount} Aset · Unlimited`
+                  : `${totalAssetCount} / ${maxAssets} Aset`}
               </span>
             </div>
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-subtle">
-              <div
-                className={`h-full origin-left rounded-full transition-transform duration-200 ${
-                  galleryCount >= maxGallery ? 'bg-warn-text' : 'bg-primary-solid'
-                }`}
-                style={{ transform: `scaleX(${galleryPct / 100})` }}
-              />
-            </div>
+            {!isUnlimitedAssets && (
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-subtle">
+                <div
+                  className={`h-full origin-left rounded-full transition-transform duration-200 ${
+                    assetLimitReached ? 'bg-warn-text' : 'bg-primary-solid'
+                  }`}
+                  style={{ transform: `scaleX(${assetPct / 100})` }}
+                />
+              </div>
+            )}
             <p className="mt-1.5 text-[11px] text-mute">
               Gambar otomatis dikompresi ke WebP (maks 1600px) agar cepat dibuka tamu di jaringan seluler.
             </p>
@@ -2196,13 +2236,13 @@ export default function StudioInspector({
             accept="image/*"
             multiple
             className="sr-only"
-            disabled={disabled || galleryBusy || galleryRemaining <= 0}
+            disabled={disabled || galleryBusy || assetLimitReached}
             onChange={(e) => void handleUploadGalleryFiles(e.target.files)}
           />
 
           <button
             type="button"
-            disabled={disabled || galleryBusy || galleryRemaining <= 0}
+            disabled={disabled || galleryBusy || assetLimitReached}
             onClick={() => galleryMultiRef.current?.click()}
             className="btn-primary !min-h-[44px] w-full text-xs font-bold"
           >
@@ -2214,9 +2254,11 @@ export default function StudioInspector({
             <span>
               {galleryBusy
                 ? `Mengunggah… ${galleryProgress}%`
-                : galleryRemaining <= 0
-                  ? `Kuota Penuh (${maxGallery} foto)`
-                  : `Unggah Foto Galeri (tersisa ${galleryRemaining} slot)`}
+                : assetLimitReached
+                  ? `Batas Aset Penuh (${maxAssets} Aset)`
+                  : isUnlimitedAssets
+                    ? 'Unggah Foto Galeri (Unlimited)'
+                    : `Unggah Foto Galeri (tersisa ${assetRemaining} aset)`}
             </span>
           </button>
 
@@ -2276,15 +2318,17 @@ export default function StudioInspector({
         </div>
       )}
 
-      {/* ==================== KARTU QR HARI-H ==================== */}
+      {/* ==================== KARTU QR HARI-H & RSVP ==================== */}
       {target === 'qr' && (
         <div className="space-y-3.5">
           <p className="rounded-xl bg-primary-bg px-3.5 py-2.5 text-xs font-semibold text-primary-text">
-            Terhubung otomatis dengan sistem Check-in &amp; Meja NERO. Setiap tamu menerima QR personal dan tombol Unduh PNG 1-ketuk.
+            {guestbookEnabled
+              ? 'Terhubung otomatis dengan sistem Check-in & Meja NERO. Setiap tamu menerima QR personal, tombol Unduh PNG 1-ketuk, dan Online RSVP.'
+              : 'Online RSVP aktif untuk seluruh tamu undangan. Kartu QR Check-in Hari-H disembunyikan karena acara tidak memakai modul Digital Guestbook.'}
           </p>
           <div>
             <label className="label text-xs" htmlFor="st-qr-heading">
-              Judul Kartu QR
+              {guestbookEnabled ? 'Judul Kartu QR' : 'Judul Seksi Konfirmasi Kehadiran'}
             </label>
             <input
               id="st-qr-heading"
@@ -2294,28 +2338,42 @@ export default function StudioInspector({
               onChange={(e) => onChange((p) => ({ ...p, qr: { ...p.qr, heading: e.target.value } }))}
             />
           </div>
-          <div>
-            <label className="label text-xs" htmlFor="st-qr-note">
-              Instruksi Registrasi
-            </label>
-            <textarea
-              id="st-qr-note"
-              rows={2}
-              className="field min-h-[72px] resize-y py-2 text-sm"
-              disabled={disabled}
-              value={config.qr.note}
-              onChange={(e) => onChange((p) => ({ ...p, qr: { ...p.qr, note: e.target.value } }))}
-            />
-          </div>
+          {guestbookEnabled && (
+            <div>
+              <label className="label text-xs" htmlFor="st-qr-note">
+                Instruksi Registrasi
+              </label>
+              <textarea
+                id="st-qr-note"
+                rows={2}
+                className="field min-h-[72px] resize-y py-2 text-sm"
+                disabled={disabled}
+                value={config.qr.note}
+                onChange={(e) => onChange((p) => ({ ...p, qr: { ...p.qr, note: e.target.value } }))}
+              />
+            </div>
+          )}
         </div>
       )}
 
       {/* ==================== ALBUM ACARA ==================== */}
       {target === 'album' && (
         <div className="space-y-3.5">
-          <p className="rounded-xl bg-subtle px-3.5 py-2.5 text-xs text-mute">
-            Kartu ini otomatis muncul ke tamu bila modul <strong className="text-ink">Album Acara</strong> aktif, mengarah ke <code className="font-mono">/a/:slug?invite=:token</code>.
-          </p>
+          {!albumEnabled ? (
+            <div className="rounded-2xl border border-amber-300/60 bg-amber-50/70 p-4 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-200">
+              <div className="flex items-center gap-2 font-bold">
+                <Lock size={14} aria-hidden />
+                <span>Live Wedding Album · Paket Exclusive / Add-on</span>
+              </div>
+              <p className="mt-1 leading-relaxed opacity-90">
+                Modul Live Wedding Album belum aktif pada paket acara ini — hubungi admin NERO untuk upgrade.
+              </p>
+            </div>
+          ) : (
+            <p className="rounded-xl bg-subtle px-3.5 py-2.5 text-xs text-mute">
+              Kartu ini otomatis muncul ke tamu bila modul <strong className="text-ink">Album Acara</strong> aktif, mengarah ke <code className="font-mono">/a/:slug?invite=:token</code>.
+            </p>
+          )}
           <div>
             <label className="label text-xs" htmlFor="st-alb-heading">
               Judul Kartu Album
@@ -2363,7 +2421,22 @@ export default function StudioInspector({
       )}
 
       {/* ==================== AMPLOP DIGITAL / E-GIFT ==================== */}
-      {target === 'gift' && (
+      {target === 'gift' && !digitalGiftEnabled && (
+        <div className="space-y-3 rounded-2xl border border-sky-300/70 bg-sky-50/75 p-4 text-xs text-sky-900 dark:border-sky-500/40 dark:bg-sky-950/55 dark:text-sky-200">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-0.5 text-[10.5px] font-bold text-sky-800 shadow-soft dark:text-sky-200">
+              <Lock size={11} aria-hidden />
+              <span>Signature / Exclusive</span>
+            </span>
+            <p className="font-bold">Amplop Digital (Digital Gift)</p>
+          </div>
+          <p className="leading-relaxed opacity-90">
+            Fitur Digital Gift (nomor rekening salin 1-ketuk, QRIS, dan alamat kirim kado) tersedia di paket{' '}
+            <strong>Signature / Exclusive</strong> atau sebagai add-on — hubungi admin NERO untuk upgrade.
+          </p>
+        </div>
+      )}
+      {target === 'gift' && digitalGiftEnabled && (
         <div className="space-y-4">
           <div>
             <label className="label text-xs" htmlFor="st-gift-heading">

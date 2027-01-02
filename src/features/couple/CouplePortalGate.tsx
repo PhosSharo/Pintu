@@ -56,6 +56,7 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
   const [phone, setPhone] = useState('')
   const [pin, setPin] = useState('')
   const [showPin, setShowPin] = useState(false)
+  const [showGuestbookPortalLogin, setShowGuestbookPortalLogin] = useState(false)
   const [busy, setBusy] = useState(false)
   const [loginError, setLoginError] = useState<string | null>(null)
 
@@ -197,6 +198,22 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
     const formattedDate = info.eventDate ? formatDate(info.eventDate) : null
     const eventClosed = info.isPurged || info.eventStatus !== 'aktif'
     const accountUnavailable = eventClosed || !info.hasCoupleAccount || !info.coupleActive
+    const isGuestbookOnlyLanding =
+      !info.entitlements.invitation && info.entitlements.guestbook && !showGuestbookPortalLogin
+
+    const portalFeatureSummary = [
+      'daftar tamu',
+      info.entitlements.invitation ? 'ucapan & doa' : null,
+      info.entitlements.album ? 'galeri pengunjung' : null,
+      info.entitlements.invitation ? 'Studio Undangan' : null,
+    ].filter((x): x is string => Boolean(x))
+
+    const portalIntroText =
+      portalFeatureSummary.length > 1
+        ? `Masuk dengan Nomor HP dan PIN dari Wedding Organizer untuk mengelola ${portalFeatureSummary
+            .slice(0, -1)
+            .join(', ')}, serta ${portalFeatureSummary[portalFeatureSummary.length - 1]}.`
+        : 'Masuk dengan Nomor HP dan PIN dari Wedding Organizer untuk mengelola daftar tamu acara Anda.'
 
     content = (
       <main className="flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-canvas px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:px-6 [overscroll-behavior:contain]">
@@ -214,7 +231,9 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
               <HeartHandshake size={26} aria-hidden />
             </span>
             <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary-text sm:text-xs">
-              Selamat Datang · Portal Pengantin
+              {isGuestbookOnlyLanding
+                ? 'NERO · Informasi Acara'
+                : 'Selamat Datang · Portal Pengantin'}
             </p>
             <h1 className="mt-1.5 break-words font-display text-2xl font-semibold leading-tight text-ink sm:text-3xl">
               {displayTitle}
@@ -228,7 +247,28 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
           </div>
 
           <div className="card animate-pop rounded-3xl p-5 sm:p-8">
-            {accountUnavailable ? (
+            {isGuestbookOnlyLanding ? (
+              <div className="space-y-4 text-center">
+                <div className="space-y-1.5">
+                  <p className="text-base font-semibold text-ink">
+                    Undangan Digital Tidak Aktif
+                  </p>
+                  <p className="text-sm leading-relaxed text-mute">
+                    Acara ini menggunakan layanan Buku Tamu Digital di lokasi acara dan tidak mengaktifkan halaman Undangan Digital publik.
+                  </p>
+                </div>
+                {!accountUnavailable && (
+                  <button
+                    type="button"
+                    onClick={() => setShowGuestbookPortalLogin(true)}
+                    className="btn-soft min-h-[46px] w-full rounded-2xl text-sm font-bold"
+                  >
+                    <KeyRound size={16} aria-hidden />
+                    <span>Masuk Portal Pengantin</span>
+                  </button>
+                )}
+              </div>
+            ) : accountUnavailable ? (
               <div className="space-y-3 text-center">
                 <p className="text-base font-semibold text-ink">
                   {eventClosed
@@ -247,9 +287,7 @@ export default function CouplePortalGate({ slug, source }: CouplePortalGateProps
               </div>
             ) : (
               <form className="space-y-4" onSubmit={handleSubmit}>
-                <p className="text-sm leading-relaxed text-mute">
-                  Masuk dengan Nomor HP dan PIN dari Wedding Organizer untuk mengelola daftar tamu, ucapan &amp; doa, galeri pengunjung, serta Studio Undangan.
-                </p>
+                <p className="text-sm leading-relaxed text-mute">{portalIntroText}</p>
 
                 {offline && (
                   <p

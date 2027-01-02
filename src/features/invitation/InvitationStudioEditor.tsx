@@ -23,7 +23,6 @@ import {
   CalendarClock,
   Check,
   ChevronRight,
-  Clock,
   Copy,
   ExternalLink,
   FileText,
@@ -35,11 +34,9 @@ import {
   Loader2,
   Lock,
   Maximize2,
-  MessageCircle,
   Monitor,
   Palette,
   RotateCcw,
-  ShoppingBag,
   Smartphone,
   Trash2,
   Upload,
@@ -50,9 +47,6 @@ import type { EventRecord, EventWish, RsvpStatus } from '../../data/types'
 import type { PublicRsvpDecision } from '../../data/public-invitation'
 import {
   fetchEventInvitationEntitlements,
-  fetchEventTemplateRequests,
-  fetchInvitationTemplateCatalog,
-  requestInvitationTemplatePurchase,
   saveInvitationStudio,
 } from '../../data/couplePortal'
 import { uploadStudioMedia } from '../../lib/mediaStorage'
@@ -62,18 +56,13 @@ import { ThemeToggleButton } from '../../components/ThemeToggle'
 import { useToast } from '../../components/ui'
 import InvitationRenderer from './InvitationRenderer'
 import StudioInspector, { StudioMusicPanel } from './StudioInspector'
-import { TemplatePurchaseModal } from './TemplateCatalogView'
 import {
   DEFAULT_INVITATION_ENTITLEMENTS,
-  DEFAULT_TEMPLATE_CATALOG,
   FONT_PAIRING_OPTIONS,
-  formatIdrPrice,
   getTemplateMeta,
   hydrateInvitationConfig,
   INVITATION_TEMPLATES,
-  isTemplateAllowed,
   normalizeEventDateIso,
-  resolveTemplateAccess,
   resolveTemplateId,
   SECTION_LABELS,
   serializeInvitationConfig,
@@ -81,17 +70,20 @@ import {
   STUDIO_SAMPLE_WISHES,
   syncInvitationConfigWithEvent,
   TEMPLATE_SHOWCASE_MEDIA,
+  THEME_TIER_LABELS,
   validateInvitationAgainstEntitlements,
   type InvitationEntitlements,
   type InvitationSectionId,
   type InvitationStudioConfig,
-  type InvitationTemplateCatalogEntry,
   type InvitationTemplateId,
   type InvitationTemplateMeta,
-  type InvitationTemplateRequest,
-  type ResolvedTemplateAccess,
   type StudioEditableTarget,
 } from './schema'
+import {
+  canAccessThemeTier,
+  countInvitationAssets,
+  resolveEventEntitlements,
+} from '../../lib/entitlements'
 
 type RailTab = 'desain' | 'sampul' | 'konten' | 'susunan'
 type DesignSubTab = 'template' | 'warna' | 'tipografi'
@@ -211,20 +203,21 @@ function TemplatePhoneCard({
   coupleTitle,
   dateLabel,
   isActive,
-  access,
+  unlocked,
   onSelect,
 }: {
   tpl: InvitationTemplateMeta
   coupleTitle: string
   dateLabel: string
   isActive: boolean
-  access: ResolvedTemplateAccess
+  unlocked: boolean
   onSelect: () => void
 }) {
   const media = TEMPLATE_SHOWCASE_MEDIA[tpl.id]
   const isRoyal = tpl.id === 'keraton-noir-25d'
   const isPalembang = tpl.id === 'palembang-papercut'
   const cleanTitle = coupleTitle.trim() || 'Adinda & Raka'
+  const tierLabel = THEME_TIER_LABELS[tpl.tier]
 
   return (
     <button
@@ -237,7 +230,7 @@ function TemplatePhoneCard({
           : 'border-line bg-surface hover:border-[var(--border-hover)]'
       }`}
     >
-      {/* Tiny Top Status Pill (Dipilih / Harga / Menunggu — ZERO Basic/Premium badges) */}
+      {/* Top Status & Tier Pill */}
       <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-center justify-between gap-1">
         {isActive ? (
           <span className="inline-flex items-center gap-1 rounded-full bg-primary-solid px-2 py-0.5 text-[10px] font-bold text-white shadow-soft">
@@ -248,27 +241,22 @@ function TemplatePhoneCard({
           <span />
         )}
 
-        {!access.unlocked && (
+        {!unlocked ? (
           <span
             className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px] font-bold shadow-soft ${
-              access.status === 'pending'
-                ? 'bg-warn-bg text-warn-text'
-                : 'border border-line bg-surface text-ink'
+              tpl.tier === 'exclusive'
+                ? 'border border-amber-400/60 bg-amber-50 text-amber-900 dark:bg-amber-950/90 dark:text-amber-200'
+                : 'border border-sky-400/60 bg-sky-50 text-sky-900 dark:bg-sky-950/90 dark:text-sky-200'
             }`}
           >
-            {access.status === 'pending' ? (
-              <>
-                <Clock size={9} aria-hidden />
-                <span>Menunggu</span>
-              </>
-            ) : (
-              <>
-                <Lock size={9} aria-hidden />
-                <span className="tabular-nums">{formatIdrPrice(access.priceIdr)}</span>
-              </>
-            )}
+            <Lock size={9} aria-hidden />
+            <span>{tierLabel}</span>
           </span>
-        )}
+        ) : tpl.tier !== 'standard' ? (
+          <span className="inline-flex items-center rounded-full border border-line bg-surface/95 px-2 py-0.5 text-[9.5px] font-semibold text-mute shadow-soft">
+            {tierLabel}
+          </span>
+        ) : null}
       </div>
 
       {/* Mini Phone Bezel Stage */}
@@ -427,11 +415,6 @@ export default function InvitationStudioEditor({
     DEFAULT_INVITATION_ENTITLEMENTS,
   )
   const [entitlementsLoading, setEntitlementsLoading] = useState(true)
-  const [catalog, setCatalog] = useState<
-    Record<InvitationTemplateId, InvitationTemplateCatalogEntry>
-  >(() => ({ ...DEFAULT_TEMPLATE_CATALOG }))
-  const [purchaseWaNumber, setPurchaseWaNumber] = useState('')
-  const [templateRequests, setTemplateRequests] = useState<InvitationTemplateRequest[]>([])
 
   const initialTemplate: InvitationTemplateId = resolveTemplateId(event.invitationTemplate)
 
@@ -484,14 +467,12 @@ export default function InvitationStudioEditor({
   const [draggingSectionId, setDraggingSectionId] = useState<InvitationSectionId | null>(null)
   const [dragOverSectionId, setDragOverSectionId] = useState<InvitationSectionId | null>(null)
 
-  // Save / Reset / Upload / Purchase Modal State
+  // Save / Reset / Upload State
   const [saving, setSaving] = useState(false)
   const [savedJustNow, setSavedJustNow] = useState(false)
   const [resetArmed, setResetArmed] = useState(false)
   const [assetUploadingKey, setAssetUploadingKey] = useState<string | null>(null)
   const [desktopBackdropUploading, setDesktopBackdropUploading] = useState(false)
-  const [purchaseTargetId, setPurchaseTargetId] = useState<InvitationTemplateId | null>(null)
-  const [purchaseSubmitting, setPurchaseSubmitting] = useState(false)
 
   // Auto-Scale ResizeObserver for Right Stage
   const stageBoxRef = useRef<HTMLDivElement>(null)
@@ -595,39 +576,14 @@ export default function InvitationStudioEditor({
     templateId,
   ])
 
-  // Muat hak akses tema, katalog harga, nomor WA NERO, & status permintaan pembelian acara
-  const loadCatalogAndAccess = useCallback(async (targetEventId: string) => {
-    setEntitlementsLoading(true)
-    const [entRes, catRes, reqRes] = await Promise.all([
-      fetchEventInvitationEntitlements(targetEventId),
-      fetchInvitationTemplateCatalog(),
-      fetchEventTemplateRequests(targetEventId),
-    ])
-    setEntitlementsLoading(false)
-    if (entRes.ok) setEntitlements(entRes.data)
-    if (catRes.ok) {
-      setCatalog(catRes.data.catalog)
-      setPurchaseWaNumber(catRes.data.purchaseWhatsappNumber)
-    }
-    if (reqRes.ok) setTemplateRequests(reqRes.data)
-  }, [])
-
+  // Muat hak akses tema & kapasitas media dari server
   useEffect(() => {
     let alive = true
     setEntitlementsLoading(true)
-    void Promise.all([
-      fetchEventInvitationEntitlements(event.id),
-      fetchInvitationTemplateCatalog(),
-      fetchEventTemplateRequests(event.id),
-    ]).then(([entRes, catRes, reqRes]) => {
+    void fetchEventInvitationEntitlements(event.id).then((entRes) => {
       if (!alive) return
       setEntitlementsLoading(false)
       if (entRes.ok) setEntitlements(entRes.data)
-      if (catRes.ok) {
-        setCatalog(catRes.data.catalog)
-        setPurchaseWaNumber(catRes.data.purchaseWhatsappNumber)
-      }
-      if (reqRes.ok) setTemplateRequests(reqRes.data)
     })
     return () => {
       alive = false
@@ -642,28 +598,54 @@ export default function InvitationStudioEditor({
   const dirty = currentSnapshotKey !== savedSnapshotKey
   dirtyRef.current = dirty
 
+  const eventEntitlements = useMemo(
+    () =>
+      resolveEventEntitlements({
+        packagePreset: event.packagePreset,
+        entitlements: event.entitlements,
+      }),
+    [event.packagePreset, event.entitlements],
+  )
+
+  const currentAssetCount = useMemo(() => countInvitationAssets(config), [config])
+  const maxAssets = eventEntitlements.max_assets
+  const assetLimitReached = maxAssets !== null && currentAssetCount >= maxAssets
+  const assetCounterLabel =
+    maxAssets === null
+      ? `${currentAssetCount} Aset · Unlimited`
+      : `${currentAssetCount} / ${maxAssets} Aset`
+
+  const effectiveStudioEntitlements: InvitationEntitlements = useMemo(
+    () => ({
+      ...entitlements,
+      allowedTemplates: INVITATION_TEMPLATES.filter((t) =>
+        canAccessThemeTier(eventEntitlements.theme_tier, t.tier),
+      ).map((t) => t.id),
+      maxInvitationPhotos: maxAssets ?? 9999,
+      // Fitur Video & Musik Kustom SELALU terbuka di semua tier selama `invitation: true`
+      videoMode: eventEntitlements.invitation ? 'embed_and_upload' : 'none',
+    }),
+    [entitlements, eventEntitlements.invitation, eventEntitlements.theme_tier, maxAssets],
+  )
+
   const validation = useMemo(
     () =>
       validateInvitationAgainstEntitlements({
         templateId,
         config,
-        entitlements,
+        entitlements: effectiveStudioEntitlements,
+        eventEntitlements,
       }),
-    [templateId, config, entitlements],
+    [templateId, config, effectiveStudioEntitlements, eventEntitlements],
   )
 
   const activeTemplateMeta = getTemplateMeta(templateId)
-  const activeAccess = useMemo(
-    () =>
-      resolveTemplateAccess({
-        templateId,
-        allowedTemplates: entitlements.allowedTemplates,
-        catalog,
-        requests: templateRequests,
-      }),
-    [templateId, entitlements.allowedTemplates, catalog, templateRequests],
+  const isCurrentTemplateLocked = !canAccessThemeTier(
+    eventEntitlements.theme_tier,
+    activeTemplateMeta.tier,
   )
-  const isCurrentTemplateLocked = !activeAccess.unlocked
+  const activeTemplateRequiredTierLabel = THEME_TIER_LABELS[activeTemplateMeta.tier]
+  const lockedTemplateUpgradePrompt = `Tema ini tersedia di paket ${activeTemplateRequiredTierLabel} — hubungi admin NERO untuk upgrade.`
 
   const previewGuest = useMemo(() => {
     const base = sampleGuest
@@ -739,7 +721,8 @@ export default function InvitationStudioEditor({
     [event.id, toast],
   )
 
-  const albumHref = albumSlug ? `/a/${encodeURIComponent(albumSlug)}` : '/a/album-acara'
+  const albumHref =
+    eventEntitlements.album && albumSlug ? `/a/${encodeURIComponent(albumSlug)}` : null
 
   const eventVanitySlug = useMemo(() => resolveEventVanitySlug(event), [event])
   const liveInviteUrl = useMemo(() => {
@@ -900,9 +883,12 @@ export default function InvitationStudioEditor({
     }
     clearTimeout(resetTimerRef.current)
     setResetArmed(false)
-    const allowedFallback = isTemplateAllowed(templateId, entitlements.allowedTemplates)
+    const allowedFallback = canAccessThemeTier(
+      eventEntitlements.theme_tier,
+      getTemplateMeta(templateId).tier,
+    )
       ? templateId
-      : entitlements.allowedTemplates[0] ?? 'ivory-editorial'
+      : effectiveStudioEntitlements.allowedTemplates[0] ?? 'ivory-editorial'
     const fresh = hydrateInvitationConfig(
       {},
       {
@@ -920,6 +906,10 @@ export default function InvitationStudioEditor({
 
   const handleUploadDesktopBackdrop = async (file?: File) => {
     if (!file || desktopBackdropUploading || !canEdit) return
+    if (!config.desktopBackdropUrl && assetLimitReached) {
+      toast(`Batas aset undangan (${maxAssets} aset) sudah penuh. Hapus media lain atau upgrade paket.`)
+      return
+    }
     setDesktopBackdropUploading(true)
     try {
       const uploaded = await uploadStudioMedia({
@@ -942,6 +932,10 @@ export default function InvitationStudioEditor({
     file?: File,
   ) => {
     if (!file || assetUploadingKey || !canEdit) return
+    if (!config.customAssets[key] && assetLimitReached) {
+      toast(`Batas aset undangan (${maxAssets} aset) sudah penuh. Hapus media lain atau upgrade paket.`)
+      return
+    }
     setAssetUploadingKey(key)
     try {
       const uploaded = await uploadStudioMedia({
@@ -961,30 +955,6 @@ export default function InvitationStudioEditor({
     }
   }
 
-  const handleSubmitPurchaseRequest = async (targetTpl: InvitationTemplateId, note: string) => {
-    setPurchaseSubmitting(true)
-    const res = await requestInvitationTemplatePurchase({
-      eventId: event.id,
-      templateId: targetTpl,
-      note,
-    })
-    setPurchaseSubmitting(false)
-    if (!res.ok) {
-      return { ok: false, message: res.message }
-    }
-    setTemplateRequests((prev) => {
-      const filtered = prev.filter((r) => r.id !== res.data.request.id)
-      return [res.data.request, ...filtered]
-    })
-    toast(
-      res.data.alreadyPending
-        ? 'Permintaan pembelian tema diperbarui'
-        : 'Permintaan pembelian tema terkirim ke tim NERO',
-    )
-    void loadCatalogAndAccess(event.id)
-    return { ok: true, request: res.data.request }
-  }
-
   const canPublish = canEdit && validation.ok && dirty && !saving
 
   // Hitung faktor skala GPU untuk Lanskap (1280×760) & Ponsel (404×700)
@@ -1002,15 +972,6 @@ export default function InvitationStudioEditor({
     const raw = Math.min(1, availW / VIRTUAL_PHONE_W, availH / VIRTUAL_PHONE_H)
     return raw >= 0.985 ? 1 : Math.max(0.5, raw)
   }, [stageSize.width, stageSize.height])
-
-  const purchasePendingReq = useMemo(() => {
-    if (!purchaseTargetId) return null
-    return (
-      templateRequests.find(
-        (r) => r.templateId === purchaseTargetId && r.status === 'pending',
-      ) ?? null
-    )
-  }, [purchaseTargetId, templateRequests])
 
   const activeContentGroupMeta = useMemo(
     () => (contentGroup ? CONTENT_GROUPS.find((g) => g.id === contentGroup) ?? null : null),
@@ -1110,8 +1071,14 @@ export default function InvitationStudioEditor({
 
             <div className="flex shrink-0 items-center gap-1.5">
               {!entitlementsLoading && (
-                <span className="rounded-full bg-subtle px-2.5 py-1 text-[11px] font-semibold tabular-nums text-mute">
-                  {config.gallery.photos.length}/{entitlements.maxInvitationPhotos} foto
+                <span
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
+                    assetLimitReached
+                      ? 'bg-warn-bg text-warn-text'
+                      : 'bg-subtle text-mute'
+                  }`}
+                >
+                  {assetCounterLabel}
                 </span>
               )}
               <ThemeToggleButton variant="icon" />
@@ -1306,12 +1273,10 @@ export default function InvitationStudioEditor({
 
                         <div className="grid grid-cols-2 gap-3">
                           {INVITATION_TEMPLATES.map((tpl) => {
-                            const access = resolveTemplateAccess({
-                              templateId: tpl.id,
-                              allowedTemplates: entitlements.allowedTemplates,
-                              catalog,
-                              requests: templateRequests,
-                            })
+                            const unlocked = canAccessThemeTier(
+                              eventEntitlements.theme_tier,
+                              tpl.tier,
+                            )
                             return (
                               <TemplatePhoneCard
                                 key={tpl.id}
@@ -1319,53 +1284,46 @@ export default function InvitationStudioEditor({
                                 coupleTitle={config.cover.title}
                                 dateLabel={config.cover.dateLabel}
                                 isActive={templateId === tpl.id}
-                                access={access}
+                                unlocked={unlocked}
                                 onSelect={() => handleSelectTemplate(tpl.id)}
                               />
                             )
                           })}
                         </div>
 
-                        {/* Inline Purchase Bar when previewing a locked paid theme */}
+                        {/* Inline Upgrade Prompt when previewing a higher-tier locked theme */}
                         {isCurrentTemplateLocked && (
-                          <div className="space-y-3 rounded-2xl border border-primary-solid/35 bg-primary-bg/35 p-4">
-                            <div className="flex items-start justify-between gap-2">
+                          <div className="space-y-3 rounded-2xl border border-warn-text/30 bg-warn-bg/65 p-4">
+                            <div className="flex items-start gap-2.5">
+                              <Lock size={15} className="mt-0.5 shrink-0 text-warn-text" aria-hidden />
                               <div className="min-w-0">
-                                <p className="text-xs font-bold text-ink">
-                                  {activeTemplateMeta.name}
-                                </p>
-                                <p className="mt-0.5 text-[11px] leading-relaxed text-mute">
-                                  {activeAccess.status === 'pending'
-                                    ? 'Permintaan pembelian tercatat dan menunggu persetujuan tim NERO.'
-                                    : 'Anda sedang mencoba pratinjau langsung. Ajukan pembelian untuk menerbitkan tema ini.'}
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <p className="text-xs font-bold text-ink">
+                                    {activeTemplateMeta.name}
+                                  </p>
+                                  <span className="rounded-full bg-surface px-2 py-0.5 text-[10px] font-bold text-warn-text ring-1 ring-warn-text/25">
+                                    {activeTemplateRequiredTierLabel}
+                                  </span>
+                                </div>
+                                <p className="mt-1 text-[11.5px] leading-relaxed text-warn-text">
+                                  {lockedTemplateUpgradePrompt}
                                 </p>
                               </div>
-                              <span className="shrink-0 font-display text-sm font-semibold tabular-nums text-primary-text">
-                                {formatIdrPrice(activeAccess.priceIdr)}
-                              </span>
                             </div>
 
-                            {canEdit && (
+                            <div className="flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() => setPurchaseTargetId(templateId)}
-                                className="btn-primary !min-h-[42px] w-full !rounded-full text-xs font-bold"
+                                onClick={() =>
+                                  handleSelectTemplate(
+                                    effectiveStudioEntitlements.allowedTemplates[0] ?? 'ivory-editorial',
+                                  )
+                                }
+                                className="btn-soft !min-h-[38px] flex-1 !rounded-full text-xs font-bold"
                               >
-                                {activeAccess.status === 'pending' ? (
-                                  <>
-                                    <MessageCircle size={14} aria-hidden />
-                                    <span>Konfirmasi via WhatsApp</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <ShoppingBag size={14} aria-hidden />
-                                    <span>
-                                      Ajukan Pembelian ({formatIdrPrice(activeAccess.priceIdr)})
-                                    </span>
-                                  </>
-                                )}
+                                Kembali ke Tema Aktif
                               </button>
-                            )}
+                            </div>
                           </div>
                         )}
                       </div>
@@ -1642,6 +1600,8 @@ export default function InvitationStudioEditor({
                           eventId={event.id}
                           music={config.music}
                           disabled={!canEdit}
+                          assetLimitReached={!config.music.audioUrl && assetLimitReached}
+                          maxAssets={maxAssets}
                           onChange={updateConfig}
                           onNotify={toast}
                         />
@@ -1658,7 +1618,9 @@ export default function InvitationStudioEditor({
                     eventDate={event.date}
                     target="cover"
                     config={config}
-                    entitlements={entitlements}
+                    entitlements={effectiveStudioEntitlements}
+                    eventEntitlements={eventEntitlements}
+                    currentAssetCount={currentAssetCount}
                     disabled={!canEdit}
                     hideSectionNav
                     onChange={updateConfig}
@@ -1676,8 +1638,10 @@ export default function InvitationStudioEditor({
                     {CONTENT_GROUPS.map((group) => {
                       const extraCue =
                         group.id === 'media'
-                          ? `${config.gallery.photos.length}/${entitlements.maxInvitationPhotos} foto`
-                          : null
+                          ? assetCounterLabel
+                          : group.id === 'gift' && !eventEntitlements.digital_gift
+                            ? 'Signature'
+                            : null
                       return (
                         <button
                           key={group.id}
@@ -1726,32 +1690,42 @@ export default function InvitationStudioEditor({
                   <div className="space-y-5">
                     {contentSubTab === 'album-qr' ? (
                       <>
+                        {eventEntitlements.album && (
+                          <div className="space-y-3">
+                            <h3 className="text-xs font-bold text-ink">Album Acara</h3>
+                            <StudioInspector
+                              eventId={event.id}
+                              eventName={event.name}
+                              eventDate={event.date}
+                              target="album"
+                              config={config}
+                              entitlements={effectiveStudioEntitlements}
+                              eventEntitlements={eventEntitlements}
+                              currentAssetCount={currentAssetCount}
+                              disabled={!canEdit}
+                              hideSectionNav
+                              onChange={updateConfig}
+                              onSelectTarget={handleCanvasSelectTarget}
+                              onNotify={toast}
+                            />
+                          </div>
+                        )}
+                        {eventEntitlements.album && <div className="h-px bg-line" aria-hidden />}
                         <div className="space-y-3">
-                          <h3 className="text-xs font-bold text-ink">Album Acara</h3>
-                          <StudioInspector
-                            eventId={event.id}
-                            eventName={event.name}
-                            eventDate={event.date}
-                            target="album"
-                            config={config}
-                            entitlements={entitlements}
-                            disabled={!canEdit}
-                            hideSectionNav
-                            onChange={updateConfig}
-                            onSelectTarget={handleCanvasSelectTarget}
-                            onNotify={toast}
-                          />
-                        </div>
-                        <div className="h-px bg-line" aria-hidden />
-                        <div className="space-y-3">
-                          <h3 className="text-xs font-bold text-ink">Kartu Akses QR Hari-H</h3>
+                          <h3 className="text-xs font-bold text-ink">
+                            {eventEntitlements.guestbook
+                              ? 'Kartu Akses QR Hari-H & RSVP'
+                              : 'Konfirmasi Kehadiran (Online RSVP)'}
+                          </h3>
                           <StudioInspector
                             eventId={event.id}
                             eventName={event.name}
                             eventDate={event.date}
                             target="qr"
                             config={config}
-                            entitlements={entitlements}
+                            entitlements={effectiveStudioEntitlements}
+                            eventEntitlements={eventEntitlements}
+                            currentAssetCount={currentAssetCount}
                             disabled={!canEdit}
                             hideSectionNav
                             onChange={updateConfig}
@@ -1767,7 +1741,9 @@ export default function InvitationStudioEditor({
                         eventDate={event.date}
                         target={contentSubTab}
                         config={config}
-                        entitlements={entitlements}
+                        entitlements={effectiveStudioEntitlements}
+                        eventEntitlements={eventEntitlements}
+                        currentAssetCount={currentAssetCount}
                         disabled={!canEdit}
                         hideSectionNav
                         onChange={updateConfig}
@@ -1863,11 +1839,25 @@ export default function InvitationStudioEditor({
                           >
                             <span className="flex items-center gap-1.5">
                               <span className="truncate text-xs font-bold text-ink">
-                                {meta.label}
+                                {sec.id === 'qr' && !eventEntitlements.guestbook
+                                  ? 'Konfirmasi Kehadiran (RSVP)'
+                                  : meta.label}
                               </span>
                               {sec.id === 'gallery' && (
                                 <span className="rounded-full bg-subtle px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-mute">
-                                  {config.gallery.photos.length}/{entitlements.maxInvitationPhotos}
+                                  {assetCounterLabel}
+                                </span>
+                              )}
+                              {sec.id === 'gift' && !eventEntitlements.digital_gift && (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-50 px-1.5 py-0.5 text-[9.5px] font-bold text-sky-800 dark:bg-sky-950/70 dark:text-sky-200">
+                                  <Lock size={9} aria-hidden />
+                                  Signature
+                                </span>
+                              )}
+                              {sec.id === 'album' && !eventEntitlements.album && (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-900 dark:bg-amber-950/70 dark:text-amber-200">
+                                  <Lock size={9} aria-hidden />
+                                  Exclusive
                                 </span>
                               )}
                             </span>
@@ -1946,20 +1936,12 @@ export default function InvitationStudioEditor({
                   {isCurrentTemplateLocked ? (
                     <button
                       type="button"
-                      onClick={() => setPurchaseTargetId(templateId)}
-                      className="btn-primary !min-h-[44px] flex-1 !rounded-full !px-5 text-xs font-bold"
+                      disabled
+                      title={lockedTemplateUpgradePrompt}
+                      className="btn-soft !min-h-[44px] flex-1 cursor-not-allowed !rounded-full !px-4 text-xs font-bold opacity-75"
                     >
-                      {activeAccess.status === 'pending' ? (
-                        <>
-                          <MessageCircle size={14} aria-hidden />
-                          <span>Konfirmasi via WhatsApp</span>
-                        </>
-                      ) : (
-                        <>
-                          <ShoppingBag size={14} aria-hidden />
-                          <span>Ajukan Pembelian</span>
-                        </>
-                      )}
+                      <Lock size={13} aria-hidden />
+                      <span className="truncate">Tema {activeTemplateRequiredTierLabel} Terkunci</span>
                     </button>
                   ) : (
                     <button
@@ -2135,7 +2117,7 @@ export default function InvitationStudioEditor({
             </div>
           </div>
 
-          {/* Subtle Non-Overlapping Notice when Quota Exceeded or Paid Theme Previewed */}
+          {/* Subtle Non-Overlapping Notice when Quota Exceeded or Higher-Tier Theme Previewed */}
           {!validation.ok && (
             <div className="flex shrink-0 justify-center px-4 pb-1">
               <div
@@ -2145,14 +2127,16 @@ export default function InvitationStudioEditor({
                 <Lock size={12} className="shrink-0" aria-hidden />
                 <span className="truncate">
                   {isCurrentTemplateLocked
-                    ? `Pratinjau ${activeTemplateMeta.name} (${formatIdrPrice(activeAccess.priceIdr)})`
+                    ? lockedTemplateUpgradePrompt
                     : validation.message}
                 </span>
                 {isCurrentTemplateLocked && (
                   <button
                     type="button"
                     onClick={() =>
-                      handleSelectTemplate(entitlements.allowedTemplates[0] ?? 'ivory-editorial')
+                      handleSelectTemplate(
+                        effectiveStudioEntitlements.allowedTemplates[0] ?? 'ivory-editorial',
+                      )
                     }
                     className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-[10.5px] font-bold text-ink ring-1 ring-line"
                   >
@@ -2220,7 +2204,8 @@ export default function InvitationStudioEditor({
                         eventName={event.name}
                         eventSlug={eventVanitySlug}
                         albumHref={albumHref}
-                        videoMode={entitlements.videoMode}
+                        videoMode={effectiveStudioEntitlements.videoMode}
+                        eventEntitlements={eventEntitlements}
                         wishes={previewWishes}
                         onSubmitWish={handlePreviewWish}
                         onSubmitRsvp={handlePreviewRsvp}
@@ -2281,7 +2266,8 @@ export default function InvitationStudioEditor({
                       eventName={event.name}
                       eventSlug={eventVanitySlug}
                       albumHref={albumHref}
-                      videoMode={entitlements.videoMode}
+                      videoMode={effectiveStudioEntitlements.videoMode}
+                      eventEntitlements={eventEntitlements}
                       wishes={previewWishes}
                       onSubmitWish={handlePreviewWish}
                       onSubmitRsvp={handlePreviewRsvp}
@@ -2315,11 +2301,11 @@ export default function InvitationStudioEditor({
               <span className="text-sm font-bold text-ink">
                 Pratinjau Layar Penuh — {activeTemplateMeta.name}
               </span>
-              {isCurrentTemplateLocked && (
-                <span className="rounded-full bg-warn-bg px-2.5 py-0.5 text-[11px] font-bold text-warn-text">
-                  Pratinjau · {formatIdrPrice(activeAccess.priceIdr)}
-                </span>
-              )}
+                  {isCurrentTemplateLocked && (
+                    <span className="rounded-full bg-warn-bg px-2.5 py-0.5 text-[11px] font-bold text-warn-text">
+                      Pratinjau · {activeTemplateRequiredTierLabel}
+                    </span>
+                  )}
             </div>
             <div className="flex items-center gap-2">
               <div
@@ -2385,7 +2371,8 @@ export default function InvitationStudioEditor({
               eventName={event.name}
               eventSlug={eventVanitySlug}
               albumHref={albumHref}
-              videoMode={entitlements.videoMode}
+              videoMode={effectiveStudioEntitlements.videoMode}
+              eventEntitlements={eventEntitlements}
               wishes={previewWishes}
               onSubmitWish={handlePreviewWish}
               onSubmitRsvp={handlePreviewRsvp}
@@ -2397,20 +2384,6 @@ export default function InvitationStudioEditor({
           </div>
         </div>
       )}
-
-      {/* ==================== MODAL PERMINTAAN PEMBELIAN TEMA ==================== */}
-      <TemplatePurchaseModal
-        open={purchaseTargetId !== null}
-        templateId={purchaseTargetId}
-        eventName={event.name}
-        catalog={catalog}
-        existingPendingRequest={purchasePendingReq}
-        whatsappNumber={purchaseWaNumber}
-        submitting={purchaseSubmitting}
-        onClose={() => setPurchaseTargetId(null)}
-        onSubmit={handleSubmitPurchaseRequest}
-        onNotify={toast}
-      />
     </section>
   )
 }

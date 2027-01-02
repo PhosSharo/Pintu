@@ -28,6 +28,8 @@ import {
 import { resolveLiveEventDisplay } from '../features/invitation/schema'
 import { resolveWelcomeBackdropUrl } from '../data/albumStorage'
 import { useLiveApprovedWishes } from '../data/wishes'
+import { fetchCouplePortalPublicInfo } from '../data/couplePortal'
+import { canUseWelcomeScreen } from '../lib/entitlements'
 import type { InvitationConfig } from '../data/types'
 import { fullName } from '../lib/guests'
 import { useWelcomeQueue, type WelcomeGreetingItem } from '../lib/welcomeQueue'
@@ -51,7 +53,7 @@ type RecentArrivalRpcItem = {
   arrived_at?: string
 }
 
-type LoadState = 'loading' | 'ready' | 'unavailable'
+type LoadState = 'loading' | 'ready' | 'unavailable' | 'disabled'
 
 function fallbackUid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -94,7 +96,13 @@ async function resolveEventId(initial: string | null): Promise<string | null> {
   return params.get('event')?.trim() || params.get('eventId')?.trim() || null
 }
 
-export default function LayarSapa({ eventId: eventIdProp }: { eventId: string | null }) {
+export default function LayarSapa({
+  eventId: eventIdProp,
+  eventSlug = null,
+}: {
+  eventId: string | null
+  eventSlug?: string | null
+}) {
   const [eventId, setEventId] = useState<string | null>(eventIdProp)
   const [resolved, setResolved] = useState<boolean>(Boolean(eventIdProp))
   const [loadState, setLoadState] = useState<LoadState>('loading')
@@ -170,15 +178,39 @@ export default function LayarSapa({ eventId: eventIdProp }: { eventId: string | 
   useEffect(() => {
     let cancelled = false
     setResolved(Boolean(eventIdProp))
-    void resolveEventId(eventIdProp).then((id) => {
+    void resolveEventId(eventIdProp).then(async (id) => {
       if (cancelled) return
-      setEventId(id)
+      if (id) {
+        setEventId(id)
+        setResolved(true)
+        return
+      }
+      if (eventSlug) {
+        const portalRes = await fetchCouplePortalPublicInfo(eventSlug)
+        if (cancelled) return
+        if (!portalRes.ok) {
+          setEventId(null)
+          setLoadState('unavailable')
+          setResolved(true)
+          return
+        }
+        if (!canUseWelcomeScreen(portalRes.data.entitlements)) {
+          setEventId(portalRes.data.eventId)
+          setLoadState('disabled')
+          setResolved(true)
+          return
+        }
+        setEventId(portalRes.data.eventId)
+        setResolved(true)
+        return
+      }
+      setEventId(null)
       setResolved(true)
     })
     return () => {
       cancelled = true
     }
-  }, [eventIdProp])
+  }, [eventIdProp, eventSlug])
 
   // Daftar foto latar efektif: galeri mempelai (1..8) -> fallback sampul album -> latar editorial NERO
   const effectiveSlides = useMemo(() => {
@@ -252,7 +284,12 @@ export default function LayarSapa({ eventId: eventIdProp }: { eventId: string | 
         const rpcRes = await supabase.rpc('fetch_layar_sapa_config', { p_event_id: eventId })
         if (cancelled) return
         if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === 'object') {
-          applyEventData(rpcRes.data as Record<string, unknown>)
+          const payload = rpcRes.data as Record<string, unknown>
+          if (payload.ok === false && payload.error === 'module_disabled') {
+            setLoadState('disabled')
+            return
+          }
+          applyEventData(payload)
           if (initial) setLoadState('ready')
           return
         }
@@ -403,13 +440,29 @@ export default function LayarSapa({ eventId: eventIdProp }: { eventId: string | 
     )
   }
 
+  if (loadState === 'disabled') {
+    return (
+      <main className="flex h-dvh w-screen flex-col items-center justify-center bg-[#0E1713] px-8 text-center text-[#FAF7F4]">
+        <div className="max-w-md space-y-3 rounded-3xl border border-[#FAF7F4]/15 bg-[#16201B] p-8">
+          <p className="font-display pl-[0.22em] text-xs font-semibold uppercase tracking-[0.22em] text-[#98D8B8]">
+            NERO
+          </p>
+          <h1 className="font-display text-2xl font-semibold">Layar Sapa Tidak Aktif</h1>
+          <p className="text-sm leading-relaxed text-[#B5C4BC]">
+            Layanan <strong className="text-[#FAF7F4]">Layar Sapa / Welcome Screen</strong> tidak aktif pada paket acara ini.
+          </p>
+        </div>
+      </main>
+    )
+  }
+
   if (loadState === 'unavailable') {
     return (
       <main className="flex h-dvh w-screen flex-col items-center justify-center bg-[#0E1713] px-8 text-center text-[#FAF7F4]">
         <div className="max-w-md space-y-4 rounded-3xl border border-[#FAF7F4]/15 bg-[#16201B] p-8">
           <h1 className="font-display text-2xl font-semibold">Layar Sapa TV belum tersedia</h1>
           <p className="text-sm leading-relaxed text-[#B5C4BC]">
-            Pastikan modul <strong className="text-[#FAF7F4]">Undangan Digital &amp; Kartu QR</strong> sudah aktif pada Panel Admin acara ini.
+            Pastikan fitur <strong className="text-[#FAF7F4]">Layar Sapa / Welcome Screen</strong> sudah aktif pada acara ini lalu muat ulang.
           </p>
           <button
             type="button"

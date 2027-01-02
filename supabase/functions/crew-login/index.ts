@@ -9,6 +9,7 @@
 // masuk menggunakan PIN Admin / Email / Nomor HP.
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { resolveEventEntitlements } from '../_shared/entitlements.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -152,6 +153,29 @@ Deno.serve(async (req: Request) => {
       },
       404,
     )
+  }
+
+  // 1b. Periksa entitlement Digital Guestbook sebelum mengizinkan pairing kru.
+  const { data: eventEntRow } = await admin
+    .from('events')
+    .select('package_preset, entitlements')
+    .eq('id', result.event_id)
+    .maybeSingle()
+
+  if (eventEntRow) {
+    const entitlements = resolveEventEntitlements({
+      package_preset: eventEntRow.package_preset,
+      entitlements: eventEntRow.entitlements,
+    })
+    if (!entitlements.guestbook) {
+      return json(
+        {
+          code: 'module_disabled',
+          message: 'Modul Digital Guestbook belum aktif pada paket acara ini.',
+        },
+        403,
+      )
+    }
   }
 
   // 2. Pastikan jumlah petugas aktif & status PIN Admin selalu tersedia

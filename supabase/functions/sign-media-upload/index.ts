@@ -9,6 +9,7 @@
 //   3. Tamu Album Acara valid (`purpose = 'album_photo'` + `album_slug` + `device_token`)
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { countInvitationAssets, resolveEventEntitlements } from '../_shared/entitlements.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -467,7 +468,7 @@ Deno.serve(async (req: Request) => {
   const { data: eventRow, error: eventErr } = await admin
     .from('events')
     .select(
-      'id, tenant_id, status, module_flags, invitation_config, max_invitation_photos, max_album_photos, invitation_video_mode',
+      'id, tenant_id, status, package_preset, entitlements, module_flags, invitation_config, max_invitation_photos, max_album_photos, invitation_video_mode',
     )
     .eq('id', eventId)
     .maybeSingle()
@@ -475,6 +476,11 @@ Deno.serve(async (req: Request) => {
   if (eventErr || !eventRow) {
     return json({ ok: false, code: 'event_not_found', message: 'Acara tidak ditemukan.' }, 404)
   }
+
+  const entitlements = resolveEventEntitlements({
+    package_preset: eventRow.package_preset,
+    entitlements: eventRow.entitlements,
+  })
 
   const { data: tenantRow } = await admin
     .from('tenants')
@@ -502,7 +508,24 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  if (purpose === 'album_photo') {
+  const isAlbumUpload = purpose === 'album_photo'
+  const isInvitationUpload = !isAlbumUpload
+
+  // Tegakkan entitlements modul di server:
+  // - Album upload ditolak (`403 module_disabled`) bila `entitlements.album === false`.
+  // - Seluruh media/audio/video undangan ditolak (`403 module_disabled`) bila `entitlements.invitation === false`.
+  // - Audio kustom & video SELALU diizinkan saat `entitlements.invitation === true`.
+  if (isAlbumUpload) {
+    if (!entitlements.album) {
+      return json(
+        {
+          ok: false,
+          code: 'module_disabled',
+          message: 'Modul Live Wedding Album tidak aktif pada paket acara ini.',
+        },
+        403,
+      )
+    }
     const flags = (eventRow.module_flags ?? {}) as Record<string, unknown>
     if (eventRow.status !== 'aktif' || flags.album !== true) {
       return json(
@@ -512,48 +535,59 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  const maxInvitationPhotos = Number(
-    eventRow.max_invitation_photos ?? tenantRow?.max_invitation_photos ?? 8,
-  )
-  const maxAlbumPhotos = Number(eventRow.max_album_photos ?? tenantRow?.max_album_photos ?? 150)
-  const videoMode = String(
-    eventRow.invitation_video_mode ?? tenantRow?.invitation_video_mode ?? 'embed',
-  )
-
-  // 3. Tegakkan kuota efektif di server
-  if (purpose === 'invitation_gallery') {
-    const existingCfg = (eventRow.invitation_config ?? {}) as Record<string, unknown>
-    const galleryObj = (existingCfg.gallery ?? {}) as Record<string, unknown>
-    const storedCount = Array.isArray(galleryObj.photos) ? galleryObj.photos.length : 0
-    const draftCount = Math.max(
-      0,
-      Number.isFinite(Number(body.current_gallery_count)) ? Number(body.current_gallery_count) : 0,
-    )
-    const effectiveCount = Math.max(storedCount, draftCount)
-    if (effectiveCount >= maxInvitationPhotos) {
+  if (isInvitationUpload) {
+    if (!entitlements.invitation) {
       return json(
         {
           ok: false,
-          code: 'invitation_photo_quota_full',
-          message: `Kuota foto galeri undangan sudah penuh (${maxInvitationPhotos} foto). Hapus foto lama atau tingkatkan paket.`,
+          code: 'module_disabled',
+          message: 'Modul Undangan Digital tidak aktif pada paket acara ini.',
+        },
+        403,
+      )
+    }
+    if (purpose === 'invitation_qris' && !entitlements.digital_gift) {
+      return json(
+        {
+          ok: false,
+          code: 'module_disabled',
+          message: 'Fitur Digital Gift tidak aktif pada paket acara ini.',
         },
         403,
       )
     }
   }
 
-  if (purpose === 'invitation_video' && videoMode !== 'embed_and_upload') {
-    return json(
-      {
-        ok: false,
-        code: 'video_upload_disabled',
-        message: 'Unggah video langsung belum diaktifkan pada paket acara ini. Gunakan tautan YouTube/Vimeo atau tingkatkan paket.',
-      },
-      403,
+  const maxAlbumPhotos = Number(eventRow.max_album_photos ?? tenantRow?.max_album_photos ?? 150)
+
+  // 3. Tegakkan kuota efektif di server
+  if (isInvitationUpload && entitlements.max_assets !== null) {
+    const storedAssets = countInvitationAssets(eventRow.invitation_config)
+    const draftGallery = Math.max(
+      0,
+      Number.isFinite(Number(body.current_gallery_count)) ? Number(body.current_gallery_count) : 0,
     )
+    const existingCfg = (eventRow.invitation_config ?? {}) as Record<string, unknown>
+    const galleryObj = (existingCfg.gallery ?? {}) as Record<string, unknown>
+    const storedGallery = Array.isArray(galleryObj.photos) ? galleryObj.photos.length : 0
+    const effectiveAssetCount =
+      purpose === 'invitation_gallery'
+        ? storedAssets + Math.max(0, draftGallery - storedGallery)
+        : storedAssets
+
+    if (effectiveAssetCount >= entitlements.max_assets) {
+      return json(
+        {
+          ok: false,
+          code: 'invitation_photo_quota_full',
+          message: `Batas aset undangan sudah tercapai (${entitlements.max_assets} aset). Hapus media lama atau upgrade paket.`,
+        },
+        403,
+      )
+    }
   }
 
-  if (purpose === 'album_photo') {
+  if (isAlbumUpload) {
     const { count: albumCount } = await admin
       .from('album_photos')
       .select('id', { count: 'exact', head: true })

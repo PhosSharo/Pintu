@@ -20,10 +20,12 @@ import {
 } from 'react'
 import {
   Camera,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Copy,
   Download,
   ExternalLink,
   Eye,
@@ -63,6 +65,13 @@ import { buildSinglePhotoDownloadName } from '../album/helpers'
 import type { AlbumPhoto } from '../album/types'
 import { formatDateShort, formatTime, relativeTime } from '../../lib/format'
 import { fullName } from '../../lib/guests'
+import {
+  canUseWelcomeScreen,
+  isInvitationOnly,
+  resolveEventEntitlements,
+} from '../../lib/entitlements'
+import { buildGuestInvitationUrl, resolveEventVanitySlug } from '../../lib/invitationUrl'
+import { buildWhatsAppInviteUrl, renderWaInviteMessage } from '../../lib/waInvite'
 import { getSupabase } from '../../lib/supabase'
 import { signOut } from '../../lib/session'
 import NotionGuestTable, {
@@ -93,6 +102,14 @@ const COUPLE_TABS: {
   { id: 'studio', label: 'Studio Undangan', shortLabel: 'Studio', Icon: Palette },
   { id: 'foto', label: 'Album & Foto', shortLabel: 'Album', Icon: ImagePlus },
 ]
+
+const MOBILE_NAV_GRID_CLASSES: Record<number, string> = {
+  1: 'grid-cols-1',
+  2: 'grid-cols-2',
+  3: 'grid-cols-3',
+  4: 'grid-cols-4',
+  5: 'grid-cols-5',
+}
 
 const MAX_BACKDROP_PHOTOS = 8
 const MAX_INPUT_BYTES = 20 * 1024 * 1024
@@ -175,6 +192,10 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
   const [submittingMerge, setSubmittingMerge] = useState(false)
   const [confirmStageDeleteGuest, setConfirmStageDeleteGuest] = useState<Guest | null>(null)
   const [confirmSubmitDeleteOpen, setConfirmSubmitDeleteOpen] = useState(false)
+  const [copiedInviteGuestId, setCopiedInviteGuestId] = useState<string | null>(null)
+  const copiedInviteTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
+
+  useEffect(() => () => clearTimeout(copiedInviteTimerRef.current), [])
 
   // State Tab 2: Ucapan & Doa
   const [savingReplyId, setSavingReplyId] = useState<string | null>(null)
@@ -433,6 +454,116 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
       ),
     [tableRows],
   )
+  const rsvpStats = useMemo(() => {
+    let attending = 0
+    let attendingPax = 0
+    let declined = 0
+    let pending = 0
+    for (const g of workspace?.guests ?? []) {
+      if (g.rsvpStatus === 'attending') {
+        attending += 1
+        attendingPax += g.rsvpPax ? Math.min(g.peopleInvited, g.rsvpPax) : g.peopleInvited
+      } else if (g.rsvpStatus === 'declined') {
+        declined += 1
+      } else {
+        pending += 1
+      }
+    }
+    return { attending, attendingPax, declined, pending }
+  }, [workspace?.guests])
+
+  const entitlements = useMemo(
+    () => resolveEventEntitlements(workspace?.event),
+    [workspace?.event],
+  )
+  const invitationOnly = isInvitationOnly(entitlements)
+  const welcomeEnabled = canUseWelcomeScreen(entitlements)
+  const albumEnabled = entitlements.album
+  const invitationEnabled = entitlements.invitation
+  const guestbookEnabled = entitlements.guestbook
+
+  const visibleTabs = useMemo(() => {
+    return COUPLE_TABS.filter((item) => {
+      if (item.id === 'tamu') return invitationEnabled || guestbookEnabled
+      if (item.id === 'ucapan') return invitationEnabled
+      if (item.id === 'galeri') return albumEnabled
+      if (item.id === 'studio') return invitationEnabled
+      if (item.id === 'foto') return welcomeEnabled || albumEnabled
+      return true
+    }).map((item) => {
+      if (item.id === 'tamu' && invitationOnly) {
+        return { ...item, label: 'Daftar Tamu Undangan', shortLabel: 'Tamu' }
+      }
+      if (item.id === 'foto') {
+        if (welcomeEnabled && !albumEnabled) {
+          return { ...item, label: 'Foto Mempelai', shortLabel: 'Foto' }
+        }
+        if (!welcomeEnabled && albumEnabled) {
+          return { ...item, label: 'Sampul Album', shortLabel: 'Sampul' }
+        }
+      }
+      return item
+    })
+  }, [invitationEnabled, guestbookEnabled, albumEnabled, welcomeEnabled, invitationOnly])
+
+  useEffect(() => {
+    if (!workspace) return
+    if (studioOpen && !invitationEnabled) {
+      setStudioOpen(false)
+    }
+    if (visibleTabs.length > 0 && !visibleTabs.some((t) => t.id === tab)) {
+      setTab(visibleTabs[0].id)
+    }
+  }, [workspace, visibleTabs, tab, studioOpen, invitationEnabled])
+
+  const eventVanitySlug = useMemo(
+    () => (workspace ? resolveEventVanitySlug(workspace.event) : portalSlug),
+    [workspace, portalSlug],
+  )
+
+  const handleCopyGuestInviteLink = useCallback(
+    async (guest: Guest) => {
+      if (!guest.inviteToken) return
+      const url = buildGuestInvitationUrl({
+        token: guest.inviteToken,
+        eventSlug: eventVanitySlug,
+        guestName: guest.name,
+      })
+      let copied = false
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(url)
+          copied = true
+        }
+      } catch {
+        /* fallback di bawah */
+      }
+      if (!copied) {
+        try {
+          const area = document.createElement('textarea')
+          area.value = url
+          area.style.position = 'fixed'
+          area.style.opacity = '0'
+          document.body.appendChild(area)
+          area.select()
+          copied = document.execCommand('copy')
+          area.remove()
+        } catch {
+          copied = false
+        }
+      }
+      if (copied) {
+        setCopiedInviteGuestId(guest.id)
+        clearTimeout(copiedInviteTimerRef.current)
+        copiedInviteTimerRef.current = setTimeout(() => setCopiedInviteGuestId(null), 1800)
+        toast(`Link undangan ${fullName(guest)} disalin`)
+      } else {
+        toast('Gagal menyalin link undangan')
+      }
+    },
+    [eventVanitySlug, toast],
+  )
+
   const latestMergeRequest = workspace?.mergeRequests[0] ?? null
 
   // Handler tabel Notion
@@ -961,13 +1092,13 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
 
   const hasMobileDockedMergeBar = tab === 'tamu' && stagedPayload.length > 0
 
-  if (studioOpen) {
+  if (studioOpen && invitationEnabled) {
     return (
       <div className="flex h-dvh w-full min-h-0 flex-col overflow-hidden bg-canvas text-ink">
         <Suspense fallback={<NeroLoadingScreen contained label="Menyiapkan Studio Undangan" />}>
           <InvitationStudioEditor
             event={workspace.event}
-            albumSlug={workspace.albumConfig?.slug ?? null}
+            albumSlug={albumEnabled ? (workspace.albumConfig?.slug ?? null) : null}
             canEdit
             onExit={() => setStudioOpen(false)}
             exitLabel="Kembali"
@@ -1071,12 +1202,12 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
             </div>
           </div>
 
-          {/* 4 Tab Fokus Portal Pengantin (Desktop / Tablet >= md; mobile pakai bilah navigasi bawah) */}
+          {/* Tab Fokus Portal Pengantin — modul nonaktif disembunyikan sepenuhnya tanpa ikon gembok */}
           <nav
             aria-label="Menu Portal Pengantin"
             className="hidden gap-1 md:flex"
           >
-            {COUPLE_TABS.map((item) => {
+            {visibleTabs.map((item) => {
               const active = tab === item.id
               const badgeCount =
                 item.id === 'tamu' && stagedPayload.length > 0
@@ -1139,58 +1270,107 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
           event={workspace.event}
           policy={workspace.retentionPolicy}
           audience="couple"
-          onOpenAlbum={() => setTab('galeri')}
+          onOpenAlbum={albumEnabled ? () => setTab('galeri') : undefined}
           onOpenGuests={() => setTab('tamu')}
           className="mb-4"
         />
-        {/* ======================== TAB 1: UNDANG TAMU ======================== */}
+        {/* ======================== TAB 1: UNDANG TAMU / DAFTAR TAMU UNDANGAN ======================== */}
         {tab === 'tamu' && (
           <div className="screen-in space-y-4 md:space-y-5">
             {/* Bilah Ringkasan */}
-            <section
-              aria-label="Ringkasan daftar tamu"
-              className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4"
-            >
-              <div className="card p-3 sm:p-4">
-                <p className="text-[11px] font-semibold text-mute sm:text-xs">Tamu Live</p>
-                <p className="mt-0.5 font-display text-xl font-semibold tabular-nums text-ink sm:mt-1 sm:text-2xl">
-                  {totalLiveGuests}
-                </p>
-                <p className="mt-0.5 truncate text-[10.5px] text-mute sm:text-[11px]">Tersinkron dengan WO</p>
-              </div>
+            {invitationOnly ? (
+              <section
+                aria-label="Ringkasan tamu undangan dan RSVP"
+                className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4"
+              >
+                <div className="card p-3 sm:p-4">
+                  <p className="text-[11px] font-semibold text-mute sm:text-xs">Total Tamu Undangan</p>
+                  <p className="mt-0.5 font-display text-xl font-semibold tabular-nums text-ink sm:mt-1 sm:text-2xl">
+                    {totalLiveGuests}
+                  </p>
+                  <p className="mt-0.5 truncate text-[10.5px] tabular-nums text-mute sm:text-[11px]">
+                    {totalPeople} orang diundang
+                  </p>
+                </div>
 
-              <div className="card p-3 sm:p-4">
-                <p className="text-[11px] font-semibold text-mute sm:text-xs">Total Orang</p>
-                <p className="mt-0.5 font-display text-xl font-semibold tabular-nums text-primary-text sm:mt-1 sm:text-2xl">
-                  {totalPeople}
-                </p>
-                <p className="mt-0.5 truncate text-[10.5px] text-mute sm:text-[11px]">Termasuk draf aktif</p>
-              </div>
+                <div className="card p-3 sm:p-4">
+                  <p className="text-[11px] font-semibold text-mute sm:text-xs">Hadir (RSVP)</p>
+                  <p className="mt-0.5 font-display text-xl font-semibold tabular-nums text-primary-text sm:mt-1 sm:text-2xl">
+                    {rsvpStats.attending}
+                  </p>
+                  <p className="mt-0.5 truncate text-[10.5px] tabular-nums text-mute sm:text-[11px]">
+                    {rsvpStats.attendingPax} orang terkonfirmasi
+                  </p>
+                </div>
 
-              <div className="card p-3 sm:p-4">
-                <p className="text-[11px] font-semibold text-mute sm:text-xs">Draf Belum Dikirim</p>
-                <p
-                  className={`mt-0.5 font-display text-xl font-semibold tabular-nums sm:mt-1 sm:text-2xl ${
-                    stagedPayload.length > 0 ? 'text-warn-text' : 'text-ink'
-                  }`}
-                >
-                  {stagedPayload.length}
-                </p>
-                <p className="mt-0.5 truncate text-[10.5px] text-mute sm:text-[11px]">
-                  {stagedPayload.length > 0 ? 'Siap diajukan ke WO' : 'Semua tersimpan'}
-                </p>
-              </div>
+                <div className="card p-3 sm:p-4">
+                  <p className="text-[11px] font-semibold text-mute sm:text-xs">Berhalangan (RSVP)</p>
+                  <p className="mt-0.5 font-display text-xl font-semibold tabular-nums text-absent-text sm:mt-1 sm:text-2xl">
+                    {rsvpStats.declined}
+                  </p>
+                  <p className="mt-0.5 truncate text-[10.5px] text-mute sm:text-[11px]">
+                    Konfirmasi tidak hadir
+                  </p>
+                </div>
 
-              <div className="card p-3 sm:p-4">
-                <p className="text-[11px] font-semibold text-mute sm:text-xs">Pengajuan Terakhir</p>
-                <p className={`mt-1 text-xs font-bold leading-snug sm:mt-1.5 sm:text-sm ${latestStatusTone}`}>
-                  {latestStatusText}
-                </p>
-                <p className="mt-0.5 truncate text-[10.5px] text-mute sm:text-[11px]">
-                  {latestMergeRequest ? formatWhen(latestMergeRequest.createdAt) : 'Belum ada pengajuan'}
-                </p>
-              </div>
-            </section>
+                <div className="card p-3 sm:p-4">
+                  <p className="text-[11px] font-semibold text-mute sm:text-xs">Belum Konfirmasi</p>
+                  <p className="mt-0.5 font-display text-xl font-semibold tabular-nums text-ink sm:mt-1 sm:text-2xl">
+                    {rsvpStats.pending}
+                  </p>
+                  <p className="mt-0.5 truncate text-[10.5px] text-mute sm:text-[11px]">
+                    {stagedPayload.length > 0
+                      ? `${stagedPayload.length} draf belum dikirim`
+                      : latestStatusText}
+                  </p>
+                </div>
+              </section>
+            ) : (
+              <section
+                aria-label="Ringkasan daftar tamu"
+                className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4"
+              >
+                <div className="card p-3 sm:p-4">
+                  <p className="text-[11px] font-semibold text-mute sm:text-xs">Tamu Live</p>
+                  <p className="mt-0.5 font-display text-xl font-semibold tabular-nums text-ink sm:mt-1 sm:text-2xl">
+                    {totalLiveGuests}
+                  </p>
+                  <p className="mt-0.5 truncate text-[10.5px] text-mute sm:text-[11px]">Tersinkron dengan WO</p>
+                </div>
+
+                <div className="card p-3 sm:p-4">
+                  <p className="text-[11px] font-semibold text-mute sm:text-xs">Total Orang</p>
+                  <p className="mt-0.5 font-display text-xl font-semibold tabular-nums text-primary-text sm:mt-1 sm:text-2xl">
+                    {totalPeople}
+                  </p>
+                  <p className="mt-0.5 truncate text-[10.5px] text-mute sm:text-[11px]">Termasuk draf aktif</p>
+                </div>
+
+                <div className="card p-3 sm:p-4">
+                  <p className="text-[11px] font-semibold text-mute sm:text-xs">Draf Belum Dikirim</p>
+                  <p
+                    className={`mt-0.5 font-display text-xl font-semibold tabular-nums sm:mt-1 sm:text-2xl ${
+                      stagedPayload.length > 0 ? 'text-warn-text' : 'text-ink'
+                    }`}
+                  >
+                    {stagedPayload.length}
+                  </p>
+                  <p className="mt-0.5 truncate text-[10.5px] text-mute sm:text-[11px]">
+                    {stagedPayload.length > 0 ? 'Siap diajukan ke WO' : 'Semua tersimpan'}
+                  </p>
+                </div>
+
+                <div className="card p-3 sm:p-4">
+                  <p className="text-[11px] font-semibold text-mute sm:text-xs">Pengajuan Terakhir</p>
+                  <p className={`mt-1 text-xs font-bold leading-snug sm:mt-1.5 sm:text-sm ${latestStatusTone}`}>
+                    {latestStatusText}
+                  </p>
+                  <p className="mt-0.5 truncate text-[10.5px] text-mute sm:text-[11px]">
+                    {latestMergeRequest ? formatWhen(latestMergeRequest.createdAt) : 'Belum ada pengajuan'}
+                  </p>
+                </div>
+              </section>
+            )}
 
             {/* Panel Kirim Pengajuan Merge ke WO */}
             <section
@@ -1205,7 +1385,9 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                       Ajukan Perubahan ke Daftar Tamu WO
                     </h2>
                     <p className="mt-0.5 text-xs leading-relaxed text-mute">
-                      Tambah baris baru, ubah detail, atau ajukan hapus tamu yang sudah ada, lalu kirim pengajuan agar WO meninjau dan menggabungkan ke daftar resmi Hari-H.
+                      {invitationOnly
+                        ? 'Tambah nama tamu, ubah detail, atau ajukan hapus tamu lalu kirim pengajuan agar WO menerbitkan tautan undangan personalnya.'
+                        : 'Tambah baris baru, ubah detail, atau ajukan hapus tamu yang sudah ada, lalu kirim pengajuan agar WO meninjau dan menggabungkan ke daftar resmi Hari-H.'}
                     </p>
                     {stagedDeleteGuests.length > 0 && (
                       <p className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-absent-bg px-2.5 py-0.5 text-[11px] font-bold text-absent-text tabular-nums">
@@ -1275,7 +1457,8 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
               tierColors={tierColors}
               defaultTier={defaultTierName}
               eventName={displayTitle}
-              statusColumnLabel="Status"
+              hideTierColumn={invitationOnly}
+              statusColumnLabel={invitationOnly ? 'RSVP & Undangan' : 'Status'}
               emptyTitle="Daftar tamu masih kosong"
               emptyHint='Klik "+ Tambah Baris", tempel dari Excel/Google Sheets, atau impor berkas .xlsx/.csv.'
               onUpdateRow={handleUpdateTableRow}
@@ -1283,6 +1466,79 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
               onAppendRows={handleAppendRows}
               onDeleteRow={handleDeleteRow}
               onRevertRow={handleRevertRow}
+              renderRowAction={
+                invitationOnly
+                  ? (row) => {
+                      if (!row.id.startsWith('live:') || row.deleteMarked) return null
+                      const guest = liveGuestById.get(row.id.slice(5))
+                      if (!guest) return null
+                      const rsvpBadge =
+                        guest.rsvpStatus === 'attending'
+                          ? {
+                              label: `Hadir (${guest.rsvpPax ?? guest.peopleInvited})`,
+                              cls: 'bg-primary-bg text-primary-text',
+                            }
+                          : guest.rsvpStatus === 'declined'
+                            ? { label: 'Berhalangan', cls: 'bg-absent-bg text-absent-text' }
+                            : { label: 'Belum RSVP', cls: 'bg-subtle text-mute' }
+                      const waMessage = guest.inviteToken
+                        ? renderWaInviteMessage(
+                            workspace.event.waInviteTemplate,
+                            {
+                              title: guest.title,
+                              name: guest.name,
+                              inviteToken: guest.inviteToken,
+                              tableName: null,
+                            },
+                            { name: workspace.event.name, slug: eventVanitySlug },
+                          )
+                        : ''
+                      const waHref = guest.inviteToken
+                        ? buildWhatsAppInviteUrl(guest.phoneWa, waMessage).url
+                        : null
+                      const isCopied = copiedInviteGuestId === guest.id
+
+                      return (
+                        <div className="inline-flex items-center gap-1">
+                          <span
+                            className={`inline-flex items-center whitespace-nowrap rounded-[3px] px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums ${rsvpBadge.cls}`}
+                          >
+                            {rsvpBadge.label}
+                          </span>
+                          {guest.inviteToken && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyGuestInviteLink(guest)}
+                                title="Salin link undangan personal"
+                                aria-label={`Salin link undangan ${fullName(guest)}`}
+                                className={`flex h-7 w-7 items-center justify-center rounded-[3px] border transition-colors ${
+                                  isCopied
+                                    ? 'border-primary-solid/40 bg-primary-bg text-primary-text'
+                                    : 'border-line bg-canvas text-mute hover:bg-subtle hover:text-ink'
+                                }`}
+                              >
+                                {isCopied ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
+                              </button>
+                              {waHref && (
+                                <a
+                                  href={waHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Kirim undangan via WhatsApp"
+                                  aria-label={`Kirim undangan WhatsApp ke ${fullName(guest)}`}
+                                  className="flex h-7 w-7 items-center justify-center rounded-[3px] bg-primary-bg text-primary-text transition-colors hover:brightness-95"
+                                >
+                                  <Send size={12} aria-hidden />
+                                </a>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )
+                    }
+                  : undefined
+              }
             />
 
             {/* Riwayat Pengajuan Merge */}
@@ -1362,7 +1618,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         )}
 
         {/* ======================== TAB 2: UCAPAN & DOA (THREAD) ======================== */}
-        {tab === 'ucapan' && (
+        {tab === 'ucapan' && invitationEnabled && (
           <CoupleWishesFeed
             wishes={workspace.wishes}
             guests={workspace.guests}
@@ -1373,7 +1629,7 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         )}
 
         {/* ======================== TAB 3: GALERI PENGUNJUNG ======================== */}
-        {tab === 'galeri' && (
+        {tab === 'galeri' && albumEnabled && (
           <div className="screen-in space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -1473,9 +1729,10 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         )}
 
         {/* ======================== TAB 5: ALBUM & FOTO ======================== */}
-        {tab === 'foto' && (
+        {tab === 'foto' && (welcomeEnabled || albumEnabled) && (
           <div className="screen-in mx-auto max-w-6xl space-y-5">
-            {/* 1. Foto Mempelai (Latar Layar Sapa TV) */}
+            {/* 1. Foto Mempelai (Latar Layar Sapa TV) — hanya tampil saat Welcome Screen aktif */}
+            {welcomeEnabled && (
             <section className="card space-y-4 p-5 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
@@ -1644,9 +1901,10 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
                 </p>
               )}
             </section>
+            )}
 
-            {/* 2. Foto Sampul Undangan & Album */}
-            {workspace.albumConfig && (
+            {/* 2. Foto Sampul Undangan & Album — hanya tampil saat Live Album aktif */}
+            {albumEnabled && workspace.albumConfig && (
               <section className="card space-y-4 p-4 sm:p-6">
                 <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                   <div>
@@ -1738,13 +1996,13 @@ export default function CouplePortalScreen({ eventId, portalSlug }: CouplePortal
         </div>
       )}
 
-      {/* Bilah Navigasi Bawah 5 Tab khusus Mobile / Potret (< md) */}
+      {/* Bilah Navigasi Bawah khusus Mobile / Potret (< md) — modul nonaktif disembunyikan */}
       <nav
         aria-label="Navigasi bawah Portal Pengantin"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pb-[max(0.35rem,env(safe-area-inset-bottom))] md:hidden"
       >
-        <div className="grid grid-cols-5">
-          {COUPLE_TABS.map((item) => {
+        <div className={`grid ${MOBILE_NAV_GRID_CLASSES[visibleTabs.length] ?? 'grid-cols-4'}`}>
+          {visibleTabs.map((item) => {
             const active = tab === item.id
             const badgeCount =
               item.id === 'tamu' && stagedPayload.length > 0

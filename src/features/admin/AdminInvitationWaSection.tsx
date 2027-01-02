@@ -76,6 +76,8 @@ import {
 } from '../../lib/waManualConfirm'
 import { SelectDropdown, useToast } from '../../components/ui'
 import WaReturnConfirmBar from '../../components/WaReturnConfirmBar'
+import { resolveEventEntitlements, resolveEventPackagePreset } from '../../lib/entitlements'
+import AdminModuleUpgradeCard from './AdminModuleUpgradeCard'
 
 function formatApproxKb(bytes: number): string {
   const kb = Math.max(1, Math.round(bytes / 1024))
@@ -1095,7 +1097,22 @@ export default function AdminInvitationWaSection({
     )
   }
 
-  const invitationActive = Boolean(event.moduleFlags?.invitation)
+  const entitlements = resolveEventEntitlements(event)
+  const packagePreset = resolveEventPackagePreset(event)
+  const invitationActive = entitlements.invitation && Boolean(event.moduleFlags?.invitation)
+
+  if (!entitlements.invitation) {
+    return (
+      <div className="mx-auto max-w-4xl pb-6">
+        <AdminModuleUpgradeCard
+          moduleName="Undangan Digital & WhatsApp"
+          description="Kirim undangan digital personal dengan nama tamu otomatis, template pesan WhatsApp, pratinjau tautan, RSVP online, dan buku ucapan."
+          unlockRequirement="Tersedia di paket Invitation Lite, Signature, Exclusive, Full Suite, atau add-on Digital Invitation."
+          currentPreset={packagePreset}
+        />
+      </div>
+    )
+  }
 
   const toggleInvitationModule = async () => {
     if (!eventId || flagBusy || !canManageEvent) return
@@ -1174,7 +1191,7 @@ export default function AdminInvitationWaSection({
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-display text-2xl font-semibold text-ink">
-                  Undangan Digital &amp; Kartu QR
+                  {entitlements.guestbook ? 'Undangan Digital & Kartu QR' : 'Undangan Digital'}
                 </h2>
                 <span
                   className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
@@ -1185,8 +1202,17 @@ export default function AdminInvitationWaSection({
                 </span>
               </div>
               <p className="mt-1 text-sm text-mute">
-                Halaman undangan tamu personal (<code className="font-mono text-xs">/i/:token</code>),
-                mode Kartu QR cepat (<code className="font-mono text-xs">?qr=1</code>), Ucapan &amp; Doa, serta Layar Sapa TV.
+                {entitlements.guestbook ? (
+                  <>
+                    Halaman undangan tamu personal (<code className="font-mono text-xs">/i/:token</code>),
+                    mode Kartu QR cepat (<code className="font-mono text-xs">?qr=1</code>), Ucapan &amp; Doa, serta RSVP online.
+                  </>
+                ) : (
+                  <>
+                    Halaman undangan tamu personal (<code className="font-mono text-xs">/i/:token</code>),
+                    konfirmasi kehadiran (RSVP online), dan Ucapan &amp; Doa.
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -1245,28 +1271,30 @@ export default function AdminInvitationWaSection({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <SelectDropdown<QrPrintPreset>
-                variant="pill"
-                noTruncate
-                ariaLabel="Ukuran cetak QR"
-                value={printPreset}
-                options={printPresetOptions}
-                onChange={(next) => {
-                  setPrintPresetState(next)
-                  setQrPrintPreset(next)
-                }}
-              />
-              {sampleGuest && (
-                <button
-                  type="button"
-                  className="btn-soft !min-h-[40px] shrink-0 !px-3 text-xs font-bold"
-                  onClick={() => void testPrintQr()}
-                >
-                  <Printer size={14} aria-hidden /> Tes Cetak QR
-                </button>
-              )}
-            </div>
+            {entitlements.guestbook && (
+              <div className="flex flex-wrap items-center gap-2">
+                <SelectDropdown<QrPrintPreset>
+                  variant="pill"
+                  noTruncate
+                  ariaLabel="Ukuran cetak QR"
+                  value={printPreset}
+                  options={printPresetOptions}
+                  onChange={(next) => {
+                    setPrintPresetState(next)
+                    setQrPrintPreset(next)
+                  }}
+                />
+                {sampleGuest && (
+                  <button
+                    type="button"
+                    className="btn-soft !min-h-[40px] shrink-0 !px-3 text-xs font-bold"
+                    onClick={() => void testPrintQr()}
+                  >
+                    <Printer size={14} aria-hidden /> Tes Cetak QR
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </section>

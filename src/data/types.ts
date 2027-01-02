@@ -1,4 +1,7 @@
 /** Tipe inti aplikasi. Semua rekaman bersumber dari Postgres dan memakai UUID. */
+import type { EventEntitlements, PackagePreset } from '../lib/entitlements'
+
+export type { EventEntitlements, PackagePreset }
 
 export interface Geometry {
   x: number
@@ -137,6 +140,8 @@ export interface EventRecord {
   eventCode: string | null
   type: EventType
   status: EventStatus
+  packagePreset: PackagePreset
+  entitlements: EventEntitlements
   moduleFlags: ModuleFlags
   invitationTemplate: string
   allowedInvitationTemplates: string[] | null
