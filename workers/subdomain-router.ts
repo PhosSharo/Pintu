@@ -158,7 +158,17 @@ export default {
 
     const eventSlug = hostRole.kind === 'event' ? hostRole.eventSlug : null
     const shouldNoindex = hostRole.kind !== 'apex' || isPrivateNoindexPath(incomingUrl.pathname)
-    const upstreamUrl = new URL(`${incomingUrl.pathname}${incomingUrl.search}`, `${pagesOrigin}/`)
+    const matchedInviteToken = matchInvitationToken(incomingUrl.pathname)
+    const isReadMethod = request.method === 'GET' || request.method === 'HEAD'
+    // Untuk rute undangan (`/i/:token`, `/:guest/i/:token`, `/:couple/:guest/i/:token`),
+    // Worker ini sudah menangani routing subdomain & injeksi OG crawler sendiri — ambil
+    // `/index.html` statis langsung dari CDN Pages (dikecualikan di `_routes.json`) agar
+    // `functions/[[path]].ts` tidak terpicu ganda maupun menjalankan RPC OG dua kali.
+    const upstreamPath =
+      matchedInviteToken && isReadMethod
+        ? '/index.html'
+        : `${incomingUrl.pathname}${incomingUrl.search}`
+    const upstreamUrl = new URL(upstreamPath, `${pagesOrigin}/`)
 
     // Teruskan permintaan ke Cloudflare Pages dengan `X-Forwarded-Host` terjaga
     const proxyHeaders = new Headers(request.headers)
@@ -174,14 +184,12 @@ export default {
     const upstreamReq = new Request(upstreamUrl.toString(), {
       method: request.method,
       headers: proxyHeaders,
-      body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+      body: isReadMethod ? undefined : request.body,
       redirect: 'manual',
     })
 
     const ua = request.headers.get('user-agent')
-    const inviteToken = isLinkPreviewCrawler(ua)
-      ? matchInvitationToken(incomingUrl.pathname)
-      : null
+    const inviteToken = isLinkPreviewCrawler(ua) ? matchedInviteToken : null
 
     // Jalur cepat tamu manusia / aset statis: langsung streaming dari Cloudflare Pages
     if (!inviteToken) {
