@@ -856,7 +856,7 @@ export default function ModeScanSheet({
                       />
                     </div>
                   ) : (
-                    <BrandMark size={64} className="shadow-soft" />
+                    <BrandMark size={36} decorative className="shadow-soft" />
                   )}
 
                   <div className="min-w-0 max-w-md space-y-1">
