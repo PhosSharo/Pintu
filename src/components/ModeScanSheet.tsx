@@ -775,18 +775,18 @@ export default function ModeScanSheet({
             >
               {coupleHeading}
             </p>
-            <p className="text-[11px] font-semibold text-mute">Mode Scan</p>
+            <div className="mt-0.5 flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold leading-none text-mute">Mode Scan</span>
+              <ConnectionChip compact size="xs" />
+            </div>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          <ConnectionChip compact />
-          <MejaRegisModeTabs
-            mode="scan"
-            onSelectManual={() => onExitToManual({ focusSearch: false })}
-            onSelectScan={() => undefined}
-          />
-        </div>
+        <MejaRegisModeTabs
+          mode="scan"
+          onSelectManual={() => onExitToManual({ focusSearch: false })}
+          onSelectScan={() => undefined}
+        />
       </header>
 
       {/* Tubuh utama 100dvh nol-gulir: Potret (atas-bawah) vs Lanskap (kiri-kanan) */}

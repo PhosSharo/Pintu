@@ -114,29 +114,37 @@ export function useVisibleTabs(): NavSpec[] {
 /* ------------------------------- Elemen kecil ------------------------------- */
 
 /** Status koneksi yang jujur tetapi tidak berteriak. */
-export function ConnectionChip({ compact = false }: { compact?: boolean }) {
+export function ConnectionChip({
+  compact = false,
+  size = 'sm',
+}: {
+  compact?: boolean
+  size?: 'sm' | 'xs'
+}) {
   const connection = useConnection()
   const offline = connection.network === 'offline' || connection.realtime === 'disconnected'
+  const isXs = size === 'xs'
+  const sizing = isXs ? 'gap-1 px-1.5 py-px text-[10px] leading-tight' : 'gap-1.5 px-2.5 py-1 text-xs'
   if (offline) {
     return (
       <span
-        className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-warn-bg px-2.5 py-1 text-xs font-bold text-warn-text"
+        className={`inline-flex shrink-0 items-center rounded-full bg-warn-bg font-bold text-warn-text ${sizing}`}
         title="Editan dijeda sampai tablet tersambung kembali"
       >
-        <WifiOff size={13} aria-hidden /> {compact ? 'Luring' : 'Tidak ada koneksi'}
+        <WifiOff size={isXs ? 10 : 13} aria-hidden /> {compact ? 'Luring' : 'Tidak ada koneksi'}
       </span>
     )
   }
   const connecting = connection.realtime !== 'subscribed'
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
+      className={`inline-flex shrink-0 items-center rounded-full font-semibold ${sizing} ${
         connecting ? 'bg-subtle text-mute' : 'bg-primary-bg text-primary-text'
       }`}
       title={connecting ? 'Menyambungkan ke server acara' : 'Tersambung ke server acara'}
     >
       <span
-        className={`h-1.5 w-1.5 rounded-full ${connecting ? 'bg-warn-text' : 'bg-primary-solid'}`}
+        className={`rounded-full ${isXs ? 'h-1 w-1' : 'h-1.5 w-1.5'} ${connecting ? 'bg-warn-text' : 'bg-primary-solid'}`}
         aria-hidden
       />
       {connecting ? 'Menyambung…' : compact ? 'Sinkron' : 'Tersambung'}
